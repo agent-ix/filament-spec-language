@@ -14,7 +14,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationChargePoint, NormalizationMeter,
+    ModelNormalizationLimits, NormalizationStage, NormalizationSteps,
 };
 use fsl_semantics::model::domain_package::{
     AllocationRecord, ComponentRecord, DomainPackage, DomainPackageRecord, EndpointRecord,
@@ -236,8 +236,8 @@ fn fixture_y(mutate: impl FnOnce(&mut Vec<DomainPackageRecord>)) -> DomainPackag
     DomainPackage::new(DomainPackageRef::fixture("bundle.y"), records)
 }
 
-fn unlimited_meter() -> NormalizationMeter {
-    NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED)
+fn unlimited_meter() -> NormalizationSteps {
+    NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED)
 }
 
 fn find_relationship<'a>(
@@ -623,8 +623,8 @@ fn systems_members_inherit_with_ordered_duplicate_end_facts() {
     match crate::kernel::normalize(&systems_only_repeated_fixture(), limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
-                incomplete.charge_point,
-                NormalizationChargePoint::NormalizeFact
+                incomplete.step_stage,
+                NormalizationStage::NormalizeFact
             );
             assert_eq!(incomplete.consumed, 21);
         }
@@ -850,7 +850,7 @@ fn y04_flow_source_must_conform_to_flow_target_not_the_reverse() {
     let mut meter = unlimited_meter();
     let classification = classify(&domain_package, &mut meter).expect("classify admitted");
     let before =
-        meter.consumed(fsl_semantics::model::accounting::NormalizationLimitKind::WorkUnits);
+        meter.consumed(fsl_semantics::model::accounting::NormalizationLimitKind::Steps);
     match check_connection(
         &ModelIndex::build(domain_package.clone()),
         &classification,
@@ -869,7 +869,7 @@ fn y04_flow_source_must_conform_to_flow_target_not_the_reverse() {
         }
         other => panic!("expected an interface-type refusal, got {other:?}"),
     }
-    let after = meter.consumed(fsl_semantics::model::accounting::NormalizationLimitKind::WorkUnits);
+    let after = meter.consumed(fsl_semantics::model::accounting::NormalizationLimitKind::Steps);
     // Three systems.connection-condition charges, one flat work unit each
     // (this module's recorded scope choice — see systems.rs's module doc —
     // not FR-152's own f(Flow)/f(Flow2) derivation-fact pricing).
@@ -895,7 +895,7 @@ fn y04_flow_source_must_conform_to_flow_target_not_the_reverse() {
     let charges = meter
         .admitted_charges()
         .iter()
-        .filter(|point| **point == NormalizationChargePoint::SystemsConnectionCondition)
+        .filter(|point| **point == NormalizationStage::SystemsConnectionCondition)
         .count();
     assert_eq!(charges, 3);
 }

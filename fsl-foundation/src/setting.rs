@@ -37,10 +37,10 @@ pub const DEFAULT_I2_READ_STORAGE_BYTES: u64 = 16_777_216;
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum CountKind {
     /// Each charge adds to a running total; a denied charge would have
-    /// reached `consumed + next_charge`.
+    /// reached `consumed + next_steps`.
     Cumulative,
     /// The counter keeps the largest size admitted; a charge states the size
-    /// the step reaches, so a denied charge would have reached `next_charge`.
+    /// the step reaches, so a denied charge would have reached `next_steps`.
     HighWater,
 }
 
@@ -112,23 +112,23 @@ settings! {
     S1InputBytes => "s1.input_bytes", "S1", InputBytes, Some(1_048_576);
     S1Tokens => "s1.tokens", "S1", TokenCount, Some(100_000);
     S1Nodes => "s1.nodes", "S1", NodeCount, Some(50_000);
-    S1WorkUnits => "s1.work_units", "S1", WorkBudget, Some(288);
+    S1Steps => "s1.steps", "S1", StepBudget, Some(288);
     S1Diagnostics => "s1.diagnostics", "S1", DiagnosticCount, Some(100);
     S3Nodes => "s3.nodes", "S3", NodeCount, Some(100_000);
     S3InputBytes => "s3.input_bytes", "S3", InputBytes, Some(16_777_216);
-    S3WorkUnits => "s3.work_units", "S3", WorkBudget, Some(16_777_216);
+    S3Steps => "s3.steps", "S3", StepBudget, Some(16_777_216);
     S3RationalBits => "s3.rational_bits", "S3", RationalBits, Some(65_536);
-    S3DecimalScale => "s3.decimal_scale", "S3 assembly", WorkBudget, Some(4096);
-    S3DecimalLiteralScale => "s3.decimal_literal_scale", "S3", WorkBudget, Some(65_535);
-    S3DecimalLiteralScaleTotal => "s3.decimal_literal_scale_total", "S3", WorkBudget, Some(1_048_576);
+    S3DecimalScale => "s3.decimal_scale", "S3 assembly", StepBudget, Some(4096);
+    S3DecimalLiteralScale => "s3.decimal_literal_scale", "S3", StepBudget, Some(65_535);
+    S3DecimalLiteralScaleTotal => "s3.decimal_literal_scale_total", "S3", StepBudget, Some(1_048_576);
     EnvironmentAncestorSteps => "environment.ancestor_steps", "S3 type-environment admission", EdgeCount, Some(16_777_216);
-    EnvironmentWorkUnits => "environment.work_units", "S3 type-environment admission", WorkBudget, Some(16_777_216);
+    EnvironmentSteps => "environment.steps", "S3 type-environment admission", StepBudget, Some(16_777_216);
     ModelDeclarationRecords => "model.declaration_records", "model normalization", NodeCount, Some(100_000);
     ModelSequenceMaximum => "model.sequence_maximum", "model intake", NodeCount, Some(10_000);
     ModelDerivationFacts => "model.derivation_facts", "model normalization", NodeCount, Some(1_600_000);
     ModelEffectiveDeclarations => "model.effective_declarations", "model normalization", NodeCount, Some(1_600_000);
     ModelDispatchCandidates => "model.dispatch_candidates", "model normalization", NodeCount, Some(1_600_000);
-    ModelWorkUnits => "model.work_units", "model normalization", WorkBudget, Some(16_777_216);
+    ModelSteps => "model.steps", "model normalization", StepBudget, Some(16_777_216);
     ModelAncestorSteps => "model.ancestor_steps", "model normalization", EdgeCount, Some(16_777_216);
     ModelFamilySteps => "model.family_steps", "model normalization", EdgeCount, Some(16_777_216);
     TemporalEvidenceFormulaNodes => "temporal_evidence.formula_nodes", "temporal evidence call", NodeCount, Some(100_000);
@@ -138,14 +138,14 @@ settings! {
     TemporalEvidenceCaptures => "temporal_evidence.captures", "temporal evidence call", NodeCount, Some(100_000);
     TemporalEvidenceSupport => "temporal_evidence.support", "temporal evidence call", NodeCount, Some(1_000_000);
     TemporalEvidenceHistorySpan => "temporal_evidence.history_span", "temporal evidence call", TickCount, Some(1_048_576);
-    TemporalEvidenceEvaluationSteps => "temporal_evidence.evaluation_steps", "temporal evidence call", WorkBudget, Some(1_000_000);
+    TemporalEvidenceEvaluationSteps => "temporal_evidence.evaluation_steps", "temporal evidence call", StepBudget, Some(1_000_000);
     TemporalEvidenceLineage => "temporal_evidence.lineage", "temporal evidence call", NodeCount, Some(1024);
-    TemporalEvidenceVisited => "temporal_evidence.visited", "temporal evidence call", WorkBudget, Some(2_000_000);
+    TemporalEvidenceVisited => "temporal_evidence.visited", "temporal evidence call", StepBudget, Some(2_000_000);
     TemporalEvidenceRequestBytes => "temporal_evidence.request_bytes", "temporal evidence call", InputBytes, Some(8_388_608);
     TemporalEvidenceResultBytes => "temporal_evidence.result_bytes", "temporal evidence call", InputBytes, Some(8_388_608);
     TemporalEvidenceMemberBytes => "temporal_evidence.member_bytes", "temporal evidence call", InputBytes, Some(1_048_576);
     AdmissionPopulationMembers => "admission.population_members", "population admission", NodeCount, Some(100_000);
-    AdmissionWorkUnits => "admission.work_units", "population admission", WorkBudget, Some(16_777_216);
+    AdmissionSteps => "admission.steps", "population admission", StepBudget, Some(16_777_216);
     AdmissionAncestorSteps => "admission.ancestor_steps", "population admission", EdgeCount, Some(16_777_216);
     ObservationInputBytes => "observation.input_bytes", "observation admission", InputBytes, Some(1_048_576);
     ObservationObjects => "observation.objects", "observation admission", NodeCount, Some(10_000);
@@ -160,28 +160,28 @@ settings! {
     IntakeInputBytes => "intake.input_bytes", "I1 semantic-IR intake", InputBytes, Some(67_108_864);
     IdentityInputBytes => "identity.input_bytes", "identity encoding", InputBytes, Some(16_777_216);
     ReplayInputBytes => "replay.input_bytes", "replay envelope readers", InputBytes, Some(1_048_576);
-    EvaluationDeadlineMs => "evaluation.deadline_ms", "lifecycle", WorkBudget, Some(600_000);
+    EvaluationDeadlineMs => "evaluation.deadline_ms", "lifecycle", StepBudget, Some(600_000);
     FormatOutputBytes => "format.output_bytes", "format", InputBytes, Some(1_048_576);
     RenderOutputBytes => "render.output_bytes", "render", InputBytes, Some(16_777_216);
-    PrepareCompileWorkUnits => "prepare.compile_work_units", "execution-backend prepare", WorkBudget, Some(16_777_216);
+    PrepareCompileSteps => "prepare.compile_steps", "execution-backend prepare", StepBudget, Some(16_777_216);
     PrepareCodeBytes => "prepare.code_bytes", "execution-backend prepare", InputBytes, Some(67_108_864);
     I2InputBytes => "i2.input_bytes", "I2 v2 reader", InputBytes, Some(16_777_216);
     I2Nodes => "i2.nodes", "I2 v2 reader", NodeCount, Some(10_000);
     I2Edges => "i2.edges", "I2 v2 reader", EdgeCount, Some(100_000);
     I2Occurrences => "i2.occurrences", "I2 v2 reader", OccurrenceCount, Some(100_000);
     I2Diagnostics => "i2.diagnostics", "I2 v2 reader", DiagnosticCount, Some(10_000);
-    I2WorkUnits => "i2.work_units", "I2 v2 reader", WorkBudget, Some(16_777_216);
+    I2Steps => "i2.steps", "I2 v2 reader", StepBudget, Some(16_777_216);
     I2NativeJoinStorage => "i2.native_join_storage", "I2 v2 reader native identity join", LogicalStorage, Some(16_777_216);
     I2ReadStorageBytes => "i2.read_storage_bytes", "I2 v2 strict read", InputBytes, Some(DEFAULT_I2_READ_STORAGE_BYTES);
     EmitOutputBytes => "emit.output_bytes", "E4 emit", InputBytes, Some(16_777_216);
     OutputProjectedNodes => "output.projected_nodes", "checked authoring output admission", NodeCount, Some(DEFAULT_OUTPUT_PROJECTED_NODES);
-    EmitUseLocationWorkUnits => "emit.use_location_work_units", "E4 consuming-use metadata", WorkBudget, Some(DEFAULT_EMIT_USE_LOCATION_WORK_UNITS);
+    EmitUseLocationSteps => "emit.use_location_steps", "E4 consuming-use metadata", StepBudget, Some(DEFAULT_EMIT_USE_LOCATION_WORK_UNITS);
     EmitUseLocationStorage => "emit.use_location_storage", "E4 consuming-use metadata", LogicalStorage, Some(DEFAULT_EMIT_USE_LOCATION_STORAGE);
     ExportOutputBytes => "export.output_bytes", "export", InputBytes, Some(16_777_216);
     ExportNodes => "export.nodes", "export", NodeCount, Some(100_000);
-    ExportWorkUnits => "export.work_units", "export", WorkBudget, Some(16_777_216);
+    ExportSteps => "export.steps", "export", StepBudget, Some(16_777_216);
     GenerateOutputBytes => "generate.output_bytes", "generate artifact output", InputBytes, Some(16_777_216);
-    GenerateWorkUnits => "generate.work_units", "generate item-target dispatch", WorkBudget, Some(16_777_216);
+    GenerateSteps => "generate.steps", "generate item-target dispatch", StepBudget, Some(16_777_216);
     ExportEvidenceMaxWallTime => "export_evidence.max_wall_time", "export_evidence", ElapsedTime, Some(120);
     ExportEvidenceMaxMemory => "export_evidence.max_memory", "export_evidence", InputBytes, Some(2_147_483_648);
     ExportEvidenceMaxOutput => "export_evidence.max_output", "export_evidence", InputBytes, Some(4_194_304);
@@ -204,7 +204,7 @@ settings! {
     MonitorRetainedPositions => "monitor.retained_positions", "monitor evidence retention", NodeCount, Some(1_048_576);
     MonitorRetainedIdentities => "monitor.retained_identities", "monitor evidence retention", NodeCount, Some(1_048_576);
     MonitorMaxActivations => "monitor.max_activations", "timed monitor plan", NodeCount, None;
-    MonitorPreparationWorkUnits => "monitor.preparation_work_units", "monitor plan preparation", WorkBudget, None;
+    MonitorPreparationSteps => "monitor.preparation_steps", "monitor plan preparation", StepBudget, None;
     MonitorPreparationStorage => "monitor.preparation_storage", "monitor plan read storage", LogicalStorage, None;
     InspectMaxViewEntries => "inspect.max_view_entries", "typed view construction", NodeCount, Some(10_000_000);
     ProgressCoveredPositions => "progress.covered_positions", "progress ledger", NodeCount, Some(1_000_000);
@@ -212,11 +212,11 @@ settings! {
     ExactProbMaxStates => "exact_prob.max_states", "EN-5 product", NodeCount, Some(10_000_000);
     ExactProbMaxTransitions => "exact_prob.max_transitions", "EN-5 product", EdgeCount, Some(100_000_000);
     ExactProbMaxAutomatonStates => "exact_prob.max_automaton_states", "EN-5 product", NodeCount, Some(1_048_576);
-    ExactProbMaxIterations => "exact_prob.max_iterations", "EN-5", WorkBudget, Some(1_000_000);
+    ExactProbMaxIterations => "exact_prob.max_iterations", "EN-5", StepBudget, Some(1_000_000);
     ExactProbPrecisionBits => "exact_prob.precision_bits", "EN-5", RationalBits, Some(64);
     ExactProbMaxPrecisionBits => "exact_prob.max_precision_bits", "EN-5", RationalBits, Some(4096);
     ExactProbMaxRationalBits => "exact_prob.max_rational_bits", "EN-5", RationalBits, Some(65_536);
-    ExactProbMaxPolicyIterations => "exact_prob.max_policy_iterations", "EN-5", WorkBudget, Some(10_000);
+    ExactProbMaxPolicyIterations => "exact_prob.max_policy_iterations", "EN-5", StepBudget, Some(10_000);
     ExactProbMaxWitnessPaths => "exact_prob.max_witness_paths", "EN-5", NodeCount, Some(1024);
     ExactProbMaxClocks => "exact_prob.max_clocks", "EN-5 timed regions", NodeCount, Some(10);
     ExactProbMaxClockScale => "exact_prob.max_clock_scale", "EN-5 timed regions", NodeCount, Some(1_048_576);
@@ -229,8 +229,8 @@ settings! {
     ZoneCheckMaxSymbolicTransitions => "zone_check.max_symbolic_transitions", "EN-6 zone search", EdgeCount, Some(16_777_216);
     ZoneCheckMaxAutomatonStates => "zone_check.max_automaton_states", "EN-6 zone search", NodeCount, Some(1_048_576);
     ZoneCheckMaxZoneBytes => "zone_check.max_zone_bytes", "EN-6 zone search", InputBytes, Some(1_073_741_824);
-    ZoneCheckMaxCheckWork => "zone_check.max_check_work", "EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker", WorkBudget, Some(DEFAULT_ZONE_CHECK_MAX_CHECK_WORK);
-    TaskProductMaxWork => "task_product.max_work", "EN-6 timed task-product search", WorkBudget, Some(DEFAULT_TASK_PRODUCT_MAX_WORK);
+    ZoneCheckMaxCheckWork => "zone_check.max_check_work", "EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker", StepBudget, Some(DEFAULT_ZONE_CHECK_MAX_CHECK_WORK);
+    TaskProductMaxWork => "task_product.max_steps", "EN-6 timed task-product search", StepBudget, Some(DEFAULT_TASK_PRODUCT_MAX_WORK);
     AnalysisRetainedBytes => "analysis.retained_bytes", "analysis item retained exploration state", LogicalStorage, Some(4_294_967_296);
     StorageCheckerBytes => "storage.checker_bytes", "certificate checking", LogicalStorage, Some(1_073_741_824);
     StorageCacheBytes => "storage.cache_bytes", "evaluation caches", LogicalStorage, Some(268_435_456);
@@ -238,10 +238,10 @@ settings! {
     StorageBuilderBytes => "storage.builder_bytes", "S6a collection formation", LogicalStorage, Some(268_435_456);
     CertificateCheckMaxCertificateEdges => "certificate_check.max_certificate_edges", "certificate checkers", EdgeCount, Some(16_777_216);
     CertificateCheckMaxCertificateBytes => "certificate_check.max_certificate_bytes", "certificate checkers", InputBytes, Some(1_073_741_824);
-    CertificateCheckMaxWorkingBytes => "certificate_check.max_working_bytes", "probability document writer/reader", InputBytes, Some(1_073_741_824);
+    CertificateCheckMaxWorkingBytes => "certificate_check.max_stepsing_bytes", "probability document writer/reader", InputBytes, Some(1_073_741_824);
     CertificateCheckMaxRank => "certificate_check.max_rank", "exact reachability document writer", NodeCount, Some(9_007_199_254_740_991);
     ScheduleMaxDemandPoints => "schedule.max_demand_points", "schedulability analysis", NodeCount, Some(1_048_576);
-    HybridMaxSolverSteps => "hybrid.max_solver_steps", "hybrid provider", WorkBudget, Some(1_000_000);
+    HybridMaxSolverSteps => "hybrid.max_solver_steps", "hybrid provider", StepBudget, Some(1_000_000);
     HybridMaxSolverTime => "hybrid.max_solver_time", "hybrid provider", ElapsedTime, Some(60);
     SmtEncodingMaxConstants => "smt_encoding.max_constants", "SMT proof-query encoding", NodeCount, Some(1_048_576);
     SmtEncodingMaxApplications => "smt_encoding.max_applications", "SMT proof-query encoding", NodeCount, Some(65_536);
@@ -249,12 +249,12 @@ settings! {
     SmtEncodingMaxMonitorStates => "smt_encoding.max_monitor_states", "SMT proof-query encoding", NodeCount, Some(64);
     SmtEncodingMaxCandidates => "smt_encoding.max_candidates", "SMT proof-query encoding", NodeCount, Some(65_536);
     SmtEncodingMaxScriptBytes => "smt_encoding.max_script_bytes", "SMT proof-query encoding", InputBytes, Some(268_435_456);
-    SmtMaxSolverSteps => "smt.max_solver_steps", "SMT backend", WorkBudget, Some(100_000_000);
+    SmtMaxSolverSteps => "smt.max_solver_steps", "SMT backend", StepBudget, Some(100_000_000);
     SmtMaxSolverTime => "smt.max_solver_time", "SMT backend", ElapsedTime, Some(60);
     PlanSearchMaxStates => "plan_search.max_states", "plan search", NodeCount, Some(10_000_000);
-    PlanSearchMaxWork => "plan_search.max_work", "plan search", WorkBudget, Some(100_000_000);
+    PlanSearchMaxWork => "plan_search.max_steps", "plan search", StepBudget, Some(100_000_000);
     PlanSearchMaxCertificateEntries => "plan_search.max_certificate_entries", "plan search", NodeCount, Some(16_777_216);
-    PlanSearchMaxCheckWork => "plan_search.max_check_work", "plan certificate checker", WorkBudget, Some(100_000_000);
+    PlanSearchMaxCheckWork => "plan_search.max_check_work", "plan certificate checker", StepBudget, Some(100_000_000);
     PlanSearchMaxStateKeyBytes => "plan_search.max_state_key_bytes", "plan search", InputBytes, Some(1_048_576);
 }
 
@@ -264,7 +264,7 @@ impl Setting {
     pub const fn is_emission_limit(self) -> bool {
         matches!(
             self,
-            Self::EmitOutputBytes | Self::EmitUseLocationWorkUnits | Self::EmitUseLocationStorage
+            Self::EmitOutputBytes | Self::EmitUseLocationSteps | Self::EmitUseLocationStorage
         )
     }
 
@@ -637,23 +637,23 @@ mod tests {
             ("s1.input_bytes", Some(1048576)),
             ("s1.tokens", Some(100000)),
             ("s1.nodes", Some(50000)),
-            ("s1.work_units", Some(288)),
+            ("s1.steps", Some(288)),
             ("s1.diagnostics", Some(100)),
             ("s3.nodes", Some(100000)),
             ("s3.input_bytes", Some(16777216)),
-            ("s3.work_units", Some(16777216)),
+            ("s3.steps", Some(16777216)),
             ("s3.rational_bits", Some(65536)),
             ("s3.decimal_scale", Some(4096)),
             ("s3.decimal_literal_scale", Some(65535)),
             ("s3.decimal_literal_scale_total", Some(1048576)),
             ("environment.ancestor_steps", Some(16777216)),
-            ("environment.work_units", Some(16777216)),
+            ("environment.steps", Some(16777216)),
             ("model.declaration_records", Some(100000)),
             ("model.sequence_maximum", Some(10000)),
             ("model.derivation_facts", Some(1600000)),
             ("model.effective_declarations", Some(1600000)),
             ("model.dispatch_candidates", Some(1600000)),
-            ("model.work_units", Some(16777216)),
+            ("model.steps", Some(16777216)),
             ("model.ancestor_steps", Some(16777216)),
             ("model.family_steps", Some(16777216)),
             ("temporal_evidence.formula_nodes", Some(100000)),
@@ -670,7 +670,7 @@ mod tests {
             ("temporal_evidence.result_bytes", Some(8388608)),
             ("temporal_evidence.member_bytes", Some(1048576)),
             ("admission.population_members", Some(100000)),
-            ("admission.work_units", Some(16777216)),
+            ("admission.steps", Some(16777216)),
             ("admission.ancestor_steps", Some(16777216)),
             ("observation.input_bytes", Some(1048576)),
             ("observation.objects", Some(10000)),
@@ -689,24 +689,24 @@ mod tests {
             ("format.output_bytes", Some(1048576)),
             ("render.output_bytes", Some(16777216)),
             ("generate.output_bytes", Some(16777216)),
-            ("generate.work_units", Some(16777216)),
-            ("prepare.compile_work_units", Some(16777216)),
+            ("generate.steps", Some(16777216)),
+            ("prepare.compile_steps", Some(16777216)),
             ("prepare.code_bytes", Some(67108864)),
             ("i2.input_bytes", Some(16777216)),
             ("i2.nodes", Some(10000)),
             ("i2.edges", Some(100000)),
             ("i2.occurrences", Some(100000)),
             ("i2.diagnostics", Some(10000)),
-            ("i2.work_units", Some(16777216)),
+            ("i2.steps", Some(16777216)),
             ("i2.native_join_storage", Some(16777216)),
             ("i2.read_storage_bytes", Some(16777216)),
             ("emit.output_bytes", Some(16777216)),
             ("output.projected_nodes", Some(1048576)),
-            ("emit.use_location_work_units", Some(16777216)),
+            ("emit.use_location_steps", Some(16777216)),
             ("emit.use_location_storage", Some(16777216)),
             ("export.output_bytes", Some(16777216)),
             ("export.nodes", Some(100000)),
-            ("export.work_units", Some(16777216)),
+            ("export.steps", Some(16777216)),
             ("export_evidence.max_wall_time", Some(120)),
             ("export_evidence.max_memory", Some(2147483648)),
             ("export_evidence.max_output", Some(4194304)),
@@ -729,7 +729,7 @@ mod tests {
             ("monitor.retained_positions", Some(1048576)),
             ("monitor.retained_identities", Some(1048576)),
             ("monitor.max_activations", None),
-            ("monitor.preparation_work_units", None),
+            ("monitor.preparation_steps", None),
             ("monitor.preparation_storage", None),
             ("inspect.max_view_entries", Some(10000000)),
             ("progress.covered_positions", Some(1000000)),
@@ -755,7 +755,7 @@ mod tests {
             ("zone_check.max_automaton_states", Some(1048576)),
             ("zone_check.max_zone_bytes", Some(1073741824)),
             ("zone_check.max_check_work", Some(100000)),
-            ("task_product.max_work", Some(100000)),
+            ("task_product.max_steps", Some(100000)),
             ("analysis.retained_bytes", Some(4294967296)),
             ("storage.checker_bytes", Some(1073741824)),
             ("storage.cache_bytes", Some(268435456)),
@@ -763,7 +763,7 @@ mod tests {
             ("storage.builder_bytes", Some(268435456)),
             ("certificate_check.max_certificate_edges", Some(16777216)),
             ("certificate_check.max_certificate_bytes", Some(1073741824)),
-            ("certificate_check.max_working_bytes", Some(1073741824)),
+            ("certificate_check.max_stepsing_bytes", Some(1073741824)),
             ("certificate_check.max_rank", Some(9007199254740991)),
             ("schedule.max_demand_points", Some(1048576)),
             ("hybrid.max_solver_steps", Some(1000000)),
@@ -777,7 +777,7 @@ mod tests {
             ("smt.max_solver_steps", Some(100000000)),
             ("smt.max_solver_time", Some(60)),
             ("plan_search.max_states", Some(10000000)),
-            ("plan_search.max_work", Some(100000000)),
+            ("plan_search.max_steps", Some(100000000)),
             ("plan_search.max_certificate_entries", Some(16777216)),
             ("plan_search.max_check_work", Some(100000000)),
             ("plan_search.max_state_key_bytes", Some(1048576)),

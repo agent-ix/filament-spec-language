@@ -82,7 +82,7 @@ fn child() {
                     elapsed,
                     meter.consumed(NormalizationLimitKind::EffectiveDeclarations),
                     meter.consumed(NormalizationLimitKind::DerivationFacts),
-                    meter.consumed(NormalizationLimitKind::WorkUnits),
+                    meter.consumed(NormalizationLimitKind::Steps),
                     outcome,
                 )
             })

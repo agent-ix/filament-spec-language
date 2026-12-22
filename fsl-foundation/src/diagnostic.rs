@@ -506,7 +506,7 @@ impl SyntaxLimit {
         match self {
             Self::Tokens { .. } => LimitKind::TokenCount,
             Self::Nodes { .. } => LimitKind::NodeCount,
-            Self::Work { .. } => LimitKind::WorkBudget,
+            Self::Work { .. } => LimitKind::StepBudget,
             Self::SourceBytes { .. } => LimitKind::InputBytes,
         }
     }

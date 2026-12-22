@@ -1196,16 +1196,16 @@ impl ModelRefusalCause {
         use fsl_foundation::diagnostic::{BudgetDenial, DeniedCharge};
         use fsl_foundation::Setting;
         // A walk ceiling is a denied one-edge charge past the limit.
-        let walk = |setting, limit, owner, limit_kind, charge_point| {
+        let walk = |setting, limit, owner, limit_kind, step_stage| {
             BudgetDenial::charge(
                 setting,
                 limit,
                 DeniedCharge {
                     owner,
                     limit_kind,
-                    charge_point,
+                    step_stage,
                     consumed: limit,
-                    next_charge: 1,
+                    next_steps: 1,
                 },
             )
         };
@@ -2362,8 +2362,8 @@ pub(crate) mod tests {
                 ("accounting_contract", "ModelNormalizationLimitsV1"),
                 ("limit_kind", "ancestor_steps"),
                 ("consumed", "7"),
-                ("next_charge", "1"),
-                ("charge_point", "model.ancestor-edge"),
+                ("next_steps", "1"),
+                ("step_stage", "model.ancestor-edge"),
             ])
         );
         let admission = ModelRefusalCause::ancestor_steps(
@@ -2381,8 +2381,8 @@ pub(crate) mod tests {
                 ("accounting_contract", "PopulationAdmissionLimitsV1"),
                 ("limit_kind", "ancestor_steps"),
                 ("consumed", "7"),
-                ("next_charge", "1"),
-                ("charge_point", "admission.ancestor-edge"),
+                ("next_steps", "1"),
+                ("step_stage", "admission.ancestor-edge"),
             ])
         );
         assert_eq!(
@@ -2395,8 +2395,8 @@ pub(crate) mod tests {
                 ("accounting_contract", "ModelNormalizationLimitsV1"),
                 ("limit_kind", "family_steps"),
                 ("consumed", "9"),
-                ("next_charge", "1"),
-                ("charge_point", "model.family-edge"),
+                ("next_steps", "1"),
+                ("step_stage", "model.family-edge"),
             ])
         );
         assert_eq!(

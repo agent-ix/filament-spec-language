@@ -6,7 +6,7 @@
 
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::IntakeLimits;
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationChargePoint};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationStage};
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
 use fsl_semantics::model::intake::{admit, meaning};
 use fsl_semantics::model::normalize::{EffectiveView, NormalizeOutcome};
@@ -144,7 +144,7 @@ fn normalized(package: &DomainPackage, declarations: usize) -> EffectiveView {
         meter
             .admitted_charges()
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::NormalizeRecord)
+            .filter(|point| **point == NormalizationStage::NormalizeRecord)
             .count(),
         declarations,
         "one normalize.record charge per original declaration",

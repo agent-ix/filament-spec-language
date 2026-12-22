@@ -352,7 +352,7 @@ fn a_package_synthesis_outcome_equals_the_source_outcome() {
         ),
         (
             pick("Pick >= 3", "minimize Pick"),
-            json!({"declaration": "Pick", "limits": {"max_work": 2}}),
+            json!({"declaration": "Pick", "limits": {"max_steps": 2}}),
         ),
     ] {
         let from_source = tempfile::tempdir().unwrap();

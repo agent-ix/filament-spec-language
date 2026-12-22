@@ -2,7 +2,7 @@
 //! One allowance of the FR-255 limits, shared by every clone.
 //!
 //! A `Budget` holds a bound and a consumed total for every [`crate::setting::Setting`]
-//! except `i2.work_units` and `i2.native_join_storage`, which the request's
+//! except `i2.steps` and `i2.native_join_storage`, which the request's
 //! bounded execution context enforces through `filament_exact::Bounds` and
 //! `filament_exact::StorageBudget`. A caller charges before the step it pays
 //! for; a charge the bound cannot cover returns a [`BudgetStop`] and changes
@@ -45,7 +45,7 @@ pub enum BudgetStop {
     Kernel(Stop),
     /// The caller's handle was cancelled, or its deadline passed.
     Cancelled(CancelCause),
-    /// The budget holds no row for the setting: `i2.work_units` and
+    /// The budget holds no row for the setting: `i2.steps` and
     /// `i2.native_join_storage` are enforced by the request's bounded
     /// execution context. Production never reaches this: every production
     /// charge names a fixed setting the budget holds. The plan search and plan
@@ -95,7 +95,7 @@ struct Counters {
 #[cfg(target_has_atomic = "64")]
 const ROWS: usize = Setting::COUNT - 2;
 
-/// The `Budget` row of `setting`, or `None` for `i2.work_units` and
+/// The `Budget` row of `setting`, or `None` for `i2.steps` and
 /// `i2.native_join_storage`. The request's bounded execution context enforces
 /// the I2 work limit through `Bounds` and the storage limit through
 /// `StorageBudget`; a `Budget` holds no row for them.
@@ -103,7 +103,7 @@ const ROWS: usize = Setting::COUNT - 2;
 #[implements("FR-255-AC-66")]
 const fn row(setting: Setting) -> Option<usize> {
     let index = setting.index();
-    let work = Setting::I2WorkUnits.index();
+    let work = Setting::I2Steps.index();
     let storage = Setting::I2NativeJoinStorage.index();
     if index == work || index == storage {
         return None;
@@ -113,7 +113,7 @@ const fn row(setting: Setting) -> Option<usize> {
 
 /// The [`HeldSetting`](crate::budget::HeldSetting) of a fixed setting,
 /// evaluated at compile time: a setting a `Budget` holds no row for
-/// (`i2.work_units`, `i2.native_join_storage`) fails the build.
+/// (`i2.steps`, `i2.native_join_storage`) fails the build.
 #[macro_export]
 macro_rules! held_setting {
     ($setting:expr) => {
@@ -126,7 +126,7 @@ macro_rules! held_setting {
     };
 }
 
-/// A setting a [`Budget`] holds a row for: every setting but `i2.work_units`
+/// A setting a [`Budget`] holds a row for: every setting but `i2.steps`
 /// and `i2.native_join_storage`, which the request's bounded execution context
 /// enforces. A caller whose setting is fixed names it with
 /// [`held_setting!`](crate::held_setting), which checks it at compile time.
@@ -135,12 +135,12 @@ macro_rules! held_setting {
 /// use fsl_foundation::budget::HeldSetting;
 /// use fsl_foundation::Setting;
 /// let _retained = fsl_foundation::held_setting!(Setting::AnalysisRetainedBytes);
-/// assert!(HeldSetting::new(Setting::I2WorkUnits).is_none());
+/// assert!(HeldSetting::new(Setting::I2Steps).is_none());
 /// ```
 ///
 /// ```compile_fail
 /// use fsl_foundation::Setting;
-/// let _ = fsl_foundation::held_setting!(Setting::I2WorkUnits);
+/// let _ = fsl_foundation::held_setting!(Setting::I2Steps);
 /// ```
 #[cfg(target_has_atomic = "64")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -202,7 +202,7 @@ impl Budget {
     }
 
     /// The bound in force for `setting`, or `None` when this budget holds no
-    /// row for it (`i2.work_units` and `i2.native_join_storage`, which the
+    /// row for it (`i2.steps` and `i2.native_join_storage`, which the
     /// request's bounded execution context enforces).
     #[must_use]
     #[implements("FR-255-AC-66")]
@@ -403,12 +403,12 @@ mod tests {
         let cancel = Cancel::new();
         let budget = Budget::from_settings(
             &Caller(vec![
-                (Setting::I2WorkUnits, 9),
+                (Setting::I2Steps, 9),
                 (Setting::I2NativeJoinStorage, 9),
             ]),
             &cancel,
         );
-        for setting in [Setting::I2WorkUnits, Setting::I2NativeJoinStorage] {
+        for setting in [Setting::I2Steps, Setting::I2NativeJoinStorage] {
             assert_eq!(budget.bound(setting), None);
             assert_eq!(budget.consumed(setting), None);
             for refused in [

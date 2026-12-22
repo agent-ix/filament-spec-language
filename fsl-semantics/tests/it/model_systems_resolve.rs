@@ -13,8 +13,8 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
-    NormalizationLimitKind, NormalizationMeter,
+    ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
+    NormalizationLimitKind, NormalizationSteps,
 };
 use fsl_semantics::model::admitted::AdmittedModelPackage;
 use fsl_semantics::model::domain_package::{
@@ -116,11 +116,11 @@ struct World {
     admitted: AdmittedModelPackage,
     view: EffectiveView,
     selection: DomainPackageRef,
-    admission_charges: Vec<NormalizationChargePoint>,
+    admission_charges: Vec<NormalizationStage>,
 }
 
 fn world_of(admitted_package: DomainPackage, viewed_package: &DomainPackage) -> World {
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     let selection = admitted_package.model_selection.clone();
     let admitted =
         AdmittedModelPackage::admit(admitted_package, &mut meter).expect("fixture Y is admitted");
@@ -150,9 +150,9 @@ fn resolve(
     limits: ModelNormalizationLimits,
 ) -> (
     Result<ResolvedSystemsElement, ResolveFailure>,
-    NormalizationMeter,
+    NormalizationSteps,
 ) {
-    let mut meter = NormalizationMeter::new(limits);
+    let mut meter = NormalizationSteps::new(limits);
     let result = resolve_systems(
         &world.admitted,
         &world.view,
@@ -170,7 +170,7 @@ fn resolve_m(
     name: &str,
 ) -> (
     Result<ResolvedSystemsElement, ResolveFailure>,
-    NormalizationMeter,
+    NormalizationSteps,
 ) {
     let aliases = [ModelAlias {
         alias: "M",
@@ -228,7 +228,7 @@ fn y01_each_systems_kind_resolves_with_declaration_key_and_effective_identity() 
     let world = world();
     assert_eq!(
         world.admission_charges,
-        vec![NormalizationChargePoint::SystemsKind; 8],
+        vec![NormalizationStage::SystemsKind; 8],
         "kind mapping charges eight systems.kind"
     );
     let flow = world.view.type_identities()[&key("Flow")].clone();
@@ -282,12 +282,12 @@ fn y01_each_systems_kind_resolves_with_declaration_key_and_effective_identity() 
         );
         // The resolve charge, then the admission rule's own charges: three
         // connection conditions for a Connection, one for an Allocation.
-        let mut charges = vec![NormalizationChargePoint::SystemsResolve];
+        let mut charges = vec![NormalizationStage::SystemsResolve];
         match kind {
             Kind::Connection => {
-                charges.extend([NormalizationChargePoint::SystemsConnectionCondition; 3]);
+                charges.extend([NormalizationStage::SystemsConnectionCondition; 3]);
             }
-            Kind::Allocation => charges.push(NormalizationChargePoint::SystemsAllocation),
+            Kind::Allocation => charges.push(NormalizationStage::SystemsAllocation),
             Kind::Part | Kind::Port | Kind::Interface | Kind::None => {}
         }
         assert_eq!(meter.admitted_charges(), charges, "{artifact}");
@@ -322,7 +322,7 @@ fn y01_a_construct_is_never_named_through_its_owner() {
         );
         assert_eq!(
             meter.admitted_charges(),
-            [NormalizationChargePoint::SystemsResolve; 2],
+            [NormalizationStage::SystemsResolve; 2],
             "{name}"
         );
     }
@@ -348,7 +348,7 @@ fn an_unresolvable_name_refuses_without_ambient_lookup() {
     );
     assert_eq!(
         meter.admitted_charges(),
-        [NormalizationChargePoint::SystemsResolve]
+        [NormalizationStage::SystemsResolve]
     );
 
     let (result, _) = resolve_m(&world, Kind::Part, "pump_out");
@@ -461,7 +461,7 @@ fn a_name_resolving_to_another_kind_is_wrong_export() {
         assert_eq!(refusal.cause, ModelRefusalCause::WrongExport, "{name}");
         assert_eq!(
             meter.admitted_charges(),
-            [NormalizationChargePoint::SystemsResolve]
+            [NormalizationStage::SystemsResolve]
         );
     }
 }
@@ -477,18 +477,18 @@ fn a_denied_systems_resolve_charge_is_incomplete() {
         selection: &world.selection,
     }];
     let limits = ModelNormalizationLimits {
-        work_units: 0,
+        steps: 0,
         ..ModelNormalizationLimits::UNLIMITED
     };
     let (result, _) = resolve(&world, &aliases, Kind::Part, "M::sys_pump", limits);
     assert_eq!(
         result,
-        Err(ResolveFailure::Incomplete(NormalizationIncomplete {
-            limit_kind: NormalizationLimitKind::WorkUnits,
+        Err(ResolveFailure::Incomplete(NormalizationStepLimit {
+            limit_kind: NormalizationLimitKind::Steps,
             limit: 0,
             consumed: 0,
-            next_charge: 1,
-            charge_point: NormalizationChargePoint::SystemsResolve,
+            next_steps: 1,
+            step_stage: NormalizationStage::SystemsResolve,
         }))
     );
 }
@@ -542,8 +542,8 @@ fn y02_an_allocation_targeting_a_port_does_not_resolve() {
     assert_eq!(
         meter.admitted_charges(),
         [
-            NormalizationChargePoint::SystemsResolve,
-            NormalizationChargePoint::SystemsAllocation
+            NormalizationStage::SystemsResolve,
+            NormalizationStage::SystemsAllocation
         ]
     );
 }
@@ -573,7 +573,7 @@ fn y03a_a_connection_against_port_direction_does_not_resolve() {
         meter
             .admitted_charges()
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::SystemsConnectionCondition)
+            .filter(|point| **point == NormalizationStage::SystemsConnectionCondition)
             .count(),
         3
     );

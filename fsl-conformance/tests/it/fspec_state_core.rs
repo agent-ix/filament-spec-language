@@ -1244,12 +1244,12 @@ fn run_typing(case: &Value, input: &str) -> Result<Settled, String> {
     match id {
         "zero-expression-budget" => {
             return unsupported(
-                "proposed expressionSteps=0 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=0",
+                "proposed expressionSteps=0 expects resource_exhausted; accepted FSL accounting exposes steps, not expressionSteps, and this source case completed true under steps=0",
             )
         }
         "let-exhausted-before-second-read" => {
             return unsupported(
-                "proposed expressionSteps=4 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=4",
+                "proposed expressionSteps=4 expects resource_exhausted; accepted FSL accounting exposes steps, not expressionSteps, and this source case completed true under steps=4",
             )
         }
         "pre-preserves-captured-alias" => {

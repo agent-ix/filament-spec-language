@@ -136,7 +136,7 @@ pub fn read_limits() -> fsl_package::V2ReadLimits {
 #[implements("NFR-141-AC-3")]
 fn replay_stage_limits() -> std::collections::BTreeMap<String, u64> {
     std::collections::BTreeMap::from([(
-        fsl_foundation::Setting::I2WorkUnits.name().to_owned(),
+        fsl_foundation::Setting::I2Steps.name().to_owned(),
         I2_WORK_UNITS,
     )])
 }
@@ -737,7 +737,7 @@ mod tests {
             super::replay_request(&fixture, &unit, &invocation).expect("request builds");
         request
             .stage_limits
-            .insert(fsl_foundation::Setting::I2WorkUnits.name().to_owned(), 0);
+            .insert(fsl_foundation::Setting::I2Steps.name().to_owned(), 0);
         let bounds = crate::route::bounds(crate::world::AMPLE);
         let mut context = crate::route::root(&bounds);
         let storage = crate::route::builder();

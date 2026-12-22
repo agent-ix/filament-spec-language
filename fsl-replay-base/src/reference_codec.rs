@@ -114,7 +114,7 @@ pub enum ReferenceCodecError {
     #[error("reference normalization stopped at {pointer}: {cause:?}")]
     Normalization {
         /// Original normalization work denial and real charge point.
-        cause: fsl_semantics::model::accounting::NormalizationIncomplete,
+        cause: fsl_semantics::model::accounting::NormalizationStepLimit,
         /// The reference being encoded.
         pointer: String,
     },
@@ -866,7 +866,7 @@ impl Scope<'_, '_> {
         if let Some(owner) = self.normalization_owner {
             owner
                 .charge_reference_work(
-                    fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceResult,
+                    fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
                     units,
                 )
                 .map_err(|cause| ReferenceCodecError::Normalization {
@@ -2267,13 +2267,13 @@ struct Admission<'a> {
     charge: Option<NormalizationReferenceBudget<'a>>,
     normalization_owner: Option<&'a fsl_semantics::model::intake::NormalizedModel>,
     normalization_failure:
-        RefCell<Option<fsl_semantics::model::accounting::NormalizationIncomplete>>,
+        RefCell<Option<fsl_semantics::model::accounting::NormalizationStepLimit>>,
 }
 
 /// The marker a refused normalization charge leaves in the codec's error
-/// slot; the retained [`NormalizationIncomplete`] is what is reported.
+/// slot; the retained [`NormalizationStepLimit`] is what is reported.
 ///
-/// [`NormalizationIncomplete`]: fsl_semantics::model::accounting::NormalizationIncomplete
+/// [`NormalizationStepLimit`]: fsl_semantics::model::accounting::NormalizationStepLimit
 const NORMALIZATION_STOPPED: &str = "reference normalization stopped";
 
 /// Reserve `bytes` more on `held`, creating the lease on `storage` first.
@@ -2330,7 +2330,7 @@ impl<'a> Admission<'a> {
         if let Some(owner) = self.normalization_owner {
             owner
                 .charge_reference_work(
-                    fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceResult,
+                    fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
                     units,
                 )
                 .map_err(|cause| {

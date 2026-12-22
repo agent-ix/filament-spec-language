@@ -101,7 +101,7 @@ fn is_type_admission_limit(kind: LimitKind) -> bool {
         | LimitKind::EdgeCount
         | LimitKind::OccurrenceCount
         | LimitKind::DiagnosticCount
-        | LimitKind::WorkBudget
+        | LimitKind::StepBudget
         | LimitKind::RationalBits => true,
         LimitKind::LineCount
         | LimitKind::TickCount

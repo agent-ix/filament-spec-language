@@ -41,7 +41,7 @@ use super::lowering::ModelClause;
 use super::refusal::{DispatchLinkCause, DispatchSubtypeFailure};
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use crate::model::accounting::{
-    ModelNormalizationLimits, NormalizationMeter,
+    ModelNormalizationLimits, NormalizationSteps,
 };
 use crate::model::dispatch::{DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome};
 use crate::model::domain_package::DomainPackageRecord;
@@ -172,7 +172,7 @@ impl PackageDeclarations {
             )]
         };
         let called = self.called_members();
-        let mut meter = NormalizationMeter::new(limits);
+        let mut meter = NormalizationSteps::new(limits);
         let mut pending = PendingLinks::default();
         let mut linked = Vec::new();
         let mut clauses: BTreeMap<String, Option<OperationClauses>> = BTreeMap::new();
@@ -364,7 +364,7 @@ impl PackageDeclarations {
             closure: GeneralizationClosure::Closed,
         };
         let (linked, cancelled) = state.observe_native(|cancel, exact| {
-            let mut meter = NormalizationMeter::new(limits).with_cancel(cancel.clone());
+            let mut meter = NormalizationSteps::new(limits).with_cancel(cancel.clone());
             let linked = checked_dispatch_core(
                 view,
                 &root,

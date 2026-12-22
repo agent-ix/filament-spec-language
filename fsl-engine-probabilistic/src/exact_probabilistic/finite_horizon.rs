@@ -113,7 +113,7 @@ pub enum FhError {
     #[error("policy iteration reached the iteration limit")]
     PolicyIterationLimit,
     /// A dense linear system would exceed the working-storage ceiling
-    /// (`certificate_check.max_working_bytes`): a limit stop, not a cycle.
+    /// (`certificate_check.max_stepsing_bytes`): a limit stop, not a cycle.
     #[error("the dense exact linear system exceeds the working-storage limit")]
     MaxWorkingBytes,
     /// An exact value exceeded the caller's rational size bound

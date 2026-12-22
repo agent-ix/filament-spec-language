@@ -31,7 +31,7 @@
 )]
 
 use crate::model::accounting::{
-    Charge, NormalizationChargePoint, NormalizationIncomplete, NormalizationMeter,
+    StepVisit, NormalizationStage, NormalizationStepLimit, NormalizationSteps,
 };
 use crate::model::domain_package::{
     unaliased, DomainPackageRecord, Multiplicity, OperationParameterRecord, ValueTypeRef,
@@ -76,7 +76,7 @@ pub enum ConformanceCheckOutcome {
     /// A real defect, such as a dangling member reference, refused the check.
     Refused(ModelRefusal),
     /// An owning meter charge or a per-walk ancestor edge was denied.
-    Incomplete(NormalizationIncomplete),
+    Incomplete(NormalizationStepLimit),
     /// The caller's bounds or storage stopped the check; no axis verdict.
     Stopped(Stop),
 }
@@ -122,25 +122,25 @@ pub(super) fn multiplicity_conforms(from: &Multiplicity, to: &Multiplicity) -> b
     }
 }
 
-fn charge_axis(meter: &mut NormalizationMeter) -> Result<(), NormalizationIncomplete> {
-    meter.charge(Charge::new(NormalizationChargePoint::ConformanceAxis))
+fn charge_axis(meter: &mut NormalizationSteps) -> Result<(), NormalizationStepLimit> {
+    meter.visit(StepVisit::new(NormalizationStage::ConformanceAxis))
 }
 
 /// Refinement follows a field pair's multiplicity axis exactly once.
 pub fn charge_refinement_axis(
-    meter: &mut NormalizationMeter,
-) -> Result<(), NormalizationIncomplete> {
+    meter: &mut NormalizationSteps,
+) -> Result<(), NormalizationStepLimit> {
     charge_axis(meter)
 }
 
 fn charge_type_axis(
     index: &ModelIndex,
     value_type: &crate::model::domain_package::ValueTypeRef,
-    meter: &mut NormalizationMeter,
-) -> Result<(), NormalizationIncomplete> {
-    meter.charge(
-        Charge::new(NormalizationChargePoint::ConformanceAxis)
-            .work(index.type_fact_count(value_type)),
+    meter: &mut NormalizationSteps,
+) -> Result<(), NormalizationStepLimit> {
+    meter.visit(
+        StepVisit::new(NormalizationStage::ConformanceAxis)
+            .steps(index.type_fact_count(value_type)),
     )
 }
 
@@ -184,7 +184,7 @@ pub fn check_field_redefinition(
     index: &ModelIndex,
     redefining_key: &DeclarationKey,
     redefined_key: &DeclarationKey,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> ConformanceCheckOutcome {
@@ -196,7 +196,7 @@ fn field_redefinition(
     index: &ModelIndex,
     redefining_key: &DeclarationKey,
     redefined_key: &DeclarationKey,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<ConformanceCheckOutcome, Stop> {
@@ -287,7 +287,7 @@ pub fn check_subsetting(
     index: &ModelIndex,
     subsetting_key: &DeclarationKey,
     subsetted_key: &DeclarationKey,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> ConformanceCheckOutcome {
@@ -299,7 +299,7 @@ fn subsetting(
     index: &ModelIndex,
     subsetting_key: &DeclarationKey,
     subsetted_key: &DeclarationKey,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<ConformanceCheckOutcome, Stop> {
@@ -397,7 +397,7 @@ pub fn check_operation_redefinition(
     index: &ModelIndex,
     redefining_key: &DeclarationKey,
     redefined_key: &DeclarationKey,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> ConformanceCheckOutcome {
@@ -409,7 +409,7 @@ fn operation_redefinition(
     index: &ModelIndex,
     redefining_key: &DeclarationKey,
     redefined_key: &DeclarationKey,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<ConformanceCheckOutcome, Stop> {
@@ -552,7 +552,7 @@ fn operation_redefinition(
         _ => 1,
     };
     if let Err(incomplete) =
-        meter.charge(Charge::new(NormalizationChargePoint::ConformanceAxis).work(result_work))
+        meter.visit(StepVisit::new(NormalizationStage::ConformanceAxis).steps(result_work))
     {
         return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }
@@ -651,7 +651,7 @@ fn operation_redefinition(
         }
     }
     if let Err(incomplete) = meter
-        .charge(Charge::new(NormalizationChargePoint::ConformanceAxis).work(effect_work.max(1)))
+        .visit(StepVisit::new(NormalizationStage::ConformanceAxis).steps(effect_work.max(1)))
     {
         return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }

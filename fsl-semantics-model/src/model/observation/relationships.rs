@@ -29,7 +29,7 @@ use super::helpers::object_reference;
 use super::tree::{Json, Object};
 use super::{
     fault, incomplete, refuse, AdmissionFailure, AdmissionRecord, LinkDifference, ModelView,
-    PopulationKey, ReadMeter, SelectedObject,
+    PopulationKey, ReadSteps, SelectedObject,
 };
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::state::StateField;
@@ -163,7 +163,7 @@ fn defect(cause: &'static str, member: &'static str) -> AdmissionRecord {
 /// A limit refusal, or a `relationships` member that is not an array.
 pub(super) fn read_relationships(
     object: Object<'_>,
-    meter: &mut ReadMeter,
+    meter: &mut ReadSteps,
 ) -> Result<Vec<RawEntry>, AdmissionFailure> {
     let Some(member) = object.member("relationships") else {
         return Ok(Vec::new());
@@ -181,7 +181,7 @@ pub(super) fn read_relationships(
     Ok(entries)
 }
 
-fn read_entry(item: Json<'_>, meter: &mut ReadMeter) -> Result<RawEntry, AdmissionFailure> {
+fn read_entry(item: Json<'_>, meter: &mut ReadSteps) -> Result<RawEntry, AdmissionFailure> {
     let Some(entry) = item.as_object() else {
         return Ok(RawEntry(Err(admission_record(
             Code::InvalidRuntimeInput,

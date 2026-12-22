@@ -643,7 +643,7 @@ fn parse_with_declaration_recovery(
                         span.start,
                         span.end,
                         format!(
-                            "the diagnostic list was cut after {reported} syntax errors because s1.work_units was reached; raise s1.work_units to see the rest"
+                            "the diagnostic list was cut after {reported} syntax errors because s1.steps was reached; raise s1.steps to see the rest"
                         ),
                     ));
                     return Ok((None, tokens, diagnostics, recoveries));
@@ -2501,7 +2501,7 @@ pub(crate) const DEFAULT_WORK_UNITS: usize = 288;
 /// bytes per token for the memo heads. At the default ceilings
 /// (100,000 tokens, so 28,800,288 steps) that is about 1 GiB in the worst
 /// case. The measured inputs at the default
-/// [`SyntaxLimits::work_units`] store at most 0.17
+/// [`SyntaxLimits::steps`] store at most 0.17
 /// matches and 0.17 links per step, about 14 bytes per step.
 struct Engine<'a> {
     grammar: &'a Grammar,
@@ -2534,7 +2534,7 @@ struct Engine<'a> {
 }
 
 impl<'a> Engine<'a> {
-    /// The work budget is [`SyntaxLimits::work_units`] steps per significant
+    /// The work budget is [`SyntaxLimits::steps`] steps per significant
     /// token, plus one token's worth for the end of input, so parsing work
     /// is linear in the input.
     fn new(
@@ -2560,7 +2560,7 @@ impl<'a> Engine<'a> {
                 maximum_steps: tokens
                     .len()
                     .saturating_add(1)
-                    .saturating_mul(limits.work_units),
+                    .saturating_mul(limits.steps),
                 ledger: None,
             },
             farthest: 0,

@@ -24,7 +24,7 @@
 use std::collections::HashMap;
 
 use crate::model::accounting::{
-    Charge, NormalizationChargePoint, NormalizationIncomplete, NormalizationMeter,
+    StepVisit, NormalizationStage, NormalizationStepLimit, NormalizationSteps,
 };
 use crate::model::admitted::AdmittedModelPackage;
 use crate::model::domain_package::DomainPackageRecord;
@@ -86,7 +86,7 @@ pub enum ResolveFailure {
     /// condition, in table order.
     Connection(Vec<ConditionFailure>),
     /// A charge was denied.
-    Incomplete(NormalizationIncomplete),
+    Incomplete(NormalizationStepLimit),
 }
 
 fn unresolved(name: &str, segment: usize, reason: &str) -> ResolveFailure {
@@ -115,7 +115,7 @@ pub fn resolve_systems(
     aliases: &[ModelAlias<'_>],
     required: Kind,
     name: &str,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
 ) -> Result<ResolvedSystemsElement, ResolveFailure> {
     let mut segments = name.split("::");
     let alias = segments.next().unwrap_or_default();
@@ -141,7 +141,7 @@ pub fn resolve_systems(
     for segment in segments {
         position += 1;
         meter
-            .charge(Charge::new(NormalizationChargePoint::SystemsResolve))
+            .visit(StepVisit::new(NormalizationStage::SystemsResolve))
             .map_err(ResolveFailure::Incomplete)?;
         if construct.is_some() {
             return Err(unresolved(
@@ -190,7 +190,7 @@ fn admit_construct(
     admitted: &AdmittedModelPackage,
     view: &EffectiveView,
     resolved: &ResolvedElement,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
 ) -> Result<(), ResolveFailure> {
     match resolved.kind {
         Kind::Connection => {

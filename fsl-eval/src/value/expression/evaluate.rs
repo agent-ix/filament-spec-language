@@ -2444,7 +2444,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         Ok(())
     }
 
-    /// Push a call frame, admitting `next_charge` live occurrences against
+    /// Push a call frame, admitting `next_steps` live occurrences against
     /// the bound when `enforce_limit`. `record` names the callee and the call
     /// site a stop inside the frame reports; `None` opens no context frame.
     fn push_frame_owned(
@@ -2452,18 +2452,18 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         frame: Vec<Option<Value>>,
         mut provenance: Vec<bool>,
         mut reference_origins: Vec<ReferenceOrigins>,
-        next_charge: Integer,
+        next_steps: Integer,
         enforce_limit: bool,
         record: Option<FrameRecord>,
     ) -> Result<(), Halt> {
         let (occurrences, total) = if let Some(context) = self.live_context.as_mut() {
             if enforce_limit {
-                (context.open(&next_charge)?, self.live_occurrences)
+                (context.open(&next_steps)?, self.live_occurrences)
             } else {
                 (0, self.live_occurrences)
             }
         } else {
-            let admitted_occurrences = next_charge.to_u64();
+            let admitted_occurrences = next_steps.to_u64();
             let occurrences = admitted_occurrences.unwrap_or(u64::MAX);
             let total = self.live_occurrences.checked_add(occurrences);
             if enforce_limit
@@ -3672,7 +3672,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 let callable = node
                     .callee(self.world.graph(), body_function)
                     .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
-                let next_charge = frame_occurrences(self.ctx, &arguments)?;
+                let next_steps = frame_occurrences(self.ctx, &arguments)?;
                 let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
                 frame.resize_with(callable.slots.max(frame.len()), || None);
                 let provenance = vec![false; frame.len()];
@@ -3681,7 +3681,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                     frame,
                     provenance,
                     reference_origins,
-                    next_charge,
+                    next_steps,
                     true,
                     Some(record),
                 )?;
@@ -5634,7 +5634,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             provenance,
             reference_origins,
         } = self.pop_many_forwarded(arguments_len)?;
-        let next_charge = frame_occurrences(self.ctx, &arguments)?;
+        let next_steps = frame_occurrences(self.ctx, &arguments)?;
         self.enter_function_case()?;
         let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
         frame.resize_with(callable.slots.max(frame.len()), || None);
@@ -5645,7 +5645,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             frame,
             frame_provenance,
             reference_origins,
-            next_charge,
+            next_steps,
             true,
             Some(record),
         )?;
@@ -5691,7 +5691,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             provenance,
             reference_origins,
         } = self.pop_many_forwarded(arguments_len)?;
-        let next_charge = frame_occurrences(self.ctx, &arguments)?;
+        let next_steps = frame_occurrences(self.ctx, &arguments)?;
         self.enter_function_case()?;
         let mut frame: Vec<Option<Value>> = arguments.into_iter().map(Some).collect();
         frame.resize_with(callable.slots.max(frame.len()), || None);
@@ -5705,7 +5705,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
             frame,
             frame_provenance,
             reference_origins,
-            next_charge,
+            next_steps,
             true,
             Some(record),
         )?;
@@ -5991,7 +5991,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?
                             .name
                             .to_owned();
-                        let next_charge = frame_occurrences(self.ctx, &full_arguments)?;
+                        let next_steps = frame_occurrences(self.ctx, &full_arguments)?;
                         let mut frame: Vec<Option<Value>> = self
                             .copy_values(&full_arguments)?
                             .into_iter()
@@ -6004,7 +6004,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                             frame,
                             provenance,
                             full_origins.clone(),
-                            next_charge,
+                            next_steps,
                             true,
                             Some(record),
                         )?;
@@ -6028,7 +6028,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                         let callable = node
                             .callee(self.world.graph(), body)
                             .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
-                        let next_charge = frame_occurrences(self.ctx, &full_arguments)?;
+                        let next_steps = frame_occurrences(self.ctx, &full_arguments)?;
                         let mut frame: Vec<Option<Value>> =
                             full_arguments.into_iter().map(Some).collect();
                         frame.resize_with(callable.slots.max(frame.len()), || None);
@@ -6038,7 +6038,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                             frame,
                             provenance,
                             full_origins,
-                            next_charge,
+                            next_steps,
                             true,
                             Some(record),
                         )?;

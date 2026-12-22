@@ -676,7 +676,7 @@ pub(crate) struct ParentSlot<T> {
 /// Why a parent slot could not be read.
 pub(crate) enum ParentSlotFailure {
     /// A conformance walk reached its ancestor-edge ceiling.
-    Incomplete(crate::model::accounting::NormalizationIncomplete),
+    Incomplete(crate::model::accounting::NormalizationStepLimit),
     /// The staged admission refused the read.
     Pending(filament_semantic_value::declaration::PendingFieldFailure),
     /// Keeping a parent's declared type stopped under the bounds.
@@ -689,8 +689,8 @@ impl From<Stop> for ParentSlotFailure {
     }
 }
 
-impl From<crate::model::accounting::NormalizationIncomplete> for ParentSlotFailure {
-    fn from(incomplete: crate::model::accounting::NormalizationIncomplete) -> Self {
+impl From<crate::model::accounting::NormalizationStepLimit> for ParentSlotFailure {
+    fn from(incomplete: crate::model::accounting::NormalizationStepLimit) -> Self {
         Self::Incomplete(incomplete)
     }
 }
@@ -775,13 +775,13 @@ impl AdmittedModel {
         &self,
         key: &DeclarationKey,
     ) -> Option<crate::model::systems::ConnectionCheckOutcome> {
-        use crate::model::accounting::NormalizationMeter;
+        use crate::model::accounting::NormalizationSteps;
         use crate::model::systems::{check_connection, Kind};
         let systems = self.systems.as_ref()?;
         if systems.actual_kind(key) != Kind::Connection {
             return None;
         }
-        let mut meter = NormalizationMeter::new(self.normalization_limits);
+        let mut meter = NormalizationSteps::new(self.normalization_limits);
         Some(check_connection(&self.index, systems, key, &mut meter))
     }
 
@@ -1332,7 +1332,7 @@ impl AdmittedModel {
             index: view.shared_model_index().clone(),
             systems: crate::model::systems::classify(
                 view.shared_model_index().package(),
-                &mut crate::model::accounting::NormalizationMeter::new(*view.effective_limits()),
+                &mut crate::model::accounting::NormalizationSteps::new(*view.effective_limits()),
             )
             .ok(),
             normalization_limits: *view.effective_limits(),
@@ -1402,7 +1402,7 @@ impl AdmittedModel {
             )),
             systems: crate::model::systems::classify(
                 domain_package,
-                &mut crate::model::accounting::NormalizationMeter::new(
+                &mut crate::model::accounting::NormalizationSteps::new(
                     crate::model::accounting::ModelNormalizationLimits::default(),
                 ),
             )

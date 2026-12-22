@@ -15,7 +15,7 @@ pub(crate) enum ChargeKind {
     Storage,
 }
 
-pub(crate) trait Meter {
+pub(crate) trait VisitBound {
     type Error;
 
     fn charge(
@@ -28,7 +28,7 @@ pub(crate) trait Meter {
 
 #[derive(Debug)]
 pub(crate) enum Error<E> {
-    Meter(E),
+    StepCounter(E),
     InvalidSuccessor {
         row: usize,
         index: usize,
@@ -37,7 +37,7 @@ pub(crate) enum Error<E> {
     Allocation(TryReserveError),
 }
 
-fn room<T, M: Meter>(
+fn room<T, M: VisitBound>(
     meter: &mut M,
     list: &mut Vec<T>,
     additional: usize,
@@ -48,7 +48,7 @@ fn room<T, M: Meter>(
         let target = needed.max(list.capacity().saturating_mul(2) as u128);
         meter
             .charge(ChargeKind::Storage, target, row)
-            .map_err(Error::Meter)?;
+            .map_err(Error::StepCounter)?;
         let target = usize::try_from(target).unwrap_or(usize::MAX);
         list.try_reserve_exact(target.saturating_sub(list.len()))
             .map_err(Error::Allocation)?;
@@ -58,17 +58,17 @@ fn room<T, M: Meter>(
 
 /// Return all strongly connected components in Tarjan completion order, with
 /// each component's members in Tarjan stack-pop order.
-pub(crate) fn components<M: Meter>(
+pub(crate) fn components<M: VisitBound>(
     successors: &[Vec<usize>],
     meter: &mut M,
 ) -> Result<Vec<Vec<usize>>, Error<M::Error>> {
     let count = successors.len();
     meter
         .charge(ChargeKind::WorkAdmission, count as u128, None)
-        .map_err(Error::Meter)?;
+        .map_err(Error::StepCounter)?;
     meter
         .charge(ChargeKind::Storage, 5, None)
-        .map_err(Error::Meter)?;
+        .map_err(Error::StepCounter)?;
     let mut index: Vec<Option<usize>> = Vec::new();
     room(meter, &mut index, count, None)?;
     index.resize(count, None);
@@ -84,16 +84,16 @@ pub(crate) fn components<M: Meter>(
     for root in 0..count {
         meter
             .charge(ChargeKind::WorkRootLoop, 1, Some(root))
-            .map_err(Error::Meter)?;
+            .map_err(Error::StepCounter)?;
         if index.get(root).copied().flatten().is_some() {
             continue;
         }
         meter
             .charge(ChargeKind::WorkRootVisit, 1, Some(root))
-            .map_err(Error::Meter)?;
+            .map_err(Error::StepCounter)?;
         meter
             .charge(ChargeKind::Storage, 1, Some(root))
-            .map_err(Error::Meter)?;
+            .map_err(Error::StepCounter)?;
         let mut work: Vec<(usize, usize)> = Vec::new();
         room(meter, &mut work, 1, Some(root))?;
         work.push((root, 0));
@@ -106,7 +106,7 @@ pub(crate) fn components<M: Meter>(
         while let Some(&(node, edge)) = work.last() {
             meter
                 .charge(ChargeKind::WorkTraversal, 1, Some(node))
-                .map_err(Error::Meter)?;
+                .map_err(Error::StepCounter)?;
             let next = successors
                 .get(node)
                 .and_then(|list| list.get(edge))
@@ -114,7 +114,7 @@ pub(crate) fn components<M: Meter>(
             if let Some(next) = next {
                 meter
                     .charge(ChargeKind::WorkEdge, 1, Some(node))
-                    .map_err(Error::Meter)?;
+                    .map_err(Error::StepCounter)?;
                 if next >= count {
                     return Err(Error::InvalidSuccessor {
                         row: node,
@@ -151,12 +151,12 @@ pub(crate) fn components<M: Meter>(
             if index[node] == Some(node_low) {
                 meter
                     .charge(ChargeKind::Storage, 1, Some(node))
-                    .map_err(Error::Meter)?;
+                    .map_err(Error::StepCounter)?;
                 let mut component = Vec::new();
                 while let Some(&member) = stack.last() {
                     meter
                         .charge(ChargeKind::WorkStack, 1, Some(member))
-                        .map_err(Error::Meter)?;
+                        .map_err(Error::StepCounter)?;
                     room(meter, &mut component, 1, Some(member))?;
                     stack.pop();
                     on_stack[member] = false;
@@ -167,7 +167,7 @@ pub(crate) fn components<M: Meter>(
                 }
                 meter
                     .charge(ChargeKind::WorkOutput, component.len() as u128, Some(node))
-                    .map_err(Error::Meter)?;
+                    .map_err(Error::StepCounter)?;
                 room(meter, &mut components, 1, Some(node))?;
                 components.push(component);
             }
@@ -178,7 +178,7 @@ pub(crate) fn components<M: Meter>(
 
 pub(crate) struct Unmetered;
 
-impl Meter for Unmetered {
+impl VisitBound for Unmetered {
     type Error = std::convert::Infallible;
 
     fn charge(

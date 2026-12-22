@@ -2976,14 +2976,14 @@ fn argument_stopped(stop: &filament_semantic_value::supplied_stop::SuppliedStop)
         SuppliedLimitKind::ValueOccurrences => LimitKind::ValueOccurrences,
         SuppliedLimitKind::ScaleExpansion => LimitKind::ScaleExpansion,
         SuppliedLimitKind::NumericMagnitudeBits => LimitKind::IntegerBits,
-        SuppliedLimitKind::AdmissionWorkUnits | SuppliedLimitKind::ConversionWorkUnits => {
+        SuppliedLimitKind::AdmissionSteps | SuppliedLimitKind::ConversionSteps => {
             panic!("argument admission stopped on a work allowance: {stop:?}")
         }
     };
     Expected::ArgumentStopped {
         limit_kind,
         bound: limit.limit,
-        needed: Needed::Exact(limit.next_charge),
+        needed: Needed::Exact(limit.next_steps),
     }
 }
 

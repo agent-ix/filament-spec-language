@@ -41,7 +41,7 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
         !matches!(
             check_task_product(
                 &product,
-                TaskProductSearchLimits { max_work: 4096 },
+                TaskProductSearchLimits { max_steps: 4096 },
                 &mut exec,
             )
             .expect("the search is admitted"),

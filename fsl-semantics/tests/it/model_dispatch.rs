@@ -21,7 +21,7 @@ use fsl_semantics::check::{
     checked_dispatch_operation, DispatchBridgeRefusal, DispatchRoot, OperationClauses,
 };
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind, NormalizationMeter,
+    ModelNormalizationLimits, NormalizationStage, NormalizationLimitKind, NormalizationSteps,
 };
 use fsl_semantics::model::dispatch::{
     link_dispatch, DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome,
@@ -122,8 +122,8 @@ fn effective_view(
     }
 }
 
-fn unlimited_meter() -> fsl_semantics::model::accounting::NormalizationMeter {
-    fsl_semantics::model::accounting::NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED)
+fn unlimited_meter() -> fsl_semantics::model::accounting::NormalizationSteps {
+    fsl_semantics::model::accounting::NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED)
 }
 
 /// D01: `A.size`/`B.size` (`B.size` redefines `A.size`) each have a body.
@@ -176,15 +176,15 @@ fn d01_a_closed_diamond_links_every_subtype_to_its_unique_undominated_candidate(
     let admitted = meter.admitted_charges();
     let candidate_count = admitted
         .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchCandidate)
+        .filter(|c| **c == NormalizationStage::DispatchCandidate)
         .count();
     let subtype_count = admitted
         .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchSubtype)
+        .filter(|c| **c == NormalizationStage::DispatchSubtype)
         .count();
     let dominance_count = admitted
         .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchDominance)
+        .filter(|c| **c == NormalizationStage::DispatchDominance)
         .count();
     assert_eq!(candidate_count, 8);
     assert_eq!(subtype_count, 4);
@@ -250,15 +250,15 @@ fn an_abstract_subtype_is_never_linked_as_a_dispatch_target() {
     let admitted = meter.admitted_charges();
     let candidate_count = admitted
         .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchCandidate)
+        .filter(|c| **c == NormalizationStage::DispatchCandidate)
         .count();
     let subtype_count = admitted
         .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchSubtype)
+        .filter(|c| **c == NormalizationStage::DispatchSubtype)
         .count();
     let dominance_count = admitted
         .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchDominance)
+        .filter(|c| **c == NormalizationStage::DispatchDominance)
         .count();
     assert_eq!(candidate_count, 6);
     assert_eq!(subtype_count, 3);
@@ -283,7 +283,7 @@ fn d01_the_eighth_dispatch_candidate_charge_is_incomplete_at_the_named_limit() {
     let view = effective_view(&domain_package);
 
     let mut meter =
-        fsl_semantics::model::accounting::NormalizationMeter::new(ModelNormalizationLimits {
+        fsl_semantics::model::accounting::NormalizationSteps::new(ModelNormalizationLimits {
             dispatch_candidates: 7,
             ..ModelNormalizationLimits::UNLIMITED
         });
@@ -307,10 +307,10 @@ fn d01_the_eighth_dispatch_candidate_charge_is_incomplete_at_the_named_limit() {
     );
     assert_eq!(incomplete.limit, 7);
     assert_eq!(incomplete.consumed, 7);
-    assert_eq!(incomplete.next_charge, 8);
+    assert_eq!(incomplete.next_steps, 8);
     assert_eq!(
-        incomplete.charge_point,
-        NormalizationChargePoint::DispatchCandidate
+        incomplete.step_stage,
+        NormalizationStage::DispatchCandidate
     );
 }
 
@@ -332,7 +332,7 @@ fn d01_the_eighth_dispatch_candidate_charge_completes_at_the_exact_limit() {
     let view = effective_view(&domain_package);
 
     let mut meter =
-        fsl_semantics::model::accounting::NormalizationMeter::new(ModelNormalizationLimits {
+        fsl_semantics::model::accounting::NormalizationSteps::new(ModelNormalizationLimits {
             dispatch_candidates: 8,
             ..ModelNormalizationLimits::UNLIMITED
         });
@@ -486,12 +486,12 @@ fn d03_no_candidate_with_a_body_refuses_every_subtype_as_no_applicable() {
     assert!(refusals.iter().all(|r| r.candidates.is_empty()));
     assert!(!meter
         .admitted_charges()
-        .contains(&NormalizationChargePoint::DispatchCandidate));
+        .contains(&NormalizationStage::DispatchCandidate));
     assert_eq!(
         meter
             .admitted_charges()
             .iter()
-            .filter(|c| **c == NormalizationChargePoint::DispatchSubtype)
+            .filter(|c| **c == NormalizationStage::DispatchSubtype)
             .count(),
         4
     );
@@ -696,7 +696,7 @@ fn link_chain(
         &effective_view(domain_package),
         &DeclarationKey::fixture(chain_op(0)),
         GeneralizationClosure::Closed,
-        &mut NormalizationMeter::new(limits),
+        &mut NormalizationSteps::new(limits),
     )
 }
 
@@ -775,7 +775,7 @@ fn a_dispatch_family_with_more_than_128_redefinition_steps_passes_the_checked_br
             b"",
         ),
         crate::TEST_PACKAGE_NAME.to_owned(),
-        &mut NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED),
+        &mut NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         &roomy().0,
         &roomy().1,
@@ -879,7 +879,7 @@ fn the_checked_bridge_counts_every_walk_against_one_family_steps() {
                 b"",
             ),
             crate::TEST_PACKAGE_NAME.to_owned(),
-            &mut NormalizationMeter::new(ModelNormalizationLimits {
+            &mut NormalizationSteps::new(ModelNormalizationLimits {
                 family_steps,
                 ..ModelNormalizationLimits::UNLIMITED
             }),
@@ -961,10 +961,10 @@ fn a_family_at_the_configured_bound_links_and_one_step_more_stops_incomplete() {
     };
     assert_eq!(stop.limit_kind, NormalizationLimitKind::FamilySteps);
     assert_eq!(
-        (stop.limit, stop.consumed, stop.next_charge),
+        (stop.limit, stop.consumed, stop.next_steps),
         (BOUND, BOUND, 1)
     );
-    assert_eq!(stop.charge_point, NormalizationChargePoint::ModelFamilyEdge);
+    assert_eq!(stop.step_stage, NormalizationStage::ModelFamilyEdge);
     let denial = stop.denial();
     assert_eq!(denial.setting(), fsl_foundation::Setting::ModelFamilySteps);
     assert_eq!(denial.actual(), 51);
@@ -995,8 +995,8 @@ fn c10_a_zero_family_steps_limit_denies_the_first_followed_edge() {
         ("limit_kind", "family_steps"),
         ("limit", "0"),
         ("consumed", "0"),
-        ("next_charge", "1"),
-        ("charge_point", "model.family-edge"),
+        ("next_steps", "1"),
+        ("step_stage", "model.family-edge"),
     ] {
         assert_eq!(
             fields.get(name).map(String::as_str),
@@ -1065,7 +1065,7 @@ fn link_chain_at_defaults(
         &view,
         &DeclarationKey::fixture(chain_op(0)),
         GeneralizationClosure::Closed,
-        &mut NormalizationMeter::new(limits),
+        &mut NormalizationSteps::new(limits),
     )
 }
 

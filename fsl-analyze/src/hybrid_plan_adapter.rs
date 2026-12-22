@@ -182,14 +182,14 @@ pub enum HybridCandidateSearch<T> {
     },
 }
 
-struct CandidateMeter {
+struct CandidateSteps {
     counts: HybridCandidateCounts,
     max_states: u64,
     deadline_ms: Option<u64>,
     started: std::time::Instant,
 }
 
-impl CandidateMeter {
+impl CandidateSteps {
     fn new(limits: &PlanSearchLimits, deadline_ms: Option<u64>) -> Self {
         Self {
             counts: HybridCandidateCounts::default(),
@@ -289,7 +289,7 @@ pub fn search_candidates<T, E>(
         deadline_ms,
         exec,
     } = request;
-    let mut meter = CandidateMeter::new(limits, deadline_ms);
+    let mut meter = CandidateSteps::new(limits, deadline_ms);
     let Some(initial) = initial_entries(source, model).and_then(|entries| {
         let [(mode, _)] = entries.as_slice() else {
             return None;
@@ -489,7 +489,7 @@ fn scheduled_dwells(
 fn expand_candidate_paths(
     model: &HybridForm,
     paths: &[CandidatePathState],
-    meter: &mut CandidateMeter,
+    meter: &mut CandidateSteps,
 ) -> Result<Vec<CandidatePathState>, HybridCandidateStop> {
     meter.check_deadline()?;
     let mut output = Vec::new();

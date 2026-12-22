@@ -99,7 +99,7 @@ pub enum LimitKind {
     /// Diagnostic count: the I2 reader's diagnostic entries.
     DiagnosticCount,
     /// Work budget: a stage's cumulative work units.
-    WorkBudget,
+    StepBudget,
     /// Logical storage units owned during native identity joins.
     LogicalStorage,
     /// Rational bits: the bit length of an exact rational's numerator or
@@ -130,7 +130,7 @@ impl LimitKind {
         Self::EdgeCount,
         Self::OccurrenceCount,
         Self::DiagnosticCount,
-        Self::WorkBudget,
+        Self::StepBudget,
         Self::LogicalStorage,
         Self::RationalBits,
     ];
@@ -147,7 +147,7 @@ impl LimitKind {
             Self::EdgeCount => "edge-count-exceeded",
             Self::OccurrenceCount => "occurrence-count-exceeded",
             Self::DiagnosticCount => "diagnostic-count-exceeded",
-            Self::WorkBudget => "work-budget-exceeded",
+            Self::StepBudget => "work-budget-exceeded",
             Self::LogicalStorage => "logical-storage-exceeded",
             Self::RationalBits => "rational-bits-exceeded",
             Self::LineCount => "line-count-exceeded",
@@ -166,7 +166,7 @@ impl LimitKind {
             Self::EdgeCount => "edge",
             Self::OccurrenceCount => "occurrence",
             Self::DiagnosticCount => "diagnostic",
-            Self::WorkBudget => "work",
+            Self::StepBudget => "work",
             Self::LogicalStorage => "logical storage",
             Self::RationalBits => "rational bit",
             Self::LineCount => "line",
@@ -438,7 +438,7 @@ mod tests {
         );
         assert_eq!(with_payload.payload(), Some(&vec!["emitted", "refused"]));
 
-        let limit = LimitExceeded::new(Setting::S3WorkUnits, 10, 11);
+        let limit = LimitExceeded::new(Setting::S3Steps, 10, 11);
         let plain: StageFailure<Cause> = StageFailure::Limit(limit.clone());
         let with_payload: StageFailure<Cause, Vec<&str>> =
             StageFailure::LimitWithPayload(limit, vec!["emitted", "incomplete"]);

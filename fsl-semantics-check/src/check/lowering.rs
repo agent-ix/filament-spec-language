@@ -9261,9 +9261,9 @@ fn strongly_connected_metered(
     edges: &[Vec<usize>],
     mut charge: impl FnMut(usize) -> Result<(), SemanticCheckRefusal>,
 ) -> Result<Vec<Vec<usize>>, SemanticCheckRefusal> {
-    struct LoweringMeter<F>(F);
+    struct LoweringStepBound<F>(F);
 
-    impl<F> super::scc::Meter for LoweringMeter<F>
+    impl<F> super::scc::VisitBound for LoweringStepBound<F>
     where
         F: FnMut(usize) -> Result<(), SemanticCheckRefusal>,
     {
@@ -9288,7 +9288,7 @@ fn strongly_connected_metered(
         }
     }
 
-    let mut meter = LoweringMeter(&mut charge);
+    let mut meter = LoweringStepBound(&mut charge);
     super::scc::components(edges, &mut meter).map_err(lowering_scc_error)
 }
 

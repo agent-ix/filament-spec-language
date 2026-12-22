@@ -4,8 +4,8 @@
 /// Model-normalization limits, ordered charges and first-denial records.
 pub mod accounting {
     pub use fsl_semantics_model::model::accounting::{
-        ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
-        NormalizationLimitKind, NormalizationMeter, MODEL_NORMALIZATION_OWNER,
+        ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
+        NormalizationLimitKind, NormalizationSteps, MODEL_NORMALIZATION_OWNER,
     };
 }
 /// Admitted domain-package declarations indexed for native model linking.
@@ -241,8 +241,8 @@ pub mod origin {
 pub mod population {
     pub use fsl_semantics_model::model::population::{
         admit_binding, admit_binding_bounded, admit_invocation, admit_invocation_bound,
-        all_instances, decide_frame, lookup, AdmissionChargePoint, AdmissionIncomplete,
-        AdmissionLimitKind, AdmissionMeter, AdmissionOutcome, AllInstancesOutcome,
+        all_instances, decide_frame, lookup, AdmissionStage, AdmissionStepLimit,
+        AdmissionLimitKind, AdmissionSteps, AdmissionOutcome, AllInstancesOutcome,
         BoundedAdmissionOutcome, FrameCharge, FrameDecision, FrameDelta, FrameObject, FrameStop,
         InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
         MemberFieldValues, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,

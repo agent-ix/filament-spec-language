@@ -324,13 +324,13 @@ fn evaluate<R>(
         revision,
         None,
     );
-    let [max_input_bytes, max_members, max_arithmetic_steps, max_work, max_state_bytes, max_output_bytes] =
+    let [max_input_bytes, max_members, max_arithmetic_steps, max_steps, max_state_bytes, max_output_bytes] =
         input.query_limits;
     let query_limits = query::Limits {
         max_input_bytes,
         max_members,
         max_arithmetic_steps,
-        max_work,
+        max_steps,
         max_state_bytes,
         max_output_bytes,
     };

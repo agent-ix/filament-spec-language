@@ -444,8 +444,8 @@ impl ClauseDispositionWire for Disposition {
                             ("limit", incomplete.limit.to_string()),
                             ("setting", incomplete.limit_kind.setting().name().to_owned()),
                             ("consumed", incomplete.consumed.to_string()),
-                            ("next_charge", incomplete.next_charge.to_string()),
-                            ("charge_point", incomplete.charge_point.as_str().to_owned()),
+                            ("next_steps", incomplete.next_steps.to_string()),
+                            ("step_stage", incomplete.step_stage.as_str().to_owned()),
                         ]));
                     }
                     RunRefusal::SourceNotSupplied { .. } => {

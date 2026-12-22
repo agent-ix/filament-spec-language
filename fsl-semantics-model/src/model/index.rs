@@ -446,7 +446,7 @@ impl ModelIndex {
         s: &DeclarationKey,
         t: &DeclarationKey,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationIncomplete> {
+    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
         if s == t {
             return Ok(true);
         }
@@ -462,13 +462,13 @@ impl ModelIndex {
             }
             for general in &self.records.generals[current.0] {
                 if consumed == limit {
-                    return Err(crate::model::accounting::NormalizationIncomplete {
+                    return Err(crate::model::accounting::NormalizationStepLimit {
                         limit_kind: crate::model::accounting::NormalizationLimitKind::AncestorSteps,
                         limit,
                         consumed,
-                        next_charge: 1,
-                        charge_point:
-                            crate::model::accounting::NormalizationChargePoint::ModelAncestorEdge,
+                        next_steps: 1,
+                        step_stage:
+                            crate::model::accounting::NormalizationStage::ModelAncestorEdge,
                     });
                 }
                 consumed += 1;
@@ -502,7 +502,7 @@ impl ModelIndex {
         s: &ValueTypeRef,
         t: &ValueTypeRef,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationIncomplete> {
+    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
         match (s, t) {
             (ValueTypeRef::Resolved(a), ValueTypeRef::Resolved(b)) => {
                 self.resolved_conforms(a, b, limit)
@@ -537,7 +537,7 @@ impl ModelIndex {
         mut source: &ValueType,
         mut target: &ValueType,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationIncomplete> {
+    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
         loop {
             if source == target {
                 return Ok(true);
@@ -585,7 +585,7 @@ impl ModelIndex {
         source: &DeclarationKey,
         target: &DeclarationKey,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationIncomplete> {
+    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
         if source == target {
             return Ok(true);
         }

@@ -114,12 +114,12 @@ fn production_accounting_meters_have_no_per_charge_heap_state() {
     let source = directory.path().join("meters.rs");
     std::fs::write(
         &source,
-        r#"use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
-use fsl_semantics::model::population::{AdmissionMeter, PopulationAdmissionLimits};
+        r#"use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationSteps};
+use fsl_semantics::model::population::{AdmissionSteps, PopulationAdmissionLimits};
 fn main() {
-    assert!(!std::mem::needs_drop::<AdmissionMeter>());
-    let normalization = NormalizationMeter::new(ModelNormalizationLimits::default());
-    let admission = AdmissionMeter::new(PopulationAdmissionLimits::default());
+    assert!(!std::mem::needs_drop::<AdmissionSteps>());
+    let normalization = NormalizationSteps::new(ModelNormalizationLimits::default());
+    let admission = AdmissionSteps::new(PopulationAdmissionLimits::default());
     assert_eq!(normalization.admission_count(), 0);
     assert_eq!(admission.admission_count(), 0);
     assert!(std::mem::size_of_val(&normalization) < 256);

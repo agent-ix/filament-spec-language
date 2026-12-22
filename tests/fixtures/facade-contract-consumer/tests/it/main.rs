@@ -812,7 +812,7 @@ mod driver {
             br#"{"format":"native-run-result/2"}"#,
             fsl_replay::NativeRunLimits {
                 max_input_bytes: 1,
-                max_working_bytes: u64::MAX,
+                max_stepsing_bytes: u64::MAX,
             },
         ) {
             Ok(_) => panic!("input exceeded caller bound but was accepted"),

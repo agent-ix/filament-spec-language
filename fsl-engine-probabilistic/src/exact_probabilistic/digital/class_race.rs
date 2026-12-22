@@ -23,11 +23,11 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             .ok_or_else(|| fault("legacy-working-storage-exists"))?
             .get()
             .checked_add(retained)
-            .is_none_or(|bytes| bytes > self.max_working_bytes)
+            .is_none_or(|bytes| bytes > self.max_stepsing_bytes)
         {
             return Err(stopped(
                 ModelCheckLimit::CertificateMaxWorkingBytes,
-                usize::try_from(self.max_working_bytes).unwrap_or(usize::MAX),
+                usize::try_from(self.max_stepsing_bytes).unwrap_or(usize::MAX),
             ));
         }
         Ok(())

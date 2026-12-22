@@ -472,7 +472,7 @@ pub enum RunRefusal {
         /// The parameter's zero-based declared position.
         position: usize,
         /// The exact denied population-admission charge.
-        incomplete: fsl_semantics::model::population::AdmissionIncomplete,
+        incomplete: fsl_semantics::model::population::AdmissionStepLimit,
     },
     /// FR-296, FR-294: the chosen backend is not supplied, or did not
     /// prepare the entry. A required host resource denial is `environment_refused`.
@@ -487,8 +487,8 @@ pub enum RunRefusal {
 #[implements("FR-286-AC-45")]
 fn prepare_setting(setting: filament_eval::PrepareSetting) -> fsl_foundation::Setting {
     match setting {
-        filament_eval::PrepareSetting::CompileWorkUnits => {
-            fsl_foundation::Setting::PrepareCompileWorkUnits
+        filament_eval::PrepareSetting::CompileSteps => {
+            fsl_foundation::Setting::PrepareCompileSteps
         }
         filament_eval::PrepareSetting::CodeBytes => fsl_foundation::Setting::PrepareCodeBytes,
     }
@@ -775,8 +775,8 @@ impl RunRefusal {
                 "limit": incomplete.limit,
                 "setting": incomplete.limit_kind.setting().name(),
                 "consumed": incomplete.consumed,
-                "next_charge": incomplete.next_charge,
-                "charge_point": incomplete.charge_point.as_str(),
+                "next_steps": incomplete.next_steps,
+                "step_stage": incomplete.step_stage.as_str(),
             })),
             Self::Admission { position, refusal } => match &refusal.cause {
                 ModelRefusalCause::ForeignUniverse {
@@ -1610,7 +1610,7 @@ fn with_admitted_call<'b, T>(
         let admission = reference_catalog.as_ref().map(|_| {
             super::run_value::NormalizationReferenceBudget::source(
                 models.selected_models(),
-                fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceResult,
+                fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
             )
         });
         super::run_value::write_run_value(
@@ -2076,7 +2076,7 @@ fn bind_snapshot_population_views<'a>(
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationDocument, PopulationMember,
+        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationDocument, PopulationMember,
     };
 
     let Some(members) = objects.population_members(
@@ -2116,7 +2116,7 @@ fn bind_snapshot_population_views<'a>(
         model_identity: view.model_selection().identity.clone(),
         members: documents,
     };
-    let mut meter = AdmissionMeter::new(admission_limits);
+    let mut meter = AdmissionSteps::new(admission_limits);
     let binding = match admit_binding(
         view,
         &document,

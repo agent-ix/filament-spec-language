@@ -437,7 +437,7 @@ pub fn source_record_fields(
 pub fn emit_limit_values(limits: &crate::EmitLimits) -> (u64, u64, u64) {
     (
         limits.output_bytes,
-        limits.use_location_work_units,
+        limits.use_location_steps,
         limits.use_location_storage,
     )
 }

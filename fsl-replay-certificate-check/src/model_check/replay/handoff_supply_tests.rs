@@ -443,7 +443,7 @@ fn a_join_refusal_of_an_artifact_name_is_the_handoff_refusal() {
         assert_refuses(Err(handoff_join_refusal(refusal)), case);
     }
     let denial = fsl_package_base::NativeJoinFailure::UnitDefinitions {
-        setting: fsl_foundation::Setting::I2WorkUnits,
+        setting: fsl_foundation::Setting::I2Steps,
     };
     let control = handoff_join_refusal(denial.into());
     assert!(matches!(control, ReplayRefusal::Fault(_)), "{control:?}");

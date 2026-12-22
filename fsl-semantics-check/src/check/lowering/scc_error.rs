@@ -2,7 +2,7 @@
 fn lowering_scc_error(error: super::scc::Error<SemanticCheckRefusal>) -> SemanticCheckRefusal {
     use super::scc::Error;
     match error {
-        Error::Meter(refusal) => refusal,
+        Error::StepCounter(refusal) => refusal,
         Error::InvalidSuccessor { .. } => {
             unreachable!("lowering adjacency contains only validated member indices")
         }

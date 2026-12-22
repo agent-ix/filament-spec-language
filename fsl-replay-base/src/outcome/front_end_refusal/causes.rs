@@ -16,7 +16,7 @@ use super::{CompileRefusal, ImportRefusal};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReachedLimit {
     /// The limit's FR-255 setting name, such as `s1.nodes`, or an accounting
-    /// setting, such as `accounting.work_units`.
+    /// setting, such as `accounting.steps`.
     pub name: &'static str,
     /// The limit's configured value.
     pub bound: u64,
@@ -110,7 +110,7 @@ impl CompileRefusal {
                                 ReachedLimit::of_setting(Setting::S1Nodes, widen(bound))
                             }
                             SyntaxLimit::Work { bound } => {
-                                ReachedLimit::of_setting(Setting::S1WorkUnits, widen(bound))
+                                ReachedLimit::of_setting(Setting::S1Steps, widen(bound))
                             }
                             SyntaxLimit::SourceBytes { bound } => {
                                 ReachedLimit::of_setting(Setting::S1InputBytes, widen(bound))

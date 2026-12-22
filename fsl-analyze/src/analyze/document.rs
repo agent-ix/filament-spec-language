@@ -4963,8 +4963,8 @@ impl ClaimItem {
             item.insert("temporal".to_owned(), Value::Object(member));
         } else if self.kind == Capability::Schedulability {
             let mut limits = Map::new();
-            if let Some(max_work) = self.options.max_check_work {
-                limits.insert("max_check_work".to_owned(), json!(max_work.get()));
+            if let Some(max_steps) = self.options.max_check_work {
+                limits.insert("max_check_work".to_owned(), json!(max_steps.get()));
             }
             if let Some(max_states) = self.options.max_states {
                 limits.insert("max_states".to_owned(), json!(max_states.get()));

@@ -76,7 +76,7 @@ fn complete_v1_parse_and_forms(count: usize) -> std::time::Duration {
         source_bytes: usize::MAX,
         tokens: 10_000_000,
         nodes: 10_000_000,
-        work_units: usize::MAX,
+        steps: usize::MAX,
         diagnostics: 100,
     };
     let identity = fsl_foundation::SourceIdentity::new("test", "nfr001-syntax-scaling");

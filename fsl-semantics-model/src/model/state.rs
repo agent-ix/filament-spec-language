@@ -1180,7 +1180,7 @@ pub enum RetainedModelFailure {
         /// Index of the original owner whose meter denied the inspection.
         owner: usize,
         /// The original normalization refusal, unchanged.
-        incomplete: crate::model::accounting::NormalizationIncomplete,
+        incomplete: crate::model::accounting::NormalizationStepLimit,
     },
     /// The invocation's bounds stopped wrapper work or refused its storage.
     #[error("retained model wrapper charge was stopped")]
@@ -1446,13 +1446,13 @@ impl StateModel {
                 let actual = owner.view().model_selection();
                 let mut work = |units| {
                     owner.charge_reference_work(
-                        crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
+                        crate::model::accounting::NormalizationStage::ReferenceCatalog,
                         units,
                     )
                 };
                 owner
                     .charge_reference_work(
-                        crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
+                        crate::model::accounting::NormalizationStage::ReferenceCatalog,
                         1,
                     )
                     .map_err(|incomplete| RetainedModelFailure::Normalization {
@@ -1530,7 +1530,7 @@ impl StateModel {
         for owner in &models {
             owner
                 .charge_reference_work(
-                    crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
+                    crate::model::accounting::NormalizationStage::ReferenceCatalog,
                     1,
                 )
                 .map_err(|incomplete| {
@@ -1608,7 +1608,7 @@ impl StateModel {
                     &actual.identity,
                     &mut |units| {
                         owner.charge_reference_work(
-                            crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
+                            crate::model::accounting::NormalizationStage::ReferenceCatalog,
                             units,
                         )
                     },

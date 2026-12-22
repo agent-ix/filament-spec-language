@@ -435,7 +435,7 @@ fn positional_identity_ancestors_keep_prior_arity_paths_first_errors_and_bounds(
         check_owner(&record, case, 0);
         let working = NativeRunLimits {
             max_input_bytes: u64::MAX,
-            max_working_bytes: 1,
+            max_stepsing_bytes: 1,
         };
         assert!(
             matches!(
@@ -446,7 +446,7 @@ fn positional_identity_ancestors_keep_prior_arity_paths_first_errors_and_bounds(
         );
         let input = NativeRunLimits {
             max_input_bytes: 1,
-            max_working_bytes: u64::MAX,
+            max_stepsing_bytes: u64::MAX,
         };
         assert!(
             matches!(
@@ -641,7 +641,7 @@ fn native_temporal_ingress_keeps_envelope_precedence_and_reader_bounds() {
     assert!(read_native_run_result_bounded(&bytes, NativeRunLimits::UNBOUNDED).is_ok());
     let input = NativeRunLimits {
         max_input_bytes: 1,
-        max_working_bytes: u64::MAX,
+        max_stepsing_bytes: u64::MAX,
     };
     assert!(matches!(
         read_native_run_result_bounded(&bytes, input),
@@ -649,7 +649,7 @@ fn native_temporal_ingress_keeps_envelope_precedence_and_reader_bounds() {
     ));
     let working = NativeRunLimits {
         max_input_bytes: u64::MAX,
-        max_working_bytes: 1,
+        max_stepsing_bytes: 1,
     };
     assert!(matches!(
         read_native_run_result_bounded(&bytes, working),

@@ -1268,7 +1268,7 @@ fn strongly_connected(successors: &[Vec<usize>]) -> Vec<Vec<usize>> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CompositionGraphErrorCode {
     /// The original native work allowance was exhausted.
-    WorkLimit,
+    StepLimit,
     /// The original native logical-storage allowance was exhausted.
     StorageLimit,
     /// A successor does not name a row of this graph.
@@ -1315,7 +1315,7 @@ impl CompositionGraphRefusal {
     /// Stable typed condition for this refusal.
     pub fn code(&self) -> CompositionGraphErrorCode {
         match self {
-            Self::Visits { .. } => CompositionGraphErrorCode::WorkLimit,
+            Self::Visits { .. } => CompositionGraphErrorCode::StepLimit,
             Self::Storage { .. } => CompositionGraphErrorCode::StorageLimit,
             Self::IndexOutOfRange { .. } => CompositionGraphErrorCode::IndexOutOfRange,
             Self::Allocation(_) => CompositionGraphErrorCode::Allocation,
@@ -1338,7 +1338,7 @@ pub fn strongly_connected_components_bounded(
     };
     let mut components = crate::check::scc::components(successors, &mut provision).map_err(
         |error| match error {
-            crate::check::scc::Error::Meter(refusal) => refusal,
+            crate::check::scc::Error::StepCounter(refusal) => refusal,
             crate::check::scc::Error::InvalidSuccessor { row, index, len } => {
                 CompositionGraphRefusal::IndexOutOfRange { row, index, len }.into()
             }
@@ -1370,7 +1370,7 @@ struct BoundedCompositionProvision<'a> {
     held: StorageLease,
 }
 
-impl crate::check::scc::Meter for BoundedCompositionProvision<'_> {
+impl crate::check::scc::VisitBound for BoundedCompositionProvision<'_> {
     type Error = BoundedCompositionGraphRefusal;
 
     fn charge(

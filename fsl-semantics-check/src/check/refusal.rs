@@ -2896,9 +2896,9 @@ pub enum CheckingLimitKind {
     InputBytes,
     /// Cumulative checking work: the checked-family contract meter's
     /// spend across every declaration checked against it
-    /// (`fsl_foundation::diagnostic::LimitKind::WorkBudget`), and lowering's
+    /// (`fsl_foundation::diagnostic::LimitKind::StepBudget`), and lowering's
     /// `declaration.check` charges.
-    WorkBudget,
+    StepBudget,
     /// The bit length of an exact value's rational numerator or denominator
     /// (`fsl_foundation::diagnostic::LimitKind::RationalBits`).
     RationalBits,
@@ -2917,7 +2917,7 @@ impl CheckingLimitKind {
         match self {
             Self::Nodes => Setting::S3Nodes,
             Self::InputBytes => Setting::S3InputBytes,
-            Self::WorkBudget => Setting::S3WorkUnits,
+            Self::StepBudget => Setting::S3Steps,
             Self::RationalBits => Setting::S3RationalBits,
             Self::DecimalLiteralScale => Setting::S3DecimalLiteralScale,
             Self::DecimalLiteralScaleTotal => Setting::S3DecimalLiteralScaleTotal,
@@ -2937,7 +2937,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
         match setting {
             Setting::S3Nodes => Ok(Self::Nodes),
             Setting::S3InputBytes => Ok(Self::InputBytes),
-            Setting::S3WorkUnits => Ok(Self::WorkBudget),
+            Setting::S3Steps => Ok(Self::StepBudget),
             Setting::S3RationalBits => Ok(Self::RationalBits),
             Setting::S3DecimalLiteralScale => Ok(Self::DecimalLiteralScale),
             Setting::S3DecimalLiteralScaleTotal => Ok(Self::DecimalLiteralScaleTotal),
@@ -2954,20 +2954,20 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::S1InputBytes
             | Setting::S1Tokens
             | Setting::S1Nodes
-            | Setting::S1WorkUnits
+            | Setting::S1Steps
             | Setting::S1Diagnostics
             | Setting::S3DecimalScale
             | Setting::DependencyLibraries
             | Setting::DependencyImportEdges
             | Setting::DependencySourceBytes
             | Setting::EnvironmentAncestorSteps
-            | Setting::EnvironmentWorkUnits
+            | Setting::EnvironmentSteps
             | Setting::ModelDeclarationRecords
             | Setting::ModelSequenceMaximum
             | Setting::ModelDerivationFacts
             | Setting::ModelEffectiveDeclarations
             | Setting::ModelDispatchCandidates
-            | Setting::ModelWorkUnits
+            | Setting::ModelSteps
             | Setting::ModelAncestorSteps
             | Setting::ModelFamilySteps
             | Setting::TemporalEvidenceFormulaNodes
@@ -2984,7 +2984,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::TemporalEvidenceResultBytes
             | Setting::TemporalEvidenceMemberBytes
             | Setting::AdmissionPopulationMembers
-            | Setting::AdmissionWorkUnits
+            | Setting::AdmissionSteps
             | Setting::AdmissionAncestorSteps
             | Setting::ObservationInputBytes
             | Setting::ObservationObjects
@@ -3001,25 +3001,25 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::PlanSearchMaxCheckWork
             | Setting::FormatOutputBytes
             | Setting::GenerateOutputBytes
-            | Setting::GenerateWorkUnits
+            | Setting::GenerateSteps
             | Setting::RenderOutputBytes
-            | Setting::PrepareCompileWorkUnits
+            | Setting::PrepareCompileSteps
             | Setting::PrepareCodeBytes
             | Setting::I2InputBytes
             | Setting::I2Nodes
             | Setting::I2Edges
             | Setting::I2Occurrences
             | Setting::I2Diagnostics
-            | Setting::I2WorkUnits
+            | Setting::I2Steps
             | Setting::I2NativeJoinStorage
             | Setting::I2ReadStorageBytes
             | Setting::OutputProjectedNodes
             | Setting::EmitOutputBytes
-            | Setting::EmitUseLocationWorkUnits
+            | Setting::EmitUseLocationSteps
             | Setting::EmitUseLocationStorage
             | Setting::ExportOutputBytes
             | Setting::ExportNodes
-            | Setting::ExportWorkUnits
+            | Setting::ExportSteps
             | Setting::ExportEvidenceMaxWallTime
             | Setting::ExportEvidenceMaxMemory
             | Setting::ExportEvidenceMaxOutput
@@ -3042,7 +3042,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::MonitorRetainedPositions
             | Setting::MonitorRetainedIdentities
             | Setting::MonitorMaxActivations
-            | Setting::MonitorPreparationWorkUnits
+            | Setting::MonitorPreparationSteps
             | Setting::MonitorPreparationStorage
             | Setting::InspectMaxViewEntries
             | Setting::SimulationMaxSteps
@@ -3383,7 +3383,7 @@ pub enum CheckCause {
     /// A completed model conformance stage retains every axis failure.
     ModelConformance(Box<super::model_conformance::ModelConformanceFailure>),
     /// An unfinished model stage exposes its exact five-field denial.
-    ModelIncomplete(crate::model::accounting::NormalizationIncomplete),
+    ModelIncomplete(crate::model::accounting::NormalizationStepLimit),
     /// Completing the staged type admission after a conformance stage that
     /// found nothing refused, or reading it while pending, reached a type
     /// environment refusal or ceiling.
@@ -5008,7 +5008,7 @@ mod tests {
         let cases = [
             (CheckingLimitKind::Nodes, "node-count-exceeded"),
             (CheckingLimitKind::InputBytes, "input-bytes-exceeded"),
-            (CheckingLimitKind::WorkBudget, "work-budget-exceeded"),
+            (CheckingLimitKind::StepBudget, "work-budget-exceeded"),
             (CheckingLimitKind::RationalBits, "rational-bits-exceeded"),
             (
                 CheckingLimitKind::DecimalLiteralScale,
@@ -5047,7 +5047,7 @@ mod tests {
             let expected = match setting {
                 Setting::S3Nodes => Ok(CheckingLimitKind::Nodes),
                 Setting::S3InputBytes => Ok(CheckingLimitKind::InputBytes),
-                Setting::S3WorkUnits => Ok(CheckingLimitKind::WorkBudget),
+                Setting::S3Steps => Ok(CheckingLimitKind::StepBudget),
                 Setting::S3RationalBits => Ok(CheckingLimitKind::RationalBits),
                 Setting::S3DecimalLiteralScale => Ok(CheckingLimitKind::DecimalLiteralScale),
                 Setting::S3DecimalLiteralScaleTotal => {

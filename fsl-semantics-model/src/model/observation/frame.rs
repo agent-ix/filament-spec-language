@@ -31,8 +31,8 @@ use super::{
     SelectedObject, SnapshotValue, INSUFFICIENT_NEXT_CHARGE,
 };
 use crate::model::accounting::{
-    Charge, ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
-    NormalizationMeter,
+    StepVisit, ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
+    NormalizationSteps,
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use crate::model::population::{
@@ -54,7 +54,7 @@ pub(super) struct FrameContext<'a> {
     /// The view the clause's context type and operation resolve in.
     pub(super) context_view: &'a ModelView,
     /// The model limits: the conformance walk's `ancestor_steps` ceiling and
-    /// the `work_units` the frame's own charges are counted against.
+    /// the `steps` the frame's own charges are counted against.
     pub(super) limits: ModelNormalizationLimits,
     /// The operation's authored frame.
     pub(super) effect: &'a OperationEffect,
@@ -255,7 +255,7 @@ fn field_name<'a>(pre: &'a WireSide<'_>, object: &str, field: &'a DeclarationKey
 /// Why [`decide_frame`] stopped before a decision: a denied frame charge,
 /// or the kernel stop of a field comparison.
 enum FrameDenial {
-    Charge(NormalizationIncomplete),
+    StepVisit(NormalizationStepLimit),
     Stopped(Stop),
 }
 
@@ -268,7 +268,7 @@ enum FrameStop<'a> {
     /// [`decide_frame`]'s first finding.
     Decision(Box<Decision<'a>>),
     /// A `frame.write` or `frame.redefines-link` charge the meter denied.
-    Denied(NormalizationIncomplete),
+    Denied(NormalizationStepLimit),
     /// Step 5's first changed relationship instance.
     Link(Box<LinkFinding>),
 }
@@ -338,7 +338,7 @@ fn run<'a>(
         context.storage,
     )
     .map_err(|stop| FrameStop::Admission(Box::new(AdmissionFailure::Stopped(stop))))?;
-    let mut meter = NormalizationMeter::new(context.limits);
+    let mut meter = NormalizationSteps::new(context.limits);
     let mut created = Vec::new();
     let mut deleted = Vec::new();
     for name in order {
@@ -372,12 +372,12 @@ fn run<'a>(
             },
             &mut |charge| {
                 let point = match charge {
-                    FrameCharge::Write => NormalizationChargePoint::FrameWrite,
-                    FrameCharge::RedefinesLink => NormalizationChargePoint::FrameRedefinesLink,
+                    FrameCharge::Write => NormalizationStage::FrameWrite,
+                    FrameCharge::RedefinesLink => NormalizationStage::FrameRedefinesLink,
                 };
                 meter
-                    .charge(Charge::new(point))
-                    .map_err(FrameDenial::Charge)
+                    .visit(StepVisit::new(point))
+                    .map_err(FrameDenial::StepVisit)
             },
         ) {
             Ok(delta) => delta,
@@ -388,7 +388,7 @@ fn run<'a>(
                     pre,
                 })))
             }
-            Err(DecisionStop::Denied(FrameDenial::Charge(incomplete))) => {
+            Err(DecisionStop::Denied(FrameDenial::StepVisit(incomplete))) => {
                 return Err(FrameStop::Denied(incomplete))
             }
             Err(DecisionStop::Denied(FrameDenial::Stopped(stop))) => {
@@ -529,7 +529,7 @@ pub(super) fn enforce_contexts<'a>(
         receiver: Some(RECEIVER),
         arguments: &[],
     };
-    let mut meter = NormalizationMeter::new(context.limits);
+    let mut meter = NormalizationSteps::new(context.limits);
     match decide_frame(
         &frame,
         &[pre_object],
@@ -546,16 +546,16 @@ pub(super) fn enforce_contexts<'a>(
         },
         &mut |charge| {
             let point = match charge {
-                FrameCharge::Write => NormalizationChargePoint::FrameWrite,
-                FrameCharge::RedefinesLink => NormalizationChargePoint::FrameRedefinesLink,
+                FrameCharge::Write => NormalizationStage::FrameWrite,
+                FrameCharge::RedefinesLink => NormalizationStage::FrameRedefinesLink,
             };
             meter
-                .charge(Charge::new(point))
-                .map_err(FrameDenial::Charge)
+                .visit(StepVisit::new(point))
+                .map_err(FrameDenial::StepVisit)
         },
     ) {
         Ok(_) => Ok(()),
-        Err(DecisionStop::Denied(FrameDenial::Charge(incomplete))) => {
+        Err(DecisionStop::Denied(FrameDenial::StepVisit(incomplete))) => {
             Err(refuse(budget_record(&incomplete)))
         }
         Err(DecisionStop::Denied(FrameDenial::Stopped(stop))) => {
@@ -746,7 +746,7 @@ pub(super) fn verdict(
 
 /// `incomplete` as the admission record of the caller-budget refusal
 /// [`enforce`] raises for it.
-fn budget_record(incomplete: &NormalizationIncomplete) -> AdmissionRecord {
+fn budget_record(incomplete: &NormalizationStepLimit) -> AdmissionRecord {
     caller_budget_record(&incomplete.denial(), INSUFFICIENT_NEXT_CHARGE)
 }
 

@@ -849,7 +849,7 @@ fn admit_protocol_clock_seed(
 /// [`admit_current_snapshot`] call successfully read (FR-109 Outputs'
 /// "the admission work", distinct from `filament_exact::LimitKind`, which
 /// counts `filament-exact`'s own value-family scalar charges: admission has
-/// no analogue of `integer_bits`/`work_units`, so reusing that enum would
+/// no analogue of `integer_bits`/`steps`, so reusing that enum would
 /// misreport kinds admission never touches, SR-751 FND-002 round 2).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct AdmissionUsage {
@@ -2753,7 +2753,7 @@ fn caller_budget_record(denial: &BudgetDenial, cause: &'static str) -> Admission
 /// Project the normalization owner's original denial into the shared
 /// admission record without assigning an argument or another budget.
 pub fn normalization_limit_record(
-    incomplete: &super::accounting::NormalizationIncomplete,
+    incomplete: &super::accounting::NormalizationStepLimit,
 ) -> AdmissionRecord {
     caller_budget_record(&incomplete.denial(), INSUFFICIENT_NEXT_CHARGE)
 }
@@ -2776,13 +2776,13 @@ fn limit_record(limit: &LimitExceeded) -> AdmissionRecord {
 /// FR-261 Behavior 4: the object and value counts of one document, charged
 /// as the reader's tree is walked. `values` counts every value form of the
 /// document, nested ones included.
-struct ReadMeter {
+struct ReadSteps {
     limits: ObservationLimits,
     objects: u64,
     values: u64,
 }
 
-impl ReadMeter {
+impl ReadSteps {
     fn new(limits: ObservationLimits) -> Self {
         Self {
             limits,
@@ -2791,7 +2791,7 @@ impl ReadMeter {
         }
     }
 
-    /// Charge one object: `observation.objects`.
+    /// StepVisit one object: `observation.objects`.
     fn object(&mut self) -> Result<(), AdmissionFailure> {
         self.objects = self.objects.saturating_add(1);
         if self.objects > self.limits.objects_per_document {
@@ -2804,7 +2804,7 @@ impl ReadMeter {
         Ok(())
     }
 
-    /// Charge one value form: `observation.values`.
+    /// StepVisit one value form: `observation.values`.
     fn value(&mut self) -> Result<(), AdmissionFailure> {
         self.values = self.values.saturating_add(1);
         if self.values > self.limits.values_per_document {

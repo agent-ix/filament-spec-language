@@ -46,7 +46,7 @@ use fsl_replay_settle::TerminalRecord;
 /// The request format.
 pub const FORMAT: &str = "filament.planner-settlement/v1";
 
-/// The planner's published default of `planner.max_work` (FSpec FR-461).
+/// The planner's published default of `planner.max_steps` (FSpec FR-461).
 pub const DEFAULT_MAX_WORK: u64 = 100_000;
 
 /// The reader's limits.
@@ -290,8 +290,8 @@ pub struct SettlementRequest {
     pub(crate) fixed_point_exhausted: bool,
     /// The explicit discharge claims (composition only).
     pub(crate) discharges: Vec<Discharge>,
-    /// `limits.max_work`, when the request sets it.
-    pub(crate) max_work: Option<u64>,
+    /// `limits.max_steps`, when the request sets it.
+    pub(crate) max_steps: Option<u64>,
     /// The caller's fallback work budget used during request admission.
     pub(crate) admission_budget: u64,
     /// The run digest and `documents` entries (FSpec FR-492 step 8).
@@ -481,9 +481,9 @@ impl SettlementRequest {
     }
 
     #[implements("FR-530-AC-13")]
-    pub(super) fn effective_max_work(&self, budget: Budget) -> u64 {
-        self.max_work
-            .unwrap_or(budget.max_work.min(self.admission_budget))
+    pub(super) fn effective_max_steps(&self, budget: Budget) -> u64 {
+        self.max_steps
+            .unwrap_or(budget.max_steps.min(self.admission_budget))
     }
 }
 
@@ -976,8 +976,8 @@ pub fn read_settlement_request(
 
 /// Read and admit one settlement request under the caller's fallback planner
 /// budget. Pass the same budget to [`super::settle`] so admission comparisons
-/// and settlement work share one `planner.max_work` cap. A request's explicit
-/// `limits.max_work` takes precedence over this fallback.
+/// and settlement work share one `planner.max_steps` cap. A request's explicit
+/// `limits.max_steps` takes precedence over this fallback.
 #[ix_trace_rs::string_edge]
 #[implements("FR-530-AC-13")]
 pub fn read_settlement_request_with_budget(
@@ -1122,7 +1122,7 @@ fn admit_parsed(
         &declaration.package,
     )?;
     let item = admit_item(declaration, top)?;
-    let max_work = admit_limits(top)?;
+    let max_steps = admit_limits(top)?;
     if !declaration.original_requests.is_empty() && bound_graphs.is_none() {
         return Err(Fault::invalid("/item/node".to_owned()).into());
     }
@@ -1223,7 +1223,7 @@ fn admit_parsed(
     let (fixed_point, fixed_point_comparisons, fixed_point_exhausted) = admit_fixed_point(
         declaration,
         &guarantees,
-        max_work.unwrap_or(budget.max_work),
+        max_steps.unwrap_or(budget.max_steps),
         context,
     )?;
     Ok(SettlementRequest {
@@ -1244,8 +1244,8 @@ fn admit_parsed(
         fixed_point_exhausted,
         guarantees,
         discharges,
-        max_work,
-        admission_budget: budget.max_work,
+        max_steps,
+        admission_budget: budget.max_steps,
         run,
         declaration: owned_declaration,
     })
@@ -1268,10 +1268,10 @@ fn check_shapes(top: &Map<String, Value>) -> Result<(), Fault> {
             "item" => check_item_shape(value)?,
             "limits" => {
                 let limits = object(value, &pointer)?;
-                check_members(limits, &pointer, &["max_work"], &[])?;
-                let max_work = require(limits, "max_work", &pointer)?;
-                if !(max_work.is_u64() || max_work.is_i64()) {
-                    return Err(Fault::wrong_kind(child(&pointer, "max_work")));
+                check_members(limits, &pointer, &["max_steps"], &[])?;
+                let max_steps = require(limits, "max_steps", &pointer)?;
+                if !(max_steps.is_u64() || max_steps.is_i64()) {
+                    return Err(Fault::wrong_kind(child(&pointer, "max_steps")));
                 }
             }
             "slots" => {
@@ -1424,7 +1424,7 @@ fn admit_limits(top: &Map<String, Value>) -> Result<Option<u64>, Fault> {
         return Ok(None);
     };
     let members = object(limits, "/limits")?;
-    count(require(members, "max_work", "/limits")?, "/limits/max_work").map(Some)
+    count(require(members, "max_steps", "/limits")?, "/limits/max_steps").map(Some)
 }
 
 #[implements("FSpec-FR-492-AC-2")]
@@ -1602,7 +1602,7 @@ fn admit_fixed_point(
                     context,
                 )? {
                     PoolResultSearch::Found(pool_index) => pool_index,
-                    PoolResultSearch::WorkLimit => {
+                    PoolResultSearch::StepLimit => {
                         group_terminal = true;
                         exhausted = true;
                         break;
@@ -1821,7 +1821,7 @@ fn source_assumptions(base: &ItemKey) -> Result<Vec<usize>, KeyWireError> {
 
 enum PoolResultSearch {
     Found(usize),
-    WorkLimit,
+    StepLimit,
 }
 
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
@@ -1838,7 +1838,7 @@ fn find_fixed_point_result(
     let mut matched = None;
     for (pool_index, result) in guarantees.iter().enumerate() {
         if *comparisons >= max_comparisons {
-            return Ok(PoolResultSearch::WorkLimit);
+            return Ok(PoolResultSearch::StepLimit);
         }
         if let Some(context) = context {
             context.charge(1, 0, "planner_pool_comparison")?;

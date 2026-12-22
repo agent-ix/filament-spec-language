@@ -39,7 +39,7 @@ use fsl_semantics::model::normalize::{
 };
 use fsl_semantics::model::population::{
     admit_binding, admit_invocation, admit_invocation_bound, all_instances, decide_frame, lookup,
-    AdmissionChargePoint, AdmissionIncomplete, AdmissionLimitKind, AdmissionMeter,
+    AdmissionStage, AdmissionStepLimit, AdmissionLimitKind, AdmissionSteps,
     AdmissionOutcome, AllInstancesOutcome, FrameCharge, FrameDecision, FrameDelta, FrameObject,
     FrameStop, InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
     MemberFieldValues, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
@@ -409,7 +409,7 @@ fn finite_object_population_requires_explicit_closure() {
     );
 
     let open = fixture_f1_with_extent(Extent::Open);
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     match admit_binding(
         &view_of(&open),
         &document,
@@ -464,7 +464,7 @@ fn l01_all_instances_selects_subtype_population_once() {
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &p1("test/orders"),
@@ -583,7 +583,7 @@ fn all_instances_requires_declared_subtype_closure() {
         model_identity: "test/orders".to_owned(),
         members: vec![member("b1", "model.B")],
     };
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &document,
@@ -641,7 +641,7 @@ fn all_instances_requires_declared_subtype_closure() {
         &DeclarationKey::fixture("model.pop.complete"),
         GeneralizationClosure::Closed,
         Some(3),
-        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &mut AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED),
         &crate::kernel::bounds(),
         &crate::kernel::storage(),
     ) {
@@ -700,7 +700,7 @@ fn all_instances_does_not_walk_unrelated_type_catalog() {
         &DeclarationKey::fixture("model.pop"),
         GeneralizationClosure::Closed,
         Some(3),
-        &mut AdmissionMeter::new(limits),
+        &mut AdmissionSteps::new(limits),
         &crate::kernel::bounds(),
         &crate::kernel::storage(),
     ) {
@@ -741,7 +741,7 @@ fn all_instances_for_declared_type_tree(
         model_identity: "test/orders".to_owned(),
         members,
     };
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &document,
@@ -888,7 +888,7 @@ fn l02_unknown_closure_is_incomplete_not_refused() {
     let open_extent = fixture_f1_with_extent(Extent::Open);
     let open_view = view_of(&open_extent);
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     assert_eq!(
         admit_binding(
             &open_view,
@@ -916,7 +916,7 @@ fn l02_unknown_closure_is_incomplete_not_refused() {
 
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
-    let mut open_subtypes = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut open_subtypes = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     assert_eq!(
         admit_binding(
             &view,
@@ -943,7 +943,7 @@ fn l02_unknown_closure_is_incomplete_not_refused() {
 }
 
 fn admitted_binding(view: &EffectiveView, document: &PopulationDocument) -> PopulationBinding {
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     match admit_binding(
         view,
         document,
@@ -1264,7 +1264,7 @@ fn oqe_lookup_across_connected_components_refuses_as_foreign_universe() {
     let domain_package = fixture_two_components();
     let view = view_of(&domain_package);
 
-    let mut ab_admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut ab_admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let ab_binding = match admit_binding(
         &view,
         &p1("test/orders"),
@@ -1279,7 +1279,7 @@ fn oqe_lookup_across_connected_components_refuses_as_foreign_universe() {
         other => panic!("expected an admitted {{A, B}} binding, got {other:?}"),
     };
 
-    let mut e_admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut e_admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let e_binding = match admit_binding(
         &view,
         &p_e("test/orders"),
@@ -1351,7 +1351,7 @@ fn l05_conflicting_identity_refuses_after_fourth_member_charge() {
     let mut document = p1("test/orders");
     document.members.push(member("a1", "model.B"));
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_binding(
         &view,
         &document,
@@ -1382,7 +1382,7 @@ fn l05_conflicting_identity_refuses_after_fourth_member_charge() {
         admission
             .admitted_charges()
             .iter()
-            .filter(|point| **point == AdmissionChargePoint::BindingMember)
+            .filter(|point| **point == AdmissionStage::BindingMember)
             .count(),
         4
     );
@@ -1406,7 +1406,7 @@ fn l05_duplicate_collapses_and_recovers_l01() {
     let mut document = p1("test/orders");
     document.members.push(member("a1", "model.A"));
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &document,
@@ -1449,7 +1449,7 @@ fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
     let mut document = p1("test/orders");
     document.members.push(member("a1", "model.A"));
     let admit = |document: &PopulationDocument, population_members| {
-        let mut meter = AdmissionMeter::new(PopulationAdmissionLimits {
+        let mut meter = AdmissionSteps::new(PopulationAdmissionLimits {
             population_members,
             ..PopulationAdmissionLimits::UNLIMITED
         });
@@ -1491,12 +1491,12 @@ fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
         };
         assert_eq!(
             incomplete,
-            AdmissionIncomplete {
+            AdmissionStepLimit {
                 limit_kind: AdmissionLimitKind::PopulationMembers,
                 limit: 3,
                 consumed: 3,
-                next_charge: 4,
-                charge_point: AdmissionChargePoint::BindingMember,
+                next_steps: 4,
+                step_stage: AdmissionStage::BindingMember,
             }
         );
         assert_eq!(meter.admission_count(), 3);
@@ -1541,10 +1541,10 @@ fn subset_scans_charge_the_candidate_width_before_a_semantic_verdict() {
         ],
     };
     for invalid in [false, true] {
-        for work_units in [11, 12] {
-            let mut meter = AdmissionMeter::new(PopulationAdmissionLimits {
+        for steps in [11, 12] {
+            let mut meter = AdmissionSteps::new(PopulationAdmissionLimits {
                 population_members: 3,
-                work_units,
+                steps,
                 ..PopulationAdmissionLimits::UNLIMITED
             });
             let outcome = admit_binding(
@@ -1557,24 +1557,24 @@ fn subset_scans_charge_the_candidate_width_before_a_semantic_verdict() {
                 &crate::kernel::bounds(),
                 &crate::kernel::storage(),
             );
-            if work_units == 11 {
+            if steps == 11 {
                 let AdmissionOutcome::Incomplete(incomplete) = outcome else {
                     panic!("the final three-unit scan must be denied: {outcome:?}");
                 };
                 assert_eq!(
                     incomplete,
-                    AdmissionIncomplete {
-                        limit_kind: AdmissionLimitKind::WorkUnits,
+                    AdmissionStepLimit {
+                        limit_kind: AdmissionLimitKind::Steps,
                         limit: 11,
                         consumed: 9,
-                        next_charge: 3,
-                        charge_point: AdmissionChargePoint::BindingSubsetValue,
+                        next_steps: 3,
+                        step_stage: AdmissionStage::BindingSubsetValue,
                     }
                 );
                 assert_eq!(meter.admission_count(), 5);
-                assert_eq!(meter.consumed(AdmissionLimitKind::WorkUnits), 9);
+                assert_eq!(meter.consumed(AdmissionLimitKind::Steps), 9);
             } else {
-                assert_eq!(meter.consumed(AdmissionLimitKind::WorkUnits), 12);
+                assert_eq!(meter.consumed(AdmissionLimitKind::Steps), 12);
                 assert_eq!(meter.admission_count(), 6);
                 if invalid {
                     let AdmissionOutcome::Refused(refusal) = outcome else {
@@ -1617,7 +1617,7 @@ fn l05_foreign_type_refuses() {
     let mut document = p1("test/orders");
     document.members.push(member("z1", "model.Z"));
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_binding(
         &view,
         &document,
@@ -1659,7 +1659,7 @@ fn l05b_member_type_not_covered_by_population_member_types_refuses() {
     let mut document = p1("test/orders");
     document.members.push(member("c1", "model.C"));
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_binding(
         &view,
         &document,
@@ -1704,7 +1704,7 @@ fn l05c_abstract_instance_refuses() {
     let view = view_of(&domain_package);
     let document = p1("test/orders"); // "b1" names `model.B`, now abstract.
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_binding(
         &view,
         &document,
@@ -1742,7 +1742,7 @@ fn l05c_abstract_instance_refuses() {
 fn l06_cardinality_bound_refuses() {
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &p1("test/orders"),
@@ -1825,7 +1825,7 @@ fn l05_foreign_model_selection_refuses_at_admission() {
     let view = view_of(&domain_package);
     let mismatched = p1("bundle.other");
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_binding(
         &view,
         &mismatched,
@@ -1864,7 +1864,7 @@ fn admission_admits_when_the_population_key_resolves_in_the_domain_package() {
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_binding(
         &view,
         &p1("test/orders"),
@@ -1904,7 +1904,7 @@ fn admission_reads_extent_from_the_resolved_record_never_a_caller_claim() {
     let open_extent = fixture_f1_with_extent(Extent::Open);
     let view = view_of(&open_extent);
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     assert_eq!(
         admit_binding(
             &view,
@@ -1946,7 +1946,7 @@ fn admission_refuses_a_population_key_from_another_domain_package() {
     let view = view_of(&domain_package);
     let foreign_key = DeclarationKey::fixture("model.pop.g1");
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     assert_eq!(
         admit_binding(
             &view,
@@ -1981,7 +1981,7 @@ fn admission_refuses_a_population_key_from_another_domain_package() {
 /// `population_members: 2` admits the first two charges (sizes `1`, `2`)
 /// and denies the third.
 ///
-/// Mutation used: in `AdmissionMeter::charge`, changed `amount >
+/// Mutation used: in `AdmissionSteps::charge`, changed `amount >
 /// kind.limit(&self.limits)` to `false` (the `population_members` check
 /// never fires), which let the third `b1` charge succeed and the whole
 /// document admit instead of denying — the `AdmissionOutcome::Incomplete`
@@ -1997,7 +1997,7 @@ fn l02_population_members_limit_denies_the_third_member_charge() {
         population_members: 2,
         ..PopulationAdmissionLimits::UNLIMITED
     };
-    let mut admission = AdmissionMeter::new(limits);
+    let mut admission = AdmissionSteps::new(limits);
     let outcome = admit_binding(
         &view,
         &p1("test/orders"),
@@ -2017,8 +2017,8 @@ fn l02_population_members_limit_denies_the_third_member_charge() {
             );
             assert_eq!(incomplete.limit, 2);
             assert_eq!(incomplete.consumed, 2);
-            assert_eq!(incomplete.next_charge, 3);
-            assert_eq!(incomplete.charge_point, AdmissionChargePoint::BindingMember);
+            assert_eq!(incomplete.next_steps, 3);
+            assert_eq!(incomplete.step_stage, AdmissionStage::BindingMember);
         }
         other => panic!(
             "expected Incomplete(population_members, limit 2, consumed 2, next 3), got {other:?}"
@@ -2028,7 +2028,7 @@ fn l02_population_members_limit_denies_the_third_member_charge() {
         admission
             .admitted_charges()
             .iter()
-            .filter(|point| **point == AdmissionChargePoint::BindingMember)
+            .filter(|point| **point == AdmissionStage::BindingMember)
             .count(),
         2
     );
@@ -2044,7 +2044,7 @@ fn l02_population_members_limit_denies_the_third_member_charge() {
             &p1_population_key(),
             GeneralizationClosure::Closed,
             Some(3),
-            &mut AdmissionMeter::new(raised),
+            &mut AdmissionSteps::new(raised),
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         ),
@@ -2052,15 +2052,15 @@ fn l02_population_members_limit_denies_the_third_member_charge() {
     ));
 }
 
-/// TC-198 AC-3's "a denied charge is incomplete", `work_units` dimension:
+/// TC-198 AC-3's "a denied charge is incomplete", `steps` dimension:
 /// each `binding.member` charge costs exactly one work unit regardless of
-/// its `population_members` size, so `work_units: 2` admits P1's first two
+/// its `population_members` size, so `steps: 2` admits P1's first two
 /// members and denies the third on work units alone (its
 /// `population_members` size, `3`, is within an otherwise-`UNLIMITED`
 /// counter).
 ///
-/// Mutation used: in `AdmissionMeter::charge`, changed
-/// `total <= self.limits.work_units` to `true` (the `work_units` check
+/// Mutation used: in `AdmissionSteps::charge`, changed
+/// `total <= self.limits.steps` to `true` (the `steps` check
 /// never denies), which let the third `b1` charge succeed and the whole
 /// document admit instead of denying — the `AdmissionOutcome::Incomplete`
 /// assertion went red as expected, reverted.
@@ -2068,14 +2068,14 @@ fn l02_population_members_limit_denies_the_third_member_charge() {
 #[trace("FSpec-TC-198", "FSpec-FR-153-AC-3")]
 #[trace("TC-720", "FR-255-AC-1")]
 #[trace("TC-721", "FR-255-AC-4")]
-fn l02_work_units_limit_denies_the_third_member_charge() {
+fn l02_steps_limit_denies_the_third_member_charge() {
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
     let limits = PopulationAdmissionLimits {
-        work_units: 2,
+        steps: 2,
         ..PopulationAdmissionLimits::UNLIMITED
     };
-    let mut admission = AdmissionMeter::new(limits);
+    let mut admission = AdmissionSteps::new(limits);
     let outcome = admit_binding(
         &view,
         &p1("test/orders"),
@@ -2088,31 +2088,31 @@ fn l02_work_units_limit_denies_the_third_member_charge() {
     );
     match outcome {
         AdmissionOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, AdmissionLimitKind::WorkUnits);
+            assert_eq!(incomplete.limit_kind, AdmissionLimitKind::Steps);
             assert_eq!(
                 incomplete.denial().setting(),
-                fsl_foundation::Setting::AdmissionWorkUnits
+                fsl_foundation::Setting::AdmissionSteps
             );
             assert_eq!(incomplete.limit, 2);
             assert_eq!(incomplete.consumed, 2);
-            assert_eq!(incomplete.next_charge, 1);
-            assert_eq!(incomplete.charge_point, AdmissionChargePoint::BindingMember);
+            assert_eq!(incomplete.next_steps, 1);
+            assert_eq!(incomplete.step_stage, AdmissionStage::BindingMember);
         }
         other => {
-            panic!("expected Incomplete(work_units, limit 2, consumed 2, next 1), got {other:?}")
+            panic!("expected Incomplete(steps, limit 2, consumed 2, next 1), got {other:?}")
         }
     }
     assert_eq!(
         admission
             .admitted_charges()
             .iter()
-            .filter(|point| **point == AdmissionChargePoint::BindingMember)
+            .filter(|point| **point == AdmissionStage::BindingMember)
             .count(),
         2
     );
     // Raised, the same input admits.
     let raised = PopulationAdmissionLimits {
-        work_units: 20_000,
+        steps: 20_000,
         ..PopulationAdmissionLimits::UNLIMITED
     };
     assert!(matches!(
@@ -2122,7 +2122,7 @@ fn l02_work_units_limit_denies_the_third_member_charge() {
             &p1_population_key(),
             GeneralizationClosure::Closed,
             Some(3),
-            &mut AdmissionMeter::new(raised),
+            &mut AdmissionSteps::new(raised),
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         ),
@@ -2155,7 +2155,7 @@ fn l08_bound_reflects_declared_maximum_not_member_count_or_a_constant() {
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &p1("test/orders"),
@@ -2246,7 +2246,7 @@ fn r06_subsetting_violation_refuses_after_the_charged_subset_value() {
         ],
     };
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_binding(
         &view,
         &document,
@@ -2285,7 +2285,7 @@ fn r06_subsetting_violation_refuses_after_the_charged_subset_value() {
         admission
             .admitted_charges()
             .iter()
-            .filter(|point| **point == AdmissionChargePoint::BindingMember)
+            .filter(|point| **point == AdmissionStage::BindingMember)
             .count(),
         3
     );
@@ -2293,11 +2293,11 @@ fn r06_subsetting_violation_refuses_after_the_charged_subset_value() {
         admission
             .admitted_charges()
             .iter()
-            .filter(|point| **point == AdmissionChargePoint::BindingSubsetValue)
+            .filter(|point| **point == AdmissionStage::BindingSubsetValue)
             .count(),
         1
     );
-    assert_eq!(admission.consumed(AdmissionLimitKind::WorkUnits), 4);
+    assert_eq!(admission.consumed(AdmissionLimitKind::Steps), 4);
 }
 
 /// FR-151-AC-10 under a caller's budget: the violating `r06` population needs
@@ -2322,9 +2322,9 @@ fn the_subsetting_check_is_denied_by_a_small_budget_and_refuses_under_a_sufficie
             member("a3", "model.A"),
         ],
     };
-    for (work_units, refused) in [(3, false), (4, true)] {
-        let mut admission = AdmissionMeter::new(PopulationAdmissionLimits {
-            work_units,
+    for (steps, refused) in [(3, false), (4, true)] {
+        let mut admission = AdmissionSteps::new(PopulationAdmissionLimits {
+            steps,
             ..PopulationAdmissionLimits::UNLIMITED
         });
         let outcome = admit_binding(
@@ -2343,7 +2343,7 @@ fn the_subsetting_check_is_denied_by_a_small_budget_and_refuses_under_a_sufficie
                 matches!(refusal.cause, ModelRefusalCause::SubsettingViolation { .. }),
                 "{refusal:?}"
             ),
-            (other, _) => panic!("{work_units} work units: unexpected {other:?}"),
+            (other, _) => panic!("{steps} work units: unexpected {other:?}"),
         }
     }
 }
@@ -2383,7 +2383,7 @@ fn the_subsetting_refusal_names_the_lowest_violating_member_in_any_listing_order
                 model_identity: "test/orders".to_owned(),
                 members,
             };
-            let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+            let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
             let outcome = admit_binding(
                 &view,
                 &document,
@@ -2426,7 +2426,7 @@ fn r06_subsetting_satisfied_admits_with_the_charged_subset_value() {
         ],
     };
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_binding(
         &view,
         &document,
@@ -2445,7 +2445,7 @@ fn r06_subsetting_satisfied_admits_with_the_charged_subset_value() {
         admission
             .admitted_charges()
             .iter()
-            .filter(|point| **point == AdmissionChargePoint::BindingSubsetValue)
+            .filter(|point| **point == AdmissionStage::BindingSubsetValue)
             .count(),
         1
     );
@@ -2478,7 +2478,7 @@ fn r06_duplicate_field_values_refuse_rather_than_silently_keep_the_first() {
         ],
     };
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_binding(
         &view,
         &document,
@@ -2583,8 +2583,8 @@ fn l07_invocation_admits_a_declared_delete_and_attaches_the_pre_anchor() {
         .expect("the universe has a root type");
     let a = type_id(&view, "model.A");
     let effect = deletes_a_effect();
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
 
     let declared = InvocationDelta {
         effect: &effect,
@@ -2634,8 +2634,8 @@ fn l07_invocation_refuses_a_delete_outside_the_declared_frame() {
         declared_created: &[],
         declared_deleted: &["a2".to_owned()],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
 
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
@@ -2686,8 +2686,8 @@ fn invocation_refuses_a_create_outside_the_declared_frame() {
         declared_created: &["a9".to_owned()],
         declared_deleted: &[],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
 
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
@@ -2747,8 +2747,8 @@ fn invocation_field_write_outside_the_declared_frame_refuses_and_inside_it_admit
         declared_created: &[],
         declared_deleted: &[],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &pre_document,
@@ -2786,8 +2786,8 @@ fn invocation_field_write_outside_the_declared_frame_refuses_and_inside_it_admit
         declared_created: &[],
         declared_deleted: &[],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &pre_document,
@@ -2893,8 +2893,8 @@ fn enforce_frame_admits_an_unordered_field_reorder_without_a_write() {
         declared_created: &[],
         declared_deleted: &[],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &pre_document,
@@ -2950,8 +2950,8 @@ fn enforce_frame_refuses_an_ordered_field_reorder_as_a_write() {
         declared_created: &[],
         declared_deleted: &[],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &pre_document,
@@ -3058,8 +3058,8 @@ fn enforce_frame_admits_a_field_write_that_reaches_a_declared_grant_through_rede
         declared_created: &[],
         declared_deleted: &[],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &pre_document,
@@ -3124,8 +3124,8 @@ fn enforce_frame_admits_a_field_write_that_reaches_a_declared_grant_through_a_re
         declared_created: &[],
         declared_deleted: &[],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &pre_document,
@@ -3214,8 +3214,8 @@ fn enforce_frame_refuses_a_field_write_at_a_package_the_declared_grant_does_not_
         declared_created: &[],
         declared_deleted: &[],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &pre_document,
@@ -3285,8 +3285,8 @@ fn enforce_frame_refuses_an_object_that_changes_type_between_pre_and_post() {
         declared_created: &[],
         declared_deleted: &[],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &pre_document,
@@ -3352,8 +3352,8 @@ fn invocation_admits_a_subtype_created_and_deleted_under_a_supertype_grant() {
         declared_created: &["b9".to_owned()],
         declared_deleted: &["b1".to_owned()],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &pre_document,
@@ -3414,8 +3414,8 @@ fn invocation_refuses_a_declared_delta_that_declares_the_same_identity_twice() {
         declared_created: &["o1".to_owned(), "o1".to_owned()],
         declared_deleted: &[],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &p1("test/orders"),
@@ -3466,8 +3466,8 @@ fn invocation_refuses_a_declared_delta_that_disagrees_with_the_complete_populati
         declared_created: &[],
         declared_deleted: &[], // wrong: a2 is actually deleted
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &p1("test/orders"),
@@ -3531,8 +3531,8 @@ fn invocation_refuses_a_declared_delta_that_declares_the_same_identity_created_a
         declared_created: &["a2".to_owned()],
         declared_deleted: &["a2".to_owned()],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let outcome = admit_invocation(
         invocation_context(&view, &p1_population_key()),
         &p1("test/orders"),
@@ -3581,7 +3581,7 @@ fn tc_291_population_id_is_deterministic_over_its_admission_preimage() {
     let view = view_of(&domain_package);
 
     let admit = |view: &EffectiveView, key: &DeclarationKey| {
-        let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+        let mut meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
         let model_identity = view.model_selection().identity.clone();
         match admit_binding(
             view,
@@ -3622,7 +3622,7 @@ fn invalid_population_member_is_refused_before_identity_is_minted() {
         &p1_population_key(),
         GeneralizationClosure::Closed,
         Some(3),
-        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &mut AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED),
         &crate::kernel::bounds(),
         &crate::kernel::storage(),
     );
@@ -3662,7 +3662,7 @@ fn binding_admission_walks_member_types_under_the_callers_ancestor_steps() {
             &p1_population_key(),
             GeneralizationClosure::Closed,
             Some(3),
-            &mut AdmissionMeter::new(PopulationAdmissionLimits {
+            &mut AdmissionSteps::new(PopulationAdmissionLimits {
                 ancestor_steps,
                 ..PopulationAdmissionLimits::UNLIMITED
             }),
@@ -3713,14 +3713,14 @@ fn binding_admission_walks_member_types_under_the_callers_ancestor_steps() {
 /// `ancestor_steps: 1` admits. `ancestor_steps: 0` is exactly
 /// `incomplete(ancestor_steps, 0, 0, 1, admission.ancestor-edge)` at stage
 /// `population-admission` with no binding. With `population_members: 3`,
-/// `work_units: 2` and `ancestor_steps: 0`, the `binding.member` charge of
+/// `steps: 2` and `ancestor_steps: 0`, the `binding.member` charge of
 /// `b1` is denied first, so no edge is followed and the result is
-/// `incomplete(work_units, 2, 2, 1, binding.member)`.
+/// `incomplete(steps, 2, 2, 1, binding.member)`.
 ///
 /// Mutation used (derived by reading, not executed): charging the edge
 /// before the member's `binding.member` charge turns the third run into an
 /// `ancestor_steps` denial; reporting the walk ceiling with a different
-/// `consumed`, `next_charge` or charge point fails the field assertions.
+/// `consumed`, `next_steps` or charge point fails the field assertions.
 #[test]
 #[trace("FSpec-TC-198", "FSpec-FR-153-AC-10")]
 fn l12_admission_ancestor_edge_denial_is_the_exact_record_and_the_member_charge_wins_first() {
@@ -3740,7 +3740,7 @@ fn l12_admission_ancestor_edge_denial_is_the_exact_record_and_the_member_charge_
             &p1_population_key(),
             GeneralizationClosure::Closed,
             Some(3),
-            &mut AdmissionMeter::new(limits),
+            &mut AdmissionSteps::new(limits),
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         )
@@ -3770,8 +3770,8 @@ fn l12_admission_ancestor_edge_denial_is_the_exact_record_and_the_member_charge_
         ("limit_kind", "ancestor_steps"),
         ("limit", "0"),
         ("consumed", "0"),
-        ("next_charge", "1"),
-        ("charge_point", "admission.ancestor-edge"),
+        ("next_steps", "1"),
+        ("step_stage", "admission.ancestor-edge"),
     ] {
         assert_eq!(
             fields.get(name).map(String::as_str),
@@ -3782,15 +3782,15 @@ fn l12_admission_ancestor_edge_denial_is_the_exact_record_and_the_member_charge_
 
     match admit(PopulationAdmissionLimits {
         population_members: 3,
-        work_units: 2,
+        steps: 2,
         ancestor_steps: 0,
     }) {
         AdmissionOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, AdmissionLimitKind::WorkUnits);
+            assert_eq!(incomplete.limit_kind, AdmissionLimitKind::Steps);
             assert_eq!(incomplete.limit, 2);
             assert_eq!(incomplete.consumed, 2);
-            assert_eq!(incomplete.next_charge, 1);
-            assert_eq!(incomplete.charge_point, AdmissionChargePoint::BindingMember);
+            assert_eq!(incomplete.next_steps, 1);
+            assert_eq!(incomplete.step_stage, AdmissionStage::BindingMember);
         }
         other => {
             panic!("the binding.member charge of b1 must be denied before its edge, got {other:?}")
@@ -3816,7 +3816,7 @@ fn admit_p1_under(
         &p1_population_key(),
         GeneralizationClosure::Closed,
         Some(3),
-        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &mut AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED),
         &crate::kernel::bounds(),
         &crate::kernel::storage(),
     ))
@@ -3860,7 +3860,7 @@ fn qsl204_an_over_limit_domain_package_refuses_admission_naming_the_limit() {
                 ModelNormalizationLimitKind::DeclarationRecords
             );
             assert_eq!(incomplete.limit, 3);
-            assert_eq!(incomplete.next_charge, 4);
+            assert_eq!(incomplete.next_steps, 4);
         }
         other => panic!("expected an incomplete result naming declaration_records, got {other:?}"),
     }
@@ -3927,12 +3927,12 @@ fn qsl204_a_diamond_over_ancestor_steps_refuses_admission_naming_the_limit() {
         Err(NormalizeOutcome::Incomplete(incomplete)) => {
             assert_eq!(
                 incomplete,
-                fsl_semantics::model::accounting::NormalizationIncomplete {
+                fsl_semantics::model::accounting::NormalizationStepLimit {
                     limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::AncestorSteps,
                     limit: 5,
                     consumed: 5,
-                    next_charge: 1,
-                    charge_point: fsl_semantics::model::accounting::NormalizationChargePoint::ModelAncestorEdge,
+                    next_steps: 1,
+                    step_stage: fsl_semantics::model::accounting::NormalizationStage::ModelAncestorEdge,
                 }
             );
         }
@@ -4014,7 +4014,7 @@ fn qsl204_admission_reads_the_domain_package_the_view_was_normalized_from() {
 fn an_unbounded_binding_selects_every_member_with_no_bound() {
     let domain_package = fixture_f1();
     let view = view_of(&domain_package);
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &p1("test/orders"),
@@ -4082,7 +4082,7 @@ fn tc_410_each_connected_component_has_its_own_object_universe() {
             &DeclarationKey::fixture(population),
             GeneralizationClosure::Closed,
             Some(1),
-            &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+            &mut AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED),
             &crate::kernel::bounds(),
             &crate::kernel::storage(),
         ) {
@@ -4159,7 +4159,7 @@ fn document_of(members: Vec<PopulationMember>) -> PopulationDocument {
 }
 
 /// One invocation of `effect` over `pre` and `post` with the given binding
-/// and declared deletions, its frame check under `work_units`.
+/// and declared deletions, its frame check under `steps`.
 fn run_frame(
     domain_package: &DomainPackage,
     effect: &OperationEffect,
@@ -4167,7 +4167,7 @@ fn run_frame(
     pre: Vec<PopulationMember>,
     post: Vec<PopulationMember>,
     deleted: &[&str],
-    work_units: u64,
+    steps: u64,
 ) -> AdmissionOutcome {
     let view = view_of(domain_package);
     let declared_deleted: Vec<String> = deleted.iter().map(|object| (*object).to_owned()).collect();
@@ -4176,10 +4176,10 @@ fn run_frame(
         declared_created: &[],
         declared_deleted: &declared_deleted,
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut frame_meter = AdmissionMeter::new(PopulationAdmissionLimits {
-        work_units,
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut frame_meter = AdmissionSteps::new(PopulationAdmissionLimits {
+        steps,
         ..PopulationAdmissionLimits::UNLIMITED
     });
     admit_invocation_bound(
@@ -4224,9 +4224,9 @@ fn assert_frame_violation(outcome: AdmissionOutcome, object: &str, field: Option
 /// FSpec FR-013-AC-7: a write of `model.D.x`, which reaches the granted
 /// `model.A.x` through `k = 3` `redefines` links, consumes exactly `1 + k`
 /// work units: one `frame.write` then one `frame.redefines-link` per link.
-/// With `work_units` at 4 it is permitted. At `k` or fewer, the check ends
+/// With `steps` at 4 it is permitted. At `k` or fewer, the check ends
 /// `Incomplete` at the denied charge with no frame verdict: at 3 on the
-/// third link, with `consumed = 3` and `next_charge = 1`, and at 1 and 2 on
+/// third link, with `consumed = 3` and `next_steps = 1`, and at 1 and 2 on
 /// the first and second link, which fixes the one `frame.write` before them.
 #[test]
 #[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-7")]
@@ -4276,18 +4276,18 @@ fn a_write_through_k_redefines_links_consumes_one_write_and_k_link_charges() {
             limit,
         );
         let AdmissionOutcome::Incomplete(incomplete) = outcome else {
-            panic!("work_units {limit} must end Incomplete, got {outcome:?}");
+            panic!("steps {limit} must end Incomplete, got {outcome:?}");
         };
         assert_eq!(
             incomplete,
-            AdmissionIncomplete {
-                limit_kind: AdmissionLimitKind::WorkUnits,
+            AdmissionStepLimit {
+                limit_kind: AdmissionLimitKind::Steps,
                 limit,
                 consumed: limit,
-                next_charge: 1,
-                charge_point: AdmissionChargePoint::FrameRedefinesLink,
+                next_steps: 1,
+                step_stage: AdmissionStage::FrameRedefinesLink,
             },
-            "work_units {limit}"
+            "steps {limit}"
         );
     }
 
@@ -4305,10 +4305,10 @@ fn a_write_through_k_redefines_links_consumes_one_write_and_k_link_charges() {
         panic!("expected Incomplete");
     };
     let fields = incomplete.denial().catalog_fields();
-    assert_eq!(fields["limit_kind"], "work_units");
-    assert_eq!(fields["charge_point"], "frame.redefines-link");
+    assert_eq!(fields["limit_kind"], "steps");
+    assert_eq!(fields["step_stage"], "frame.redefines-link");
     assert_eq!(fields["consumed"], "3");
-    assert_eq!(fields["next_charge"], "1");
+    assert_eq!(fields["next_steps"], "1");
     assert_eq!(fields["limit"], "3");
     assert_eq!(fields["stage"], "population-admission");
 
@@ -4328,7 +4328,7 @@ fn a_write_through_k_redefines_links_consumes_one_write_and_k_link_charges() {
 }
 
 /// FSpec FR-013-AC-7: a write to the granted member itself follows no link,
-/// so it consumes one work unit: it is permitted under `work_units = 1`.
+/// so it consumes one work unit: it is permitted under `steps = 1`.
 #[test]
 #[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-7")]
 fn a_write_to_the_granted_member_charges_one_write_and_no_link() {

@@ -694,8 +694,8 @@ fn unit_compile_refuses_a_family_past_the_callers_family_steps() {
             ),
             ("limit_kind", "family_steps".to_owned()),
             ("consumed", "2".to_owned()),
-            ("next_charge", "1".to_owned()),
-            ("charge_point", "model.family-edge".to_owned()),
+            ("next_steps", "1".to_owned()),
+            ("step_stage", "model.family-edge".to_owned()),
         ])
     );
 }

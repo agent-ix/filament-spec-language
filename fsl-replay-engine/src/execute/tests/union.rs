@@ -185,7 +185,7 @@ fn a_ten_thousand_level_witness_tree_converts_and_is_bounded_by_occurrences() {
         let limit = stop.limit().expect("a limit stop");
         assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
         assert_eq!(limit.limit, 29_998);
-        assert_eq!(limit.next_charge, 29_999);
+        assert_eq!(limit.next_steps, 29_999);
     });
 }
 

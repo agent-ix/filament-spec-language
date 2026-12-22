@@ -42,7 +42,7 @@ pub struct PlanRequest {
     /// The eight per-value size limits requested for this plan.
     pub accounting: BTreeMap<Setting, NonZeroU64>,
     /// The discrete work bound for the I2 package reader.
-    pub i2_work_units: Option<NonZeroU64>,
+    pub i2_steps: Option<NonZeroU64>,
     /// The wall-clock deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// A hybrid plan's exact positive dwell grid (FSpec FR-819).
@@ -208,7 +208,7 @@ impl PlanRequest {
             }
             Some(_) => return Err(refuse("/accounting", PlanRequestCause::WrongValueKind)),
         }
-        let i2_work_units = read_i2(object, pointer)?;
+        let i2_steps = read_i2(object, pointer)?;
         let deadline_ms = match object.get("deadline_ms") {
             None => None,
             Some(Value::Number(number)) => match number.as_u64() {
@@ -235,7 +235,7 @@ impl PlanRequest {
             policy,
             limits,
             accounting,
-            i2_work_units,
+            i2_steps,
             deadline_ms,
             dwell_grid,
         })
@@ -285,17 +285,17 @@ fn read_i2(
     let Value::Object(members) = member else {
         return Err(refuse("/i2".to_owned(), PlanRequestCause::WrongValueKind));
     };
-    if let Some(unknown) = members.keys().find(|key| key.as_str() != "work_units") {
+    if let Some(unknown) = members.keys().find(|key| key.as_str() != "steps") {
         return Err(refuse(
             format!("/i2/{}", escape(unknown)),
             PlanRequestCause::UnknownMember,
         ));
     }
     members
-        .get("work_units")
+        .get("steps")
         .map(positive)
         .transpose()
-        .map_err(|cause| refuse("/i2/work_units".to_owned(), cause))
+        .map_err(|cause| refuse("/i2/steps".to_owned(), cause))
 }
 
 /// A limit value: an unsigned 64-bit integer of at least 1 (FSpec FR-801
@@ -842,23 +842,23 @@ mod tests {
                 "wrong-value-kind",
             ),
             (
-                json!({"limits": {"max_work": 0}}),
-                "/request/synthesis/limits/max_work",
+                json!({"limits": {"max_steps": 0}}),
+                "/request/synthesis/limits/max_steps",
                 "invalid-value",
             ),
             (
-                json!({"limits": {"max_work": -1}}),
-                "/request/synthesis/limits/max_work",
+                json!({"limits": {"max_steps": -1}}),
+                "/request/synthesis/limits/max_steps",
                 "invalid-value",
             ),
             (
-                json!({"limits": {"max_work": 1.5}}),
-                "/request/synthesis/limits/max_work",
+                json!({"limits": {"max_steps": 1.5}}),
+                "/request/synthesis/limits/max_steps",
                 "invalid-value",
             ),
             (
-                json!({"limits": {"max_work": "10"}}),
-                "/request/synthesis/limits/max_work",
+                json!({"limits": {"max_steps": "10"}}),
+                "/request/synthesis/limits/max_steps",
                 "wrong-value-kind",
             ),
             (
@@ -889,13 +889,13 @@ mod tests {
             );
         }
         let above: Value = serde_json::from_str(
-            r#"{"declaration": "Reach", "initial": "s.json", "limits": {"max_work": 18446744073709551616}}"#,
+            r#"{"declaration": "Reach", "initial": "s.json", "limits": {"max_steps": 18446744073709551616}}"#,
         )
         .unwrap();
         assert_eq!(
             refusal(above),
             (
-                "/request/synthesis/limits/max_work".to_owned(),
+                "/request/synthesis/limits/max_steps".to_owned(),
                 "invalid-value"
             )
         );
@@ -1026,7 +1026,7 @@ mod tests {
         .unwrap();
         let limits = request.limits.by_setting();
         assert_eq!(limits["plan_search.max_states"], 500);
-        assert_eq!(limits["plan_search.max_work"], 100_000_000);
+        assert_eq!(limits["plan_search.max_steps"], 100_000_000);
         assert_eq!(limits["plan_search.max_certificate_entries"], 16_777_216);
         assert_eq!(limits["plan_search.max_check_work"], 100_000_000);
         assert_eq!(limits["plan_search.max_state_key_bytes"], 1_048_576);

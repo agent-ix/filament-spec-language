@@ -22,7 +22,7 @@ use crate::{AdmittedPackageRead, BarePackage, CheckedPackage};
 pub enum ReferenceCatalogError {
     /// The actual normalized model owner's cumulative allowance stopped.
     #[error("reference normalization stopped: {0:?}")]
-    Normalization(fsl_semantics::model::accounting::NormalizationIncomplete),
+    Normalization(fsl_semantics::model::accounting::NormalizationStepLimit),
     /// Structural package admission rejected the genuine producer rows.
     #[error(transparent)]
     Projection(#[from] ExactTypeProjectionError),
@@ -164,7 +164,7 @@ impl CatalogBudget for SnapshotCatalogBudget<'_> {
             NativeChargeKind::Work => self
                 .0
                 .charge_reference_work(
-                    fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceCatalog,
+                    fsl_semantics::model::accounting::NormalizationStage::ReferenceCatalog,
                     u64::try_from(amount).map_err(|_| ReferenceCatalogError::Allocation)?,
                 )
                 .map(|()| None)
@@ -860,7 +860,7 @@ impl<'a> ReferenceCatalog<'a> {
                 .saturating_add(model.exact_field_rows().len());
             model
                 .charge_reference_work(
-                    fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceCatalog,
+                    fsl_semantics::model::accounting::NormalizationStage::ReferenceCatalog,
                     u64::try_from(rows).map_err(|_| ReferenceCatalogError::Allocation)?,
                 )
                 .map_err(ReferenceCatalogError::Normalization)?;
@@ -1146,14 +1146,14 @@ impl<'a> ReferenceCatalog<'a> {
         reference: &filament_exact::ObjectReference,
     ) -> Result<
         Option<&'a fsl_semantics::model::intake::NormalizedModel>,
-        fsl_semantics::model::accounting::NormalizationIncomplete,
+        fsl_semantics::model::accounting::NormalizationStepLimit,
     > {
         for declaration in &self.declarations.items {
             let Some(owner) = declaration.normalization_owner else {
                 return Ok(None);
             };
             owner.charge_reference_work(
-                fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceResult,
+                fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
                 1,
             )?;
             if StateModel::reference_identity_equal_with_work(
@@ -1161,7 +1161,7 @@ impl<'a> ReferenceCatalog<'a> {
                 reference.object_type(),
                 &mut |units| {
                     owner.charge_reference_work(
-                        fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceResult,
+                        fsl_semantics::model::accounting::NormalizationStage::ReferenceResult,
                         units,
                     )
                 },

@@ -17,7 +17,7 @@ use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::{
     CallLimits, EntryKind, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits,
-    PrepareMeter, PreparedCall, PreparedEntries,
+    PrepareSteps, PreparedCall, PreparedEntries,
 };
 use fsl_eval::value::admit_arguments;
 use fsl_foundation::QualifiedName;
@@ -179,7 +179,7 @@ impl Jit {
         if !executable_memory_permitted() {
             return Ok(refused_prepared(package, entries));
         }
-        let mut meter = PrepareMeter::new(limits, cancel);
+        let mut meter = PrepareSteps::new(limits, cancel);
         // Executable-memory refusal applies to every selected entry: the JIT
         // has no callable code for any of them, but this is an environment
         // refusal rather than an invariant fault.

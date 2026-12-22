@@ -4,7 +4,7 @@
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_owner_tests {
     use crate::model::accounting::{
-        ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
+        ModelNormalizationLimits, NormalizationStage, NormalizationLimitKind,
     };
     use crate::model::intake::NormalizedModel;
     use crate::model::observation::admit_current_snapshot_with_provenance;
@@ -166,7 +166,7 @@ mod retained_owner_tests {
         let original = &owners[0];
         let rows = original.exact_declaration_rows().as_ptr();
         let payload = original.view().domain_package().records.as_ptr();
-        let before = original.consumed(NormalizationLimitKind::WorkUnits);
+        let before = original.consumed(NormalizationLimitKind::Steps);
         let second = StateModel::from_prepared_models(&selected, copy_types(&types), owners).unwrap();
         assert!(Arc::ptr_eq(
             owners,
@@ -187,7 +187,7 @@ mod retained_owner_tests {
         );
         let (_, effective) = original.view().type_identities().iter().next().unwrap();
         let mut work = |units| {
-            original.charge_reference_work(NormalizationChargePoint::ReferenceCatalog, units)
+            original.charge_reference_work(NormalizationStage::ReferenceCatalog, units)
         };
         let first_key = first
             .declaration_key_with_work(effective, &mut work)
@@ -198,13 +198,13 @@ mod retained_owner_tests {
             .unwrap()
             .unwrap();
         assert!(std::ptr::eq(first_key, second_key));
-        assert!(original.consumed(NormalizationLimitKind::WorkUnits) > before);
-        let consumed = original.consumed(NormalizationLimitKind::WorkUnits);
+        assert!(original.consumed(NormalizationLimitKind::Steps) > before);
+        let consumed = original.consumed(NormalizationLimitKind::Steps);
         second.normalized_models().unwrap()[0]
-            .charge_reference_work(NormalizationChargePoint::ReferenceResult, 5)
+            .charge_reference_work(NormalizationStage::ReferenceResult, 5)
             .unwrap();
         assert_eq!(
-            first.normalized_models().unwrap()[0].consumed(NormalizationLimitKind::WorkUnits),
+            first.normalized_models().unwrap()[0].consumed(NormalizationLimitKind::Steps),
             consumed + 5
         );
         assert_eq!(original.normalization_limits(), limits);
@@ -252,7 +252,7 @@ mod retained_owner_tests {
         ];
         let records = models[1].view().domain_package().records.as_ptr();
         let exact_rows = models[1].exact_declaration_rows().as_ptr();
-        let before = models[1].consumed(NormalizationLimitKind::WorkUnits);
+        let before = models[1].consumed(NormalizationLimitKind::Steps);
         let owners = Arc::new(models);
         let types = Arc::new(crate::check::model_type_environment("M", owners[0].view(), bounds(), storage()).unwrap());
         let selected = [selection("test/second"), selection("test/first")];
@@ -302,18 +302,18 @@ mod retained_owner_tests {
         let second_key = second.views[0].declaration_key_for_test(effective).unwrap();
         assert_eq!(first_key, key);
         assert!(std::ptr::eq(first_key, second_key));
-        assert!(owners[1].consumed(NormalizationLimitKind::WorkUnits) > before);
-        let consumed = owners[1].consumed(NormalizationLimitKind::WorkUnits);
-        let other_consumed = owners[0].consumed(NormalizationLimitKind::WorkUnits);
+        assert!(owners[1].consumed(NormalizationLimitKind::Steps) > before);
+        let consumed = owners[1].consumed(NormalizationLimitKind::Steps);
+        let other_consumed = owners[0].consumed(NormalizationLimitKind::Steps);
         owners[1]
-            .charge_reference_work(NormalizationChargePoint::ReferenceResult, 7)
+            .charge_reference_work(NormalizationStage::ReferenceResult, 7)
             .unwrap();
         assert_eq!(
-            owners[1].consumed(NormalizationLimitKind::WorkUnits),
+            owners[1].consumed(NormalizationLimitKind::Steps),
             consumed + 7
         );
         assert_eq!(
-            owners[0].consumed(NormalizationLimitKind::WorkUnits),
+            owners[0].consumed(NormalizationLimitKind::Steps),
             other_consumed
         );
         assert!(std::ptr::eq(&*first.views[0], &*second.views[0]));
@@ -398,7 +398,7 @@ mod retained_owner_tests {
             "test/model",
             ModelNormalizationLimits::default(),
         )]);
-        let consumed = owners[0].consumed(NormalizationLimitKind::WorkUnits);
+        let consumed = owners[0].consumed(NormalizationLimitKind::Steps);
         let result = StateModel::from_normalized_models(
             &[selection("test/model")],
             TypeEnvironment::default(),
@@ -408,7 +408,7 @@ mod retained_owner_tests {
         );
         assert!(matches!(result, Err(RetainedModelFailure::Stopped(_))));
         assert_eq!(
-            owners[0].consumed(NormalizationLimitKind::WorkUnits),
+            owners[0].consumed(NormalizationLimitKind::Steps),
             consumed
         );
         let cancelled = filament_exact::Cancel::new();
@@ -431,7 +431,7 @@ mod retained_owner_tests {
             ))
         ));
         assert_eq!(
-            owners[0].consumed(NormalizationLimitKind::WorkUnits),
+            owners[0].consumed(NormalizationLimitKind::Steps),
             consumed
         );
     }

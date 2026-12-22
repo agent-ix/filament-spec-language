@@ -94,7 +94,7 @@ fn checked_package(source_text: &str) -> CheckedPackage {
             source_bytes: 1 << 28,
             tokens: 2_000_000,
             nodes: 2_000_000,
-            work_units: 1 << 30,
+            steps: 1 << 30,
             diagnostics: 100,
         },
     )

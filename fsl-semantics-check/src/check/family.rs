@@ -105,12 +105,12 @@ use filament_semantic_value::location::ExpressionOwner as CheckOrigin;
 /// Every tag is an explicit `&'static str` chosen at its `match` arm and
 /// every `match` below is exhaustive, so a new `Expression` or `ValueType`
 /// variant does not compile until it is measured.
-pub(super) struct DeclarationMeter {
+pub(super) struct DeclarationSteps {
     writes: u64,
     input_bytes: u64,
 }
 
-impl DeclarationMeter {
+impl DeclarationSteps {
     fn new() -> Self {
         Self {
             writes: 0,
@@ -233,7 +233,7 @@ fn text_profile_tag(profile: TextProfile) -> &'static str {
 }
 
 fn encode_quantity_unit(
-    out: &mut DeclarationMeter,
+    out: &mut DeclarationSteps,
     unit: &UnitId,
     exact: Exact<'_>,
 ) -> Result<(), Stop> {
@@ -261,7 +261,7 @@ fn encode_quantity_unit(
 /// bounds are written innermost first after the leaf, so a type of any
 /// depth encodes on a constant native stack (ADR-030).
 fn encode_value_type(
-    out: &mut DeclarationMeter,
+    out: &mut DeclarationSteps,
     value_type: &ValueType,
     exact: Exact<'_>,
 ) -> Result<(), Stop> {
@@ -439,7 +439,7 @@ fn encode_value_type(
 // in source order: every figure is a sum over the writes, so where a write
 // falls in the walk does not change it.
 fn encode_expression(
-    out: &mut DeclarationMeter,
+    out: &mut DeclarationSteps,
     root: &Expression,
     targets: &TargetTypes<'_>,
 ) -> Result<(), SemanticCheckRefusal> {
@@ -827,7 +827,7 @@ fn encode_expression(
 }
 
 /// Measure authored model targets without resolving their S3 question.
-fn measure_type_form(out: &mut DeclarationMeter, root: &fsl_forms::TypeForm) {
+fn measure_type_form(out: &mut DeclarationSteps, root: &fsl_forms::TypeForm) {
     use fsl_forms::{BuiltinType, TypeFormHead};
     let mut pending = vec![root];
     while let Some(form) = pending.pop() {
@@ -879,7 +879,7 @@ fn measure_type_form(out: &mut DeclarationMeter, root: &fsl_forms::TypeForm) {
 /// the same refusal the checker would give it.
 ///
 /// The figures bound the work [`ValueFunctionFamily::check`] is about to do
-/// (see [`DeclarationMeter`]); the declaration's identity is its FR-092
+/// (see [`DeclarationSteps`]); the declaration's identity is its FR-092
 /// function node key, minted by `check::lowering` once every declaration is
 /// typed.
 pub(crate) fn measure_declaration(
@@ -887,7 +887,7 @@ pub(crate) fn measure_declaration(
     signature: &Signature,
     targets: &TargetTypes<'_>,
 ) -> Result<DeclarationMetrics, SemanticCheckRefusal> {
-    let mut meter = DeclarationMeter::new();
+    let mut meter = DeclarationSteps::new();
     meter.write_str("value.function-declaration");
     meter.write_str(&declaration.name);
     meter.write_u64(signature.parameters.len() as u64);
@@ -4607,7 +4607,7 @@ mod locus_tests {
     }
 
     fn measured(value_type: &ValueType) -> (u64, u64) {
-        let mut meter = DeclarationMeter::new();
+        let mut meter = DeclarationSteps::new();
         encode_value_type(&mut meter, value_type, exact()).expect("the type encodes");
         (meter.writes, meter.input_bytes)
     }

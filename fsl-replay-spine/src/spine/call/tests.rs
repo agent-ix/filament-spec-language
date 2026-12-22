@@ -910,7 +910,7 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
     use fsl_semantics::model::intake::SelectedModel;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
 
@@ -952,7 +952,7 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
             field_values: Vec::new(),
         }],
     };
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let AdmissionOutcome::Admitted(binding) = admit_binding(
         &foreign_view,
         &document,
@@ -1310,7 +1310,7 @@ fn tc_792_lookup_present_absent_malformed_and_cancelled_vectors_preserve_owners(
     use filament_semantic_value::absence::AbsenceMode;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_binding, lookup, AdmissionMeter, AdmissionOutcome, LookupKey, LookupOutcome,
+        admit_binding, lookup, AdmissionSteps, AdmissionOutcome, LookupKey, LookupOutcome,
         PopulationAdmissionLimits, PopulationDocument, PopulationMember,
     };
 
@@ -1328,7 +1328,7 @@ fn tc_792_lookup_present_absent_malformed_and_cancelled_vectors_preserve_owners(
             field_values: Vec::new(),
         }],
     };
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let AdmissionOutcome::Admitted(binding) = admit_binding(
         &view,
         &document,
@@ -2371,8 +2371,8 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
                     ),
                     ("limit_kind", "ancestor_steps".to_owned()),
                     ("consumed", "5".to_owned()),
-                    ("next_charge", "1".to_owned()),
-                    ("charge_point", "model.ancestor-edge".to_owned()),
+                    ("next_steps", "1".to_owned()),
+                    ("step_stage", "model.ancestor-edge".to_owned()),
                 ])
             );
         }
@@ -2409,8 +2409,8 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
                     ),
                     ("limit_kind", "family_steps".to_owned()),
                     ("consumed", "3".to_owned()),
-                    ("next_charge", "1".to_owned()),
-                    ("charge_point", "model.family-edge".to_owned()),
+                    ("next_steps", "1".to_owned()),
+                    ("step_stage", "model.family-edge".to_owned()),
                 ])
             );
         }

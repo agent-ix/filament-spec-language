@@ -104,8 +104,8 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::model::accounting::{
-    Charge, ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
-    NormalizationLimitKind, NormalizationMeter,
+    StepVisit, ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
+    NormalizationLimitKind, NormalizationSteps,
 };
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, Multiplicity, NativeValueType, PopulationRecord,
@@ -129,7 +129,7 @@ pub use crate::model::refusal::{
 };
 
 /// A refusal FR-150 normalization returns for a real defect (never a
-/// resource limit; see [`NormalizationIncomplete`] for that).
+/// resource limit; see [`NormalizationStepLimit`] for that).
 ///
 /// filament:canonical
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -334,7 +334,7 @@ pub enum NormalizeOutcome {
     /// ([`Refusals`], L1 finding, PR #228 review).
     Refused(Refusals),
     /// A `ModelNormalizationLimitsV1` counter was exhausted; no effective view.
-    Incomplete(NormalizationIncomplete),
+    Incomplete(NormalizationStepLimit),
     /// The caller's bounds or storage owner stopped normalization:
     /// cancellation, a value limit or the storage bound. Never a verdict.
     Stopped(Stop),
@@ -917,7 +917,7 @@ fn specialization_cycle_refusals(cycle: &[DeclarationKey]) -> Vec<ModelRefusal> 
 /// DFS pre-order over ascending keys is ascending path order, which is
 /// phase 3's `normalize.cycle-check`/`normalize.fact` charge order for one
 /// type. Each extension is charged its `normalize.cycle-check`
-/// (`work_units += L`, `L` the extension's edge count) and its
+/// (`steps += L`, `L` the extension's edge count) and its
 /// `normalize.fact` before the walk extends it, and the first denied charge
 /// stops the walk. A closing extension is charged its `normalize.cycle-check`
 /// only (it derives no fact), and the walk keeps going past it -- to this
@@ -977,12 +977,12 @@ fn cycle_walk(
         if followed.insert((specific_key, ancestor_key.clone()))
             && u64::try_from(followed.len()).unwrap_or(u64::MAX) > max_steps
         {
-            return Err(Denial::Incomplete(NormalizationIncomplete {
+            return Err(Denial::Incomplete(NormalizationStepLimit {
                 limit_kind: NormalizationLimitKind::AncestorSteps,
                 limit: max_steps,
                 consumed: max_steps,
-                next_charge: 1,
-                charge_point: NormalizationChargePoint::ModelAncestorEdge,
+                next_steps: 1,
+                step_stage: NormalizationStage::ModelAncestorEdge,
             }));
         }
         let mut new_path = frame.path.clone();
@@ -2961,7 +2961,7 @@ impl MemberMerge {
         parents: &[usize],
         store: &MemberStore<'_>,
         charges: &mut Charges<'_>,
-    ) -> Result<Segment, NormalizationIncomplete> {
+    ) -> Result<Segment, NormalizationStepLimit> {
         self.rows.clear();
         self.facts.clear();
         self.cursors.clear();
@@ -3109,7 +3109,7 @@ impl<'t> Lineage<'t> {
 #[implements("FR-056-AC-2")]
 fn build(
     domain_package: &DomainPackage,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(ViewBody, RecordIndex), Denial> {
@@ -3128,7 +3128,7 @@ fn build(
         .unwrap_or(domain_package.records.len());
     let retained_records = meter.consumed(NormalizationLimitKind::DeclarationRecords);
     for position in 0..declared_record_count {
-        meter.charge(Charge::new(NormalizationChargePoint::NormalizeRecord).size(
+        meter.visit(StepVisit::new(NormalizationStage::NormalizeRecord).size(
             NormalizationLimitKind::DeclarationRecords,
             retained_records.saturating_add(length_amount(position + 1)),
         ))?;
@@ -3274,12 +3274,12 @@ fn build(
                 charges.cycle_check(1)?;
                 edges_followed = edges_followed.saturating_add(1);
                 if edges_followed > limits.ancestor_steps {
-                    return Err(Denial::Incomplete(NormalizationIncomplete {
+                    return Err(Denial::Incomplete(NormalizationStepLimit {
                         limit_kind: NormalizationLimitKind::AncestorSteps,
                         limit: limits.ancestor_steps,
                         consumed: limits.ancestor_steps,
-                        next_charge: 1,
-                        charge_point: NormalizationChargePoint::ModelAncestorEdge,
+                        next_steps: 1,
+                        step_stage: NormalizationStage::ModelAncestorEdge,
                     }));
                 }
                 charges.fact()?;
@@ -3383,9 +3383,9 @@ fn build(
         // `store` holds every effective field, clause and operation, so its
         // count is the complete `m` used by redefinition accounting.
         let m = store.member_count(owner);
-        charges.charge(
-            Charge::new(NormalizationChargePoint::NormalizeRedefinitionCheck)
-                .work(m.saturating_add(length_amount(r))),
+        charges.visit(
+            StepVisit::new(NormalizationStage::NormalizeRedefinitionCheck)
+                .steps(m.saturating_add(length_amount(r))),
         )?;
     }
 
@@ -3401,7 +3401,7 @@ fn build(
     // charges run in charge order, and only then are each type's edges
     // gathered again and resolved.
     //
-    // Each `normalize.conflict-check` charge is `(type, target, work_units)`;
+    // Each `normalize.conflict-check` charge is `(type, target, steps)`;
     // type index order is effective-identity order and handle order is key
     // order, so sorting by them is `value-accounting.md:456`'s "ascending by
     // effective member key" (FSL #195).
@@ -3424,7 +3424,7 @@ fn build(
     }
     conflict_charges.sort_by_key(|&(at, target, _)| (at, target));
     for &(_, _, work) in &conflict_charges {
-        charges.charge(Charge::new(NormalizationChargePoint::NormalizeConflictCheck).work(work))?;
+        charges.visit(StepVisit::new(NormalizationStage::NormalizeConflictCheck).steps(work))?;
     }
     drop(conflict_charges);
     let types = TypeNames {
@@ -3778,7 +3778,7 @@ struct TypeNames<'a> {
     ids: &'a [EffectiveId],
 }
 
-/// Charge-order rank of one phase-4 refusal candidate: lower sorts earlier.
+/// StepVisit-order rank of one phase-4 refusal candidate: lower sorts earlier.
 /// `normalize.redefinition-check` charges every redefining member before
 /// phase 4's own `normalize.fact` charges, which in turn precede every
 /// `normalize.conflict-check` charge (`value-accounting.md:455`, `:456`), so
@@ -4133,10 +4133,10 @@ fn resolve_redefinition_contest(
 
 /// Why [`build`] stopped before completing: a counted limit ran out, or a
 /// stage exposed its refusals, each reported only once every charge its own
-/// stage admits (see the module docs). `From<NormalizationIncomplete>` lets
+/// stage admits (see the module docs). `From<NormalizationStepLimit>` lets
 /// `charges.fact()?` and friends propagate a denial directly.
 enum Denial {
-    Incomplete(NormalizationIncomplete),
+    Incomplete(NormalizationStepLimit),
     Refused(Refusals),
     Stopped(Stop),
 }
@@ -4147,8 +4147,8 @@ impl From<Stop> for Denial {
     }
 }
 
-impl From<NormalizationIncomplete> for Denial {
-    fn from(incomplete: NormalizationIncomplete) -> Self {
+impl From<NormalizationStepLimit> for Denial {
+    fn from(incomplete: NormalizationStepLimit) -> Self {
         Denial::Incomplete(incomplete)
     }
 }
@@ -4163,13 +4163,13 @@ impl From<ModelRefusal> for Denial {
 /// its high-water charges size: `normalize.fact`'s `derivation_facts` and
 /// `normalize.declaration`'s `effective_declarations`.
 struct Charges<'m> {
-    meter: &'m mut NormalizationMeter,
+    meter: &'m mut NormalizationSteps,
     facts: u64,
     declarations: u64,
 }
 
 impl<'m> Charges<'m> {
-    fn new(meter: &'m mut NormalizationMeter) -> Self {
+    fn new(meter: &'m mut NormalizationSteps) -> Self {
         // A meter shared across selections already holds the earlier
         // selections' facts and declarations.
         let facts = meter.consumed(NormalizationLimitKind::DerivationFacts);
@@ -4181,15 +4181,15 @@ impl<'m> Charges<'m> {
         }
     }
 
-    fn charge(&mut self, charge: Charge) -> Result<(), NormalizationIncomplete> {
-        self.meter.charge(charge)
+    fn visit(&mut self, visit: StepVisit) -> Result<(), NormalizationStepLimit> {
+        self.meter.visit(visit)
     }
 
     /// One `normalize.fact`: one more derivation fact.
-    fn fact(&mut self) -> Result<(), NormalizationIncomplete> {
+    fn fact(&mut self) -> Result<(), NormalizationStepLimit> {
         let next = self.facts.saturating_add(1);
-        self.charge(
-            Charge::new(NormalizationChargePoint::NormalizeFact)
+        self.visit(
+            StepVisit::new(NormalizationStage::NormalizeFact)
                 .size(NormalizationLimitKind::DerivationFacts, next),
         )?;
         self.facts = next;
@@ -4197,19 +4197,19 @@ impl<'m> Charges<'m> {
     }
 
     /// One `normalize.cycle-check` over an ancestor path of `path_len`
-    /// steps (`work_units += L`, `value-accounting.md:491`).
-    fn cycle_check(&mut self, path_len: usize) -> Result<(), NormalizationIncomplete> {
-        self.charge(
-            Charge::new(NormalizationChargePoint::NormalizeCycleCheck)
-                .work(length_amount(path_len)),
+    /// steps (`steps += L`, `value-accounting.md:491`).
+    fn cycle_check(&mut self, path_len: usize) -> Result<(), NormalizationStepLimit> {
+        self.visit(
+            StepVisit::new(NormalizationStage::NormalizeCycleCheck)
+                .steps(length_amount(path_len)),
         )
     }
 
     /// One `normalize.declaration`: one more effective declaration.
-    fn declaration(&mut self) -> Result<(), NormalizationIncomplete> {
+    fn declaration(&mut self) -> Result<(), NormalizationStepLimit> {
         let next = self.declarations.saturating_add(1);
-        self.charge(
-            Charge::new(NormalizationChargePoint::NormalizeDeclaration)
+        self.visit(
+            StepVisit::new(NormalizationStage::NormalizeDeclaration)
                 .size(NormalizationLimitKind::EffectiveDeclarations, next),
         )?;
         self.declarations = next;
@@ -4266,7 +4266,7 @@ pub fn normalize_with_meter(
     limits: ModelNormalizationLimits,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> (NormalizeOutcome, NormalizationMeter) {
+) -> (NormalizeOutcome, NormalizationSteps) {
     let (body, meter) = normalize_body(domain_package, limits, bounds, storage);
     (
         into_outcome(body, &meter, || Arc::new(domain_package.clone())),
@@ -4282,8 +4282,8 @@ fn normalize_body(
     limits: ModelNormalizationLimits,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> (Result<(ViewBody, RecordIndex), Denial>, NormalizationMeter) {
-    let mut meter = NormalizationMeter::new(limits).with_cancel(bounds.cancel().clone());
+) -> (Result<(ViewBody, RecordIndex), Denial>, NormalizationSteps) {
+    let mut meter = NormalizationSteps::new(limits).with_cancel(bounds.cancel().clone());
     let body = build(domain_package, &mut meter, bounds, storage);
     (body, meter)
 }
@@ -4316,7 +4316,7 @@ fn completed_view(
 /// unit's selections.
 pub fn normalize_on(
     domain_package: &DomainPackage,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> NormalizeOutcome {
@@ -4326,7 +4326,7 @@ pub fn normalize_on(
 
 fn into_outcome(
     body: Result<(ViewBody, RecordIndex), Denial>,
-    meter: &NormalizationMeter,
+    meter: &NormalizationSteps,
     package: impl FnOnce() -> Arc<DomainPackage>,
 ) -> NormalizeOutcome {
     match body {

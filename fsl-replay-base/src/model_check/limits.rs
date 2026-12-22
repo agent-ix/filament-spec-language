@@ -86,7 +86,7 @@ impl ModelCheckLimit {
             Self::IdentityInputBytes => "input_bytes",
             Self::CertificateMaxEdges => "max_certificate_edges",
             Self::CertificateMaxBytes => "max_certificate_bytes",
-            Self::CertificateMaxWorkingBytes => "max_working_bytes",
+            Self::CertificateMaxWorkingBytes => "max_stepsing_bytes",
             Self::CertificateMaxRank => "max_rank",
             Self::ValueCheckMaxCases | Self::ContractCheckMaxCases => "max_cases",
             Self::ScheduleMaxDemandPoints => "max_demand_points",
@@ -95,7 +95,7 @@ impl ModelCheckLimit {
             Self::I2Edges => "edges",
             Self::I2Occurrences => "occurrences",
             Self::I2Diagnostics => "diagnostics",
-            Self::I2WorkUnits => "work_units",
+            Self::I2Steps => "steps",
         }
     }
 
@@ -117,7 +117,7 @@ impl ModelCheckLimit {
             S::I2Edges => Some(Self::I2Edges),
             S::I2Occurrences => Some(Self::I2Occurrences),
             S::I2Diagnostics => Some(Self::I2Diagnostics),
-            S::I2WorkUnits => Some(Self::I2WorkUnits),
+            S::I2Steps => Some(Self::I2Steps),
             _ => None,
         }
     }
@@ -180,7 +180,7 @@ impl ModelCheckLimit {
             Self::IdentityInputBytes => "identity.input_bytes",
             Self::CertificateMaxEdges => "certificate_check.max_certificate_edges",
             Self::CertificateMaxBytes => "certificate_check.max_certificate_bytes",
-            Self::CertificateMaxWorkingBytes => "certificate_check.max_working_bytes",
+            Self::CertificateMaxWorkingBytes => "certificate_check.max_stepsing_bytes",
             Self::CertificateMaxRank => "certificate_check.max_rank",
             Self::ValueCheckMaxCases => "value_check.max_cases",
             Self::ContractCheckMaxCases => "contract_check.max_cases",
@@ -190,7 +190,7 @@ impl ModelCheckLimit {
             Self::I2Edges => "i2.edges",
             Self::I2Occurrences => "i2.occurrences",
             Self::I2Diagnostics => "i2.diagnostics",
-            Self::I2WorkUnits => "i2.work_units",
+            Self::I2Steps => "i2.steps",
         }
     }
 }
@@ -259,7 +259,7 @@ impl ReachedLimit {
             ModelCheckLimit::I2Edges,
             ModelCheckLimit::I2Occurrences,
             ModelCheckLimit::I2Diagnostics,
-            ModelCheckLimit::I2WorkUnits,
+            ModelCheckLimit::I2Steps,
             ModelCheckLimit::Statistical(
                 crate::limits::statistical_limits::StatisticalLimit::MaxSamples,
             ),
@@ -429,7 +429,7 @@ mod tests {
             ModelCheckLimit::I2Edges => ("edges", "i2.edges"),
             ModelCheckLimit::I2Occurrences => ("occurrences", "i2.occurrences"),
             ModelCheckLimit::I2Diagnostics => ("diagnostics", "i2.diagnostics"),
-            ModelCheckLimit::I2WorkUnits => ("work_units", "i2.work_units"),
+            ModelCheckLimit::I2Steps => ("steps", "i2.steps"),
             ModelCheckLimit::SolverSteps => ("max_solver_steps", "hybrid.max_solver_steps"),
             ModelCheckLimit::SmtMaxSolverSteps => ("max_solver_steps", "smt.max_solver_steps"),
             ModelCheckLimit::SmtMaxSolverTime => ("max_solver_time", "smt.max_solver_time"),
@@ -520,7 +520,7 @@ mod tests {
                 "certificate_check.max_certificate_bytes",
             ),
             ModelCheckLimit::CertificateMaxWorkingBytes => {
-                ("max_working_bytes", "certificate_check.max_working_bytes")
+                ("max_stepsing_bytes", "certificate_check.max_stepsing_bytes")
             }
             ModelCheckLimit::CertificateMaxRank => ("max_rank", "certificate_check.max_rank"),
         }
@@ -580,7 +580,7 @@ mod tests {
             ModelCheckLimit::I2Edges,
             ModelCheckLimit::I2Occurrences,
             ModelCheckLimit::I2Diagnostics,
-            ModelCheckLimit::I2WorkUnits,
+            ModelCheckLimit::I2Steps,
             ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
             ModelCheckLimit::Statistical(StatisticalLimit::MaxDraws),
             ModelCheckLimit::Statistical(StatisticalLimit::MaxCycleSteps),

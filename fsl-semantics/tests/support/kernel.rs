@@ -138,7 +138,7 @@ pub(crate) fn normalize_with_meter(
     limits: ModelNormalizationLimits,
 ) -> (
     NormalizeOutcome,
-    fsl_semantics::model::accounting::NormalizationMeter,
+    fsl_semantics::model::accounting::NormalizationSteps,
 ) {
     fsl_semantics::model::normalize::normalize_with_meter(
         domain_package,

@@ -106,7 +106,7 @@ pub fn assert_route_refusals<T: Labelled>(
             &bytes,
             NativeRunLimits {
                 max_input_bytes: length - 1,
-                max_working_bytes: u64::MAX,
+                max_stepsing_bytes: u64::MAX,
             }
         ),
         Err(NativeRunReadError::Read(_))
@@ -116,7 +116,7 @@ pub fn assert_route_refusals<T: Labelled>(
             &bytes,
             NativeRunLimits {
                 max_input_bytes: u64::MAX,
-                max_working_bytes: 1,
+                max_stepsing_bytes: 1,
             }
         ),
         Err(NativeRunReadError::WorkingBytes { .. })

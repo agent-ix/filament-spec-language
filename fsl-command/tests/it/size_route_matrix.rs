@@ -738,7 +738,7 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
     assert_eq!(limit.limit_kind.setting(), Setting::ModelDeclarationRecords);
     assert_eq!(limit.limit, 999);
     assert_eq!(limit.consumed, 999);
-    assert_eq!(limit.next_charge, 1_000);
+    assert_eq!(limit.next_steps, 1_000);
     assert_eq!(refusal.cause.cause(), Some("insufficient-next-charge"));
 }
 
@@ -778,7 +778,7 @@ fn compile_admits_the_one_thousand_link_inheritance_and_redefinition_variants() 
     assert_eq!(limit.limit_kind.setting(), Setting::ModelAncestorSteps);
     assert_eq!(limit.limit, 999);
     assert_eq!(limit.consumed, 999);
-    assert_eq!(limit.next_charge, 1);
+    assert_eq!(limit.next_steps, 1);
 
     let redefinition = chain_model("Redefine", true);
     let redefinition_directory = tempfile::tempdir().expect("redefinition workspace");
@@ -820,7 +820,7 @@ fn compile_admits_the_one_thousand_link_inheritance_and_redefinition_variants() 
     };
     assert_eq!(limit.limit_kind.setting(), Setting::ModelDerivationFacts);
     assert_eq!(limit.limit, 1_504_501);
-    assert_eq!(limit.next_charge, 1_504_502);
+    assert_eq!(limit.next_steps, 1_504_502);
 }
 
 /// The 100,000-value sequence keeps model intake and source/S3/emission

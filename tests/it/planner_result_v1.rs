@@ -189,7 +189,7 @@ fn changed_premises_pool_discharge_and_effective_limit_invalidate_prior_evidence
     );
 
     let mut changed_limit = pair.request().clone();
-    changed_limit["limits"] = json!({"max_work": 100});
+    changed_limit["limits"] = json!({"max_steps": 100});
     assert_eq!(
         pair.freshness(Some(&changed_limit))
             .expect("compares request"),

@@ -9,7 +9,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{IntakeLimits, SourceIdentity};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationChargePoint, NormalizationMeter,
+    ModelNormalizationLimits, NormalizationStage, NormalizationSteps,
 };
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ProcessStepKind};
 use fsl_semantics::model::intake::{admit, meaning};
@@ -499,10 +499,10 @@ fn scalar_original_has_no_effective_entry_or_extra_charge() {
         crate::kernel::normalize_with_meter(&control, ModelNormalizationLimits::UNLIMITED);
     assert!(matches!(control_outcome, NormalizeOutcome::Completed(_)));
     for charge in [
-        NormalizationChargePoint::NormalizeFact,
-        NormalizationChargePoint::NormalizeDeclaration,
+        NormalizationStage::NormalizeFact,
+        NormalizationStage::NormalizeDeclaration,
     ] {
-        let count = |meter: &fsl_semantics::model::accounting::NormalizationMeter| {
+        let count = |meter: &fsl_semantics::model::accounting::NormalizationSteps| {
             meter
                 .admitted_charges()
                 .iter()
@@ -677,12 +677,12 @@ fn assert_process_missing_event_refusal(document: &Value, reference: &str) {
 /// FR-506-AC-1: `normalize.record` is charged once per declaration record
 /// intake builds from a domain-package IR node. Nested operation parameters,
 /// results, frame entries and variant cases are not separate records.
-fn assert_record_charge_count(meter: &NormalizationMeter, expected: usize) {
+fn assert_record_charge_count(meter: &NormalizationSteps, expected: usize) {
     assert_eq!(
         meter
             .admitted_charges()
             .iter()
-            .filter(|charge| **charge == NormalizationChargePoint::NormalizeRecord)
+            .filter(|charge| **charge == NormalizationStage::NormalizeRecord)
             .count(),
         expected,
         "TC-235 normalize.record charge count",
@@ -977,7 +977,7 @@ fn tc235_m01_literal_k2_is_admitted_as_declared() {
         meter
             .admitted_charges()
             .iter()
-            .filter(|charge| **charge == NormalizationChargePoint::NormalizeRecord)
+            .filter(|charge| **charge == NormalizationStage::NormalizeRecord)
             .count(),
         21,
         "M01 charges normalize.record once per original declaration",

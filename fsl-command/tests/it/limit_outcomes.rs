@@ -109,7 +109,7 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
     // Evaluation work is bounded by the route context rather than setting operands.
     for name in names
         .into_iter()
-        .filter(|setting| !setting.name().ends_with("work_units"))
+        .filter(|setting| !setting.name().ends_with("steps"))
     {
         // The same parser a caller goes through decides which counts must be positive.
         let bound = u64::from(name.is_positive_count());

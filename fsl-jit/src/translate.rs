@@ -31,7 +31,7 @@ use filament_exact::{
 use filament_semantic_value::declaration::CheckedEquality;
 use filament_semantic_value::declaration::EqualityOperand;
 use filament_semantic_value::location::ExpressionLocation;
-use fsl_eval::execution::{PrepareFailure, PrepareMeter};
+use fsl_eval::execution::{PrepareFailure, PrepareSteps};
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
@@ -489,7 +489,7 @@ pub(crate) struct Compiler<'a, 'g, 'm> {
     graph: &'g SourceCheckedGraph,
     coverage: &'a fsl_eval::execution::BackendCoverage,
     ops: &'a mut Vec<Op<'g>>,
-    meter: &'a mut PrepareMeter<'m>,
+    meter: &'a mut PrepareSteps<'m>,
     state: HashMap<usize, State>,
     recursive_group: HashMap<usize, usize>,
     analyzed_functions: HashSet<usize>,
@@ -519,7 +519,7 @@ struct Emitter<'a, 'b, 'g, 'm> {
     /// Direct child values supplied by a suspended parent continuation.
     resume_values: Vec<(filament_checked::node::NodeId, Clif, Ty, bool)>,
     last_emitted: Option<(filament_checked::node::NodeId, bool)>,
-    meter: &'a mut PrepareMeter<'m>,
+    meter: &'a mut PrepareSteps<'m>,
     terminated: bool,
     /// A backend invariant a code-generation step could not uphold.
     refused: Option<&'static str>,
@@ -532,7 +532,7 @@ impl<'a, 'g, 'm> Compiler<'a, 'g, 'm> {
         graph: &'g SourceCheckedGraph,
         coverage: &'a fsl_eval::execution::BackendCoverage,
         ops: &'a mut Vec<Op<'g>>,
-        meter: &'a mut PrepareMeter<'m>,
+        meter: &'a mut PrepareSteps<'m>,
     ) -> Self {
         Self {
             module,

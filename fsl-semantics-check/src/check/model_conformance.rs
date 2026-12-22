@@ -5,7 +5,7 @@
 use super::field_refinement::{checked_refinement_failures, RefinementObligation};
 use super::lowering::{AdmittedModel, ParentSlotFailure};
 use super::state_clause::{StateClauseDeclaration, TypedStateClause};
-use crate::model::accounting::{NormalizationIncomplete, NormalizationMeter};
+use crate::model::accounting::{NormalizationStepLimit, NormalizationSteps};
 use crate::model::conformance::{self, ConformanceCheckOutcome, ConformanceOutcome};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::SelectedModel;
@@ -57,7 +57,7 @@ impl std::hash::Hash for ModelConformanceFailure {
 
 pub(crate) enum StageDenial {
     Refused(Vec<ModelConformanceFailure>),
-    Incomplete(NormalizationIncomplete),
+    Incomplete(NormalizationStepLimit),
     MissingModel(String),
     /// A staged-admission read was refused.
     Pending(PendingFieldFailure),
@@ -65,8 +65,8 @@ pub(crate) enum StageDenial {
     Stopped(filament_exact::Stop),
 }
 
-impl From<NormalizationIncomplete> for StageDenial {
-    fn from(incomplete: NormalizationIncomplete) -> Self {
+impl From<NormalizationStepLimit> for StageDenial {
+    fn from(incomplete: NormalizationStepLimit) -> Self {
         Self::Incomplete(incomplete)
     }
 }
@@ -171,7 +171,7 @@ fn identity_bytes(model: &SelectedModel) -> &[u8] {
 /// stage.
 pub(crate) fn check(
     selected: &[SelectedModel],
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     models: &[AdmittedModel],
     forms: &[StateClauseDeclaration],
     checked: &[TypedStateClause],
@@ -271,7 +271,7 @@ pub(crate) fn check(
 mod tests {
     use super::*;
     use crate::model::accounting::{
-        ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
+        ModelNormalizationLimits, NormalizationStage, NormalizationLimitKind,
     };
     use crate::model::domain_package::{
         DomainPackage, FieldMemberRecord, Multiplicity, NativeValueType, ObjectTypeRecord,
@@ -335,7 +335,7 @@ mod tests {
 
     fn admitted(
         limits: ModelNormalizationLimits,
-    ) -> (Vec<SelectedModel>, NormalizationMeter, Vec<AdmittedModel>) {
+    ) -> (Vec<SelectedModel>, NormalizationSteps, Vec<AdmittedModel>) {
         let group = SelectedModels::fixture(
             "M",
             fsl_foundation::Span { start: 0, end: 1 },
@@ -366,7 +366,7 @@ mod tests {
     #[trace("TC-196")]
     fn completed_stage_retains_each_axis_and_member_pair_after_checked_clauses() {
         let (selected, mut meter, models) = admitted(ModelNormalizationLimits::UNLIMITED);
-        let before = meter.consumed(NormalizationLimitKind::WorkUnits);
+        let before = meter.consumed(NormalizationLimitKind::Steps);
         let Err(StageDenial::Refused(failures)) =
             check(&selected, &mut meter, &models, &[], &[], None, crate::check::test_exact::exact())
         else {
@@ -404,7 +404,7 @@ mod tests {
             .iter()
             .all(|failure| failure.writer.is_none() && failure.obligation.is_none()));
         assert_eq!(
-            meter.consumed(NormalizationLimitKind::WorkUnits),
+            meter.consumed(NormalizationLimitKind::Steps),
             before + 6
         );
     }

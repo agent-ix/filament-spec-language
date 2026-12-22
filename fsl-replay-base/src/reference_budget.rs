@@ -4,7 +4,7 @@
 //! Storage and cancellation come from the caller's route bounds; this owner
 //! only carries the normalization work counters a reference result pays.
 
-use fsl_semantics::model::accounting::{NormalizationChargePoint, NormalizationIncomplete};
+use fsl_semantics::model::accounting::{NormalizationStage, NormalizationStepLimit};
 
 #[derive(Clone, Copy)]
 enum ResultOwner<'a> {
@@ -19,14 +19,14 @@ enum ResultOwner<'a> {
 #[derive(Clone, Copy)]
 pub struct NormalizationReferenceBudget<'a> {
     owner: ResultOwner<'a>,
-    point: NormalizationChargePoint,
+    point: NormalizationStage,
 }
 
 impl<'a> NormalizationReferenceBudget<'a> {
     /// Charge the original source-unit model-admission meter at `point`.
     pub fn source(
         owner: &'a fsl_semantics::model::intake::SelectedModels,
-        point: NormalizationChargePoint,
+        point: NormalizationStage,
     ) -> Self {
         Self {
             owner: ResultOwner::Source(owner),
@@ -38,7 +38,7 @@ impl<'a> NormalizationReferenceBudget<'a> {
     pub fn snapshot(owner: &'a fsl_package_read::reference_catalog::ReferenceCatalog<'a>) -> Self {
         Self {
             owner: ResultOwner::Snapshot(owner),
-            point: NormalizationChargePoint::ReferenceResult,
+            point: NormalizationStage::ReferenceResult,
         }
     }
 
@@ -47,7 +47,7 @@ impl<'a> NormalizationReferenceBudget<'a> {
     /// # Errors
     /// The owner's normalization refusal; its counters keep every earlier
     /// charge.
-    pub fn charge(&self, units: u64) -> Result<(), NormalizationIncomplete> {
+    pub fn charge(&self, units: u64) -> Result<(), NormalizationStepLimit> {
         match self.owner {
             ResultOwner::Source(owner) => owner.charge_reference_work(self.point, units),
             ResultOwner::Snapshot(_) => Ok(()),
@@ -62,7 +62,7 @@ impl<'a> NormalizationReferenceBudget<'a> {
     pub fn owner_for(
         &self,
         reference: &filament_exact::ObjectReference,
-    ) -> Result<Option<&'a fsl_semantics::model::intake::NormalizedModel>, NormalizationIncomplete>
+    ) -> Result<Option<&'a fsl_semantics::model::intake::NormalizedModel>, NormalizationStepLimit>
     {
         match self.owner {
             ResultOwner::Source(_) => Ok(None),

@@ -4105,18 +4105,18 @@ fn parse_names_the_source_limit_field_it_reached() {
     );
     // The parser's own step count is bounded per token, including end of input.
     let scale =
-        match run(|limits, value| limits.work_units = usize::try_from(value).expect("small"))(1) {
+        match run(|limits, value| limits.steps = usize::try_from(value).expect("small"))(1) {
             Reached::Limit(limit) => limit.configured_bound(),
             Reached::Output | Reached::Budget { .. } => {
                 panic!("one step per token refuses the fixture at a stage limit")
             }
         };
     assert_field_with(
-        Setting::S1WorkUnits,
-        FoundationKind::WorkBudget,
+        Setting::S1Steps,
+        FoundationKind::StepBudget,
         256,
         |value| value * scale,
-        run(|limits, value| limits.work_units = usize::try_from(value).expect("small")),
+        run(|limits, value| limits.steps = usize::try_from(value).expect("small")),
     );
     // The byte ceiling reports the source's real length as the counter.
     let length = u128::try_from(bytes.len()).expect("a small length");
@@ -4880,7 +4880,7 @@ fn type_report_resolves_a_deep_body_without_rewalking_each_ancestry() {
         source_bytes: 1 << 28,
         tokens: 1 << 28,
         nodes: 1 << 28,
-        work_units: 1 << 20,
+        steps: 1 << 20,
         ..SourceLimits::default()
     };
     let identity = identity();

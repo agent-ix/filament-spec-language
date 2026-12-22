@@ -544,7 +544,7 @@ fn configured_with_starts<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
         caller_admission: None,
         operations,
         source_clock_identities: Vec::new(),
-        max_working_bytes: limits.document.storage_bytes,
+        max_stepsing_bytes: limits.document.storage_bytes,
         largest_key_bytes: 0,
     };
     Ok(builder)
@@ -3143,7 +3143,7 @@ struct Builder<'r, 'a, 'c, 'i, N: ProbabilityOperations> {
     caller_admission: Option<Rc<RefCell<N::Admission<'i>>>>,
     operations: N,
     source_clock_identities: Vec<Vec<u8>>,
-    max_working_bytes: u64,
+    max_stepsing_bytes: u64,
     largest_key_bytes: u64,
 }
 
@@ -3322,11 +3322,11 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 .ok_or_else(|| fault("legacy-working-storage-exists"))?
                 .get()
                 .checked_add(extra)
-                .is_none_or(|bytes| bytes > self.max_working_bytes)
+                .is_none_or(|bytes| bytes > self.max_stepsing_bytes)
         {
             return Err(ProductRefusal::Stopped(ProductStop::Limit {
                 limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                value: self.max_working_bytes,
+                value: self.max_stepsing_bytes,
             })
             .into());
         }

@@ -16,7 +16,7 @@ pub struct EmitLimits {
     /// (`output.projected_nodes`), used as given, including zero.
     pub projected_nodes: u64,
     /// Work for one consuming-use metadata construction, across all roots.
-    pub use_location_work_units: u64,
+    pub use_location_steps: u64,
     /// Logical ownership for that producer's rows, copies and scratch data.
     pub use_location_storage: u64,
     /// The caller's I2 read limits for a read-back of this emission
@@ -33,7 +33,7 @@ impl EmitLimits {
         Self {
             output_bytes,
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
+            use_location_steps: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
             use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
             read: None,
         }
@@ -73,8 +73,8 @@ impl EmitLimits {
     /// State the original caller's independent producer allowances.
     #[must_use]
     #[implements("FR-255-AC-50")]
-    pub const fn with_use_location_limits(mut self, work_units: u64, storage: u64) -> Self {
-        self.use_location_work_units = work_units;
+    pub const fn with_use_location_limits(mut self, steps: u64, storage: u64) -> Self {
+        self.use_location_steps = steps;
         self.use_location_storage = storage;
         self
     }
@@ -105,8 +105,8 @@ impl fsl_foundation::SettingLimits for EmitLimits {
                 self.projected_nodes,
             ),
             (
-                fsl_foundation::Setting::EmitUseLocationWorkUnits,
-                self.use_location_work_units,
+                fsl_foundation::Setting::EmitUseLocationSteps,
+                self.use_location_steps,
             ),
             (
                 fsl_foundation::Setting::EmitUseLocationStorage,
@@ -119,8 +119,8 @@ impl fsl_foundation::SettingLimits for EmitLimits {
         match setting {
             fsl_foundation::Setting::EmitOutputBytes => self.output_bytes = bound,
             fsl_foundation::Setting::OutputProjectedNodes => self.projected_nodes = bound,
-            fsl_foundation::Setting::EmitUseLocationWorkUnits => {
-                self.use_location_work_units = bound
+            fsl_foundation::Setting::EmitUseLocationSteps => {
+                self.use_location_steps = bound
             }
             fsl_foundation::Setting::EmitUseLocationStorage => self.use_location_storage = bound,
             _ => return false,

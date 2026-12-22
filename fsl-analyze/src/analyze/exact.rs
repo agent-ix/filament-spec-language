@@ -1051,7 +1051,7 @@ fn is_nested_timed_profile(
 }
 
 /// A dense exact linear system that would not fit the working-storage ceiling:
-/// the run stopped at `certificate_check.max_working_bytes` before building it.
+/// the run stopped at `certificate_check.max_stepsing_bytes` before building it.
 fn working_bytes_limit(
     limits: &crate::exact_probabilistic::ExactProbLimits,
     subject: SubjectLimits<'_>,

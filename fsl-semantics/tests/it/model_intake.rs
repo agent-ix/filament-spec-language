@@ -7,7 +7,7 @@ use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::selection::ModelSelection;
 use fsl_foundation::{Code, Span};
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind, NormalizationMeter,
+    ModelNormalizationLimits, NormalizationStage, NormalizationLimitKind, NormalizationSteps,
 };
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::index::ModelIndex;
@@ -327,8 +327,8 @@ fn multiplicity_one(lower: u64, upper: Option<u64>) -> serde_json::Value {
     })
 }
 
-fn default_meter() -> NormalizationMeter {
-    NormalizationMeter::new(ModelNormalizationLimits::default())
+fn default_meter() -> NormalizationSteps {
+    NormalizationSteps::new(ModelNormalizationLimits::default())
 }
 
 fn key(package: &str, identity: &str) -> DeclarationKey {
@@ -866,7 +866,7 @@ fn duplicate_package_documents_refuse_and_one_identity_can_have_two_aliases() {
 #[test]
 fn unit_intake_projection_work_scales_linearly_for_flat_record_fields() {
     let package_identity = "test/unit-intake-scaling";
-    let mut work_units = Vec::new();
+    let mut steps = Vec::new();
     for count in [1_000, 4_000, 16_000] {
         let document = unit_intake_scale_document(package_identity, count);
         let mut packages = ModelPackageInput::new();
@@ -885,15 +885,15 @@ fn unit_intake_projection_work_scales_linearly_for_flat_record_fields() {
         .unwrap_or_else(|refusal| panic!("{count} record fields admit: {refusal:?}"));
         assert_eq!(selected.len(), 1);
         assert_eq!(selected.exact_field_rows().len(), count);
-        let consumed = selected.consumed(NormalizationLimitKind::WorkUnits);
-        eprintln!("unit-intake-scale N={count} WorkUnits={consumed}");
-        work_units.push(consumed);
+        let consumed = selected.consumed(NormalizationLimitKind::Steps);
+        eprintln!("unit-intake-scale N={count} Steps={consumed}");
+        steps.push(consumed);
     }
-    let ratio_1 = work_units[1] as f64 / work_units[0] as f64;
-    let ratio_2 = work_units[2] as f64 / work_units[1] as f64;
+    let ratio_1 = steps[1] as f64 / steps[0] as f64;
+    let ratio_2 = steps[2] as f64 / steps[1] as f64;
     eprintln!("unit-intake-scale ratios={ratio_1:.4},{ratio_2:.4}");
-    assert!(work_units[1] <= 5 * work_units[0], "4x ratio={ratio_1:.4}");
-    assert!(work_units[2] <= 5 * work_units[1], "4x ratio={ratio_2:.4}");
+    assert!(steps[1] <= 5 * steps[0], "4x ratio={ratio_1:.4}");
+    assert!(steps[2] <= 5 * steps[1], "4x ratio={ratio_2:.4}");
 }
 
 #[trace("TC-434")]
@@ -912,9 +912,9 @@ fn unit_intake_projection_charge_denial_returns_no_selected_models() {
     let (outcome, meter) =
         crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
     assert!(matches!(outcome, NormalizeOutcome::Completed(_)));
-    let normalization_work = meter.consumed(NormalizationLimitKind::WorkUnits);
+    let normalization_work = meter.consumed(NormalizationLimitKind::Steps);
     let limits = ModelNormalizationLimits {
-        work_units: normalization_work,
+        steps: normalization_work,
         ..ModelNormalizationLimits::default()
     };
     let mut packages = ModelPackageInput::new();
@@ -931,13 +931,13 @@ fn unit_intake_projection_charge_denial_returns_no_selected_models() {
     let fsl_semantics::model::intake::UnitIntakeCause::Limit(incomplete) = refusal.cause else {
         panic!("expected a work limit denial, got {refusal:?}");
     };
-    assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
+    assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
     assert_eq!(incomplete.limit, normalization_work);
     assert_eq!(incomplete.consumed, normalization_work);
-    assert_eq!(incomplete.next_charge, 1);
+    assert_eq!(incomplete.next_steps, 1);
     assert_eq!(
-        incomplete.charge_point,
-        fsl_semantics::model::accounting::NormalizationChargePoint::NormalizeDeclaration
+        incomplete.step_stage,
+        fsl_semantics::model::accounting::NormalizationStage::NormalizeDeclaration
     );
 }
 
@@ -1499,7 +1499,7 @@ fn y10_a_systems_kind_comes_from_the_construct_meaning_not_the_kind_name() {
         meter
             .admitted_charges()
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::SystemsKind)
+            .filter(|point| **point == NormalizationStage::SystemsKind)
             .count(),
         3,
         "Flow, SysPump and PumpOut are charged; Probe has no systems kind"
@@ -1625,8 +1625,8 @@ fn charges_normalize_record_once_per_intake_declaration() {
             );
             assert_eq!(incomplete.limit, 1);
             assert_eq!(
-                incomplete.charge_point,
-                NormalizationChargePoint::NormalizeRecord
+                incomplete.step_stage,
+                NormalizationStage::NormalizeRecord
             );
         }
         other => panic!("expected Incomplete at normalize.record, got {other:?}"),

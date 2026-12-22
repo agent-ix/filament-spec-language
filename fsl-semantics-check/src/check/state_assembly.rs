@@ -121,7 +121,7 @@ impl StateModelAssembly for StateModel {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<&TypeEnvironment, StateObjectTypesFailure> {
-        use crate::model::accounting::NormalizationChargePoint;
+        use crate::model::accounting::NormalizationStage;
         let exact = Exact::new(bounds, storage);
         let mut read: Option<TypeEnvironment> = None;
         for source in sources {
@@ -142,7 +142,7 @@ impl StateModelAssembly for StateModel {
                 })?;
             owner
                 .charge_reference_work(
-                    NormalizationChargePoint::NormalizeDeclaration,
+                    NormalizationStage::NormalizeDeclaration,
                     u64::try_from(dense_declaration_count(view)).unwrap_or(u64::MAX)
                         .saturating_add(original_union_key_work(types)),
                 )
@@ -195,7 +195,7 @@ impl StateModelAssembly for StateModel {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<&TypeEnvironment, StateObjectTypesFailure> {
-        use crate::model::accounting::NormalizationChargePoint;
+        use crate::model::accounting::NormalizationStage;
         let owners = self.normalized_models.clone().ok_or_else(|| {
             StateObjectTypesFailure::Admission(observation_admission(
                 "state-object-types-need-retained-owners",
@@ -212,7 +212,7 @@ impl StateModelAssembly for StateModel {
             }
             owner
                 .charge_reference_work(
-                    NormalizationChargePoint::NormalizeDeclaration,
+                    NormalizationStage::NormalizeDeclaration,
                     u64::try_from(declarations).unwrap_or(u64::MAX)
                         .saturating_add(original_union_key_work(types)),
                 )

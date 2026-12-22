@@ -105,7 +105,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::check::PackageDeclarations;
 use super::lowering::{AdmittedModel, ModelClause};
-use crate::model::accounting::NormalizationMeter;
+use crate::model::accounting::NormalizationSteps;
 use crate::model::dispatch::{
     link_dispatch_counted, DispatchLinkOutcome, FamilySteps, GeneralizationClosure,
     LinkCheckOutcome,
@@ -527,7 +527,7 @@ fn ancestor_closure(
             continue;
         }
         if let Some(parent) = redefinition_parents.get(&current) {
-            steps.charge(&current).map_err(family_steps_exceeded)?;
+            steps.visit(&current).map_err(family_steps_exceeded)?;
             pending.push_back(parent.clone());
         }
     }
@@ -590,7 +590,7 @@ fn effective_terms(
         let Some(parent) = redefinition_parents.get(&current) else {
             break None;
         };
-        steps.charge(&current).map_err(family_steps_exceeded)?;
+        steps.visit(&current).map_err(family_steps_exceeded)?;
         current = parent.clone();
     };
 
@@ -1010,7 +1010,7 @@ pub fn checked_dispatch_operation(
     clauses: &OperationClauses,
     source: fsl_foundation::source::provenance::RawSourceRef,
     package_name: String,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
@@ -1042,7 +1042,7 @@ pub(crate) fn checked_dispatch_core(
     clauses: &OperationClauses,
     source: fsl_foundation::source::provenance::RawSourceRef,
     package_name: String,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     exact: super::exact_ops::Exact<'_>,
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
@@ -1616,8 +1616,8 @@ mod tests {
                 assert_eq!(field("actual"), (limit + 1).to_string());
                 assert_eq!(field("limit_kind"), "family_steps");
                 assert_eq!(field("consumed"), limit.to_string());
-                assert_eq!(field("next_charge"), "1");
-                assert_eq!(field("charge_point"), "model.family-edge");
+                assert_eq!(field("next_steps"), "1");
+                assert_eq!(field("step_stage"), "model.family-edge");
                 assert_eq!(field("stage"), "model-normalization");
                 assert_eq!(field("accounting_contract"), "ModelNormalizationLimitsV1");
             }

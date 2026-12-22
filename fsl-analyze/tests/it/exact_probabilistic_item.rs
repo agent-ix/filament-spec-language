@@ -874,7 +874,7 @@ fn analyzer_document_budgets_preserve_stage_specific_stops_without_certification
         assert_eq!(
             expected.setting(),
             if storage {
-                "certificate_check.max_working_bytes"
+                "certificate_check.max_stepsing_bytes"
             } else {
                 "certificate_check.max_certificate_bytes"
             }

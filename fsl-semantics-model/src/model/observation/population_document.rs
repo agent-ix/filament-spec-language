@@ -399,7 +399,7 @@ mod tests {
     };
     use crate::model::normalize::{normalize, ModelRefusalCause, NormalizeOutcome};
     use crate::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
     use filament_checked::key::DeclarationKey;
@@ -546,12 +546,12 @@ mod tests {
     fn binding_attempt(
         view: &EffectiveView,
         members: Vec<PopulationMember>,
-        work_units: u64,
+        steps: u64,
     ) -> AdmissionOutcome {
         let expected_charges =
-            work_units.min(u64::try_from(members.len()).expect("fixture size") + 1);
-        let mut meter = AdmissionMeter::new(PopulationAdmissionLimits {
-            work_units,
+            steps.min(u64::try_from(members.len()).expect("fixture size") + 1);
+        let mut meter = AdmissionSteps::new(PopulationAdmissionLimits {
+            steps,
             ..PopulationAdmissionLimits::UNLIMITED
         });
         let outcome = admit_binding(
@@ -569,16 +569,16 @@ mod tests {
         );
         assert_eq!(meter.admission_count(), expected_charges);
         assert_eq!(
-            meter.consumed(crate::model::population::AdmissionLimitKind::WorkUnits),
+            meter.consumed(crate::model::population::AdmissionLimitKind::Steps),
             expected_charges
         );
         if let AdmissionOutcome::Incomplete(incomplete) = &outcome {
             assert_eq!(
-                incomplete.charge_point,
-                crate::model::population::AdmissionChargePoint::BindingSubsetValue
+                incomplete.step_stage,
+                crate::model::population::AdmissionStage::BindingSubsetValue
             );
             assert_eq!(incomplete.consumed, 3);
-            assert_eq!(incomplete.next_charge, 1);
+            assert_eq!(incomplete.next_steps, 1);
         }
         outcome
     }
@@ -632,8 +632,8 @@ mod tests {
         let view = binding_view(ValueType::Integer);
         let member = binding_member("a", integer(1), integer(2));
         let comparisons = std::cell::Cell::new(0);
-        let mut meter = AdmissionMeter::new(PopulationAdmissionLimits {
-            work_units: 0,
+        let mut meter = AdmissionSteps::new(PopulationAdmissionLimits {
+            steps: 0,
             ..PopulationAdmissionLimits::UNLIMITED
         });
         let outcome = crate::model::population::check_subsetting(
@@ -822,9 +822,9 @@ mod tests {
             (0x7ff8000000000001, 0x7ff8000000000001, true),
             (0x7ff8000000000001, 0x7ff8000000000002, false),
         ] {
-            let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-            let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-            let mut frame_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+            let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+            let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+            let mut frame_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
             let outcome = admit_invocation_bound(
                 context,
                 &document(pre),

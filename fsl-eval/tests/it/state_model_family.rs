@@ -28,7 +28,7 @@ use fsl_semantics::model::intake::SelectedModel;
 use fsl_semantics::model::normalize::EffectiveView;
 use fsl_semantics::model::observation::{AdmittedObservations, DocumentRef};
 use fsl_semantics::model::population::{
-    admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
+    admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
     PopulationMember,
 };
 use ix_trace_rs::trace;
@@ -416,7 +416,7 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
         &key(POPULATION),
         GeneralizationClosure::Closed,
         Some(3),
-        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &mut AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     ) {
@@ -511,7 +511,7 @@ fn source_lookup_function_carries_model_refusal_and_present_control_completes() 
         &key(POPULATION),
         GeneralizationClosure::Closed,
         Some(3),
-        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &mut AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     ) {

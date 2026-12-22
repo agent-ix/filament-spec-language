@@ -43,8 +43,8 @@
 use std::collections::HashSet;
 
 use crate::model::accounting::{
-    Charge, NormalizationChargePoint, NormalizationIncomplete, NormalizationLimitKind,
-    NormalizationMeter,
+    StepVisit, NormalizationStage, NormalizationStepLimit, NormalizationLimitKind,
+    NormalizationSteps,
 };
 use crate::model::index::ModelIndex;
 use crate::model::normalize::{EffectiveView, ModelRefusal, ModelRefusalCause};
@@ -154,7 +154,7 @@ pub enum LinkCheckOutcome {
     Refused(ModelRefusal),
     /// A `ModelNormalizationLimitsV1` ceiling denied a charge mid-link: a
     /// meter counter, or `family_steps` in the family walk.
-    Incomplete(NormalizationIncomplete),
+    Incomplete(NormalizationStepLimit),
     /// The generalization closure was not [`GeneralizationClosure::Closed`].
     OpenClosure(UnclosedMethodSet),
 }
@@ -187,8 +187,8 @@ impl<'a> FamilySteps<'a> {
         }
     }
 
-    /// Charges the `redefines` edge of `redefining` before a walk follows it.
-    pub fn charge(&mut self, redefining: &DeclarationKey) -> Result<(), ModelRefusal> {
+    /// Records the `redefines` edge of `redefining` before a walk follows it.
+    pub fn visit(&mut self, redefining: &DeclarationKey) -> Result<(), ModelRefusal> {
         if self.followed.contains(redefining) {
             return Ok(());
         }
@@ -212,13 +212,13 @@ impl<'a> FamilySteps<'a> {
     }
 
     /// The typed incomplete record for a direct dispatch-link outcome.
-    pub(crate) fn incomplete(&self) -> NormalizationIncomplete {
-        NormalizationIncomplete {
+    pub(crate) fn incomplete(&self) -> NormalizationStepLimit {
+        NormalizationStepLimit {
             limit_kind: NormalizationLimitKind::FamilySteps,
             limit: self.limit,
             consumed: u64::try_from(self.followed.len()).unwrap_or(u64::MAX),
-            next_charge: 1,
-            charge_point: NormalizationChargePoint::ModelFamilyEdge,
+            next_steps: 1,
+            step_stage: NormalizationStage::ModelFamilyEdge,
         }
     }
 }
@@ -245,7 +245,7 @@ fn build_family(
             if operation.redefines.as_ref() == Some(&target)
                 && visited.insert(operation.key.clone())
             {
-                steps.charge(&operation.key)?;
+                steps.visit(&operation.key)?;
                 family.push(operation.key.clone());
                 frontier.push(operation.key.clone());
             }
@@ -284,7 +284,7 @@ pub fn link_dispatch(
     view: &EffectiveView,
     original: &DeclarationKey,
     closure: GeneralizationClosure,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
 ) -> LinkCheckOutcome {
     let mut steps = FamilySteps::new(original, meter.limits().family_steps);
     link_dispatch_counted(view, original, closure, meter, &mut steps)
@@ -297,7 +297,7 @@ pub fn link_dispatch_counted(
     view: &EffectiveView,
     original: &DeclarationKey,
     closure: GeneralizationClosure,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     steps: &mut FamilySteps<'_>,
 ) -> LinkCheckOutcome {
     if matches!(closure, GeneralizationClosure::Open) {
@@ -363,7 +363,7 @@ pub fn link_dispatch_counted(
 
     for subtype in &subtypes {
         if let Err(incomplete) =
-            meter.charge(Charge::new(NormalizationChargePoint::DispatchSubtype))
+            meter.visit(StepVisit::new(NormalizationStage::DispatchSubtype))
         {
             return LinkCheckOutcome::Incomplete(incomplete);
         }
@@ -371,8 +371,8 @@ pub fn link_dispatch_counted(
         let mut applicable: Vec<DeclarationKey> = Vec::new();
         for candidate in &candidates {
             candidate_charges += 1;
-            if let Err(incomplete) = meter.charge(
-                Charge::new(NormalizationChargePoint::DispatchCandidate).size(
+            if let Err(incomplete) = meter.visit(
+                StepVisit::new(NormalizationStage::DispatchCandidate).size(
                     NormalizationLimitKind::DispatchCandidates,
                     candidate_charges,
                 ),
@@ -418,7 +418,7 @@ pub fn link_dispatch_counted(
         }
 
         if let Err(incomplete) =
-            meter.charge(Charge::new(NormalizationChargePoint::DispatchDominance))
+            meter.visit(StepVisit::new(NormalizationStage::DispatchDominance))
         {
             return LinkCheckOutcome::Incomplete(incomplete);
         }

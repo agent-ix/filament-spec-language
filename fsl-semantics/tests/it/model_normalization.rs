@@ -7,7 +7,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
+    ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
     NormalizationLimitKind,
 };
 use fsl_semantics::model::domain_package::{
@@ -1326,7 +1326,7 @@ fn n06_conflict_under_a_tight_fact_budget_is_incomplete_not_a_phase4_refusal() {
             assert_eq!(incomplete.limit_kind, NormalizationLimitKind::DerivationFacts);
             assert_eq!(incomplete.limit, 10);
             assert_eq!(incomplete.consumed, 10);
-            assert_eq!(incomplete.charge_point, NormalizationChargePoint::NormalizeFact);
+            assert_eq!(incomplete.step_stage, NormalizationStage::NormalizeFact);
         }
         other => panic!(
             "expected Incomplete at normalize.fact, not a phase-4 derivation-conflict refusal, got {other:?}"
@@ -1339,7 +1339,7 @@ fn n06_conflict_under_a_tight_fact_budget_is_incomplete_not_a_phase4_refusal() {
             assert_eq!(incomplete.limit_kind, NormalizationLimitKind::DerivationFacts);
             assert_eq!(incomplete.limit, 0);
             assert_eq!(incomplete.consumed, 0);
-            assert_eq!(incomplete.charge_point, NormalizationChargePoint::NormalizeFact);
+            assert_eq!(incomplete.step_stage, NormalizationStage::NormalizeFact);
         }
         other => panic!(
             "expected Incomplete at normalize.fact, not a redefinition-target refusal, got {other:?}"
@@ -1936,9 +1936,9 @@ fn n04_an_earlier_nodes_dangling_owner_outranks_a_later_nodes_malformed_key() {
 /// dangling owner (`UnknownOwner`) and `model.B`'s dangling generalization
 /// (`UnknownGeneral`). `"model.A.y" < "model.B"` as UTF-8 bytes
 /// (`model-complete.md`:73), so `A.y`'s own refusal is collected first.
-/// `work_units = 1` pins the exact boundary: only the first of the two
+/// `steps = 1` pins the exact boundary: only the first of the two
 /// `normalize.record` charges (`value-accounting.md`:489) admits, so intake
-/// is never consulted and neither refusal is ever reported; `work_units =
+/// is never consulted and neither refusal is ever reported; `steps =
 /// 2` admits both charges and reports both refusals.
 #[trace("FSpec-TC-195", "FSpec-FR-150-AC-3", "FSpec-FR-154")]
 #[test]
@@ -1952,17 +1952,17 @@ fn n08_every_normalize_record_charge_admits_before_intake_reports_both_refusals_
     );
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 1;
+    limits.steps = 1;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
-                NormalizationIncomplete {
-                    limit_kind: NormalizationLimitKind::WorkUnits,
+                NormalizationStepLimit {
+                    limit_kind: NormalizationLimitKind::Steps,
                     limit: 1,
                     consumed: 1,
-                    next_charge: 1,
-                    charge_point: NormalizationChargePoint::NormalizeRecord,
+                    next_steps: 1,
+                    step_stage: NormalizationStage::NormalizeRecord,
                 }
             );
         }
@@ -1970,7 +1970,7 @@ fn n08_every_normalize_record_charge_admits_before_intake_reports_both_refusals_
     }
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 2;
+    limits.steps = 2;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Refused(refusal) => {
             assert_refusals(
@@ -2042,7 +2042,7 @@ fn f1_deep_parallel_generalization_bounds_enumeration_instead_of_exploding() {
         derivation_facts: 1,
         effective_declarations: 1,
         dispatch_candidates: 0,
-        work_units: 1,
+        steps: 1,
         ancestor_steps: u64::MAX,
         family_steps: u64::MAX,
         intake: fsl_foundation::IntakeLimits::default(),
@@ -2250,7 +2250,7 @@ fn n01_charges_the_exact_ground_truth_sequence_in_order() {
         other => panic!("expected Completed, got {other:?}"),
     }
 
-    use NormalizationChargePoint::{
+    use NormalizationStage::{
         NormalizeCycleCheck, NormalizeDeclaration, NormalizeFact, NormalizeRecord,
     };
     let expected = vec![
@@ -2270,7 +2270,7 @@ fn n01_charges_the_exact_ground_truth_sequence_in_order() {
     ];
     assert_eq!(meter.admitted_charges().to_vec(), expected);
 
-    assert_eq!(meter.consumed(NormalizationLimitKind::WorkUnits), 13);
+    assert_eq!(meter.consumed(NormalizationLimitKind::Steps), 13);
 }
 
 /// A member's own inline `subsets` property adds no extra `normalize.record`
@@ -2297,7 +2297,7 @@ fn f1_a_members_own_subsets_property_charges_no_extra_normalize_record() {
         NormalizeOutcome::Completed(_) => {}
         other => panic!("expected Completed, got {other:?}"),
     }
-    use NormalizationChargePoint::{NormalizeDeclaration, NormalizeFact, NormalizeRecord};
+    use NormalizationStage::{NormalizeDeclaration, NormalizeFact, NormalizeRecord};
     let expected = vec![
         NormalizeRecord,
         NormalizeRecord,
@@ -2319,7 +2319,7 @@ fn f1_a_members_own_subsets_property_charges_no_extra_normalize_record() {
     let record_charges = meter
         .admitted_charges()
         .iter()
-        .filter(|c| **c == NormalizationChargePoint::NormalizeRecord)
+        .filter(|c| **c == NormalizationStage::NormalizeRecord)
         .count();
     assert_eq!(record_charges, domain_package.records.len());
     assert_eq!(record_charges, 4);
@@ -2344,15 +2344,15 @@ fn n02_charges_thirteen_facts_and_four_cycle_checks() {
     let admitted = meter.admitted_charges();
     let record_count = admitted
         .iter()
-        .filter(|point| **point == NormalizationChargePoint::NormalizeRecord)
+        .filter(|point| **point == NormalizationStage::NormalizeRecord)
         .count();
     let fact_count = admitted
         .iter()
-        .filter(|point| **point == NormalizationChargePoint::NormalizeFact)
+        .filter(|point| **point == NormalizationStage::NormalizeFact)
         .count();
     let cycle_check_count = admitted
         .iter()
-        .filter(|point| **point == NormalizationChargePoint::NormalizeCycleCheck)
+        .filter(|point| **point == NormalizationStage::NormalizeCycleCheck)
         .count();
     assert_eq!(record_count, 5, "A, B, C, D and A/x, no Supertype record");
     assert_eq!(
@@ -2363,7 +2363,7 @@ fn n02_charges_thirteen_facts_and_four_cycle_checks() {
         cycle_check_count, 4,
         "one cycle-check per direct supertype edge"
     );
-    assert_eq!(meter.consumed(NormalizationLimitKind::WorkUnits), 30);
+    assert_eq!(meter.consumed(NormalizationLimitKind::Steps), 30);
 }
 
 /// TC-196 R01: a closing generalization cycle (`model.A` -> `model.B` ->
@@ -2555,7 +2555,7 @@ fn fixture_wide_ancestry_single_redefiner(n_parents: usize) -> DomainPackage {
 /// is what a per-(type, record) charge wrongly did before this fix.
 ///
 /// Cross-checked against the crate by running it directly: with every
-/// other limit unlimited, `work_units = 52` (41 for every phase-2/3
+/// other limit unlimited, `steps = 52` (41 for every phase-2/3
 /// `normalize.record`/`normalize.fact`/`normalize.cycle-check` charge --
 /// `normalize.record` charges only this fixture's eight declaration
 /// records, never its seven `Supertype`/`Redefinition` records, which state
@@ -2568,15 +2568,15 @@ fn fixture_wide_ancestry_single_redefiner(n_parents: usize) -> DomainPackage {
 /// `2` at `B` + `2` at `C` + `6` at `D` (see
 /// `n06_redefine_facts_are_charged_as_normalize_fact_between_the_two_phase4_checks`
 /// below for the full count) -- are now charged as `normalize.fact` first,
-/// so `52` denies at the first of those instead. `work_units = 62`
+/// so `52` denies at the first of those instead. `steps = 62`
 /// (`52 + 10`) is the boundary that now lands exactly before
-/// `normalize.conflict-check`, whose reported `next_charge` is still
+/// `normalize.conflict-check`, whose reported `next_steps` is still
 /// exactly `18`.
 ///
 /// Revert probe: reverting the `Σ (c − 1) × f(o)` charge back to a flat,
-/// unconditional `Charge::new(NormalizationChargePoint::NormalizeConflictCheck)` (no
+/// unconditional `Charge::new(NormalizationStage::NormalizeConflictCheck)` (no
 /// `.work(...)` override, i.e. PR #167's own pre-fix shape) makes both
-/// assertions below fail -- the exact-bound one because `work_units = 62`
+/// assertions below fail -- the exact-bound one because `steps = 62`
 /// then completes outright (a flat charge of 1 fits), and the total
 /// because `108` no longer matches. Confirmed by hand: reintroducing that
 /// exact one-line regression locally reproduces both failures, then
@@ -2598,7 +2598,7 @@ fn n06_conflict_check_charges_exactly_sigma_c_minus_1_times_f_o() {
     assert_eq!(
         admitted
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::NormalizeRedefinitionCheck)
+            .filter(|point| **point == NormalizationStage::NormalizeRedefinitionCheck)
             .count(),
         3,
         "one normalize.redefinition-check per redefinition record in the \
@@ -2609,7 +2609,7 @@ fn n06_conflict_check_charges_exactly_sigma_c_minus_1_times_f_o() {
     assert_eq!(
         admitted
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::NormalizeConflictCheck)
+            .filter(|point| **point == NormalizationStage::NormalizeConflictCheck)
             .count(),
         1,
         "exactly one contested group (A.x, reachable at D) across the whole build"
@@ -2617,19 +2617,19 @@ fn n06_conflict_check_charges_exactly_sigma_c_minus_1_times_f_o() {
     // Includes the ten phase-4 redefine facts' own `normalize.fact` charges
     // (see `n06_redefine_facts_are_charged_as_normalize_fact_between_the_two_phase4_checks`
     // for their derivation).
-    assert_eq!(meter.consumed(NormalizationLimitKind::WorkUnits), 78);
+    assert_eq!(meter.consumed(NormalizationLimitKind::Steps), 78);
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 51;
+    limits.steps = 51;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
+            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
             assert_eq!(incomplete.limit, 51);
             assert_eq!(incomplete.consumed, 51);
-            assert_eq!(incomplete.next_charge, 14);
+            assert_eq!(incomplete.next_steps, 14);
             assert_eq!(
-                incomplete.charge_point,
-                NormalizationChargePoint::NormalizeConflictCheck
+                incomplete.step_stage,
+                NormalizationStage::NormalizeConflictCheck
             );
         }
         other => panic!("expected Incomplete at normalize.conflict-check, got {other:?}"),
@@ -2643,7 +2643,7 @@ fn n06_conflict_check_charges_exactly_sigma_c_minus_1_times_f_o() {
 /// shape that walked one unconditionally regardless of `edges.len()`.
 ///
 /// Cross-checked by running the crate directly: with every other limit
-/// unlimited, this domain package completes at exactly `work_units = 36`
+/// unlimited, this domain package completes at exactly `steps = 36`
 /// (`normalize.record` charges only its five declaration records --
 /// `A`, `B`, `B2`, `A/x`, `B2.x2`; the two `Supertype` records and the one
 /// `Redefinition` record state relationships, not declarations of their
@@ -2678,30 +2678,30 @@ fn n06_a_single_redefiner_admits_no_conflict_check_charge() {
     assert_eq!(
         admitted
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::NormalizeRedefinitionCheck)
+            .filter(|point| **point == NormalizationStage::NormalizeRedefinitionCheck)
             .count(),
         1
     );
     assert_eq!(
         admitted
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::NormalizeConflictCheck)
+            .filter(|point| **point == NormalizationStage::NormalizeConflictCheck)
             .count(),
         0,
         "a single redefiner has nothing to dominate and admits no conflict-check charge"
     );
-    assert_eq!(meter.consumed(NormalizationLimitKind::WorkUnits), 27);
+    assert_eq!(meter.consumed(NormalizationLimitKind::Steps), 27);
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 16;
+    limits.steps = 16;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
+            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
             assert_eq!(incomplete.consumed, 16);
-            assert_eq!(incomplete.next_charge, 2);
+            assert_eq!(incomplete.next_steps, 2);
             assert_eq!(
-                incomplete.charge_point,
-                NormalizationChargePoint::NormalizeRedefinitionCheck
+                incomplete.step_stage,
+                NormalizationStage::NormalizeRedefinitionCheck
             );
         }
         other => panic!("expected Incomplete at normalize.redefinition-check, got {other:?}"),
@@ -2917,7 +2917,7 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
     assert_eq!(
         admitted
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::NormalizeRedefinitionCheck)
+            .filter(|point| **point == NormalizationStage::NormalizeRedefinitionCheck)
             .count(),
         1,
         "the operation redefinition record is charged before its facts"
@@ -2925,7 +2925,7 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
     assert_eq!(
         admitted
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::NormalizeConflictCheck)
+            .filter(|point| **point == NormalizationStage::NormalizeConflictCheck)
             .count(),
         0,
         "one operation redefiner has no competing-target check"
@@ -2933,13 +2933,13 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
     assert_eq!(
         admitted
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::NormalizeFact)
+            .filter(|point| **point == NormalizationStage::NormalizeFact)
             .count(),
         8,
         "four qualify, two inherit, and two redefine facts"
     );
     assert_eq!(
-        meter.consumed(NormalizationLimitKind::WorkUnits),
+        meter.consumed(NormalizationLimitKind::Steps),
         20,
         "4 records + 4 phase-2 facts + 1 cycle-check + 2 phase-3 facts \
          + 2 redefinition-check units + 2 phase-4 facts + 5 declarations = 20"
@@ -3060,13 +3060,13 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
                     NormalizationLimitKind::DerivationFacts
                 );
                 assert_eq!(incomplete.consumed, fact_limit);
-                assert_eq!(incomplete.next_charge, fact_limit + 1);
+                assert_eq!(incomplete.next_steps, fact_limit + 1);
                 assert_eq!(
-                    incomplete.charge_point,
-                    NormalizationChargePoint::NormalizeFact
+                    incomplete.step_stage,
+                    NormalizationStage::NormalizeFact
                 );
                 assert_eq!(
-                    limited_meter.consumed(NormalizationLimitKind::WorkUnits),
+                    limited_meter.consumed(NormalizationLimitKind::Steps),
                     expected_work
                 );
             }
@@ -3075,18 +3075,18 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
     }
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 11;
+    limits.steps = 11;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
+            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
             assert_eq!(incomplete.consumed, 11);
             assert_eq!(
-                incomplete.next_charge, 2,
+                incomplete.next_steps, 2,
                 "m(B) = 2 (A.op inherited, B.op2 direct), r = 0"
             );
             assert_eq!(
-                incomplete.charge_point,
-                NormalizationChargePoint::NormalizeRedefinitionCheck
+                incomplete.step_stage,
+                NormalizationStage::NormalizeRedefinitionCheck
             );
         }
         other => panic!("expected Incomplete at normalize.redefinition-check, got {other:?}"),
@@ -3172,7 +3172,7 @@ fn operation_redefinition_group_with_two_or_more_redefiners_is_charged_a_conflic
     assert_eq!(
         admitted
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::NormalizeConflictCheck)
+            .filter(|point| **point == NormalizationStage::NormalizeConflictCheck)
             .count(),
         1,
         "the contested operation-redefinition group is still charged once, \
@@ -3182,7 +3182,7 @@ fn operation_redefinition_group_with_two_or_more_redefiners_is_charged_a_conflic
          same-owner contention refuses redefinition-target"
     );
     assert_eq!(
-        meter.consumed(NormalizationLimitKind::WorkUnits),
+        meter.consumed(NormalizationLimitKind::Steps),
         28,
         "5 records + 5 phase-2 facts + 1 cycle-check + 2 phase-3 facts \
          + 7 redefinition-check work units (m+r = 3, then 4) + 4 \
@@ -3191,18 +3191,18 @@ fn operation_redefinition_group_with_two_or_more_redefiners_is_charged_a_conflic
     );
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 24;
+    limits.steps = 24;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
+            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
             assert_eq!(incomplete.consumed, 24);
             assert_eq!(
-                incomplete.next_charge, 4,
+                incomplete.next_steps, 4,
                 "(c-1) * (f(B)+f(B)) = 1 * (2+2) = 4"
             );
             assert_eq!(
-                incomplete.charge_point,
-                NormalizationChargePoint::NormalizeConflictCheck
+                incomplete.step_stage,
+                NormalizationStage::NormalizeConflictCheck
             );
         }
         other => panic!("expected Incomplete at normalize.conflict-check, got {other:?}"),
@@ -3410,7 +3410,7 @@ fn operation_redefinition_group_resolved_by_a_dominating_owner_completes() {
     assert_eq!(
         admitted
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::NormalizeConflictCheck)
+            .filter(|point| **point == NormalizationStage::NormalizeConflictCheck)
             .count(),
         1,
         "D's c=3 group (B.op2, C.op3, D.op4) is still charged once even though it resolves"
@@ -3420,7 +3420,7 @@ fn operation_redefinition_group_resolved_by_a_dominating_owner_completes() {
     // 8 records + 28 qualify/inherit/redefine facts + 4 cycle-check work
     // units + 11 redefinition-check work units + 14 conflict-check work
     // units + 13 declarations = 78. D's type has three facts: qualify and its two direct edges.
-    assert_eq!(meter.consumed(NormalizationLimitKind::WorkUnits), 78);
+    assert_eq!(meter.consumed(NormalizationLimitKind::Steps), 78);
 }
 
 /// `value-accounting.md:456` prices every contested `(effective type,
@@ -3521,7 +3521,7 @@ fn conflict_check_charges_interleave_field_and_operation_groups_by_target_key() 
     assert_eq!(
         admitted
             .iter()
-            .filter(|point| **point == NormalizationChargePoint::NormalizeConflictCheck)
+            .filter(|point| **point == NormalizationStage::NormalizeConflictCheck)
             .count(),
         2,
         "one contested group for A.z (field) and one for A.a (operation) -- \
@@ -3537,23 +3537,23 @@ fn conflict_check_charges_interleave_field_and_operation_groups_by_target_key() 
     // redefinition-target refusal ends checking there (#173,
     // value-accounting.md:482): no normalize.declaration
     // charge ever runs, unlike before #173 resolved this contest.
-    assert_eq!(meter.consumed(NormalizationLimitKind::WorkUnits), 98);
+    assert_eq!(meter.consumed(NormalizationLimitKind::Steps), 98);
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 82;
+    limits.steps = 82;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
+            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
             assert_eq!(incomplete.limit, 82);
             assert_eq!(incomplete.consumed, 82);
             assert_eq!(
-                incomplete.next_charge, 12,
+                incomplete.next_steps, 12,
                 "model.A.a sorts before model.A.z, so the operation group's \
                  charge (12) is denied before the field group's (4)"
             );
             assert_eq!(
-                incomplete.charge_point,
-                NormalizationChargePoint::NormalizeConflictCheck
+                incomplete.step_stage,
+                NormalizationStage::NormalizeConflictCheck
             );
         }
         other => panic!("expected Incomplete at normalize.conflict-check, got {other:?}"),
@@ -3692,51 +3692,51 @@ fn fixture_two_owners(first: &str, second: &str) -> DomainPackage {
 fn n06_specialization_cycle_refusal_waits_for_every_phase3_charge_to_admit() {
     let domain_package = fixture_n06_conflict_with_unrelated_cycle();
 
-    for work_units in 18u64..=39 {
+    for steps in 18u64..=39 {
         let mut limits = ModelNormalizationLimits::UNLIMITED;
-        limits.work_units = work_units;
+        limits.steps = steps;
         match crate::kernel::normalize(&domain_package, limits) {
             NormalizeOutcome::Incomplete(incomplete) => {
-                assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
-                assert_eq!(incomplete.limit, work_units);
+                assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
+                assert_eq!(incomplete.limit, steps);
                 assert!(
                     matches!(
-                        incomplete.charge_point,
-                        NormalizationChargePoint::NormalizeRecord
-                            | NormalizationChargePoint::NormalizeFact
-                            | NormalizationChargePoint::NormalizeCycleCheck
+                        incomplete.step_stage,
+                        NormalizationStage::NormalizeRecord
+                            | NormalizationStage::NormalizeFact
+                            | NormalizationStage::NormalizeCycleCheck
                     ),
-                    "work_units={work_units} stopped at {:?}, a phase-4 charge point -- \
+                    "steps={steps} stopped at {:?}, a phase-4 charge point -- \
                      phase 3 must exhaust its own charges before phase 4 ever starts",
-                    incomplete.charge_point
+                    incomplete.step_stage
                 );
             }
-            other => panic!("expected Incomplete at work_units={work_units}, got {other:?}"),
+            other => panic!("expected Incomplete at steps={steps}, got {other:?}"),
         }
     }
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 39;
+    limits.steps = 39;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
-                NormalizationIncomplete {
-                    limit_kind: NormalizationLimitKind::WorkUnits,
+                NormalizationStepLimit {
+                    limit_kind: NormalizationLimitKind::Steps,
                     limit: 39,
                     consumed: 39,
-                    next_charge: 1,
-                    charge_point: NormalizationChargePoint::NormalizeFact,
+                    next_steps: 1,
+                    step_stage: NormalizationStage::NormalizeFact,
                 }
             );
         }
-        other => panic!("expected Incomplete at work_units=39, got {other:?}"),
+        other => panic!("expected Incomplete at steps=39, got {other:?}"),
     }
 
     // Nine records, nine phase-2 facts, the four placed edges' eight
     // units, the two cycle walks' eight and six inherited-member facts: 40.
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 40;
+    limits.steps = 40;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
@@ -3747,7 +3747,7 @@ fn n06_specialization_cycle_refusal_waits_for_every_phase3_charge_to_admit() {
                 ]
             );
         }
-        other => panic!("expected Refused([SpecializationCycle]) at work_units=40, got {other:?}"),
+        other => panic!("expected Refused([SpecializationCycle]) at steps=40, got {other:?}"),
     }
 }
 
@@ -3796,7 +3796,7 @@ fn phase3_specialization_cycle_refusal_wins_over_phase4_derivation_conflict() {
 /// `redef.B`/`redef.C` reach `D` (4 facts) -- eight phase-4 facts total. A
 /// completed (`UNLIMITED`) run charges 25 `derivation_facts` (17 through
 /// phase 2/3 -- seven qualify facts, four type inherit facts and six
-/// inherited-member inherit facts -- plus these 8) and 45 `work_units` (28
+/// inherited-member inherit facts -- plus these 8) and 45 `steps` (28
 /// through phase 3: seven `normalize.record` charges, only this fixture's
 /// declaration records, never its six `Supertype`/`Redefinition` records;
 /// four `normalize.cycle-check` units; 17 facts -- `+5`
@@ -3825,77 +3825,77 @@ fn n06_conflict_refusal_waits_for_every_phase4_charge_to_admit() {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
-                NormalizationIncomplete {
+                NormalizationStepLimit {
                     limit_kind: NormalizationLimitKind::DerivationFacts,
                     limit: 17,
                     consumed: 17,
-                    next_charge: 18,
-                    charge_point: NormalizationChargePoint::NormalizeFact,
+                    next_steps: 18,
+                    step_stage: NormalizationStage::NormalizeFact,
                 }
             );
         }
         other => panic!("expected Incomplete at the first phase-4 normalize.fact, got {other:?}"),
     }
 
-    // `work_units` in `33..=40` land inside the eight phase-4
+    // `steps` in `33..=40` land inside the eight phase-4
     // `normalize.fact` charges, after both `normalize.redefinition-check`
     // charges and before the one `normalize.conflict-check` charge.
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 40;
+    limits.steps = 40;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
-                NormalizationIncomplete {
-                    limit_kind: NormalizationLimitKind::WorkUnits,
+                NormalizationStepLimit {
+                    limit_kind: NormalizationLimitKind::Steps,
                     limit: 40,
                     consumed: 40,
-                    next_charge: 1,
-                    charge_point: NormalizationChargePoint::NormalizeFact,
+                    next_steps: 1,
+                    step_stage: NormalizationStage::NormalizeFact,
                 }
             );
         }
         other => panic!("expected Incomplete at a phase-4 normalize.fact, got {other:?}"),
     }
 
-    // `work_units = 24` lands inside phase 2/3's own facts, well before
+    // `steps = 24` lands inside phase 2/3's own facts, well before
     // phase 4 starts (phase 2/3 spans the first 28 units).
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 24;
+    limits.steps = 24;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
-                NormalizationIncomplete {
-                    limit_kind: NormalizationLimitKind::WorkUnits,
+                NormalizationStepLimit {
+                    limit_kind: NormalizationLimitKind::Steps,
                     limit: 24,
                     consumed: 24,
-                    next_charge: 1,
-                    charge_point: NormalizationChargePoint::NormalizeFact,
+                    next_steps: 1,
+                    step_stage: NormalizationStage::NormalizeFact,
                 }
             );
         }
         other => panic!("expected Incomplete at a phase 2/3 normalize.fact, got {other:?}"),
     }
 
-    // `work_units = 44` is one short of the one `normalize.conflict-check`
-    // charge's own `work_units` price (`4`): 41 are already consumed (28
+    // `steps = 44` is one short of the one `normalize.conflict-check`
+    // charge's own `steps` price (`4`): 41 are already consumed (28
     // through phase 3, `+5` redefinition-check, `+8` phase-4 facts), so the
     // attempted 4-unit conflict-check charge would reach 45, one over the
     // limit -- `consumed` reports that pre-charge total, not the limit
     // itself.
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 44;
+    limits.steps = 44;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
-                NormalizationIncomplete {
-                    limit_kind: NormalizationLimitKind::WorkUnits,
+                NormalizationStepLimit {
+                    limit_kind: NormalizationLimitKind::Steps,
                     limit: 44,
                     consumed: 41,
-                    next_charge: 4,
-                    charge_point: NormalizationChargePoint::NormalizeConflictCheck,
+                    next_steps: 4,
+                    step_stage: NormalizationStage::NormalizeConflictCheck,
                 }
             );
         }
@@ -3904,12 +3904,12 @@ fn n06_conflict_refusal_waits_for_every_phase4_charge_to_admit() {
         }
     }
 
-    // `work_units = 45` is exactly enough to admit every phase-4 charge
+    // `steps = 45` is exactly enough to admit every phase-4 charge
     // (28 through phase 3, `+5` redefinition-check, `+8` phase-4 facts,
     // `+4` conflict-check), so the refusal these charges expose is finally
     // reported.
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 45;
+    limits.steps = 45;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
@@ -3938,7 +3938,7 @@ paths: Vec::new(),
                 }
             );
         }
-        other => panic!("expected Refused(derivation-conflict) at work_units=45, got {other:?}"),
+        other => panic!("expected Refused(derivation-conflict) at steps=45, got {other:?}"),
     }
 }
 
@@ -3968,22 +3968,22 @@ paths: Vec::new(),
 fn n06_unreachable_redefinition_target_also_waits_for_every_phase4_charge() {
     let domain_package = fixture_n06_conflict_with_unreachable_redefiner();
 
-    // A `work_units` budget that runs out inside phase 2/3's own charges
+    // A `steps` budget that runs out inside phase 2/3's own charges
     // reports `Incomplete` there, never `E`'s own `RedefinitionTarget`
     // refusal (which an eager `return Err(...)` would report immediately,
     // with zero charges replayed).
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 30;
+    limits.steps = 30;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
-                NormalizationIncomplete {
-                    limit_kind: NormalizationLimitKind::WorkUnits,
+                NormalizationStepLimit {
+                    limit_kind: NormalizationLimitKind::Steps,
                     limit: 30,
                     consumed: 30,
-                    next_charge: 1,
-                    charge_point: NormalizationChargePoint::NormalizeFact,
+                    next_steps: 1,
+                    step_stage: NormalizationStage::NormalizeFact,
                 }
             );
         }
@@ -4005,7 +4005,7 @@ fn n06_unreachable_redefinition_target_also_waits_for_every_phase4_charge() {
         ),
     }
 
-    // The exact `work_units` bound between the last-admitted phase-4 charge
+    // The exact `steps` bound between the last-admitted phase-4 charge
     // and the refusal it exposes: `51` is one short of the one
     // `normalize.conflict-check` charge's own price (`4`, added to `48`
     // already consumed through phase 3, redefinition-check and every
@@ -4013,17 +4013,17 @@ fn n06_unreachable_redefinition_target_also_waits_for_every_phase4_charge() {
     // `RedefinitionTarget` refusal, ranked ahead of `D`'s conflict (see the
     // doc comment above).
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 51;
+    limits.steps = 51;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
-                NormalizationIncomplete {
-                    limit_kind: NormalizationLimitKind::WorkUnits,
+                NormalizationStepLimit {
+                    limit_kind: NormalizationLimitKind::Steps,
                     limit: 51,
                     consumed: 48,
-                    next_charge: 4,
-                    charge_point: NormalizationChargePoint::NormalizeConflictCheck,
+                    next_steps: 4,
+                    step_stage: NormalizationStage::NormalizeConflictCheck,
                 }
             );
         }
@@ -4033,13 +4033,13 @@ fn n06_unreachable_redefinition_target_also_waits_for_every_phase4_charge() {
     }
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.work_units = 52;
+    limits.steps = 52;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(refusal, unreachable_redefiner_refusals());
         }
         other => {
-            panic!("expected Refused([RedefinitionTarget for E, DerivationConflict for D]) at work_units=52, got {other:?}")
+            panic!("expected Refused([RedefinitionTarget for E, DerivationConflict for D]) at steps=52, got {other:?}")
         }
     }
 }
@@ -4364,29 +4364,29 @@ fn a_duplicate_key_with_one_dangling_owner_copy_still_reports_conflicting_bindin
 /// H2 finding, PR #228 review: a closing-cycle extension of `ancestor_paths`
 /// charges only `normalize.cycle-check`, never `normalize.fact`
 /// (`value-accounting.md:491/513`), so it must be capped by
-/// `remaining_cycle_budget`'s own `work_units` room alone, never
+/// `remaining_cycle_budget`'s own `steps` room alone, never
 /// intersected with the real-path `derivation_facts` room
 /// `remaining_fact_budget` computes. `A`/`B`/`Z` (`A <- Z`, `B <- Z`,
 /// `Z <- A, B`, no members) has exactly two closing cycles (`A`->`Z`->`A`
 /// via `Z`->`A`, `Z`->`B`->`Z` via `B`->`Z`) and exactly nine phase-2/3
 /// facts -- `derivation_facts = 9` is exactly enough to leave the fact
 /// budget unconstrained. The full, unlimited build charges 34 work units
-/// total; at `work_units = 33` (N) the walk is one `normalize.cycle-check`
+/// total; at `steps = 33` (N) the walk is one `normalize.cycle-check`
 /// charge short and the outcome is `Incomplete`, never a refusal built from
-/// a truncated walk; at `work_units = 34` (N+1) both closing cycles are
+/// a truncated walk; at `steps = 34` (N+1) both closing cycles are
 /// found and reported. Revert-probe (L4 finding, PR #228 round 2 review:
 /// this text previously named the fixed code's own condition, not the old
 /// one it replaced): the pre-fix loop shared one combined budget for both
 /// counts, `if out.len() + closing_cycles.len() >= fact_budget { break; }`,
 /// with no separate `cycle_budget` parameter at all -- reintroducing that
-/// summed condition here turns `work_units = 33` into a
+/// summed condition here turns `steps = 33` into a
 /// `Refused(SpecializationCycle)` (both closing cycles found one
 /// `normalize.cycle-check` charge early, at the combined budget's own
 /// `derivation_facts = 9` cap) instead of the `Incomplete` this test
 /// asserts -- confirmed locally, then restored.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-2", "FSpec-FR-150-AC-8")]
 #[test]
-fn h2_a_closing_cycle_extension_is_capped_by_work_units_room_not_derivation_facts() {
+fn h2_a_closing_cycle_extension_is_capped_by_steps_room_not_derivation_facts() {
     let domain_package = DomainPackage::new(
         DomainPackageRef::fixture("bundle.h2-abz"),
         vec![
@@ -4398,22 +4398,22 @@ fn h2_a_closing_cycle_extension_is_capped_by_work_units_room_not_derivation_fact
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.derivation_facts = 9;
 
-    limits.work_units = 33;
+    limits.steps = 33;
     assert_eq!(
         crate::kernel::normalize(&domain_package, limits),
-        NormalizeOutcome::Incomplete(NormalizationIncomplete {
-            limit_kind: NormalizationLimitKind::WorkUnits,
+        NormalizeOutcome::Incomplete(NormalizationStepLimit {
+            limit_kind: NormalizationLimitKind::Steps,
             limit: 33,
             consumed: 32,
-            next_charge: 2,
-            charge_point: NormalizationChargePoint::NormalizeCycleCheck,
+            next_steps: 2,
+            step_stage: NormalizationStage::NormalizeCycleCheck,
         }),
         "one normalize.cycle-check short of both closing cycles, with derivation_facts \
          left unconstrained (9 facts exist, budget is 9): must be Incomplete, not a \
          refusal built from a truncated walk"
     );
 
-    limits.work_units = 34;
+    limits.steps = 34;
     assert_eq!(
         crate::kernel::normalize(&domain_package, limits),
         NormalizeOutcome::Refused(Refusals::from_vec(vec![
@@ -4656,10 +4656,10 @@ fn h1_two_owners_on_one_inheritance_line_redefining_an_unreachable_target_are_ea
 }
 
 /// TEST GAP (#193, PR #228 review): `n06_specialization_cycle_refusal_waits_for_every_phase3_charge_to_admit`
-/// only swept `work_units` from 18, the point phase 2's own `normalize.fact`
+/// only swept `steps` from 18, the point phase 2's own `normalize.fact`
 /// charges begin, silently skipping phase 1's own `normalize.record`
 /// charges (0 through 8, one per this fixture's nine records) entirely.
-/// Swept from `work_units = 0`, asserting the spec's own charge order
+/// Swept from `steps = 0`, asserting the spec's own charge order
 /// precisely, not merely charge-point *class* membership: every stop from
 /// `0` through `8` is `normalize.record` (nine records: `A`, `B`, `C`, `D`,
 /// `A.x`, `B.x2`, `C.x3`, `Y`, `Z`), and every stop from `9` through `17` is
@@ -4676,41 +4676,41 @@ fn h1_two_owners_on_one_inheritance_line_redefining_an_unreachable_target_are_ea
 fn n06_budget_sweep_from_zero_stops_in_spec_charge_order() {
     let domain_package = fixture_n06_conflict_with_unrelated_cycle();
 
-    for work_units in 0u64..=8 {
+    for steps in 0u64..=8 {
         let mut limits = ModelNormalizationLimits::UNLIMITED;
-        limits.work_units = work_units;
+        limits.steps = steps;
         match crate::kernel::normalize(&domain_package, limits) {
             NormalizeOutcome::Incomplete(incomplete) => {
-                assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
-                assert_eq!(incomplete.limit, work_units);
-                assert_eq!(incomplete.consumed, work_units);
+                assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
+                assert_eq!(incomplete.limit, steps);
+                assert_eq!(incomplete.consumed, steps);
                 assert_eq!(
-                    incomplete.charge_point,
-                    NormalizationChargePoint::NormalizeRecord,
-                    "work_units={work_units} must still be stopped on a normalize.record \
+                    incomplete.step_stage,
+                    NormalizationStage::NormalizeRecord,
+                    "steps={steps} must still be stopped on a normalize.record \
                      charge (nine records exist)"
                 );
             }
-            other => panic!("expected Incomplete at work_units={work_units}, got {other:?}"),
+            other => panic!("expected Incomplete at steps={steps}, got {other:?}"),
         }
     }
 
-    for work_units in 9u64..=17 {
+    for steps in 9u64..=17 {
         let mut limits = ModelNormalizationLimits::UNLIMITED;
-        limits.work_units = work_units;
+        limits.steps = steps;
         match crate::kernel::normalize(&domain_package, limits) {
             NormalizeOutcome::Incomplete(incomplete) => {
-                assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
-                assert_eq!(incomplete.limit, work_units);
-                assert_eq!(incomplete.consumed, work_units);
+                assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
+                assert_eq!(incomplete.limit, steps);
+                assert_eq!(incomplete.consumed, steps);
                 assert_eq!(
-                    incomplete.charge_point,
-                    NormalizationChargePoint::NormalizeFact,
-                    "work_units={work_units} must have admitted every normalize.record \
+                    incomplete.step_stage,
+                    NormalizationStage::NormalizeFact,
+                    "steps={steps} must have admitted every normalize.record \
                      charge and be stopped on a normalize.fact charge"
                 );
             }
-            other => panic!("expected Incomplete at work_units={work_units}, got {other:?}"),
+            other => panic!("expected Incomplete at steps={steps}, got {other:?}"),
         }
     }
 }
@@ -4968,18 +4968,18 @@ fn a_subsetting_field_derives_one_phase_4_subset_fact() {
         panic!("the subsetting fixture completes");
     };
     let admitted = meter.admitted_charges();
-    let count = |point: NormalizationChargePoint| admitted.iter().filter(|p| **p == point).count();
+    let count = |point: NormalizationStage| admitted.iter().filter(|p| **p == point).count();
     assert_eq!(
-        count(NormalizationChargePoint::NormalizeFact),
+        count(NormalizationStage::NormalizeFact),
         7,
         "four qualify, two inherit and one subset fact"
     );
     assert_eq!(
-        count(NormalizationChargePoint::NormalizeRedefinitionCheck),
+        count(NormalizationStage::NormalizeRedefinitionCheck),
         0
     );
-    assert_eq!(count(NormalizationChargePoint::NormalizeConflictCheck), 0);
-    assert_eq!(meter.consumed(NormalizationLimitKind::WorkUnits), 17);
+    assert_eq!(count(NormalizationStage::NormalizeConflictCheck), 0);
+    assert_eq!(meter.consumed(NormalizationLimitKind::Steps), 17);
 
     let b = type_owner(&view, "model.B");
     let subsetting = find_member(&view, &b, "model.B.y");
@@ -5005,10 +5005,10 @@ fn a_subsetting_field_derives_one_phase_4_subset_fact() {
                 NormalizationLimitKind::DerivationFacts
             );
             assert_eq!(
-                incomplete.charge_point,
-                NormalizationChargePoint::NormalizeFact
+                incomplete.step_stage,
+                NormalizationStage::NormalizeFact
             );
-            assert_eq!(incomplete.next_charge, 7);
+            assert_eq!(incomplete.next_steps, 7);
         }
         other => panic!("expected the subset fact to be denied, got {other:?}"),
     }
@@ -5037,7 +5037,7 @@ fn an_inherited_subsetting_field_derives_a_subset_fact_at_each_descendant() {
     let fact_charges = meter
         .admitted_charges()
         .iter()
-        .filter(|p| **p == NormalizationChargePoint::NormalizeFact)
+        .filter(|p| **p == NormalizationStage::NormalizeFact)
         .count();
     assert_eq!(
         fact_charges, 12,
@@ -5093,7 +5093,7 @@ fn subset_and_redefine_facts_of_one_member_are_ordered_together() {
     let fact_charges = meter
         .admitted_charges()
         .iter()
-        .filter(|p| **p == NormalizationChargePoint::NormalizeFact)
+        .filter(|p| **p == NormalizationStage::NormalizeFact)
         .count();
     assert_eq!(
         fact_charges, 11,

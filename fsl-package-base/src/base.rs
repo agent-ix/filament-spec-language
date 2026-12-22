@@ -1170,7 +1170,7 @@ impl EmitRefusal {
             return None;
         };
         let kind = match limit.setting() {
-            fsl_foundation::Setting::EmitUseLocationWorkUnits => crate::NativeChargeKind::Work,
+            fsl_foundation::Setting::EmitUseLocationSteps => crate::NativeChargeKind::Work,
             fsl_foundation::Setting::EmitUseLocationStorage => crate::NativeChargeKind::Storage,
             _ => return None,
         };

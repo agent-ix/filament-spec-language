@@ -54,7 +54,7 @@ fn a_100000_term_sum_checks_at_its_node_count_on_the_default_stack() {
         parse_limits.source.source_bytes = 1 << 28;
         parse_limits.source.tokens = 1 << 28;
         parse_limits.source.nodes = 1 << 28;
-        parse_limits.source.work_units = 1 << 40;
+        parse_limits.source.steps = 1 << 40;
         let cancel = Cancel::new();
         let bounds = route_bounds(default_value_limits(), &cancel);
         let storage = builder_storage();
@@ -146,7 +146,7 @@ fn a_100000_term_package_and_node_keys_match_on_512kib_and_8mib_stacks() {
                 limits.source.source_bytes = 1 << 28;
                 limits.source.tokens = 1 << 28;
                 limits.source.nodes = 1 << 28;
-                limits.source.work_units = 1 << 40;
+                limits.source.steps = 1 << 40;
                 limits.checking = CheckingLimits::new(NODE_COUNT).with_input_bytes(1 << 40);
                 limits.package = PackageEmissionLimits::default().with_output_bytes(1 << 30);
 

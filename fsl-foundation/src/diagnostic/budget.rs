@@ -27,16 +27,16 @@ pub struct BudgetOwner {
 pub struct DeniedCharge {
     /// The budget's owner.
     pub owner: BudgetOwner,
-    /// The counter whose limit was reached (`work_units`, `ancestor_steps`).
+    /// The counter whose limit was reached (`steps`, `ancestor_steps`).
     pub limit_kind: &'static str,
     /// The named point that asked for the charge.
-    pub charge_point: &'static str,
+    pub step_stage: &'static str,
     /// The counter's value before the denied charge.
     pub consumed: u64,
     /// The denied amount: what the step adds for a cumulative counter, the
     /// size the step reaches for a high-water one
     /// ([`Setting::count_kind`]).
-    pub next_charge: u64,
+    pub next_steps: u64,
 }
 
 /// A caller-budget ceiling that was reached: the setting that raises it, the
@@ -62,9 +62,9 @@ impl BudgetDenial {
         }
     }
 
-    /// A denied meter charge: for a cumulative counter `charge.next_charge`
+    /// A denied meter charge: for a cumulative counter `charge.next_steps`
     /// more on top of `charge.consumed` would pass `limit`; for a high-water
-    /// counter the size `charge.next_charge` passes it.
+    /// counter the size `charge.next_steps` passes it.
     #[implements("FR-255-AC-46")]
     pub fn charge(setting: Setting, limit: u64, charge: DeniedCharge) -> Self {
         Self {
@@ -72,9 +72,9 @@ impl BudgetDenial {
             limit,
             actual: match setting.count_kind() {
                 CountKind::Cumulative => {
-                    u128::from(charge.consumed) + u128::from(charge.next_charge)
+                    u128::from(charge.consumed) + u128::from(charge.next_steps)
                 }
-                CountKind::HighWater => u128::from(charge.next_charge),
+                CountKind::HighWater => u128::from(charge.next_steps),
             },
             charge: Some(charge),
         }
@@ -99,7 +99,7 @@ impl BudgetDenial {
     /// `kind`, `bound`, `actual` and `setting`. A denied charge
     /// (`insufficient-next-charge`) carries `setting`, `limit` (FR-272's
     /// canonical name for the effective limit), `actual`, `stage`,
-    /// `accounting_contract`, `limit_kind`, `consumed`, `next_charge` and `charge_point`.
+    /// `accounting_contract`, `limit_kind`, `consumed`, `next_steps` and `step_stage`.
     pub fn catalog_fields(&self) -> BTreeMap<&'static str, String> {
         let Some(charge) = &self.charge else {
             return LimitExceeded::new(self.setting, self.limit, self.actual)
@@ -119,8 +119,8 @@ impl BudgetDenial {
             ),
             ("limit_kind", charge.limit_kind.to_owned()),
             ("consumed", charge.consumed.to_string()),
-            ("next_charge", charge.next_charge.to_string()),
-            ("charge_point", charge.charge_point.to_owned()),
+            ("next_steps", charge.next_steps.to_string()),
+            ("step_stage", charge.step_stage.to_owned()),
         ]);
         fields
     }
@@ -146,10 +146,10 @@ impl BudgetDenial {
         output.field("consumed", &mut |out| {
             out.unsigned(u128::from(charge.consumed))
         })?;
-        output.field("next_charge", &mut |out| {
-            out.unsigned(u128::from(charge.next_charge))
+        output.field("next_steps", &mut |out| {
+            out.unsigned(u128::from(charge.next_steps))
         })?;
-        output.text("charge_point", charge.charge_point)?;
+        output.text("step_stage", charge.step_stage)?;
         Ok(Some(()))
     }
 }
@@ -160,7 +160,7 @@ mod tests {
     use crate::Setting;
     use ix_trace_rs::trace;
 
-    fn denied(setting: Setting, consumed: u64, next_charge: u64) -> BudgetDenial {
+    fn denied(setting: Setting, consumed: u64, next_steps: u64) -> BudgetDenial {
         BudgetDenial::charge(
             setting,
             10,
@@ -170,9 +170,9 @@ mod tests {
                     accounting_contract: "test",
                 },
                 limit_kind: "test",
-                charge_point: "test",
+                step_stage: "test",
                 consumed,
-                next_charge,
+                next_steps,
             },
         )
     }
@@ -190,9 +190,9 @@ mod tests {
             assert_eq!(denied(setting, 10, 11).actual(), 11, "{setting:?}");
         }
         for setting in [
-            Setting::ModelWorkUnits,
+            Setting::ModelSteps,
             Setting::ModelFamilySteps,
-            Setting::AdmissionWorkUnits,
+            Setting::AdmissionSteps,
         ] {
             assert_eq!(denied(setting, 8, 3).actual(), 11, "{setting:?}");
         }

@@ -12,7 +12,7 @@ use fsl_semantics::check::{
     CheckCause, ModelConformanceFailure, RefinementObligation, SemanticCheckRefusal,
 };
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
+    ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
     NormalizationLimitKind,
 };
 use fsl_semantics::model::domain_package::ValueTypeRef;
@@ -204,7 +204,7 @@ fn document(types: impl FnOnce(&Value) -> Vec<Value>) -> Vec<u8> {
 
 /// One run of a unit through admission, assembly and checking. `n` is the
 /// model work the admission consumed before the conformance stage;
-/// `budget` is the `work_units` limit the run was admitted under.
+/// `budget` is the `steps` limit the run was admitted under.
 struct Run {
     n: u64,
     outcome: Result<(), Vec<SemanticCheckRefusal>>,
@@ -218,7 +218,7 @@ fn admit_n(unit: &str, packages: &fsl_semantics::model::intake::ModelPackageInpu
         ModelNormalizationLimits::UNLIMITED,
     )
     .expect("the package admits")
-    .consumed(NormalizationLimitKind::WorkUnits)
+    .consumed(NormalizationLimitKind::Steps)
 }
 
 /// The unit over `document` and `body`, with the stage allowed `extra`
@@ -236,7 +236,7 @@ fn run_unit(
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let n = admit_n(unit, packages);
     let limits = ModelNormalizationLimits {
-        work_units: extra.map_or(u64::MAX, |extra| n + extra),
+        steps: extra.map_or(u64::MAX, |extra| n + extra),
         ..ModelNormalizationLimits::UNLIMITED
     };
     let built = parse_and_build(unit);
@@ -252,7 +252,7 @@ fn run_unit(
         })
         .expect("kept clauses parse");
     assert_eq!(
-        selected.consumed(NormalizationLimitKind::WorkUnits),
+        selected.consumed(NormalizationLimitKind::Steps),
         n,
         "the admission operation's own work"
     );
@@ -306,7 +306,7 @@ fn check(document: &[u8], body: &str) -> Result<(), Vec<(Code, Option<&'static s
     tuples(&run(document, body, None).outcome)
 }
 
-fn denial(refusals: &[SemanticCheckRefusal]) -> NormalizationIncomplete {
+fn denial(refusals: &[SemanticCheckRefusal]) -> NormalizationStepLimit {
     assert_eq!(
         refusals.len(),
         1,
@@ -319,7 +319,7 @@ fn denial(refusals: &[SemanticCheckRefusal]) -> NormalizationIncomplete {
 }
 
 /// The exact record the stage reports when `total - 1` of its `total` units
-/// of work are available: `work_units`, the prefix spent, and the next
+/// of work are available: `steps`, the prefix spent, and the next
 /// `conformance.axis` charge of 1.
 fn assert_complete_at_total_and_exact_denial_one_less(
     document: &[u8],
@@ -338,12 +338,12 @@ fn assert_complete_at_total_and_exact_denial_one_less(
     );
     assert_eq!(
         denial(&refusals),
-        NormalizationIncomplete {
-            limit_kind: NormalizationLimitKind::WorkUnits,
+        NormalizationStepLimit {
+            limit_kind: NormalizationLimitKind::Steps,
             limit: n + total - 1,
             consumed: n + total - 1,
-            next_charge: 1,
-            charge_point: NormalizationChargePoint::ConformanceAxis,
+            next_steps: 1,
+            step_stage: NormalizationStage::ConformanceAxis,
         }
     );
 }
@@ -1390,12 +1390,12 @@ fn c07_second_selection_denial_withholds_first_failures() {
     let incomplete = denial(&refused);
     assert_eq!(
         incomplete,
-        NormalizationIncomplete {
-            limit_kind: NormalizationLimitKind::WorkUnits,
+        NormalizationStepLimit {
+            limit_kind: NormalizationLimitKind::Steps,
             limit: full.n + total - 1,
             consumed: full.n + total - 1,
-            next_charge: 1,
-            charge_point: NormalizationChargePoint::ConformanceAxis,
+            next_steps: 1,
+            step_stage: NormalizationStage::ConformanceAxis,
         }
     );
 }

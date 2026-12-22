@@ -38,7 +38,7 @@ pub struct SyntaxLimits {
     /// Parser work units per significant token: the complete-V1 parser
     /// stops once it has taken this many steps per token, plus this many
     /// for the end of input. Defaults to 288.
-    pub work_units: usize,
+    pub steps: usize,
     /// Syntax diagnostics one parse reports before the list is cut (FR-762):
     /// reaching it keeps the refusal. Defaults to 100.
     pub diagnostics: usize,
@@ -50,7 +50,7 @@ impl Default for SyntaxLimits {
             source_bytes: fsl_foundation::source::MAX_SOURCE_BYTES,
             tokens: 100_000,
             nodes: 50_000,
-            work_units: crate::parser::DEFAULT_WORK_UNITS,
+            steps: crate::parser::DEFAULT_WORK_UNITS,
             diagnostics: crate::parser::DEFAULT_SYNTAX_DIAGNOSTICS,
         }
     }
@@ -86,10 +86,10 @@ impl SyntaxLimits {
     }
 
     /// These limits with the parser's work units per token set to
-    /// `work_units`.
+    /// `steps`.
     #[must_use]
-    pub fn with_work_units(mut self, work_units: usize) -> Self {
-        self.work_units = work_units;
+    pub fn with_steps(mut self, steps: usize) -> Self {
+        self.steps = steps;
         self
     }
 }
@@ -103,7 +103,7 @@ impl fsl_foundation::SettingLimits for SyntaxLimits {
             (Setting::S1InputBytes, widen(self.source_bytes)),
             (Setting::S1Tokens, widen(self.tokens)),
             (Setting::S1Nodes, widen(self.nodes)),
-            (Setting::S1WorkUnits, widen(self.work_units)),
+            (Setting::S1Steps, widen(self.steps)),
             (Setting::S1Diagnostics, widen(self.diagnostics)),
         ]
     }
@@ -115,7 +115,7 @@ impl fsl_foundation::SettingLimits for SyntaxLimits {
             Setting::S1InputBytes => self.source_bytes = bound,
             Setting::S1Tokens => self.tokens = bound,
             Setting::S1Nodes => self.nodes = bound,
-            Setting::S1WorkUnits => self.work_units = bound,
+            Setting::S1Steps => self.steps = bound,
             Setting::S1Diagnostics => self.diagnostics = bound,
             _ => return false,
         }

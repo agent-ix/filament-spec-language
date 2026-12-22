@@ -1149,7 +1149,7 @@ fn diamond_lattice(depth: usize) -> DomainPackage {
 fn incomplete_with_steps(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
-) -> (NormalizationIncomplete, u64) {
+) -> (NormalizationStepLimit, u64) {
     let before = work_steps();
     let outcome = normalize(domain_package, limits, &ctx().0, &ctx().1);
     let steps = work_steps() - before;
@@ -1179,8 +1179,8 @@ fn a_refused_normalization_does_work_bounded_by_the_limit_not_the_package() {
         NormalizationLimitKind::EffectiveDeclarations
     );
     assert_eq!(
-        small.charge_point,
-        NormalizationChargePoint::NormalizeDeclaration
+        small.step_stage,
+        NormalizationStage::NormalizeDeclaration
     );
     assert_eq!(small, large);
     // One edge step (B to A) and the n inherited members are admitted
@@ -1336,10 +1336,10 @@ fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
                 NormalizationLimitKind::DeclarationRecords
             );
             assert_eq!(
-                incomplete.charge_point,
-                NormalizationChargePoint::NormalizeRecord
+                incomplete.step_stage,
+                NormalizationStage::NormalizeRecord
             );
-            assert_eq!((incomplete.limit, incomplete.next_charge), (10, 11));
+            assert_eq!((incomplete.limit, incomplete.next_steps), (10, 11));
         }
         other => panic!("expected Incomplete(DeclarationRecords), got {other:?}"),
     }
@@ -1351,12 +1351,12 @@ fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
-                NormalizationIncomplete {
+                NormalizationStepLimit {
                     limit_kind: NormalizationLimitKind::AncestorSteps,
                     limit: 5,
                     consumed: 5,
-                    next_charge: 1,
-                    charge_point: NormalizationChargePoint::ModelAncestorEdge,
+                    next_steps: 1,
+                    step_stage: NormalizationStage::ModelAncestorEdge,
                 }
             );
         }
@@ -1377,7 +1377,7 @@ fn the_default_limits_are_finite_and_recorded_with_the_view() {
             derivation_facts: 1_600_000,
             effective_declarations: 1_600_000,
             dispatch_candidates: 1_600_000,
-            work_units: 16_777_216,
+            steps: 16_777_216,
             ancestor_steps: 16_777_216,
             family_steps: 16_777_216,
             intake: fsl_foundation::IntakeLimits::default(),
@@ -1393,7 +1393,7 @@ fn the_default_limits_are_finite_and_recorded_with_the_view() {
         &ModelNormalizationLimits::default()
     );
     let raised = ModelNormalizationLimits {
-        work_units: u64::MAX,
+        steps: u64::MAX,
         ..ModelNormalizationLimits::default()
     };
     let NormalizeOutcome::Completed(view) = normalize(&wide(3), raised, &ctx().0, &ctx().1) else {

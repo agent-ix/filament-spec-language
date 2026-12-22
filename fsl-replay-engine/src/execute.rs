@@ -230,8 +230,8 @@ fn producer_native_join_refusal(
 /// #     normalized_scalars: u64::MAX,
 /// #     unit_edges: u64::MAX,
 /// #     value_occurrences: u64::MAX,
-/// #     work_units: u64::MAX,
-/// #     result_units: u64::MAX,
+/// #     steps: u64::MAX,
+/// #     retained_bytes: u64::MAX,
 /// #     projection_bytes: u64::MAX,
 /// # };
 /// # let key = site.site.declaration.clone();
@@ -332,8 +332,8 @@ fn producer_native_join_refusal(
 /// #     normalized_scalars: u64::MAX,
 /// #     unit_edges: u64::MAX,
 /// #     value_occurrences: u64::MAX,
-/// #     work_units: u64::MAX,
-/// #     result_units: u64::MAX,
+/// #     steps: u64::MAX,
+/// #     retained_bytes: u64::MAX,
 /// #     projection_bytes: u64::MAX,
 /// # };
 /// # let key = site.site.declaration.clone();

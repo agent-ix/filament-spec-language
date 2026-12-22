@@ -498,7 +498,7 @@ trait KeyProvision {
         Ok(())
     }
     fn work(&mut self) -> Result<(), Self::Error>;
-    fn work_units(&mut self, units: u128) -> Result<(), Self::Error> {
+    fn steps(&mut self, units: u128) -> Result<(), Self::Error> {
         for _ in 0..units {
             self.work()?;
         }

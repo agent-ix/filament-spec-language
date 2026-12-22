@@ -215,7 +215,7 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
         .expect("checked task product");
     let searched = check_task_product(
         &product,
-        TaskProductSearchLimits { max_work: 4096 },
+        TaskProductSearchLimits { max_steps: 4096 },
         &mut TestRoot::new().exec(),
     )
     .expect("bounded task-product exploration is admitted");
@@ -345,7 +345,7 @@ fn task_product_search_preserves_cancellation() {
 
     let outcome = check_task_product(
         &product,
-        TaskProductSearchLimits { max_work: 4096 },
+        TaskProductSearchLimits { max_steps: 4096 },
         &mut root.exec(),
     )
     .expect("cancellation is a search outcome");
@@ -621,7 +621,7 @@ fn one_source_step_can_activate_multiple_bound_tasks() {
 
     let outcome = check_task_product(
         &product,
-        TaskProductSearchLimits { max_work: 16 },
+        TaskProductSearchLimits { max_steps: 16 },
         &mut TestRoot::new().exec(),
     )
     .expect("the task-product search is admitted");
@@ -656,7 +656,7 @@ fn periodic_overload_keeps_queue_overflow_as_an_open_frontier() {
             .expect("checked task product");
         let outcome = check_task_product(
             &product,
-            TaskProductSearchLimits { max_work: 10_000 },
+            TaskProductSearchLimits { max_steps: 10_000 },
             &mut TestRoot::new().exec(),
         )
         .expect("bounded task search is admitted");
@@ -723,7 +723,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         .expect("checked task product");
     let outcome = check_task_product(
         &product,
-        TaskProductSearchLimits { max_work: 4096 },
+        TaskProductSearchLimits { max_steps: 4096 },
         &mut TestRoot::new().exec(),
     )
     .expect("task-product search is admitted");
@@ -1588,7 +1588,7 @@ fn interval_work_is_replayed_as_a_concrete_choice_and_stays_incomplete() {
 
     let outcome = check_task_product(
         &product,
-        TaskProductSearchLimits { max_work: 64 },
+        TaskProductSearchLimits { max_steps: 64 },
         &mut TestRoot::new().exec(),
     )
     .expect("interval demand remains admitted");
@@ -1649,7 +1649,7 @@ fn refutation_of(
     let mut ctx = root.exec();
     let TaskProductSearchOutcome::Refuted(refutation) = check_task_product(
         product,
-        TaskProductSearchLimits { max_work: 4096 },
+        TaskProductSearchLimits { max_steps: 4096 },
         &mut ctx,
     )
     .expect("task-product search is admitted") else {

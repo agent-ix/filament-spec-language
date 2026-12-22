@@ -259,7 +259,7 @@ fn the_node_and_occurrence_limits_are_conversion_phase_pre_call_records() {
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.limit, nodes - 1);
-    assert_eq!(limit.next_charge, 1);
+    assert_eq!(limit.next_steps, 1);
     assert_eq!(limit.counter, AttemptedCount::Count(nodes));
 
     let mut at_bound = unit.request("seq", vec![booleans(count)]);
@@ -281,7 +281,7 @@ fn the_node_and_occurrence_limits_are_conversion_phase_pre_call_records() {
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
     assert_eq!(limit.limit, occurrences - 1);
-    assert_eq!(limit.next_charge, occurrences, "the count reached");
+    assert_eq!(limit.next_steps, occurrences, "the count reached");
 }
 
 fn supplied_stop(result: Result<ReplayResult, ReplayRefusal>) -> SuppliedStop {
@@ -476,7 +476,7 @@ fn the_full_size_supplied_tree_is_bounded_by_occurrences() {
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
     assert_eq!(limit.limit, occurrences - 1);
-    assert_eq!(limit.next_charge, occurrences);
+    assert_eq!(limit.next_steps, occurrences);
     assert_reproduced(&run_wide(request(SuppliedLimits::default(), occurrences)));
 }
 
@@ -549,7 +549,7 @@ fn integer_and_rational_membership_keep_the_resolved_bound() {
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.field(), "supplied.numeric_magnitude_bits");
     assert_eq!(limit.limit, 3);
-    assert_eq!(limit.next_charge, 4);
+    assert_eq!(limit.next_steps, 4);
     assert_eq!(
         limit.operand.map(|operand| operand.as_str()),
         Some("value-denominator")
@@ -579,7 +579,7 @@ fn the_default_magnitude_bound_admits_4096_bits_and_stops_4097_on_the_value() {
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.field(), "supplied.numeric_magnitude_bits");
     assert_eq!(limit.limit, 4096);
-    assert_eq!(limit.next_charge, 4097);
+    assert_eq!(limit.next_steps, 4097);
     assert_eq!(limit.counter, AttemptedCount::Count(4097));
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("value"));
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
@@ -608,12 +608,12 @@ fn a_stated_magnitude_bound_overrides_the_default_exactly() {
     let three = run(with(3));
     let limit = pre_call(&three).limit().expect("a limit");
     assert_eq!(limit.limit, 3);
-    assert_eq!(limit.next_charge, 4);
+    assert_eq!(limit.next_steps, 4);
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("upper"));
     let one = run(with(1));
     let limit = pre_call(&one).limit().expect("a limit");
     assert_eq!(limit.limit, 1);
-    assert_eq!(limit.next_charge, 2);
+    assert_eq!(limit.next_steps, 2);
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("value"));
 
     // Zero counts as one bit: B = 1 admits it and B = 0 admits no operand.
@@ -626,10 +626,10 @@ fn a_stated_magnitude_bound_overrides_the_default_exactly() {
     };
     let upper = run(zero(1));
     let limit = pre_call(&upper).limit().expect("a limit");
-    assert_eq!(limit.next_charge, 4, "zero passes, the endpoint 9 does not");
+    assert_eq!(limit.next_steps, 4, "zero passes, the endpoint 9 does not");
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("upper"));
     let none = run(zero(0));
     let limit = pre_call(&none).limit().expect("a limit");
-    assert_eq!(limit.next_charge, 1);
+    assert_eq!(limit.next_steps, 1);
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("value"));
 }

@@ -176,8 +176,8 @@ pub(super) trait GraphProvision: KeyWork {
         // The caller polls before and after; there is no interior native poll.
         let path_length = id.path.len() as u128;
         let _admitted_node_count = admitted_node_count;
-        self.work_units(0)?;
-        self.work_units(1 + 5 * path_length)?;
+        self.steps(0)?;
+        self.steps(1 + 5 * path_length)?;
         self.retain(2 + 2 * path_length)
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
@@ -190,7 +190,7 @@ pub(super) trait GraphProvision: KeyWork {
         self.held_copy(id, admitted_node_count)?;
         let resolved = resolve_held_id(id, held)
             .map_err(|refusal| held_error(id, refusal, admitted_node_count, None));
-        let after = self.work_units(0);
+        let after = self.steps(0);
         match resolved {
             Err(original) => Err(original.into()),
             Ok(resolved) => {
@@ -559,7 +559,7 @@ impl KeyProvision for CallerKey<'_> {
     }
     #[implements("FR-226-AC-13")]
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    fn work_units(&mut self, _units: u128) -> Result<(), Self::Error> {
+    fn steps(&mut self, _units: u128) -> Result<(), Self::Error> {
         Ok(self.ledger.work()?)
     }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {

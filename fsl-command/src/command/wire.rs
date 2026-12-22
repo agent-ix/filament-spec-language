@@ -436,7 +436,7 @@ pub(super) struct TransferPremises {
 #[serde(deny_unknown_fields)]
 pub(super) struct TransferLimits {
     #[serde(default, deserialize_with = "counter")]
-    pub max_work: Option<u64>,
+    pub max_steps: Option<u64>,
 }
 
 fn string_list<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Vec<String>, D::Error> {
@@ -463,7 +463,7 @@ pub(super) struct ClauseRun {
 
 /// The `call` member of a `1-draft` native-run/1 request (FR-100): which
 /// function to call, its arguments and evaluation settings. A top-level
-/// `work_units` is no member: `deny_unknown_fields` refuses it.
+/// `steps` is no member: `deny_unknown_fields` refuses it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Call {

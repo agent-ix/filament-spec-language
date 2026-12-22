@@ -18,7 +18,7 @@ fn binding() -> PopulationBinding {
         &DeclarationKey::fixture("model.pop"),
         GeneralizationClosure::Closed,
         None,
-        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED), &bounds, &storage,
+        &mut AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED), &bounds, &storage,
     ) else {
         panic!("fixture binding admits");
     };

@@ -126,7 +126,7 @@ pub(super) fn read_root_label(
     bytes: &[u8],
     limits: NativeRunLimits,
 ) -> Result<String, NativeRunReadError> {
-    let mut budget = WorkingBudget::new(limits.max_working_bytes);
+    let mut budget = WorkingBudget::new(limits.max_stepsing_bytes);
     Ok(root_label(&open_tree(bytes, limits, &mut budget)?))
 }
 
@@ -145,7 +145,7 @@ pub fn read_labelled<T: Labelled>(
     bytes: &[u8],
     limits: NativeRunLimits,
 ) -> Result<T, NativeRunReadError> {
-    let mut budget = WorkingBudget::new(limits.max_working_bytes);
+    let mut budget = WorkingBudget::new(limits.max_stepsing_bytes);
     let tree = open_tree(bytes, limits, &mut budget)?;
     let found = root_label(&tree);
     if T::FORMAT.admit(&found).is_err() {

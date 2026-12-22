@@ -18,7 +18,7 @@ use fsl_semantics::model::domain_package::{
     DomainPackageRecord, OperationMemberRecord, ValueTypeRef,
 };
 use fsl_semantics::model::population::{
-    admit_binding, all_instances, AdmissionMeter, AdmissionOutcome, AllInstancesOutcome,
+    admit_binding, all_instances, AdmissionSteps, AdmissionOutcome, AllInstancesOutcome,
     PopulationAdmissionLimits, PopulationDocument, PopulationMember, ReferenceKey,
 };
 use ix_trace_rs::trace;
@@ -540,7 +540,7 @@ fn tc235_m20_run1_a_subtype_run_is_a_member_of_the_supertype_population() {
     );
     let express = view.type_identities()[&key("ExpressFulfilment")].clone();
 
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &PopulationDocument {

@@ -33,7 +33,7 @@ use fsl_foundation::IntakeLimits;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationChargePoint};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationStage};
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::normalize::{EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -205,7 +205,7 @@ fn model_package_with(
             meter
                 .admitted_charges()
                 .iter()
-                .filter(|charge| **charge == NormalizationChargePoint::NormalizeRecord)
+                .filter(|charge| **charge == NormalizationStage::NormalizeRecord)
                 .count(),
             charges,
             "TC-235 normalize.record charge count"

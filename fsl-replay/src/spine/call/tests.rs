@@ -10,7 +10,7 @@ use ix_trace_rs::trace;
 #[test]
 fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_complete() {
     use fsl_semantics::model::population::{
-        AdmissionChargePoint, AdmissionIncomplete, AdmissionLimitKind, PopulationAdmissionLimits,
+        AdmissionStage, AdmissionStepLimit, AdmissionLimitKind, PopulationAdmissionLimits,
     };
 
     const MODEL: &str = include_str!("../../../../examples/config-version/model.semantic-ir.json");
@@ -117,17 +117,17 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
             "limit": 0,
             "setting": "admission.population_members",
             "consumed": 0,
-            "next_charge": 1,
-            "charge_point": "binding.member"
+            "next_steps": 1,
+            "step_stage": "binding.member"
         })
         .as_object()
     );
-    let expected = AdmissionIncomplete {
+    let expected = AdmissionStepLimit {
         limit_kind: AdmissionLimitKind::PopulationMembers,
         limit: 0,
         consumed: 0,
-        next_charge: 1,
-        charge_point: AdmissionChargePoint::BindingMember,
+        next_steps: 1,
+        step_stage: AdmissionStage::BindingMember,
     };
     let RunRefusal::PopulationIncomplete {
         position: 0,
