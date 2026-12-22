@@ -10,17 +10,25 @@ use std::collections::BTreeMap;
 pub enum PlanLimit {
     /// `max_states`: one per distinct search node admitted.
     MaxStates,
+    /// `max_work`: steps applied, monitor updates, goal and objective
+    /// evaluations and frontier comparisons.
+    MaxWork,
     /// `max_certificate_entries`: one per certificate entry written.
     MaxCertificateEntries,
+    /// `max_check_work`: one per entry read and one per successor
+    /// re-derived by the certificate checker.
+    MaxCheckWork,
     /// `max_state_key_bytes`: the byte length of one canonical state key.
     MaxStateKeyBytes,
 }
 
 impl PlanLimit {
     /// Every member, in FSpec FR-801's table order.
-    pub const ALL: [Self; 3] = [
+    pub const ALL: [Self; 5] = [
         Self::MaxStates,
+        Self::MaxWork,
         Self::MaxCertificateEntries,
+        Self::MaxCheckWork,
         Self::MaxStateKeyBytes,
     ];
 
@@ -29,7 +37,9 @@ impl PlanLimit {
     pub const fn member(self) -> &'static str {
         match self {
             Self::MaxStates => "max_states",
+            Self::MaxWork => "max_work",
             Self::MaxCertificateEntries => "max_certificate_entries",
+            Self::MaxCheckWork => "max_check_work",
             Self::MaxStateKeyBytes => "max_state_key_bytes",
         }
     }
@@ -39,7 +49,9 @@ impl PlanLimit {
     pub const fn setting(self) -> &'static str {
         match self {
             Self::MaxStates => "plan_search.max_states",
+            Self::MaxWork => "plan_search.max_work",
             Self::MaxCertificateEntries => "plan_search.max_certificate_entries",
+            Self::MaxCheckWork => "plan_search.max_check_work",
             Self::MaxStateKeyBytes => "plan_search.max_state_key_bytes",
         }
     }
@@ -63,6 +75,7 @@ impl PlanLimit {
     const fn default_value(self) -> u64 {
         match self {
             Self::MaxStates => 10_000_000,
+            Self::MaxWork | Self::MaxCheckWork => 100_000_000,
             Self::MaxCertificateEntries => 16_777_216,
             Self::MaxStateKeyBytes => 1_048_576,
         }
@@ -76,7 +89,9 @@ impl PlanLimit {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PlanSearchLimits {
     pub(crate) max_states: u64,
+    pub(crate) max_work: u64,
     pub(crate) max_certificate_entries: u64,
+    pub(crate) max_check_work: u64,
     pub(crate) max_state_key_bytes: u64,
 }
 
@@ -85,7 +100,9 @@ impl Default for PlanSearchLimits {
     fn default() -> Self {
         Self {
             max_states: PlanLimit::MaxStates.default_value(),
+            max_work: PlanLimit::MaxWork.default_value(),
             max_certificate_entries: PlanLimit::MaxCertificateEntries.default_value(),
+            max_check_work: PlanLimit::MaxCheckWork.default_value(),
             max_state_key_bytes: PlanLimit::MaxStateKeyBytes.default_value(),
         }
     }
@@ -103,7 +120,9 @@ impl PlanSearchLimits {
     pub const fn get(&self, limit: PlanLimit) -> u64 {
         match limit {
             PlanLimit::MaxStates => self.max_states,
+            PlanLimit::MaxWork => self.max_work,
             PlanLimit::MaxCertificateEntries => self.max_certificate_entries,
+            PlanLimit::MaxCheckWork => self.max_check_work,
             PlanLimit::MaxStateKeyBytes => self.max_state_key_bytes,
         }
     }
@@ -121,7 +140,9 @@ impl PlanSearchLimits {
     fn slot(&mut self, limit: PlanLimit) -> &mut u64 {
         match limit {
             PlanLimit::MaxStates => &mut self.max_states,
+            PlanLimit::MaxWork => &mut self.max_work,
             PlanLimit::MaxCertificateEntries => &mut self.max_certificate_entries,
+            PlanLimit::MaxCheckWork => &mut self.max_check_work,
             PlanLimit::MaxStateKeyBytes => &mut self.max_state_key_bytes,
         }
     }
@@ -140,7 +161,9 @@ impl SettingLimits for PlanSearchLimits {
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         let limit = match setting {
             Setting::PlanSearchMaxStates => PlanLimit::MaxStates,
+            Setting::PlanSearchMaxWork => PlanLimit::MaxWork,
             Setting::PlanSearchMaxCertificateEntries => PlanLimit::MaxCertificateEntries,
+            Setting::PlanSearchMaxCheckWork => PlanLimit::MaxCheckWork,
             Setting::PlanSearchMaxStateKeyBytes => PlanLimit::MaxStateKeyBytes,
             _ => return false,
         };
@@ -153,7 +176,9 @@ impl SettingLimits for PlanSearchLimits {
 fn setting_for(limit: PlanLimit) -> Setting {
     match limit {
         PlanLimit::MaxStates => Setting::PlanSearchMaxStates,
+        PlanLimit::MaxWork => Setting::PlanSearchMaxWork,
         PlanLimit::MaxCertificateEntries => Setting::PlanSearchMaxCertificateEntries,
+        PlanLimit::MaxCheckWork => Setting::PlanSearchMaxCheckWork,
         PlanLimit::MaxStateKeyBytes => Setting::PlanSearchMaxStateKeyBytes,
     }
 }

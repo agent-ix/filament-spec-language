@@ -2250,12 +2250,10 @@ fn write_temporal_as<T: Spelling>(
         .map(T::fairness)
         .collect::<Result<Vec<Json>, _>>()?;
     let mut kind = kind;
-    if !formula_kind
-        && matches!(
-            counterexample.kind,
-            CounterexampleKind::UndefinedEvaluation(_)
-        )
-    {
+    if matches!(
+        counterexample.kind,
+        CounterexampleKind::UndefinedEvaluation(_)
+    ) {
         // A mixed engine lasso is written without its closure stutters, so
         // its positions are re-indexed past each dropped one.
         if let Some(position) = derived.undefined_position {

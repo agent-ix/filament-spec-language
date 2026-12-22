@@ -61,63 +61,23 @@ pub enum UniverseSelectionRefusal {
     },
 }
 
-/// A bounded explicit-universe admission result.
-#[derive(Debug, thiserror::Error)]
-pub enum BoundedUniverseSelectionError {
-    /// The caller's original route Stop.
-    #[error("universe selection stopped: {0:?}")]
-    Stopped(filament_exact::Stop),
-    /// The first semantic selector refusal.
-    #[error(transparent)]
-    Refused(#[from] UniverseSelectionRefusal),
-}
-
 /// Admit every explicit selector before population binding can filter rows.
 #[implements("FR-620-AC-10", "FR-1030-AC-13")]
 pub fn check_universes(
     selections: impl IntoIterator<Item = DocumentRef>,
     documents: SubjectDocuments<'_>,
 ) -> Result<(), UniverseSelectionRefusal> {
-    check_universes_inner(selections, documents, || Ok(())).map_err(|error| match error {
-        BoundedUniverseSelectionError::Refused(refusal) => refusal,
-        BoundedUniverseSelectionError::Stopped(_) => {
-            unreachable!("the unbounded checker poll cannot stop")
-        }
-    })
-}
-
-/// Admit explicit universe selectors while polling the caller's route between
-/// selectors and population records.
-#[implements("FR-620-AC-10", "FR-1030-AC-13", "FR-1011-AC-2")]
-pub fn check_universes_bounded(
-    selections: impl IntoIterator<Item = DocumentRef>,
-    documents: SubjectDocuments<'_>,
-    bounds: &filament_exact::Bounds,
-) -> Result<(), BoundedUniverseSelectionError> {
-    check_universes_inner(selections, documents, || {
-        bounds
-            .poll()
-            .map_err(BoundedUniverseSelectionError::Stopped)
-    })
-}
-
-fn check_universes_inner(
-    selections: impl IntoIterator<Item = DocumentRef>,
-    documents: SubjectDocuments<'_>,
-    mut poll: impl FnMut() -> Result<(), BoundedUniverseSelectionError>,
-) -> Result<(), BoundedUniverseSelectionError> {
     for (position, entry) in selections.into_iter().enumerate() {
-        poll()?;
         let read = snapshot(documents, &entry)
             .ok_or(UniverseSelectionRefusal::Unprovisioned { position, entry })?;
-        for population in read.populations {
-            poll()?;
-            if !population.complete {
-                return Err(UniverseSelectionRefusal::Incomplete {
-                    population: population.population,
-                }
-                .into());
-            }
+        if let Some(population) = read
+            .populations
+            .into_iter()
+            .find(|population| !population.complete)
+        {
+            return Err(UniverseSelectionRefusal::Incomplete {
+                population: population.population,
+            });
         }
     }
     Ok(())
