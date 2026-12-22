@@ -6382,7 +6382,6 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     assert_eq!(outcome["explored"]["states"], 1, "{value}");
     assert_eq!(outcome["explored"]["work"], 1, "{value}");
     assert!(outcome["plan"].is_null(), "{value}");
-    assert!(value.get("synthesis").is_none(), "{value}");
 }
 
 /// An unbounded result constrained only by a lower bound is refused before

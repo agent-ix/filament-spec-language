@@ -973,7 +973,7 @@ mod tests {
             .unwrap(),
             json!({
                 "type": "limit-reached",
-                "limit": "value-limit",
+                "limit": "integer_bits",
                 "value": 7,
                 "setting": "accounting.integer_bits",
             })
