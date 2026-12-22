@@ -15,7 +15,7 @@ use super::checker::{
 use super::types::{
     copy_monitors, zero, Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths,
     PlanLimit, PlanRules, PlanScenario, PlanSearchLimits, PlanStep, PlanView, PreparedStep,
-    StepTotal,
+    RuleStop, StepTotal,
 };
 use super::weighted_timed;
 use crate::certificate::exact_ops::{self, Route, RouteParts};
@@ -306,7 +306,8 @@ pub(crate) fn check<R: PlanRules>(
         None
     };
     for (index, entry) in entries.iter().enumerate() {
-        exec.poll().map_err(kernel_cause)?;
+        exec.poll()
+            .map_err(|record| stop_cause(RuleStop::Stopped(record)))?;
         if !entry_has_valid_prefix(
             system,
             rules,
@@ -677,7 +678,8 @@ fn check_deterministic_successors<R: PlanRules>(
     };
     let mut records = 0_usize;
     for (_, step, state) in derived {
-        exec.poll().map_err(kernel_cause)?;
+        exec.poll()
+            .map_err(|record| stop_cause(RuleStop::Stopped(record)))?;
         let region = if dense_regions.is_some() {
             let Some(region) =
                 viable_dense_child(system, rules, states, steps, (&step, &state), exec)?
@@ -1003,7 +1005,8 @@ fn check_probabilistic_successors<R: PlanRules>(
             let Some(state) = history.states.last() else {
                 return Ok(false);
             };
-            exec.poll().map_err(kernel_cause)?;
+            exec.poll()
+                .map_err(|record| stop_cause(RuleStop::Stopped(record)))?;
             let Some(actions) = checked_distribution(super::distribution::actions_at_with_guards(
                 system,
                 state,
@@ -1044,7 +1047,8 @@ fn check_probabilistic_successors<R: PlanRules>(
         return Ok(entry.successors.is_empty());
     };
     for action in actions {
-        exec.poll().map_err(kernel_cause)?;
+        exec.poll()
+            .map_err(|record| stop_cause(RuleStop::Stopped(record)))?;
         let Some(draw) = action.draws.first() else {
             continue;
         };
@@ -1734,7 +1738,8 @@ fn timed_value<R: PlanRules>(
     };
     let mut best: Option<Rational> = None;
     for (delays, elapsed, _) in schedules {
-        exec.poll().map_err(kernel_cause)?;
+        exec.poll()
+            .map_err(|record| stop_cause(RuleStop::Stopped(record)))?;
         let mut scheduled = Vec::new();
         exact_ops::growth(&mut scheduled, steps.len(), &*exec).map_err(kernel_cause)?;
         for (step, delay) in steps.iter().zip(delays) {

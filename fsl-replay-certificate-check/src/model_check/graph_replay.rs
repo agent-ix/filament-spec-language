@@ -768,9 +768,6 @@ fn certificate_check_limits(stage_limits: &crate::StageLimits) -> crate::Certifi
     {
         limits.max_certificate_bytes = bound;
     }
-    if let Some(bound) = stage_limits.bound(fsl_foundation::Setting::ZoneCheckMaxCheckWork) {
-        limits.max_check_work = bound;
-    }
     limits
 }
 

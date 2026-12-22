@@ -272,7 +272,7 @@ impl From<TaskAutomatonRefusal> for QuotientStop {
 impl From<SemanticStop> for QuotientStop {
     fn from(stop: SemanticStop) -> Self {
         match stop {
-            SemanticStop::Work => Self::Work,
+            SemanticStop::Work => Self::WorkStopped,
             SemanticStop::Allocation => Self::Resource,
             SemanticStop::Kernel(stop) => Self::Stopped(stop),
             SemanticStop::SourceKey(_) => Self::Fault(CheckerFault::Automaton),
