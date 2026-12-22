@@ -639,7 +639,7 @@ impl AdmittedPackageRead<'_> {
                     Stopped(stop) => return ViewFailure::Stopped(stop),
                 };
                 match refusal.code {
-                    Code::ExhaustedWork | Code::Stopped => fault(),
+                    Code::Stopped => fault(),
                     Code::ForeignNode
                     | Code::MismatchedIdentityWitness
                     | Code::ConflictingIdentityWitness => {
