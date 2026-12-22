@@ -3489,6 +3489,14 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         // pass builds it again once the stem's lift has used the context.
         let analyses = {
             let shared: &EvalContext<'_> = ctx;
+            // Fairness analysis is not model exploration: its quotient
+            // traversals must poll cancellation without spending the run's
+            // `max_transitions` counter. Give the analyzer an isolated route
+            // counter and no finite visit cap.
+            let quotient_exec = fsl_foundation::exec::Exec::route_root(
+                shared.bounds(),
+                shared.route().storage().clone(),
+            );
             let renamed = |transition: &Tr<S>, permutation: &Permutation| match permuter {
                 Some(permuter) => {
                     permuter.permute_transition(transition, permutation, identity, shared)
@@ -3499,8 +3507,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 &quotient,
                 &constraints,
                 &renamed,
-                shared.route(),
-                self.visit_bound(),
+                &quotient_exec,
+                u64::MAX,
             )
             .and_then(|mut analyzer| analyzer.analyze(&all));
             match analyzed {
@@ -3542,6 +3550,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     return Ok(fair_model.loop_edges(&walk)?);
                 }
                 let shared: &EvalContext<'_> = ctx;
+                let quotient_exec = fsl_foundation::exec::Exec::route_root(
+                    shared.bounds(),
+                    shared.route().storage().clone(),
+                );
                 let renamed = |transition: &Tr<S>, permutation: &Permutation| match permuter {
                     Some(permuter) => {
                         permuter.permute_transition(transition, permutation, identity, shared)
@@ -3552,8 +3564,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     &quotient,
                     &constraints,
                     &renamed,
-                    shared.route(),
-                    self.visit_bound(),
+                    &quotient_exec,
+                    u64::MAX,
                 )
                 .and_then(|mut analyzer| analyzer.fair_loop(fair, sigma))
                 .map_err(LoopStop::Quotient)
@@ -4980,11 +4992,6 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         self.lasso(run, entry, |_, _| Ok(loop_edges), ctx)
     }
 
-    /// The visit count the annotated quotient's steps draw on.
-    fn visit_bound(&self) -> u64 {
-        widen(self.request.limits.limits.max_transitions)
-    }
-
     fn cancelled(&self, ctx: &EvalContext<'_>) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
         match ctx.bounds().cancel().cause() {
             Some(source) => Ok(Second::Cancelled(source)),
@@ -5152,6 +5159,10 @@ impl<'a> Run<'_, ModelSystem<'a>> {
         // pass builds it again once the stem's lift has used the context.
         let analyses = {
             let shared: &EvalContext<'_> = ctx;
+            let quotient_exec = fsl_foundation::exec::Exec::route_root(
+                shared.bounds(),
+                shared.route().storage().clone(),
+            );
             let rename = |transition: &ModelTransition, permutation: &Permutation| {
                 self.system.permute_transition_with_identity(
                     transition,
@@ -5165,8 +5176,8 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                 &quotient,
                 &constraints,
                 &rename,
-                shared.route(),
-                self.visit_bound(),
+                &quotient_exec,
+                u64::MAX,
             )
             .and_then(|mut analyzer| analyzer.analyze(&all));
             match analyzed {
@@ -5209,6 +5220,10 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                     return Ok(model.loop_edges(&walk)?);
                 }
                 let shared: &EvalContext<'_> = ctx;
+                let quotient_exec = fsl_foundation::exec::Exec::route_root(
+                    shared.bounds(),
+                    shared.route().storage().clone(),
+                );
                 let rename = |transition: &ModelTransition, permutation: &Permutation| {
                     self.system.permute_transition_with_identity(
                         transition,
@@ -5222,8 +5237,8 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                     &quotient,
                     &constraints,
                     &rename,
-                    shared.route(),
-                    self.visit_bound(),
+                    &quotient_exec,
+                    u64::MAX,
                 )
                 .and_then(|mut analyzer| analyzer.fair_loop(fair, sigma))
                 .map_err(LoopStop::Quotient)
@@ -5315,7 +5330,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             let mut queue: VecDeque<ModelTransition> = identities.iter().cloned().collect();
             while let Some(identity) = queue.pop_front() {
                 for (_, generator) in &generators {
-                    if let Err(record) = exec::visit(ctx.route(), self.visit_bound()) {
+                    if let Err(record) = ctx.route().poll() {
                         return Ok(Err(QuotientStop::Stopped(record)));
                     }
                     let image = match self.system.permute_transition_with_identity(

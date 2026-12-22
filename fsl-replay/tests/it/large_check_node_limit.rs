@@ -10,12 +10,12 @@ use fsl_foundation::Setting;
 use fsl_replay::spine::{self, PackageEmissionLimits, ParseRequest, SpineLimits};
 use fsl_replay::{DependencyInput, SourceIdentity};
 use fsl_replay_base::limits::default_value_limits;
-use fsl_replay_spine::route::{route_bounds, DEFAULT_BUILDER_BYTES};
+use fsl_replay_spine::route::route_bounds;
 use ix_trace_rs::trace;
 
-/// The builder storage a route gives its checker, at the route's default bound.
+/// Builder storage for the large source fixture, above its 256 MiB source size.
 fn builder_storage() -> filament_exact::StorageBudget {
-    filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, DEFAULT_BUILDER_BYTES)
+    filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30)
 }
 
 const TERMS: usize = 100_000;

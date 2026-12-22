@@ -80,7 +80,7 @@ pub(crate) fn settlement_request<'a>(
                 )
             },
             profile_selections: Some(Vec::new()),
-            run_limits: None,
+            run_limits: Some(fsl_foundation::default_value_limits()),
             declared_domains: Some(Vec::new()),
             backend: Some("fsl-en-6".to_owned()),
             trace_position: Some(None),
