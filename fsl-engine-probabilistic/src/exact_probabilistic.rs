@@ -73,7 +73,7 @@ mod unbounded;
 mod window;
 mod witness;
 
-pub use product_key::digital_clock_valuation;
+pub use product_key::{digital_clock_valuation, digital_clock_valuation_with_context};
 
 use ix_trace_rs::implements;
 
