@@ -1210,23 +1210,24 @@ fn with_package_settlement<R>(
         other => crate::claim_family::kind_family(other),
     };
     let model_input = input.as_ref().map(PackageModelInput::input);
-    let needs_invocation = model_input.as_ref().is_some_and(|model| {
-        resolved.iter().any(|item| match item {
-            ResolvedItem::Claim(claim) => {
+    let mut needs_invocation = false;
+    if let Some(model) = model_input.as_ref() {
+        for item in &resolved {
+            poll_package(&exec)?;
+            if let ResolvedItem::Claim(claim) = item {
                 let item_kind = match claim.item.form.as_ref() {
                     Some(ItemForm::Temporal(temporal)) => temporal.item_kind,
                     _ => ItemKind::Formula,
                 };
-                super::super::claim_requires_function_invocation(
+                needs_invocation |= super::super::claim_requires_function_invocation(
                     model,
                     &binding,
                     &claim.item,
                     family(item_kind, &claim.item.claim),
-                )
+                );
             }
-            _ => false,
-        })
-    });
+        }
+    }
     if needs_invocation
         && invocation
             .as_ref()
@@ -1310,6 +1311,9 @@ fn with_package_settlement<R>(
                 let stopped = |stop| super::stopped(exec, stop);
                 let mut found = None;
                 for row in owner.package().requirement_items().iter() {
+                    exec.bounds()
+                        .poll()
+                        .map_err(|stop| super::stopped(exec, stop))?;
                     let same_occurrence = row.occurrence.role.as_wire()
                         == item.claim.origin().role().as_str()
                         && row.occurrence.ordinal == item.claim.origin().ordinal()
@@ -1319,10 +1323,14 @@ fn with_package_settlement<R>(
                         continue;
                     }
                     let key = match held {
-                        Some(wire) => Some(
-                            wire.key(&row.claim, bounds, storage)
-                                .map_err(|_| AnalyzeDocumentError::Fault)?,
-                        ),
+                        Some(wire) => Some(wire.key(&row.claim, bounds, storage).map_err(
+                            |error| match error {
+                                fsl_package_base::wire_id::WireIdError::Stopped(stop) => {
+                                    stopped(stop)
+                                }
+                                _ => AnalyzeDocumentError::Fault,
+                            },
+                        )?),
                         None => owner
                             .node_key(&row.claim, bounds, storage)
                             .map_err(stopped)?,
@@ -1367,10 +1375,12 @@ fn with_package_settlement<R>(
         !binding.initial.is_empty() && is_invariant(claim)
     });
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
-    let operation_contract_type_aliases = if negotiated
-        .iter()
-        .any(|item| item.item.kind == Capability::OperationContract)
-    {
+    let mut has_operation_contract = false;
+    for item in &negotiated {
+        poll_package(&exec)?;
+        has_operation_contract |= item.item.kind == Capability::OperationContract;
+    }
+    let operation_contract_type_aliases = if has_operation_contract {
         let mut preparation = fsl_package::input_preparation::InputPreparation::new(
             exec.bounds(),
             exec.builder(),
@@ -1413,20 +1423,30 @@ fn with_package_settlement<R>(
                             .is_some_and(|engine| engine.provider().is_some())
                     })
             };
-            let admitted = negotiated.iter().any(provider_decides).then(|| {
-                std::sync::Arc::new(crate::provider::AdmittedProviderPackage {
-                    name: input.package().package().name().to_owned(),
-                    bytes: package_bytes.to_vec(),
-                    dependencies: supply
-                        .dependencies
-                        .iter()
-                        .map(|dependency| fsl_replay::HybridProcessDependency {
-                            identity: dependency.identity.clone(),
-                            package: dependency.bytes.to_vec(),
-                        })
-                        .collect(),
-                })
-            });
+            let mut any_provider = false;
+            for item in &negotiated {
+                poll_package(&exec)?;
+                any_provider |= provider_decides(item);
+            }
+            let admitted = if any_provider {
+                let mut dependencies = Vec::with_capacity(supply.dependencies.len());
+                for dependency in supply.dependencies {
+                    poll_package(&exec)?;
+                    dependencies.push(fsl_replay::HybridProcessDependency {
+                        identity: dependency.identity.clone(),
+                        package: dependency.bytes.to_vec(),
+                    });
+                }
+                Some(std::sync::Arc::new(
+                    crate::provider::AdmittedProviderPackage {
+                        name: input.package().package().name().to_owned(),
+                        bytes: package_bytes.to_vec(),
+                        dependencies,
+                    },
+                ))
+            } else {
+                None
+            };
             let work = WorkInputs {
                 engines,
                 exec: &exec,
@@ -1448,6 +1468,7 @@ fn with_package_settlement<R>(
             None
         };
         for item in &negotiated {
+            poll_package(&exec)?;
             if let Some(selected) = hybrid_items.get(&item.item.request_index) {
                 let wire = hybrid_reader.wire().ok_or(AnalyzeDocumentError::Fault)?;
                 analyzed.push(hybrid::item(
@@ -1533,6 +1554,7 @@ fn with_package_settlement<R>(
         let mut simulated = Vec::new();
         if let Some(model) = model_input.as_ref() {
             for item in &simulations {
+                poll_package(&exec)?;
                 match super::super::simulation_item::simulate(
                     model,
                     &binding,
@@ -1982,16 +2004,18 @@ fn resolve_names<'s>(
                     selection,
                 });
             }
-            let mut model_selected = false;
-            for identity in &models {
-                poll_package(exec)?;
-                if identity == name {
-                    model_selected = true;
-                    break;
+            if loop_item {
+                let mut model_selected = false;
+                for identity in &models {
+                    poll_package(exec)?;
+                    if identity == name {
+                        model_selected = true;
+                        break;
+                    }
                 }
-            }
-            if loop_item && !model_selected {
-                return Ok(Named::Settled(unknown_claim(index, name)));
+                if !model_selected {
+                    return Ok(Named::Settled(unknown_claim(index, name)));
+                }
             }
             // FR-850-AC-7, FR-940-AC-7: any other claim by its `claim_names`
             // row. An `invariant` state clause runs over the package route's
@@ -2002,7 +2026,7 @@ fn resolve_names<'s>(
                 // composition facts, whether selected or defaulted.
                 if !derived
                     && selection.kind.as_deref() == Some(capability_wire(Capability::Composition))
-                    && is_component_composition(view, &found.declaration)
+                    && is_component_composition(view, &found.declaration, exec)?
                 {
                     return Ok(Named::Composition {
                         index,
@@ -2150,15 +2174,20 @@ fn resolve_names<'s>(
                 });
             }
             let function = view.value_function(name).map(|function| function.node);
-            let mut declared_declaration = None;
-            for (declared_name, declaration) in &declared {
-                poll_package(exec)?;
-                if declared_name == name {
-                    declared_declaration = Some(*declaration);
-                    break;
+            let declaration = if let Some(function) = function.as_ref() {
+                Some(function)
+            } else {
+                let mut declared_declaration = None;
+                for (declared_name, declaration) in &declared {
+                    poll_package(exec)?;
+                    if declared_name == name {
+                        declared_declaration = Some(*declaration);
+                        break;
+                    }
                 }
-            }
-            if let Some(declaration) = function.as_ref().or(declared_declaration) {
+                declared_declaration
+            };
+            if let Some(declaration) = declaration {
                 if !derived
                     && selection.kind.as_deref() == Some(capability_wire(Capability::ValueValidity))
                 {
@@ -2310,10 +2339,10 @@ fn protocol_proof_repeat_name(
     let Some(proof) = protocol_member(&repeat.node.body, "proof", exec)? else {
         return Ok(None);
     };
-    let Some(invariant) = protocol_member(proof, "invariant", exec)? else {
+    if protocol_member(proof, "invariant", exec)?.is_none() {
         return Ok(None);
-    };
-    if protocol_member(invariant, "variant", exec)?.is_none() {
+    }
+    if protocol_member(proof, "variant", exec)?.is_none() {
         return Ok(None);
     }
     Ok(Some(protocol.to_owned()))
@@ -3515,14 +3544,21 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             let Some((_, path)) = name.split_once("::") else {
                 return Ok(Resolution::Settled(unknown_claim(index, name)));
             };
-            let Some(repeat) = form.controls.iter().find(|control| {
-                control.operation == fsl_package::protocol_view::ControlOperation::Repeat
+            let mut repeat = None;
+            for control in &form.controls {
+                poll_package(self.exec)?;
+                if control.operation == fsl_package::protocol_view::ControlOperation::Repeat
                     && control.path.join("::") == path
-            }) else {
+                {
+                    repeat = Some(control);
+                    break;
+                }
+            }
+            let Some(repeat) = repeat else {
                 return Ok(Resolution::Settled(unknown_claim(index, name)));
             };
             if loop_kind == Some(super::ItemKindSelection::LoopTermination)
-                && matches!(protocol_member(&repeat.node.body, "maximum"),
+                && matches!(protocol_member(&repeat.node.body, "maximum", self.exec)?,
                     Some(fsl_package::CheckedTerm::Aggregate { members, .. }) if !members.is_empty())
             {
                 return Ok(Resolution::Settled(invalid_kind(
@@ -4170,7 +4206,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
                 )),
             }));
         }
-        let read = model_read_identities(self.package, self.binding);
+        let read = model_read_identities(self.package, self.binding, self.exec)?;
         if let Some(refusal) =
             super::named_model_anchor_refusal(index, name, name, read.iter().map(String::as_str))
         {
@@ -4179,7 +4215,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         let inapplicable =
             || Resolution::Settled(invalid_kind(index, Some(name), "inapplicable-kind"));
         let source = match kind {
-            ItemKind::DeadlockFreedom if !model_opts_out(self.package, name)? => None,
+            ItemKind::DeadlockFreedom if !model_opts_out(self.package, name, self.exec)? => None,
             ItemKind::TimeLockFreedom => match PackageModelInput::prepared_timed_source(
                 self.input.ok_or(AnalyzeDocumentError::Fault)?,
                 name,
@@ -4221,8 +4257,10 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         resolved: &[ResolvedItem],
     ) -> Result<Option<Resolution<()>>, PackageRunError> {
         let claim = model_deadlock_claim(identity, self.exec)?;
-        let written = resolved.iter().any(|item| {
-            matches!(
+        let mut written = false;
+        for item in resolved {
+            poll_package(self.exec)?;
+            if matches!(
                 item,
                 ResolvedItem::Claim(written)
                     if written.item.claim == claim
@@ -4231,9 +4269,12 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
                             Some(ItemForm::Temporal(form))
                                 if form.item_kind == ItemKind::DeadlockFreedom
                         )
-            )
-        });
-        if written || model_opts_out(self.package, identity)? {
+            ) {
+                written = true;
+                break;
+            }
+        }
+        if written || model_opts_out(self.package, identity, self.exec)? {
             return Ok(None);
         }
         let selection = deadlock_selection(identity.to_owned());
@@ -5180,7 +5221,10 @@ fn package_operation_contract_unbounded_name(
     }
     let declarations = match package.state_clause_declarations(bounds, storage) {
         Ok(declarations) => declarations,
-        Err(failure) => return selection_stop(failure).map_or(Ok(None), Err),
+        Err(failure) => match selection_stop(failure) {
+            Some(stop) => return Err(stop),
+            None => return Ok(None),
+        },
     };
     let mut declaration = None;
     for candidate in &declarations {
@@ -5200,7 +5244,10 @@ fn package_operation_contract_unbounded_name(
         storage,
     ) {
         Ok(clause) => clause,
-        Err(failure) => return selection_stop(failure).map_or(Ok(None), Err),
+        Err(failure) => match selection_stop(failure) {
+            Some(stop) => return Err(stop),
+            None => return Ok(None),
+        },
     };
     for (binder, (name, _)) in clause.binders().iter().zip(clause.parameters()) {
         bounds.poll()?;
@@ -5254,7 +5301,10 @@ fn package_operation_contract_unbounded_name(
             storage,
         ) {
             Ok(projected) => projected,
-            Err(failure) => return selection_stop(failure).map_or(Ok(None), Err),
+            Err(failure) => match selection_stop(failure) {
+                Some(stop) => return Err(stop),
+                None => return Ok(None),
+            },
         };
         let projection = projected.projection();
         let mut pending = Vec::with_capacity(projection.nodes.len());
@@ -5537,16 +5587,19 @@ fn composition_facts(
 }
 
 /// Whether the package node `node` is a component-composition declaration.
-fn is_component_composition(view: &dyn AnalysisView, node: &CheckedNodeId) -> bool {
-    view.package()
-        .resolved_graph()
-        .nodes
-        .iter()
-        .find(|candidate| candidate.node_id == *node)
-        .is_some_and(|candidate| {
-            candidate.semantic_form.as_ref()
-                == filament_contract_model::CorrespondenceForm::ComponentComposition.as_wire()
-        })
+fn is_component_composition(
+    view: &dyn AnalysisView,
+    node: &CheckedNodeId,
+    exec: &EvalContext<'_>,
+) -> Result<bool, PackageRunError> {
+    for candidate in &view.package().resolved_graph().nodes {
+        poll_package(exec)?;
+        if candidate.node_id == *node {
+            return Ok(candidate.semantic_form.as_ref()
+                == filament_contract_model::CorrespondenceForm::ComponentComposition.as_wire());
+        }
+    }
+    Ok(false)
 }
 
 /// FR-620 "Subject, compilation and default items" over a package, as the
@@ -5570,43 +5623,50 @@ fn default_selections(
     use filament_contract_model::CheckedSourceRegion;
 
     let units = &view.package().lock().sources;
-    let span = |region: &CheckedSourceRegion| {
-        (
-            units
-                .iter()
-                .position(|unit| {
-                    unit.authority == region.source.authority
-                        && unit.identity == region.source.identity
-                })
-                .unwrap_or(usize::MAX),
-            region.start,
-        )
+    let span = |region: &CheckedSourceRegion| -> Result<(usize, u64), PackageRunError> {
+        let mut position = None;
+        for (index, unit) in units.iter().enumerate() {
+            poll_package(exec)?;
+            if unit.authority == region.source.authority && unit.identity == region.source.identity
+            {
+                position = Some(index);
+                break;
+            }
+        }
+        Ok((position.unwrap_or(usize::MAX), region.start))
     };
-    let mut claims: Vec<((usize, u64), String, Vec<Capability>)> = view
-        .clause_names()
-        .iter()
-        .map(|row| {
-            (
-                span(&row.declaration_region),
-                row.name.to_string(),
-                vec![Capability::TemporalSatisfaction],
-            )
-        })
-        .collect();
+    let mut claims: Vec<((usize, u64), String, Vec<Capability>)> = Vec::new();
+    for row in view.clause_names() {
+        poll_package(exec)?;
+        claims.push((
+            span(&row.declaration_region)?,
+            row.name.to_string(),
+            vec![Capability::TemporalSatisfaction],
+        ));
+    }
     let mut schedulability: Vec<((usize, u64), String)> = Vec::new();
     let mut declarations: Vec<&CheckedNodeId> = Vec::new();
     for row in view.claim_names() {
-        if declarations.contains(&&row.declaration) {
+        poll_package(exec)?;
+        let mut seen = false;
+        for declaration in &declarations {
+            poll_package(exec)?;
+            if **declaration == row.declaration {
+                seen = true;
+                break;
+            }
+        }
+        if seen {
             continue;
         }
         declarations.push(&row.declaration);
         let name = row.qualified_name.join("::");
-        let at = span(&row.declaration_region);
+        let at = span(&row.declaration_region)?;
         if is_schedulability(view, &row.declaration, exec)? {
             schedulability.push((at, name));
             continue;
         }
-        let kinds = if is_component_composition(view, &row.declaration) {
+        let kinds = if is_component_composition(view, &row.declaration, exec)? {
             // FR-1044: a component composition is a default item; FSpec
             // FR-491 selects an `assume-guarantee` declaration by name only.
             use fsl_package::CompositionViewRefusal;
@@ -5647,6 +5707,7 @@ fn default_selections(
     };
     let mut items: Vec<ItemSelection> = Vec::new();
     for (_, name, kinds) in claims {
+        poll_package(exec)?;
         if kinds.is_empty() {
             // A claim form with no package record of its kinds yet: the
             // name alone, which the name tables settle.
@@ -5654,14 +5715,14 @@ fn default_selections(
             continue;
         }
         for kind in ALL_CAPABILITIES.iter().filter(|kind| kinds.contains(kind)) {
+            poll_package(exec)?;
             items.push(item(name.clone(), Some(*kind)));
         }
     }
-    items.extend(
-        schedulability
-            .into_iter()
-            .map(|(_, name)| item(name, Some(Capability::Schedulability))),
-    );
+    for (_, name) in schedulability {
+        poll_package(exec)?;
+        items.push(item(name, Some(Capability::Schedulability)));
+    }
     if let Some(selected) = subject.protocol.as_ref() {
         append_protocol_defaults(
             view,
@@ -5674,9 +5735,9 @@ fn default_selections(
         )?;
         return Ok(items);
     }
-    let read = model_read_identities(view, binding);
+    let read = model_read_identities(view, binding, exec)?;
     if let [identity] = read.as_slice() {
-        if !model_opts_out(view, identity)? {
+        if !model_opts_out(view, identity, exec)? {
             items.push(deadlock_selection(identity.clone()));
         }
     }
@@ -5695,11 +5756,20 @@ fn append_protocol_defaults(
     protocol: &str,
     items: &mut Vec<ItemSelection>,
 ) -> Result<(), PackageRunError> {
-    let has_formula = items.iter().any(|selection| {
-        view.clause_names()
-            .iter()
-            .any(|row| Some(row.name.as_ref()) == selection.claim.as_deref())
-    });
+    let mut has_formula = false;
+    for selection in items.iter() {
+        poll_package(exec)?;
+        for row in view.clause_names() {
+            poll_package(exec)?;
+            if Some(row.name.as_ref()) == selection.claim.as_deref() {
+                has_formula = true;
+                break;
+            }
+        }
+        if has_formula {
+            break;
+        }
+    }
     if !has_formula {
         return Ok(());
     }
@@ -5718,19 +5788,22 @@ fn append_protocol_defaults(
         }),
         ..ItemSelection::default()
     };
-    let terminal_any = match form
+    let terminal_any = if let Some(term) = form
         .protocol
         .terminal()
         .and_then(|id| view.package().term(id))
-        .and_then(|term| protocol_member(term, "mode"))
     {
-        Some(term) => term
-            .literal_read(exec.bounds(), exec.builder())
-            .map_err(|stop| super::stopped(exec, stop))?
-            .is_some_and(|literal| {
-                matches!(literal.value, fsl_package::CheckedLiteralValue::Text("any"))
-            }),
-        None => false,
+        if let Some(mode) = protocol_member(term, "mode", exec)? {
+            mode.literal_read(exec.bounds(), exec.builder())
+                .map_err(|stop| super::stopped(exec, stop))?
+                .is_some_and(|literal| {
+                    matches!(literal.value, fsl_package::CheckedLiteralValue::Text("any"))
+                })
+        } else {
+            false
+        }
+    } else {
+        false
     };
     if !terminal_any {
         items.push(derived(
@@ -5785,6 +5858,7 @@ fn append_protocol_defaults(
         .collect::<Vec<_>>();
     repeats.sort_by_key(|repeat| repeat.id.index());
     for repeat in repeats {
+        poll_package(exec)?;
         let name = format!("{protocol}::{}", repeat.path.join("::"));
         if protocol_proof_repeat_name(view, &name, exec)?.is_none() {
             continue;
@@ -5793,7 +5867,7 @@ fn append_protocol_defaults(
             name.clone(),
             super::ItemKindSelection::LoopInvariant,
         ));
-        if matches!(protocol_member(&repeat.node.body, "maximum"),
+        if matches!(protocol_member(&repeat.node.body, "maximum", exec)?,
             Some(fsl_package::CheckedTerm::Aggregate { members, .. }) if members.is_empty())
         {
             items.push(derived(name, super::ItemKindSelection::LoopTermination));
@@ -5805,39 +5879,57 @@ fn append_protocol_defaults(
 /// Whether the model `identity` declares `terminal any`, which opts its
 /// subject out of the deadlock-freedom item (FR-124).
 #[implements("FR-124-AC-12", "FR-940-AC-75")]
-fn model_opts_out(view: &BarePackage<'_>, identity: &str) -> Result<bool, PackageRunError> {
-    Ok(view.package().terminal_rows().iter().any(|terminal| {
-        terminal.model.package.as_ref() == identity
+fn model_opts_out(
+    view: &BarePackage<'_>,
+    identity: &str,
+    exec: &EvalContext<'_>,
+) -> Result<bool, PackageRunError> {
+    for terminal in view.package().terminal_rows() {
+        poll_package(exec)?;
+        if terminal.model.package.as_ref() == identity
             && matches!(
                 terminal.declaration,
                 filament_contract_model::TerminalDeclaration::Any
             )
-    }))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The selected model identities whose populations the subject's universes
 /// cover. As on the source route, a subject covering none reads them all.
 #[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
-fn model_read_identities(view: &dyn AnalysisView, binding: &SubjectBinding<'_>) -> Vec<String> {
-    let all: Vec<String> = view
-        .model_selections()
-        .into_iter()
-        .map(|selection| selection.identity)
-        .collect();
-    let read: Vec<String> = all
-        .iter()
-        .filter(|identity| {
-            binding
-                .universes
-                .iter()
-                .any(|universe| universe.population.package == **identity)
-        })
-        .cloned()
-        .collect();
+fn model_read_identities(
+    view: &dyn AnalysisView,
+    binding: &SubjectBinding<'_>,
+    exec: &EvalContext<'_>,
+) -> Result<Vec<String>, PackageRunError> {
+    let mut all = Vec::new();
+    for selection in view.model_selections() {
+        poll_package(exec)?;
+        all.push(selection.identity);
+    }
+    let mut read = Vec::new();
+    for identity in &all {
+        poll_package(exec)?;
+        let mut selected = false;
+        for universe in &binding.universes {
+            poll_package(exec)?;
+            if universe.population.package == **identity {
+                selected = true;
+                break;
+            }
+        }
+        if selected {
+            read.push(identity.clone());
+        }
+    }
     if read.is_empty() {
-        all
+        Ok(all)
     } else {
-        read
+        Ok(read)
     }
 }
 
