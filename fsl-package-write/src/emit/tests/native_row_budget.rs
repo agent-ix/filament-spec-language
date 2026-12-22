@@ -138,7 +138,6 @@ fn enum_and_collection_conversions_preserve_owner_values_under_one_allowance() {
                 row,
                 bounds,
                 storage,
-                bounds.cancel(),
                 collection_locus(index),
             )
         });
@@ -165,7 +164,6 @@ fn enum_and_collection_conversions_preserve_owner_values_under_one_allowance() {
                 row,
                 &shared_bounds,
                 &shared_storage,
-                shared_bounds.cancel(),
                 collection_locus(index),
             )
             .expect("selected collection row")
@@ -256,7 +254,6 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
         supported,
         &conversion_bounds,
         &conversion_storage,
-        conversion_bounds.cancel(),
         collection_locus(supported_index),
     )
     .expect("unrelated map must not poison selected collection conversion");
@@ -295,7 +292,6 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
             map_row,
             bounds,
             storage,
-            bounds.cancel(),
             collection_locus(map_index),
         )
     });
@@ -304,7 +300,6 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
         map_row,
         &shared_bounds,
         &shared_storage,
-        shared_bounds.cancel(),
         collection_locus(map_index),
     )
     .expect("selected map preserves its real key and value");
@@ -351,7 +346,6 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
         supported,
         &conversion_bounds,
         &conversion_storage,
-        conversion_bounds.cancel(),
         collection_locus(supported_index),
     )
     .expect("the unrelated sequence still converts");

@@ -6,8 +6,7 @@ use filament_contract_model::{
     CheckedTraversalBudget, NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::{
-    Bounds, Cancel, EffectiveId, EnumShape, Integer, Stop, StorageBudget, StorageLease, UnitId,
-    ValueType,
+    Bounds, EffectiveId, EnumShape, Integer, Stop, StorageBudget, StorageLease, UnitId, ValueType,
 };
 use ix_trace_rs::implements;
 
@@ -88,13 +87,11 @@ pub fn selected_source_collection_row_to_ir(
     row: &SelectedSourceCollectionRow,
     bounds: &Bounds,
     storage: &StorageBudget,
-    cancel: &Cancel,
     locus: NativeJoinLocus,
 ) -> Result<filament_contract_model::SelectedSourceCollectionRow, NativeRowError> {
     // Convert this already-selected collection row to IR's native row type.
     // Other retained collections in the emission are neither inspected nor
     // materialized. A map retains its original key before its value node.
-    debug_assert_eq!(bounds.cancel(), cancel);
     let mut ledger =
         NativeLedger::new(bounds, storage).map_err(|stop| NativeRowError::stopped(stop, locus))?;
     let locus = start(&mut ledger, locus.form)?;

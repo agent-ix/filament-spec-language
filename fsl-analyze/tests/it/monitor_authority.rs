@@ -336,7 +336,6 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
                 row,
                 bounds,
                 &storage,
-                bounds.cancel(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
                     form: "monitor_source_collection_row",

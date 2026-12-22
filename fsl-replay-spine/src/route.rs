@@ -52,14 +52,15 @@ pub fn route_ctx(
 
 /// The evaluator context of one route over the caller's existing storage
 /// ledger. The builder and pending paths share `storage`; no new budget is
-/// created at this boundary.
+/// created at this boundary. `cancel` must be the handle used to construct
+/// `bounds`; the context observes the handle held by `bounds`.
 #[must_use]
 pub fn route_ctx_with_owner<'b>(
     bounds: &'b Bounds,
     storage: StorageBudget,
-    cancel: &Cancel,
+    _cancel: &Cancel,
 ) -> fsl_eval::context::EvalContext<'b> {
-    fsl_eval::context::EvalContext::route_root_with_owner(bounds, storage, cancel)
+    fsl_eval::context::EvalContext::route_root_with_owner(bounds, storage)
 }
 
 /// Finite value limits that fit every fixture, for tests that build values.

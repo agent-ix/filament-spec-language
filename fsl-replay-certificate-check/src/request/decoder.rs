@@ -68,6 +68,85 @@ use fsl_replay_base::result::ReplaySource;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
+fn capacity_stop(len: usize, element_size: usize) -> filament_exact::Stop {
+    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+        requested: filament_exact::Needed::from_size(
+            (len as u128).saturating_mul(element_size as u128),
+        ),
+    })
+}
+
+fn json_string_bytes(value: &str) -> usize {
+    2 + value
+        .chars()
+        .map(|character| match character {
+            '\"' | '\\' | '\u{8}' | '\u{c}' | '\n' | '\r' | '\t' => 2,
+            '\u{0}'..='\u{1f}' => 6,
+            other => other.len_utf8(),
+        })
+        .sum::<usize>()
+}
+
+fn json_encoded_bytes(
+    value: &serde_json::Value,
+    bounds: &filament_exact::Bounds,
+) -> Result<usize, filament_exact::Stop> {
+    bounds.poll()?;
+    Ok(match value {
+        serde_json::Value::Null => 4,
+        serde_json::Value::Bool(true) => 4,
+        serde_json::Value::Bool(false) => 5,
+        serde_json::Value::Number(number) => number.to_string().len(),
+        serde_json::Value::String(text) => json_string_bytes(text),
+        serde_json::Value::Array(values) => {
+            let mut bytes = 2usize.saturating_add(values.len().saturating_sub(1));
+            for item in values {
+                bytes = bytes.saturating_add(json_encoded_bytes(item, bounds)?);
+            }
+            bytes
+        }
+        serde_json::Value::Object(values) => {
+            let mut bytes = 2usize.saturating_add(values.len().saturating_sub(1));
+            for (key, item) in values {
+                bytes = bytes
+                    .saturating_add(json_string_bytes(key))
+                    .saturating_add(1)
+                    .saturating_add(json_encoded_bytes(item, bounds)?);
+            }
+            bytes
+        }
+    })
+}
+
+fn json_retained_slots(
+    value: &serde_json::Value,
+    bounds: &filament_exact::Bounds,
+) -> Result<u128, filament_exact::Stop> {
+    bounds.poll()?;
+    let mut bytes = std::mem::size_of::<serde_json::Value>() as u128;
+    match value {
+        serde_json::Value::Array(values) => {
+            bytes = bytes.saturating_add(
+                (values.len() as u128)
+                    .saturating_mul(std::mem::size_of::<serde_json::Value>() as u128),
+            );
+            for item in values {
+                bytes = bytes.saturating_add(json_retained_slots(item, bounds)?);
+            }
+        }
+        serde_json::Value::Object(values) => {
+            let map_entry = std::mem::size_of::<(String, serde_json::Value)>()
+                .saturating_add(3 * std::mem::size_of::<usize>());
+            bytes = bytes.saturating_add((values.len() as u128).saturating_mul(map_entry as u128));
+            for item in values.values() {
+                bytes = bytes.saturating_add(json_retained_slots(item, bounds)?);
+            }
+        }
+        _ => {}
+    }
+    Ok(bytes)
+}
+
 impl ReplayRequestWire {
     /// A fixture copy that rechecks every declared proof bound under test limits.
     ///
@@ -83,41 +162,83 @@ impl ReplayRequestWire {
     #[track_caller]
     pub fn fixture_copy(&self) -> Self {
         let context = fsl_replay_base::test_support::FixtureContext::new();
-        self.checked_copy(context.bounds(), context.storage())
+        self.copy_after_admission(context.bounds(), context.storage())
             .unwrap_or_else(|stop| {
                 panic!("fixture replay request proof bounds copy within limits: {stop:?}")
             })
     }
 
-    /// Copy this request while checking each declared proof domain against
-    /// the caller's bounds and shared storage ledger.
-    pub fn checked_copy(
+    fn copy_after_admission(
         &self,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
     ) -> Result<Self, filament_exact::Stop> {
+        bounds.poll()?;
+        let mut profile_selections = Vec::new();
+        profile_selections
+            .try_reserve_exact(self.profile_selections.len())
+            .map_err(|_| {
+                capacity_stop(
+                    self.profile_selections.len(),
+                    std::mem::size_of::<ProfileSelection>(),
+                )
+            })?;
+        for selection in &self.profile_selections {
+            bounds.poll()?;
+            profile_selections.push(selection.clone());
+        }
+        let mut dependencies = Vec::new();
+        dependencies
+            .try_reserve_exact(self.dependencies.len())
+            .map_err(|_| {
+                capacity_stop(
+                    self.dependencies.len(),
+                    std::mem::size_of::<DependencyEntryWire>(),
+                )
+            })?;
+        for dependency in &self.dependencies {
+            bounds.poll()?;
+            dependencies.push(dependency.clone());
+        }
+        let mut byte_provision = Vec::new();
+        byte_provision
+            .try_reserve_exact(self.byte_provision.len())
+            .map_err(|_| {
+                capacity_stop(
+                    self.byte_provision.len(),
+                    std::mem::size_of::<(String, String, Vec<u8>)>(),
+                )
+            })?;
+        for entry in &self.byte_provision {
+            bounds.poll()?;
+            byte_provision.push(entry.clone());
+        }
+        let mut documents = Vec::new();
+        documents
+            .try_reserve_exact(self.documents.len())
+            .map_err(|_| capacity_stop(self.documents.len(), std::mem::size_of::<Vec<u8>>()))?;
+        for document in &self.documents {
+            bounds.poll()?;
+            documents.push(document.clone());
+        }
         let mut declared_domains = Vec::new();
         declared_domains
             .try_reserve_exact(self.declared_domains.len())
             .map_err(|_| {
-                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                    requested: filament_exact::Needed::from_size(
-                        (self.declared_domains.len() as u128).saturating_mul(std::mem::size_of::<
-                            DeclaredDomain,
-                        >(
-                        )
-                            as u128),
-                    ),
-                })
+                capacity_stop(
+                    self.declared_domains.len(),
+                    std::mem::size_of::<DeclaredDomain>(),
+                )
             })?;
         for domain in &self.declared_domains {
             bounds.poll()?;
             declared_domains.push(domain.checked_copy(bounds, storage)?);
         }
+        bounds.poll()?;
         Ok(Self {
             package: self.package.clone(),
-            profile_selections: self.profile_selections.clone(),
-            dependencies: self.dependencies.clone(),
+            profile_selections,
+            dependencies,
             replay_target: self.replay_target.clone(),
             source: std::sync::Arc::clone(&self.source),
             invocation: self.invocation.clone(),
@@ -132,8 +253,8 @@ impl ReplayRequestWire {
             supplied_limits: self.supplied_limits,
             object_environment: self.object_environment.clone(),
             declared_domains,
-            byte_provision: self.byte_provision.clone(),
-            documents: self.documents.clone(),
+            byte_provision,
+            documents,
         })
     }
 
@@ -304,7 +425,7 @@ pub(crate) fn measured_encoded_bytes_with(
     };
     add(wire.package.bytes().len())?;
     if let Some(certificate) = &wire.certificate {
-        add(certificate.to_string().len())?;
+        add(json_encoded_bytes(certificate, bounds)?)?;
     }
     for selection in &wire.profile_selections {
         add(selection.profile().len())?;
@@ -373,6 +494,68 @@ pub(crate) fn measured_encoded_bytes_with(
     }
     Ok(bytes.saturating_add(wire.source.measured_bytes(bounds, storage)?))
 }
+
+/// Measure retained allocation bytes separately from encoded input bytes.
+/// Empty rows still allocate collection slots and must be charged to the
+/// caller's storage ledger.
+fn measured_retained_bytes_with(
+    wire: &ReplayRequestWire,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<u64, filament_exact::Stop> {
+    let payload = measured_encoded_bytes_with(wire, bounds, storage)? as u128;
+    let mut slots = 0u128;
+    if let Some(certificate) = &wire.certificate {
+        slots = slots.saturating_add(json_retained_slots(certificate, bounds)?);
+    }
+    let mut add_slots = |len: usize, element_size: usize| -> Result<(), filament_exact::Stop> {
+        bounds.poll()?;
+        slots = slots.saturating_add((len as u128).saturating_mul(element_size as u128));
+        Ok(())
+    };
+    add_slots(
+        wire.profile_selections.len(),
+        std::mem::size_of::<ProfileSelection>(),
+    )?;
+    add_slots(
+        wire.dependencies.len(),
+        std::mem::size_of::<DependencyEntryWire>(),
+    )?;
+    add_slots(
+        wire.byte_provision.len(),
+        std::mem::size_of::<(String, String, Vec<u8>)>(),
+    )?;
+    add_slots(wire.documents.len(), std::mem::size_of::<Vec<u8>>())?;
+    add_slots(
+        wire.declared_domains.len(),
+        std::mem::size_of::<DeclaredDomain>(),
+    )?;
+    add_slots(
+        wire.state_environment.entries().len(),
+        std::mem::size_of::<(String, String)>(),
+    )?;
+    add_slots(
+        wire.stage_limits.len(),
+        std::mem::size_of::<(String, u64)>() + 3 * std::mem::size_of::<usize>(),
+    )?;
+    for dependency in &wire.dependencies {
+        add_slots(
+            dependency.sources.len(),
+            std::mem::size_of::<SourceRefWire>(),
+        )?;
+        if let Some(rows) = &dependency.refinement_internals {
+            add_slots(rows.len(), std::mem::size_of::<CheckedRefinementInternal>())?;
+            for row in rows {
+                add_slots(row.internal.len(), std::mem::size_of::<Box<str>>())?;
+            }
+        }
+    }
+    u64::try_from(payload.saturating_add(slots)).map_err(|_| {
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Unrepresentable,
+        })
+    })
+}
 /// FR-071/ADR-013 O-26: the admitted replay request. Every
 /// recompilation input is reachable only through [`ByteProvision::get`].
 ///
@@ -414,6 +597,7 @@ pub struct ReplayRequest {
     declared_domains: Vec<DeclaredDomain>,
     byte_provision: ByteProvision,
     replay_limits: ReplayLimits,
+    _wire_storage: Option<filament_exact::StorageLease>,
 }
 
 impl ReplayRequest {
@@ -630,6 +814,51 @@ pub fn decode(
     decode_with(wire, limits, Provision::Sources)
 }
 
+/// Decode a request while retaining its measured input against the caller's
+/// bounds and shared storage ledger.
+#[implements("FR-071-AC-7", "FR-255-AC-8")]
+pub fn decode_with_owner(
+    wire: ReplayRequestWire,
+    limits: ReplayLimits,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<ReplayRequest, ReplayRequestRefusal> {
+    decode_with_target(
+        wire,
+        limits,
+        Provision::Sources,
+        None,
+        Some((bounds, storage)),
+        None,
+    )
+}
+
+/// Admit a borrowed wire's size before making a bounded owned copy, then
+/// decode that copy against the same caller owner.
+#[implements("FR-071-AC-7", "FR-255-AC-8")]
+pub fn decode_borrowed_with_owner(
+    wire: &ReplayRequestWire,
+    limits: ReplayLimits,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<ReplayRequest, ReplayRequestRefusal> {
+    let measured = measured_encoded_bytes_with(wire, bounds, storage)?;
+    BoundExceeded::check(measured, limits)?;
+    bounds.poll()?;
+    let copy_bytes = measured_retained_bytes_with(wire, bounds, storage)?;
+    let copy_storage = storage.reserve(copy_bytes)?;
+    let owned = wire.copy_after_admission(bounds, storage)?;
+    let decoded = decode_with_target(
+        owned,
+        limits,
+        Provision::Sources,
+        None,
+        Some((bounds, storage)),
+        Some(copy_storage),
+    )?;
+    Ok(decoded)
+}
+
 /// FR-850, FR-940: `decode_replay_request` for a replay over checked package
 /// bytes. The request's documents supply package inputs; source entries do
 /// not resolve or compile package sources, but remain available for the
@@ -669,6 +898,8 @@ pub(crate) fn decode_model_subject(
             Provision::Sources
         },
         Some(target),
+        None,
+        None,
     )
 }
 
@@ -679,7 +910,7 @@ fn decode_with(
     limits: ReplayLimits,
     provision: Provision,
 ) -> Result<ReplayRequest, ReplayRequestRefusal> {
-    decode_with_target(wire, limits, provision, None)
+    decode_with_target(wire, limits, provision, None, None, None)
 }
 
 #[implements("FR-071-AC-33", "FR-071-AC-34")]
@@ -857,8 +1088,22 @@ fn decode_with_target(
     limits: ReplayLimits,
     provision: Provision,
     model_subject_target: Option<ModelSubjectTarget>,
+    owner: Option<(&filament_exact::Bounds, &filament_exact::StorageBudget)>,
+    precharged_storage: Option<filament_exact::StorageLease>,
 ) -> Result<ReplayRequest, ReplayRequestRefusal> {
-    let encoded_input_bytes = measured_encoded_bytes(&wire)?;
+    let (encoded_input_bytes, wire_storage) = match owner {
+        Some((bounds, storage)) => {
+            let encoded = measured_encoded_bytes_with(&wire, bounds, storage)?;
+            BoundExceeded::check(encoded, limits)?;
+            bounds.poll()?;
+            let retained = match precharged_storage {
+                Some(lease) => lease,
+                None => storage.reserve(measured_retained_bytes_with(&wire, bounds, storage)?)?,
+            };
+            (encoded, Some(retained))
+        }
+        None => (measured_encoded_bytes(&wire)?, None),
+    };
     BoundExceeded::check(encoded_input_bytes, limits)?;
     let (replay_target, over) = validate_wire_target(&wire, model_subject_target.as_ref())?;
     // Once, before the wire is taken apart: this is the value the call
@@ -956,6 +1201,7 @@ fn decode_with_target(
         declared_domains: wire.declared_domains,
         byte_provision,
         replay_limits: limits,
+        _wire_storage: wire_storage,
     })
 }
 
