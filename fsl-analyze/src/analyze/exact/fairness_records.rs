@@ -142,7 +142,7 @@ fn rows<'item, 'exec>(
     exec: &'item ItemExec<'exec>,
 ) -> Result<Vec<(Vec<u8>, FairnessRecord)>, ProbabilityDocumentError> {
     let admission = NativeProbabilityAdmission::new(exec);
-    let mut cx = Charges {
+    let mut cx = FairnessAdmission {
         limits,
         exec,
         admission,
@@ -275,14 +275,14 @@ impl Encode for RecordOctets<'_> {
 }
 
 /// The item's storage, admitted under the route's execution context.
-struct Charges<'item, 'exec> {
+struct FairnessAdmission<'item, 'exec> {
     limits: ProbabilityDocumentLimits,
     exec: &'item ItemExec<'exec>,
     admission: NativeProbabilityAdmission<'item, 'exec>,
     retained: u64,
 }
 
-impl Charges<'_, '_> {
+impl FairnessAdmission<'_, '_> {
     fn poll(&mut self) -> Result<(), ProbabilityDocumentError> {
         self.exec.poll().map_err(ProbabilityDocumentError::Stopped)
     }
@@ -349,7 +349,7 @@ impl Charges<'_, '_> {
     /// storage.
     fn encoded(&mut self, value: &impl Encode) -> Result<Vec<u8>, ProbabilityDocumentError> {
         let bytes = self.limits.bytes;
-        super::keys::encode_charged(value, bytes, &mut self.admission).map_err(
+        super::keys::encode_reserved(value, bytes, &mut self.admission).map_err(
             |error| match error {
                 filament_canonical::Error::ReservationDenied { .. } => self.admission.denied(),
                 filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
@@ -363,7 +363,7 @@ impl Charges<'_, '_> {
     }
 }
 
-impl NodeIdentitySink for Charges<'_, '_> {
+impl NodeIdentitySink for FairnessAdmission<'_, '_> {
     type Error = ProbabilityDocumentError;
     fn visit(&mut self) -> Result<(), Self::Error> {
         self.poll()

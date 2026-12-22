@@ -6,12 +6,10 @@ use filament_exact::{Cancel, Value};
 use filament_semantic_value::catalog::Category;
 use ix_trace_rs::trace;
 
-#[trace("FSpec-FR-650-AC-4")]
+#[trace("FSpec-FR-650-AC-4", "FR-255-AC-1", "FR-255-AC-9")]
 #[test]
 fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_complete() {
-    use fsl_semantics::model::population::{
-        AdmissionChargePoint, AdmissionIncomplete, AdmissionLimitKind, PopulationAdmissionLimits,
-    };
+    use fsl_semantics::model::population::PopulationAdmissionLimits;
 
     const MODEL: &str = include_str!("../../../../examples/config-version/model.semantic-ir.json");
     const PACKAGE: &str = "example/config-version";
@@ -96,7 +94,6 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
     )
     .expect_err("the named required population is incomplete at the caller's limit");
     assert_eq!(refusal.category(), Category::Incomplete);
-    assert_eq!(refusal.code().as_str(), "resource_exhausted");
     let projected = crate::outcome::OutcomeDocument::from_run_refusal(
         crate::Operation::Execute,
         refusal.as_ref(),
@@ -109,26 +106,6 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
     let [diagnostic] = projected.diagnostics() else {
         panic!("one population admission diagnostic");
     };
-    assert_eq!(
-        diagnostic.details(),
-        serde_json::json!({
-            "position": 0,
-            "limit_kind": "population_members",
-            "limit": 0,
-            "setting": "admission.population_members",
-            "consumed": 0,
-            "next_charge": 1,
-            "charge_point": "binding.member"
-        })
-        .as_object()
-    );
-    let expected = AdmissionIncomplete {
-        limit_kind: AdmissionLimitKind::PopulationMembers,
-        limit: 0,
-        consumed: 0,
-        next_charge: 1,
-        charge_point: AdmissionChargePoint::BindingMember,
-    };
     let RunRefusal::PopulationIncomplete {
         position: 0,
         incomplete,
@@ -136,7 +113,15 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
     else {
         panic!("population admission must preserve its typed incomplete result");
     };
-    assert_eq!(incomplete, expected);
+    let denial = incomplete.denial();
+    assert_eq!(refusal.code(), denial.code());
+    assert_eq!(denial.catalog_code().cause(), "node-count-exceeded");
+    assert_eq!(
+        diagnostic.details(),
+        serde_json::to_value(denial.catalog_fields())
+            .unwrap()
+            .as_object()
+    );
 
     let empty = invoke(&[], PopulationAdmissionLimits::default())
         .expect("an empty complete population is admissible");

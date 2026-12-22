@@ -70,7 +70,7 @@ impl From<HybridCause> for Stop {
 }
 
 /// The package-wide node counter and its ceiling.
-pub(super) struct Meter<'a> {
+pub(super) struct StepCounter<'a> {
     pub(super) used: &'a mut u64,
     pub(super) limit: u64,
     /// The stage's bounded exact arithmetic, which copies and builds
@@ -78,7 +78,7 @@ pub(super) struct Meter<'a> {
     pub(super) exact: Exact<'a>,
 }
 
-impl Meter<'_> {
+impl StepCounter<'_> {
     fn charge(&mut self, nodes: u64) -> Result<(), Stop> {
         let reached = u128::from(*self.used) + u128::from(nodes);
         if reached > u128::from(self.limit) {
@@ -144,7 +144,7 @@ pub(super) type Binder = (String, Lowered);
 pub(super) fn lower(
     form: &ExpressionForm,
     env: &Env<'_>,
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
 ) -> Result<Lowered, Stop> {
     let start = (form.expression.root_id(), form.spans.root());
     lower_at(form, start, &[], env, meter)
@@ -157,7 +157,7 @@ pub(super) fn lower_at(
     start: (ExprId, SpanId),
     outer: &[Binder],
     env: &Env<'_>,
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
 ) -> Result<Lowered, Stop> {
     let spans = &form.spans;
     let whole = span_of(spans, start.1, Span { start: 0, end: 0 });
@@ -260,7 +260,7 @@ fn broken(span: Span) -> Stop {
     HybridCause::TypeMismatch { span }.into()
 }
 
-fn leaf(meter: &mut Meter<'_>, term: HybridTerm, kind: Kind) -> Result<Lowered, Stop> {
+fn leaf(meter: &mut StepCounter<'_>, term: HybridTerm, kind: Kind) -> Result<Lowered, Stop> {
     meter.charge(1)?;
     Ok(Lowered {
         term,
@@ -281,7 +281,7 @@ fn resolve(
     span: Span,
     env: &Env<'_>,
     (outer, bound): (&[Binder], &[Binder]),
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
 ) -> Result<Lowered, Stop> {
     if let Some((_, value)) = bound
         .iter()
@@ -337,7 +337,7 @@ fn field_read(
     field: &str,
     span: Span,
     env: &Env<'_>,
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
 ) -> Result<Lowered, Stop> {
     let Some(claim) = env.claim else {
         return Err(HybridCause::TypeMismatch { span }.into());
@@ -375,7 +375,7 @@ fn pre(
     span: Span,
     env: &Env<'_>,
     (outer, bound): (&[Binder], &[Binder]),
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
 ) -> Result<Lowered, Stop> {
     let malformed = HybridCause::Malformed {
         reason: MalformedReason::PreMisplaced,
@@ -412,7 +412,7 @@ fn expect(operand: Lowered, kind: Kind, span: Span) -> Result<Lowered, Stop> {
 }
 
 fn combine(
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
     kind: Kind,
     operand_size: u64,
     term: HybridTerm,
@@ -430,7 +430,7 @@ fn finish(
     span: Span,
     values: &mut Vec<Lowered>,
     env: &Env<'_>,
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
 ) -> Result<Lowered, Stop> {
     match node {
         ExprNode::Call { name, arguments } => {
@@ -499,7 +499,7 @@ fn binary(
     span: Span,
     left: Lowered,
     right: Lowered,
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
 ) -> Result<Lowered, Stop> {
     let size = 1_u64.saturating_add(left.size).saturating_add(right.size);
     let (operands, result, build): (Kind, Kind, Build) = match operator {

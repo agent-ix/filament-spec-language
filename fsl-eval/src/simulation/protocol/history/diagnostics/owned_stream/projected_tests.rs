@@ -162,7 +162,7 @@ fn consuming_wire_refusal_keeps_adverse_original_leaf_and_exact_codec_error_sepa
     // Adverse shared-carrier input, not a claim that this identity-only native
     // producer can reach an S3 setting. The original codec must reject it and
     // this consuming owner must preserve the exact leaf rather than relabel it.
-    let original = LimitExceeded::new(fsl_foundation::Setting::S3WorkUnits, 17, 19);
+    let original = LimitExceeded::new(fsl_foundation::Setting::S3Steps, 17, 19);
     let production: Production<()> = Err((
         Box::new(SetupStop::native(native::Stop::evaluation(
             DiagnosticEvaluation::Stopped {
@@ -192,7 +192,7 @@ fn consuming_wire_refusal_keeps_adverse_original_leaf_and_exact_codec_error_sepa
     else {
         panic!("original leaf survives shared-wire refusal");
     };
-    assert_eq!(limit.setting(), fsl_foundation::Setting::S3WorkUnits);
+    assert_eq!(limit.setting(), fsl_foundation::Setting::S3Steps);
     assert_eq!(limit.configured_bound(), 17);
     assert_eq!(limit.actual(), 19);
     assert_eq!(stream.usage().retained_bytes, 0);
@@ -244,7 +244,7 @@ fn consuming_adverse_budget_records_restore_exact_driver_wrapper_and_point() {
     // genuine DiagnosticBudget. The existing closed wire rules must still run.
     let records = [(
         BudgetStop::Limit(LimitExceeded::new(
-            fsl_foundation::Setting::S3WorkUnits,
+            fsl_foundation::Setting::S3Steps,
             17,
             19,
         )),
@@ -281,7 +281,7 @@ fn consuming_adverse_budget_records_restore_exact_driver_wrapper_and_point() {
         assert_eq!(stream.point(), Some(&()));
         match stream.budget_stop().expect("same original budget owner") {
             BudgetStop::Limit(limit) => {
-                assert_eq!(limit.setting(), fsl_foundation::Setting::S3WorkUnits);
+                assert_eq!(limit.setting(), fsl_foundation::Setting::S3Steps);
                 assert_eq!(limit.configured_bound(), 17);
                 assert_eq!(limit.actual(), 19);
             }

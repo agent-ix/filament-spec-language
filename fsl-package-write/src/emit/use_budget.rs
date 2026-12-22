@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The single caller-owned handle of one consuming-use emission.
 
-use filament_contract_model::{CheckedNativeTraversalBudget, CheckedTraversalBudget};
+use filament_contract_model::CheckedTraversalBudget;
 use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
 use ix_trace_rs::implements;
@@ -251,18 +251,6 @@ impl UseEmissionBudget {
             }
             Ok(())
         })
-    }
-
-    /// Run `read` over this emission's own bounds and storage owner, so a
-    /// traversal of the base package continues the one use-location handle.
-    pub(super) fn traversal<R>(
-        &mut self,
-        read: impl FnOnce(&mut CheckedNativeTraversalBudget<'_>) -> R,
-    ) -> R {
-        read(&mut CheckedNativeTraversalBudget::new(
-            &self.bounds,
-            &self.storage,
-        ))
     }
 
     /// Visit retained output rows before ordinal mutation.

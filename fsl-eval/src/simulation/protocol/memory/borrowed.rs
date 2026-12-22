@@ -398,7 +398,7 @@ pub(in super::super) mod tests {
         // Every public Writer admission first charges WriterVisit(1). The
         // one-unit case reaches SortBytes' DocumentVisit(10); zero units
         // retain that earlier native refusal instead of skipping it.
-        for (work, storage, expected_request, consumed_work, unpaid_amount) in [
+        for (work, storage, expected_request, steps_before, unpaid_amount) in [
             (
                 0,
                 1_000_000,
@@ -468,7 +468,7 @@ pub(in super::super) mod tests {
                 }
             );
             assert_eq!(unpaid.amount, unpaid_amount);
-            assert_eq!(owner.0.consumed().work, consumed_work);
+            assert_eq!(owner.0.consumed().work, steps_before);
             assert_eq!(owner.0.consumed().storage, 0);
         }
     }

@@ -18,7 +18,7 @@ fn source_limits() -> fsl_cst::SyntaxLimits {
         source_bytes: 1 << 28,
         tokens: SOURCE_LIMIT,
         nodes: SOURCE_LIMIT,
-        work_units: 1 << 42,
+        steps: 1 << 42,
         diagnostics: 100,
     }
 }
@@ -298,9 +298,9 @@ fn check_lower_keeps_enum_intake_and_s3_nodes_independent() {
     };
     assert_eq!(limit.limit_kind.setting(), Setting::ModelDeclarationRecords);
     assert_eq!(limit.limit, 999);
-    assert_eq!(limit.consumed, 999);
-    assert_eq!(limit.next_charge, 1_000);
-    assert_eq!(refusal.cause.cause(), Some("insufficient-next-charge"));
+    let denial = limit.denial();
+    assert_eq!(denial.actual(), 1_000);
+    assert_eq!(denial.catalog_code().cause(), "node-count-exceeded");
 }
 
 /// FR-277-AC-11: both 1,000-edge link shapes retain their exact intake

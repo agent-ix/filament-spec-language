@@ -15,7 +15,7 @@ use fsl_foundation::Span;
 
 use super::callee::Callees;
 use super::cause::MalformedReason;
-use super::term::{lower, lower_at, Binder, Env, Kind, Lowered, Meter, Stop};
+use super::term::{lower, lower_at, Binder, Env, Kind, Lowered, StepCounter, Stop};
 use super::{
     CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp, ContinuousVariable, HybridCause,
     HybridModelIndex, HybridTerm, InitialEntry, ModeIndex, ResetConstraint, VariableClass,
@@ -61,7 +61,7 @@ pub(in crate::check) fn check_models(
         refusals: Vec::new(),
     };
     let mut names: BTreeMap<&str, Span> = BTreeMap::new();
-    let mut meter = Meter {
+    let mut meter = StepCounter {
         used: nodes_used,
         limit: node_limit,
         exact,
@@ -162,7 +162,7 @@ fn root_span(form: &ExpressionForm) -> Span {
 fn boolean(
     form: &ExpressionForm,
     env: &Env<'_>,
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
     stops: &mut Vec<Stop>,
 ) -> Option<HybridTerm> {
     match lower(form, env, meter) {
@@ -183,7 +183,7 @@ fn boolean(
 fn check_one(
     form: &HybridForm,
     callees: &Callees<'_>,
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
     stops: &mut Vec<Stop>,
 ) -> Option<CheckedHybridModel> {
     let name = identifier(&form.name.name, form.name.span, meter.exact, stops);
@@ -437,7 +437,7 @@ fn reset(
     form: &ExpressionForm,
     variables: &BTreeMap<String, VariableIndex>,
     env: &Env<'_>,
-    meter: &mut Meter<'_>,
+    meter: &mut StepCounter<'_>,
     stops: &mut Vec<Stop>,
 ) -> Option<Vec<ResetConstraint>> {
     let spans = &form.spans;

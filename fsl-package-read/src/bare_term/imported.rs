@@ -88,7 +88,7 @@ fn reserve<T>(
     let bytes = count
         .checked_mul(std::mem::size_of::<T>())
         .ok_or(UseSourceRefusal::SizeOverflow)?;
-    preparation.storage(count as u128, bytes as u128)?;
+    preparation.reserve_bytes(bytes as u128)?;
     if count <= values.capacity() - values.len() {
         return Ok(());
     }
@@ -98,8 +98,8 @@ fn reserve<T>(
         .checked_add(additional)
         .and_then(|length| length.checked_mul(std::mem::size_of::<T>()))
         .ok_or(UseSourceRefusal::SizeOverflow)?;
-    preparation.work(values.len() as u128)?;
-    preparation.storage(0, bytes as u128)?;
+    preparation.poll()?;
+    preparation.reserve_bytes(bytes as u128)?;
     values
         .try_reserve_exact(additional)
         .map_err(WireGraphPreparationError::Allocation)
@@ -121,13 +121,13 @@ impl BarePackage<'_> {
         mut graph: &WireGraph,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<Vec<BareImportedOperationClause>, ImportedClauseFailure> {
-        preparation.work(1)?;
+        preparation.poll()?;
         if !world.belongs_to(self) {
             return Err(malformed());
         }
         let mut clauses: Vec<BareImportedOperationClause> = Vec::new();
         for node in &self.package().resolved_graph().nodes {
-            preparation.work(1)?;
+            preparation.poll()?;
             let CheckedTerm::Application {
                 operator: ApplicationOperator::StateClause,
                 operation,
@@ -162,7 +162,7 @@ impl BarePackage<'_> {
             let (operation, declaring, has_result) =
                 self.imported_owner(model, anchor, kind, members.len(), preparation)?;
             for previous in &clauses {
-                preparation.work(1)?;
+                preparation.poll()?;
                 if previous.position == position
                     && previous.kind == kind
                     && previous.operation == operation
@@ -226,11 +226,11 @@ impl BarePackage<'_> {
         count: usize,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<(DeclarationKey, EffectiveId, bool), ImportedClauseFailure> {
-        preparation.work(1)?;
+        preparation.poll()?;
         let (context, name) = self
             .operation_anchor_ref(anchor, preparation.bounds(), preparation.storage_owner())?
             .ok_or_else(malformed)?;
-        preparation.work(name.len() as u128)?;
+        preparation.poll()?;
         let (package, original) = self
             .model_context_owner(context, preparation)?
             .ok_or_else(malformed)?;
@@ -241,10 +241,10 @@ impl BarePackage<'_> {
             node: original.to_owned(),
         };
         let identity = model
-            .type_identity_with_work(&owner, &mut |units| preparation.work(units.into()))?
+            .type_identity_with_work(&owner, &mut |_| preparation.poll())?
             .ok_or_else(malformed)?;
-        for view in &model.views {
-            preparation.work(view.view.domain_package().records.len() as u128)?;
+        for _ in &model.views {
+            preparation.poll()?;
         }
         let operation = model.operation_declaration(&owner, name).ok_or_else(malformed)?;
         let has_result = kind == OperationClauseKind::Ensures && operation.result.is_some();
@@ -269,7 +269,7 @@ impl BarePackage<'_> {
         reserve(&mut keys, members.len(), preparation)?;
         reserve(&mut parameters, members.len(), preparation)?;
         for member in members {
-            preparation.work(1)?;
+            preparation.poll()?;
             let CheckedTerm::Reference { target } = member else {
                 return Err(malformed());
             };

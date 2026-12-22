@@ -181,7 +181,7 @@ pub(super) fn copy_rows(
             source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
             form: "identity_source_enum_input",
         };
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         charge::enum_declaration(budget, locus, &row.declaration)?;
         charge::items(budget, locus, row.members.len())?;
         for member in &row.members {

@@ -39,7 +39,7 @@ fn build_runtime_members(
         charge::enum_shape(budget, locus, &row.shape)?;
         charge::items(budget, locus, row.cases.len())?;
         for case in &row.cases {
-            charge::work(budget, locus, 1)?;
+            charge::poll(budget, locus)?;
             charge::text(budget, locus, &case.case)?;
             charge::text(budget, locus, case.variant.case())?;
         }

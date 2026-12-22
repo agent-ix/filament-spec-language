@@ -102,7 +102,7 @@ impl std::error::Error for OperationMismatch {}
 /// Which monitor plan preparation allowance a refusal reached.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PreparationBound {
-    /// `monitor.preparation_work_units`, [`MonitorPreparationLimits::work`].
+    /// `monitor.preparation_steps`, [`MonitorPreparationLimits::work`].
     Work,
     /// `monitor.preparation_storage`, [`MonitorPreparationLimits::storage`].
     Storage,
@@ -113,7 +113,7 @@ impl PreparationBound {
     #[must_use]
     pub const fn setting(self) -> Setting {
         match self {
-            Self::Work => Setting::MonitorPreparationWorkUnits,
+            Self::Work => Setting::MonitorPreparationSteps,
             Self::Storage => Setting::MonitorPreparationStorage,
         }
     }
@@ -123,7 +123,7 @@ impl PreparationBound {
 /// preparation. FSL carries the caller's values to the driver's handoff.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonitorPreparationLimits {
-    /// `monitor.preparation_work_units`: preparation visit count.
+    /// `monitor.preparation_steps`: preparation visit count.
     pub work: u64,
     /// `monitor.preparation_storage`: bytes of read storage.
     pub storage: u64,
@@ -148,14 +148,14 @@ impl MonitorPreparationLimits {
 impl SettingLimits for MonitorPreparationLimits {
     fn bounds(&self) -> Vec<(Setting, u64)> {
         vec![
-            (Setting::MonitorPreparationWorkUnits, self.work),
+            (Setting::MonitorPreparationSteps, self.work),
             (Setting::MonitorPreparationStorage, self.storage),
         ]
     }
 
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         match setting {
-            Setting::MonitorPreparationWorkUnits => self.work = bound,
+            Setting::MonitorPreparationSteps => self.work = bound,
             Setting::MonitorPreparationStorage => self.storage = bound,
             _ => return false,
         }
@@ -263,7 +263,7 @@ const MONITOR_ONLY: &[Setting] = &[
     Setting::MonitorRetainedIdentities,
     Setting::ProgressCoveredPositions,
     Setting::MonitorMaxActivations,
-    Setting::MonitorPreparationWorkUnits,
+    Setting::MonitorPreparationSteps,
     Setting::MonitorPreparationStorage,
 ];
 
@@ -389,7 +389,7 @@ impl CommandLimits {
         // lists them; callers cannot configure or discover them here.
         if matches!(
             setting,
-            Setting::S1WorkUnits | Setting::S3WorkUnits | Setting::EmitUseLocationWorkUnits
+            Setting::S1Steps | Setting::S3Steps | Setting::EmitUseLocationSteps
         ) {
             return false;
         }
@@ -437,7 +437,7 @@ impl CommandLimits {
     }
 
     /// Set the bound `name` names. Every value limit is exposed by every
-    /// operation; `work_units`, `result_units` and `projection_bytes` bound
+    /// operation; `steps`, `retained_bytes` and `projection_bytes` bound
     /// no value and are exposed by none.
     ///
     /// # Errors
@@ -824,7 +824,7 @@ mod tests {
                 "monitor.retained_positions",
                 "monitor.retained_identities",
                 "progress.covered_positions",
-                "monitor.preparation_work_units",
+                "monitor.preparation_steps",
                 "monitor.preparation_storage",
                 "emit.output_bytes",
                 "emit.use_location_storage",
@@ -874,7 +874,7 @@ mod tests {
         for &setting in Setting::ALL {
             if matches!(
                 setting,
-                Setting::S1WorkUnits | Setting::S3WorkUnits | Setting::EmitUseLocationWorkUnits
+                Setting::S1Steps | Setting::S3Steps | Setting::EmitUseLocationSteps
             ) {
                 continue;
             }
@@ -1133,7 +1133,7 @@ mod tests {
                 storage: 125_611_543
             }
         );
-        assert!(limits.set_bound(Setting::MonitorPreparationWorkUnits, 5));
+        assert!(limits.set_bound(Setting::MonitorPreparationSteps, 5));
         assert_eq!(
             limits.preparation(),
             MonitorPreparationLimits {
@@ -1166,7 +1166,7 @@ mod tests {
                 .preparation()
                 .refusal(PreparationBound::Work, 6)
                 .to_string(),
-            "monitor preparation reached `monitor.preparation_work_units` (bound 5, needed 6); raise it with `--limit monitor.preparation_work_units=<n>`"
+            "monitor preparation reached `monitor.preparation_steps` (bound 5, needed 6); raise it with `--limit monitor.preparation_steps=<n>`"
         );
     }
 

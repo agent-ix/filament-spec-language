@@ -58,10 +58,11 @@ impl RunEnd {
             .map_err(|(cause, stop)| (Self::Stopped { cause, limit }, stop))
     }
 
-    #[implements("FSpec-FR-331-AC-87")]
+    #[cfg(test)]
     pub(crate) fn shared_stop_bytes() -> usize {
         super::shared_storage_bytes::<RetainedOutput<IncompleteCause>>()
     }
+
 }
 
 /// FSpec FR-391's `where` and `cause` of an undefined evaluation of a claim

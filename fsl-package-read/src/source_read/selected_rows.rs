@@ -36,7 +36,7 @@ pub fn selected_source_enum_rows(
             source: NativeJoinLocusSource::AdapterRow(index),
             form: "source_enum_declaration_row",
         };
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         expected_members =
             expected_members.saturating_add(declaration.shape.variants().count() as u128);
     }
@@ -51,36 +51,32 @@ pub fn selected_source_enum_rows(
         charge::enum_declaration(budget, locus, declaration)?;
         let variants = declaration.shape.variants().count();
         charge::items(budget, locus, variants)?;
-        // Account for the borrowed population scan and the repeated scan
-        // during materialization. VariantId comparisons use Exact's core,
-        // avoiding CheckedNodeId comparison's temporary task allocation.
-        charge::work(
-            budget,
-            locus,
-            (emission.selected_enum_member_rows().len() as u128)
-                .saturating_mul((variants as u128).saturating_add(1))
-                .saturating_mul(2),
-        )?;
-        let population = emission
-            .selected_enum_member_rows()
-            .iter()
-            .filter(|member| member.variant.owner() == &declaration.node_key)
-            .count();
+        // Poll inside the borrowed population scan. VariantId comparisons
+        // use Exact's core without allocating temporary comparison tasks.
+        let mut population = 0;
+        for member in emission.selected_enum_member_rows() {
+            charge::poll(budget, locus)?;
+            if member.variant.owner() == &declaration.node_key {
+                population += 1;
+            }
+        }
         if population != variants {
             return Err(NativeRowError::incomplete_enum(locus));
         }
         for variant in declaration.shape.variants() {
-            let mut matching = emission
-                .selected_enum_member_rows()
-                .iter()
-                .enumerate()
-                .filter(|(_, member)| &member.variant == variant);
-            let Some((member_index, member)) = matching.next() else {
+            let mut matching = None;
+            for (member_index, member) in emission.selected_enum_member_rows().iter().enumerate() {
+                charge::poll(budget, locus)?;
+                if &member.variant == variant {
+                    if matching.is_some() {
+                        return Err(NativeRowError::incomplete_enum(locus));
+                    }
+                    matching = Some((member_index, member));
+                }
+            }
+            let Some((member_index, member)) = matching else {
                 return Err(NativeRowError::incomplete_enum(locus));
             };
-            if matching.next().is_some() {
-                return Err(NativeRowError::incomplete_enum(locus));
-            }
             charge::enum_member(
                 budget,
                 NativeJoinLocus {
@@ -96,10 +92,15 @@ pub fn selected_source_enum_rows(
     for declaration in emission.selected_enum_declaration_rows() {
         let mut members = Vec::with_capacity(declaration.shape.variants().count());
         for variant in declaration.shape.variants() {
-            let member = emission
-                .selected_enum_member_rows()
-                .iter()
-                .find(|member| &member.variant == variant)
+            let mut matching = None;
+            for member in emission.selected_enum_member_rows() {
+                charge::poll(budget, locus)?;
+                if &member.variant == variant {
+                    matching = Some(member);
+                    break;
+                }
+            }
+            let member = matching
                 .ok_or_else(|| NativeRowError::incomplete_enum(locus))?;
             members.push(member.clone());
         }

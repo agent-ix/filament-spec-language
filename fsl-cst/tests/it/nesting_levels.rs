@@ -202,14 +202,14 @@ fn ten_thousand_nested_brackets_parse_at_the_default_limits() {
         .with_source_bytes(7)
         .with_tokens(8)
         .with_nodes(9)
-        .with_work_units(10);
+        .with_steps(10);
     assert_eq!(
         limits,
         SyntaxLimits {
             source_bytes: 7,
             tokens: 8,
             nodes: 9,
-            work_units: 10,
+            steps: 10,
             ..SyntaxLimits::default()
         }
     );
@@ -219,7 +219,7 @@ fn ten_thousand_nested_brackets_parse_at_the_default_limits() {
         identity("options"),
         "options.native",
         text.as_bytes(),
-        SyntaxLimits::default().with_work_units(1),
+        SyntaxLimits::default().with_steps(1),
     )
     .expect_err("one work unit per token is too few to parse");
     assert!(
@@ -348,7 +348,7 @@ fn a_work_budget_refusal_names_the_work_limit() {
             identity("work-limit"),
             "work-limit.native",
             text.as_bytes(),
-            SyntaxLimits::default().with_work_units(1),
+            SyntaxLimits::default().with_steps(1),
         )
         .expect_err("the selected work budget is exhausted");
         assert!(

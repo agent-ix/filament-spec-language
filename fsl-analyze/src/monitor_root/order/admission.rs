@@ -1,23 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Charge the canonical writer and its separate output before either grows.
+//! Reserve storage for the canonical writer and its separate output before either grows.
 
 use std::cell::RefCell;
 
 use filament_canonical::{Encode, Error, Limits, Reservation, ReservationDenied, Sink};
 
-use crate::monitor_root::progress::charge::Charge;
+use crate::monitor_root::progress::admission::SelectionBudget;
 use crate::monitor_root::PlanAuthorityRefusal;
 
 use super::{ModelStepOrder, ModelStepOrderRefusal, ModelStepOrderRefusalCode};
 
 struct Accounting<'call, 'budget> {
-    charge: RefCell<&'call mut Charge<'budget>>,
+    selection_budget: RefCell<&'call mut SelectionBudget<'budget>>,
     refusal: RefCell<Option<PlanAuthorityRefusal>>,
 }
 
 impl Accounting<'_, '_> {
     fn reserve(&self, bytes: usize) -> Result<(), ReservationDenied> {
-        let result = self.charge.borrow_mut().storage(bytes);
+        let result = self.selection_budget.borrow_mut().storage(bytes);
         match result {
             Ok(()) => Ok(()),
             Err(error) => {
@@ -47,7 +47,7 @@ struct Output<'account, 'call, 'budget> {
 
 impl Sink for Output<'_, '_, '_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        // A metered writer retains its complete output and calls the sink
+        // A bounded writer retains its complete output and calls the sink
         // only after finishing it. The sink is outside the writer's own
         // reservation contract, so its owned copy needs separate permission.
         self.accounting
@@ -68,14 +68,14 @@ impl Sink for Output<'_, '_, '_> {
 pub(super) fn encode(
     value: &impl Encode,
     limits: Limits,
-    charge: &mut Charge<'_>,
+    selection_budget: &mut SelectionBudget<'_>,
 ) -> Result<ModelStepOrder, PlanAuthorityRefusal> {
     // The output container itself is retained by ModelStepOrder. The two
-    // callbacks borrow this one charge and run sequentially; RefCell holds
+    // callbacks borrow this selection budget and run sequentially; RefCell holds
     // only their shared mutable borrow.
-    charge.storage(std::mem::size_of::<Vec<u8>>())?;
+    selection_budget.storage(std::mem::size_of::<Vec<u8>>())?;
     let accounting = Accounting {
-        charge: RefCell::new(charge),
+        selection_budget: RefCell::new(selection_budget),
         refusal: RefCell::new(None),
     };
     let mut reservation = WriterBudget(&accounting);
@@ -133,7 +133,7 @@ mod tests {
         let result = encode(
             &Value,
             Limits::new(1 << 16),
-            &mut Charge::new(exec.bounds(), &owner),
+            &mut SelectionBudget::new(exec.bounds(), &owner),
         );
         (result, owner)
     }

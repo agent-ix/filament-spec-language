@@ -189,7 +189,7 @@ pub(crate) trait BinderBudget: filament_contract_model::CheckedTraversalBudget<E
 
 impl BinderBudget for crate::input_preparation::InputPreparation<'_> {
     fn step(&mut self) -> Result<(), Stop> {
-        self.work(0)
+        self.poll()
     }
     fn reserve_bytes(&mut self, bytes: u128) -> Result<(), Stop> {
         crate::input_preparation::InputPreparation::reserve_bytes(self, bytes)
@@ -198,10 +198,10 @@ impl BinderBudget for crate::input_preparation::InputPreparation<'_> {
 
 impl BinderBudget for crate::native_row::NativeLedger<'_> {
     fn step(&mut self) -> Result<(), Stop> {
-        self.work()
+        self.poll()
     }
     fn reserve_bytes(&mut self, bytes: u128) -> Result<(), Stop> {
-        self.charge_bytes(bytes)
+        crate::native_row::NativeLedger::reserve_bytes(self, bytes)
     }
 }
 
@@ -1301,7 +1301,7 @@ mod tests {
                 &start,
                 None,
                 &mut |node, budget| {
-                    budget.charge_bytes(std::mem::size_of::<&str>() as u128)?;
+                    budget.reserve_bytes(std::mem::size_of::<&str>() as u128)?;
                     names.try_reserve_exact(1)?;
                     names.push(
                         crate::reader_protocol_projection::parameter_name(

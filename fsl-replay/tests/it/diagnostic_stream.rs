@@ -75,7 +75,7 @@ fn standalone_stream_subcodec_refuses_incomplete_status_cause_and_usage_skew() {
             json!([{"code":"cross-check-absent","tool":"z3"}]),
         ),
         ("usage", json!({"retained_bytes":0})),
-        ("usage", json!({"work_units":"0","retained_bytes":"0"})),
+        ("usage", json!({"steps":"0","retained_bytes":"0"})),
         ("cause", json!({"type":"cancelled","source":"unknown"})),
         ("extra", json!(true)),
     ] {
@@ -142,7 +142,7 @@ fn native_admission_path_and_fault_payloads_survive_the_same_cause_reader() {
         }),
     };
     let native = [
-        DiagnosticStop::AdmissionIncomplete(Box::new(admission)),
+        DiagnosticStop::AdmissionStepLimit(Box::new(admission)),
         DiagnosticStop::Fault(
             InternalFault::from_kernel(
                 "evaluate",
@@ -165,7 +165,7 @@ fn native_admission_path_and_fault_payloads_survive_the_same_cause_reader() {
             .native_stop()
             .expect("the producer retains its original native stop");
         match native {
-            DiagnosticStop::AdmissionIncomplete(record) => {
+            DiagnosticStop::AdmissionStepLimit(record) => {
                 assert_eq!(
                     record.catalog,
                     CatalogCode::new("incomplete_population", "incomplete-scope")

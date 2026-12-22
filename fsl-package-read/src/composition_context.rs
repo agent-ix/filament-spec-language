@@ -223,7 +223,7 @@ fn equal_text(
 ) -> Result<bool, NativeRowError> {
     let (mut left, mut right) = (left.bytes(), right.bytes());
     loop {
-        native_row::work(budget, locus, 1)?;
+        native_row::poll(budget, locus)?;
         match (left.next(), right.next()) {
             (Some(a), Some(b)) if a == b => {}
             (None, None) => return Ok(true),
@@ -240,7 +240,7 @@ fn equal_effective(
 ) -> Result<bool, NativeRowError> {
     let (mut left, mut right) = (left.owner_chain().iter(), right.owner_chain().iter());
     loop {
-        native_row::work(budget, locus, 1)?;
+        native_row::poll(budget, locus)?;
         match (left.next(), right.next()) {
             (Some(a), Some(b)) => {
                 if !equal_text(a.package(), b.package(), budget, locus)?
@@ -268,7 +268,7 @@ pub fn common_rows<'a>(
     let mut keys = StructuralKeys::default();
     let mut common: Option<CompositionModelContext<'a>> = None;
     for row in rows {
-        native_row::work(budget, locus, 1)?;
+        native_row::poll(budget, locus)?;
         let SelectedExactIdentity::Object(identity) = &row.exact_identity else {
             return Err(CompositionModelContextRefusal::MissingObject);
         };
@@ -286,7 +286,7 @@ pub fn common_rows<'a>(
             {
                 return Err(CompositionModelContextRefusal::ConflictingContexts);
             }
-            native_row::work(budget, locus, 1)?;
+            native_row::poll(budget, locus)?;
             if common.node != node {
                 return Err(CompositionModelContextRefusal::ConflictingContexts);
             }

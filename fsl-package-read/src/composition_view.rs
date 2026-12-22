@@ -92,7 +92,7 @@ impl<'a> ProjectionWork<'a> {
         })
     }
     fn visit(&mut self) -> Result<(), CompositionViewRefusal> {
-        native_row::work(&mut self.ledger, self.locus, 1)?;
+        native_row::poll(&mut self.ledger, self.locus)?;
         Ok(())
     }
     fn node(&mut self, node: &CheckedNodeId) -> Result<(), CompositionViewRefusal> {

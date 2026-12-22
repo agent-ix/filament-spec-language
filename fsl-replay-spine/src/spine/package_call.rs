@@ -299,12 +299,10 @@ fn run_package_resolving(
     };
     let call_ctx = std::cell::RefCell::new(&mut ctx);
     let encode = |value: &Value| {
-        let admission = catalog.as_ref().map(super::run_value::NormalizationReferenceBudget::snapshot);
         super::run_value::write_run_value(
             value,
             (world.types(), &[], &[], Some(world.enum_members())),
             references.as_ref(),
-            admission,
             &call_ctx.borrow(),
         )
     };

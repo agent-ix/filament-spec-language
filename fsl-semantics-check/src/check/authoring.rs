@@ -1795,7 +1795,7 @@ impl State {
         Some(object.clone())
     }
 
-    fn keep_stop<T>(&mut self, result: Result<T, Stop>) -> Option<T> {
+    pub(crate) fn keep_stop<T>(&mut self, result: Result<T, Stop>) -> Option<T> {
         match result {
             Ok(value) => Some(value),
             Err(stop) => {

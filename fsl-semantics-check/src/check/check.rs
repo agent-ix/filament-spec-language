@@ -285,7 +285,7 @@ pub struct PackageDeclarations {
     pub model_inputs: Option<(
         Vec<crate::model::intake::SelectedModel>,
         std::collections::BTreeMap<String, String>,
-        crate::model::accounting::NormalizationMeter,
+        crate::model::accounting::NormalizationSteps,
     )>,
     /// Exact identity rows minted by model intake, kept alongside this
     /// package's checked declarations for IR projection after admission.

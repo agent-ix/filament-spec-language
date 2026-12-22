@@ -472,7 +472,7 @@ pub enum RunRefusal {
         /// The parameter's zero-based declared position.
         position: usize,
         /// The exact denied population-admission charge.
-        incomplete: fsl_semantics::model::population::AdmissionIncomplete,
+        incomplete: fsl_semantics::model::population::AdmissionStepLimit,
     },
     /// FR-296, FR-294: the chosen backend is not supplied, or did not
     /// prepare the entry. A required host resource denial is `environment_refused`.
@@ -488,7 +488,7 @@ pub enum RunRefusal {
 fn prepare_setting(setting: filament_eval::PrepareSetting) -> fsl_foundation::Setting {
     match setting {
         filament_eval::PrepareSetting::CompileWorkUnits => {
-            fsl_foundation::Setting::PrepareCompileWorkUnits
+            fsl_foundation::Setting::PrepareCompileSteps
         }
         filament_eval::PrepareSetting::CodeBytes => fsl_foundation::Setting::PrepareCodeBytes,
     }
@@ -664,7 +664,7 @@ impl RunRefusal {
             Self::ObjectEnvironment(record) => {
                 Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
             }
-            Self::PopulationIncomplete { .. } => Code::ResourceExhausted,
+            Self::PopulationIncomplete { incomplete, .. } => incomplete.denial().code(),
         }
     }
 
@@ -769,15 +769,12 @@ impl RunRefusal {
             Self::PopulationIncomplete {
                 position,
                 incomplete,
-            } => object(json!({
-                "position": position,
-                "limit_kind": incomplete.limit_kind.as_str(),
-                "limit": incomplete.limit,
-                "setting": incomplete.limit_kind.setting().name(),
-                "consumed": incomplete.consumed,
-                "next_charge": incomplete.next_charge,
-                "charge_point": incomplete.charge_point.as_str(),
-            })),
+            } => {
+                let denial = incomplete.denial();
+                let mut fields = denial.catalog_fields();
+                fields.insert("position", position.to_string());
+                object(json!(fields))
+            }
             Self::Admission { position, refusal } => match &refusal.cause {
                 ModelRefusalCause::ForeignUniverse {
                     actual, expected, ..
@@ -1607,12 +1604,6 @@ fn with_admitted_call<'b, T>(
     };
     let ctx: CallContext<'_, 'b> = std::cell::RefCell::new(ctx);
     let encode_value = |value: &Value| {
-        let admission = reference_catalog.as_ref().map(|_| {
-            super::run_value::NormalizationReferenceBudget::source(
-                models.selected_models(),
-                fsl_semantics::model::accounting::NormalizationChargePoint::ReferenceResult,
-            )
-        });
         super::run_value::write_run_value(
             value,
             (
@@ -1622,7 +1613,6 @@ fn with_admitted_call<'b, T>(
                 None,
             ),
             references.as_ref(),
-            admission,
             &ctx.borrow(),
         )
     };
@@ -2076,7 +2066,7 @@ fn bind_snapshot_population_views<'a>(
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationDocument, PopulationMember,
+        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationDocument, PopulationMember,
     };
 
     let Some(members) = objects.population_members(
@@ -2116,14 +2106,14 @@ fn bind_snapshot_population_views<'a>(
         model_identity: view.model_selection().identity.clone(),
         members: documents,
     };
-    let mut meter = AdmissionMeter::new(admission_limits);
+    let mut admission = AdmissionSteps::new(admission_limits);
     let binding = match admit_binding(
         view,
         &document,
         &key,
         GeneralizationClosure::Closed,
         maximum,
-        &mut meter,
+        &mut admission,
         exec.bounds(),
         exec.storage().budget(),
     ) {

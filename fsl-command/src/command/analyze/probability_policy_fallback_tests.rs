@@ -23,13 +23,13 @@ fn an_original_policy_preparation_stop_never_requests_source_completion() {
                 form: "timed-model-input",
             },
         );
-        preparation.storage(0, 0).unwrap();
+        preparation.reserve_bytes(0).unwrap();
         // The caller's cancellation, or the owner's storage bound, stops the
         // next step.
         if cancelled {
             fixture.bounds().cancel().cancel(CancelCause::Deadline);
         }
-        let stop = preparation.storage(0, 1).unwrap_err();
+        let stop = preparation.reserve_bytes(1).unwrap_err();
         if cancelled {
             assert_eq!(
                 stop,

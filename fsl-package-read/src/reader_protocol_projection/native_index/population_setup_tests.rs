@@ -56,10 +56,10 @@ fn prepare(
     let mut entered = 0;
     let failure = 'prepared: {
         let mut preparation = InputPreparation::new(&bounds, &storage, locus());
-        if let Err(failure) = preparation.work(7) {
+        if let Err(failure) = preparation.poll() {
             break 'prepared Some(InputPreparationFailure::Stop(failure));
         }
-        if let Err(failure) = InputPreparation::storage(&mut preparation, 3, 0) {
+        if let Err(failure) = preparation.reserve_bytes(0) {
             break 'prepared Some(InputPreparationFailure::Stop(failure));
         }
         let rows = &admitted.resolved_graph().nodes;

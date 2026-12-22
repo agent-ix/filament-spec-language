@@ -105,7 +105,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::check::PackageDeclarations;
 use super::lowering::{AdmittedModel, ModelClause};
-use crate::model::accounting::NormalizationMeter;
+use crate::model::accounting::NormalizationSteps;
 use crate::model::dispatch::{
     link_dispatch_counted, DispatchLinkOutcome, FamilySteps, GeneralizationClosure,
     LinkCheckOutcome,
@@ -527,7 +527,7 @@ fn ancestor_closure(
             continue;
         }
         if let Some(parent) = redefinition_parents.get(&current) {
-            steps.charge(&current).map_err(family_steps_exceeded)?;
+            steps.visit(&current).map_err(family_steps_exceeded)?;
             pending.push_back(parent.clone());
         }
     }
@@ -590,7 +590,7 @@ fn effective_terms(
         let Some(parent) = redefinition_parents.get(&current) else {
             break None;
         };
-        steps.charge(&current).map_err(family_steps_exceeded)?;
+        steps.visit(&current).map_err(family_steps_exceeded)?;
         current = parent.clone();
     };
 
@@ -1010,7 +1010,7 @@ pub fn checked_dispatch_operation(
     clauses: &OperationClauses,
     source: fsl_foundation::source::provenance::RawSourceRef,
     package_name: String,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
@@ -1042,7 +1042,7 @@ pub(crate) fn checked_dispatch_core(
     clauses: &OperationClauses,
     source: fsl_foundation::source::provenance::RawSourceRef,
     package_name: String,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     exact: super::exact_ops::Exact<'_>,
 ) -> Result<PackageDeclarations, DispatchBridgeRefusal> {
@@ -1054,6 +1054,7 @@ pub(crate) fn checked_dispatch_core(
     let type_identities = view.type_identities();
     let table = match outcome {
         LinkCheckOutcome::Completed(DispatchLinkOutcome::Linked(table)) => table,
+        LinkCheckOutcome::Stopped(stop) => return Err(DispatchBridgeRefusal::Stopped(stop)),
         other => return Err(DispatchBridgeRefusal::Unlinked(Box::new(other))),
     };
 
@@ -1600,26 +1601,20 @@ mod tests {
                     model_refusal.cause,
                     ModelRefusalCause::family_steps(original.clone(), limit)
                 );
-                // FR-302-AC-5 and FSpec FR-150-AC-11: the S3 refusal is a
-                // denied one-edge charge, `resource_exhausted`/
-                // `insufficient-next-charge`, with the charge record.
+                // FR-302-AC-5 and FR-255-AC-1/AC-9: S3 names the reached edge
+                // bound and the number of edges needed.
                 let code = model_refusal.catalog_code();
-                assert_eq!(code.code(), "resource_exhausted");
-                assert_eq!(code.cause(), "insufficient-next-charge");
+                assert_eq!(code.code(), "stage_limit_exceeded");
+                assert_eq!(code.cause(), "edge-count-exceeded");
                 let fields = model_refusal
                     .cause
                     .catalog_fields()
-                    .expect("a denied charge carries its record");
+                    .expect("a reached bound carries its record");
                 let field = |name: &str| fields[name].clone();
                 assert_eq!(field("setting"), "model.family_steps");
-                assert_eq!(field("limit"), limit.to_string());
+                assert_eq!(field("kind"), "edge-count-exceeded");
+                assert_eq!(field("bound"), limit.to_string());
                 assert_eq!(field("actual"), (limit + 1).to_string());
-                assert_eq!(field("limit_kind"), "family_steps");
-                assert_eq!(field("consumed"), limit.to_string());
-                assert_eq!(field("next_charge"), "1");
-                assert_eq!(field("charge_point"), "model.family-edge");
-                assert_eq!(field("stage"), "model-normalization");
-                assert_eq!(field("accounting_contract"), "ModelNormalizationLimitsV1");
             }
             other => panic!("expected FamilyStepsExceeded, got {other:?}"),
         }

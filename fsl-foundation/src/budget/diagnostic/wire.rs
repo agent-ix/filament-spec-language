@@ -718,7 +718,7 @@ impl<Where> DiagnosticCause<Where> {
                     | DiagnosticStop::ProjectedFamilyIncomplete { code, .. }
                     | DiagnosticStop::Stopped(code) => *code,
                     DiagnosticStop::AdmissionRefused(record)
-                    | DiagnosticStop::AdmissionIncomplete(record) => record.catalog,
+                    | DiagnosticStop::AdmissionStepLimit(record) => record.catalog,
                     DiagnosticStop::Allocation { .. } => crate::diagnostic::ALLOCATION_FAILED,
                     DiagnosticStop::SizeOverflow => crate::diagnostic::RESERVATION_SIZE_OVERFLOW,
                     DiagnosticStop::NativeLimit(record) => native_limit_code(record),
@@ -760,7 +760,7 @@ impl<Where> DiagnosticCause<Where> {
                     .as_deref()
                     .is_some_and(|fields| fields.iter().any(|(key, _)| key == name)),
                 DiagnosticStop::AdmissionRefused(record)
-                | DiagnosticStop::AdmissionIncomplete(record) => record.fields.contains_key(name),
+                | DiagnosticStop::AdmissionStepLimit(record) => record.fields.contains_key(name),
                 DiagnosticStop::Allocation { .. } => name == "requested",
                 DiagnosticStop::NativeLimit(_) => {
                     matches!(name, "kind" | "bound" | "actual" | "setting")
@@ -944,7 +944,7 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
                 && value_path.validate_semantic_incomplete().is_ok()
         }
         DiagnosticStop::Stopped(code) => transition::generic_pair_valid(*code, None, false),
-        DiagnosticStop::AdmissionRefused(record) | DiagnosticStop::AdmissionIncomplete(record) => {
+        DiagnosticStop::AdmissionRefused(record) | DiagnosticStop::AdmissionStepLimit(record) => {
             transition::generic_pair_valid(record.catalog, Some(&record.fields), false)
         }
         DiagnosticStop::Budget(_)
@@ -1003,7 +1003,7 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
         DiagnosticStop::KernelRefused(record) if record.code().is_none() => {
             return Err(DiagnosticWireError::RefusalRecordUnavailable)
         }
-        DiagnosticStop::AdmissionRefused(record) | DiagnosticStop::AdmissionIncomplete(record)
+        DiagnosticStop::AdmissionRefused(record) | DiagnosticStop::AdmissionStepLimit(record)
             if record
                 .fields
                 .keys()
@@ -1160,7 +1160,7 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                     detail: DetailRef::Admission(record),
                 },
             ),
-            DiagnosticStop::AdmissionIncomplete(record) => serialize_native_stopped(
+            DiagnosticStop::AdmissionStepLimit(record) => serialize_native_stopped(
                 serializer,
                 "incomplete",
                 CatalogRef {
@@ -1545,7 +1545,7 @@ fn native_payload_bytes<E>(
         DiagnosticStop::ProjectedFamilyRefused { fields, .. } => {
             fields.as_deref().map_or(0, projected_fields_bytes)
         }
-        DiagnosticStop::AdmissionRefused(record) | DiagnosticStop::AdmissionIncomplete(record) => {
+        DiagnosticStop::AdmissionRefused(record) | DiagnosticStop::AdmissionStepLimit(record) => {
             admission_bytes(record)
         }
         DiagnosticStop::Fault(fault) => text_bytes(fault.stage())

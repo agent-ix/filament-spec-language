@@ -14,7 +14,7 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
     checked_dispatch_operation, DispatchRoot, OperationClauses, PackageDeclarations,
 };
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationSteps};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
 use fsl_semantics::model::intake::SelectedModel;
@@ -207,7 +207,7 @@ pub(crate) fn declarations_over(
         &clauses,
         declarations.source.clone(),
         "fixture".to_owned(),
-        &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
+        &mut NormalizationSteps::new(ModelNormalizationLimits::default()),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),

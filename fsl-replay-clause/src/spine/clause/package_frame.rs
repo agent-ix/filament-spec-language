@@ -161,7 +161,7 @@ pub fn run_package_frame(
             let mut preparation = InputPreparation::new(ctx.bounds(), ctx.builder(), locus);
             for view in &model.refinement_model().views {
                 preparation
-                    .work(view.view.domain_package().records.len() as u128)
+                    .poll()
                     .map_err(preparation_failure)?;
             }
         }
@@ -196,12 +196,12 @@ fn find_context<'a>(
 {
     for view in &model.refinement_model().views {
         let selected = &view.view.domain_package().model_selection.identity;
-        preparation.work((selected.len().min(identity.len()) as u128) + 1)?;
+        preparation.poll()?;
         if selected != identity {
             continue;
         }
         for (key, effective) in view.view.type_identities() {
-            preparation.work((key.node.len() as u128) + 1)?;
+            preparation.poll()?;
             if key.package == identity
                 && type_identity_segment(&key.package, &key.node) == Some(object.as_str())
             {
@@ -229,10 +229,10 @@ fn run_contracts(
             let mut selected = None;
             let mut preparation = InputPreparation::new(ctx.bounds(), ctx.builder(), locus);
             for clause in model.imported_clauses() {
-                preparation.work(1).map_err(preparation_failure)?;
+                preparation.poll().map_err(preparation_failure)?;
                 if clause.kind == kind && clause.position == source.position {
                     preparation
-                        .work(clause.operation.node.len() as u128)
+                        .poll()
                         .map_err(preparation_failure)?;
                     if clause.operation == declaration.key {
                         selected = Some(clause);

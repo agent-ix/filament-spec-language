@@ -56,7 +56,7 @@ pub use inputs::{
     NativeSubject, RecordingSelection, RequirementMonitor, RequirementRoute, RequirementRun,
     RequirementVerdict,
 };
-use inputs::{RecordingCharges, RequirementEnv};
+use inputs::{RecordingCallbacks, RequirementEnv};
 pub use native::{
     assess_recording_native, NativeRecordingCompletion, NativeRecordingRequest,
     NativeRecordingSystem,
@@ -2332,7 +2332,7 @@ fn assess_with_input_retained<'a>(
         (selected_protocol, bytes),
         selection,
         subset,
-        RecordingCharges {
+        RecordingCallbacks {
             funds: &mut funds,
             definition: &mut |raw, ctx| {
                 let text = lifecycle::original_definition_text(raw, bytes)?;
@@ -2382,7 +2382,7 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
         (Some(selected_protocol), bytes),
         selection,
         (join_tables, original_indices),
-        RecordingCharges {
+        RecordingCallbacks {
             funds: &mut funds,
             definition: &mut |raw, ctx| {
                 (operations.poll)(native).map_err(RecordingRefusal::native_prefix_failure)?;
@@ -2402,7 +2402,7 @@ fn assess_with_input_retained_by<'a>(
     (selected_protocol, bytes): (Option<&str>, &[u8]),
     selection: RecordingSelection<'_>,
     (join_tables, original_indices): (Option<&JoinTables>, Option<(&[usize], usize)>),
-    charges: RecordingCharges<'_>,
+    callbacks: RecordingCallbacks<'_>,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<RetainedAssessment<'a>, RecordingRefusal> {
     // Keep canonical duplicate admission ahead of Value-backed evidence fields.
@@ -2465,7 +2465,7 @@ fn assess_with_input_retained_by<'a>(
         selection,
         bytes.len(),
         original_indices.map(|(indices, _)| indices),
-        charges,
+        callbacks,
         ctx,
     )
     .map(|(assessment, admitted)| (assessment, admitted, protocol))
@@ -2487,7 +2487,7 @@ fn assess_admitted_input<'tables>(
     selection: RecordingSelection<'_>,
     input_bytes: usize,
     original_indices: Option<&[usize]>,
-    RecordingCharges { funds, definition }: RecordingCharges<'_>,
+    RecordingCallbacks { funds, definition }: RecordingCallbacks<'_>,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<(RecordingAssessment, lifecycle::AdmittedRecording), RecordingRefusal> {
     let RecordingSelection {

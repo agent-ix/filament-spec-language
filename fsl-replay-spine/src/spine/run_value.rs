@@ -46,7 +46,6 @@ pub use crate::reference_codec::refusal::{
     catalog_error_cause, catalog_error_code, reference_cancel_cause, reference_error_cause,
     reference_error_code, reference_error_pointer,
 };
-pub(crate) use crate::NormalizationReferenceBudget;
 pub(crate) use references::{
     catalog_refusal, reference_helper_details, reference_refusal, write_run_value,
 };

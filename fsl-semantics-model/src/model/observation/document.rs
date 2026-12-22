@@ -23,7 +23,7 @@ use super::{
     check_document_valid, collection_tag, completed, fault, incomplete, population_universe,
     refuse, AdmissionFailure, AdmissionRecord, DocumentRef, ModelView, NativeKind,
     ObservationLimits, OutOfRange, PathStep, PostStateRange, RawForm, RawNative, RawNativeKind,
-    RawValue, ReadMeter, RecordFailure, SelectedObject, SnapshotValue,
+    RawValue, ReadSteps, RecordFailure, SelectedObject, SnapshotValue,
 };
 use crate::model::key::PopulationKey;
 use crate::model::object_environment::{
@@ -450,7 +450,7 @@ pub(super) fn read_document_bytes(
     let object = Json::of(document.root())
         .as_object()
         .ok_or_else(unsupported_wire)?;
-    let mut meter = ReadMeter::new(limits);
+    let mut meter = ReadSteps::new(limits);
 
     // 1.4: format.
     let expected_format = match kind {
@@ -747,7 +747,7 @@ fn read_document_ref(
 fn read_snapshot_body(
     object: Object<'_>,
     model: ModelHeader,
-    meter: &mut ReadMeter,
+    meter: &mut ReadSteps,
 ) -> Result<SnapshotDocument, AdmissionFailure> {
     let observation = match object
         .member("observation")
@@ -810,7 +810,7 @@ fn context_defect(cause: &'static str, member: &'static str) -> AdmissionRecord 
 /// A limit refusal.
 fn read_contexts(
     object: Object<'_>,
-    meter: &mut ReadMeter,
+    meter: &mut ReadSteps,
 ) -> Result<RawContexts, AdmissionFailure> {
     let Some(member) = object.member("contexts") else {
         return Ok(RawContexts::Absent);
@@ -834,7 +834,7 @@ fn read_contexts(
 /// machine and field values.
 fn read_context_entry(
     item: Json<'_>,
-    meter: &mut ReadMeter,
+    meter: &mut ReadSteps,
 ) -> Result<RawContextEntry, AdmissionFailure> {
     let Some(entry) = item.as_object() else {
         return Ok(RawContextEntry(Err(context_defect(
@@ -918,7 +918,7 @@ fn read_invocation_labels(value: Json<'_>) -> Result<InvocationLabels, Admission
 
 fn read_populations(
     object: Object<'_>,
-    meter: &mut ReadMeter,
+    meter: &mut ReadSteps,
 ) -> Result<Vec<RawPopulation>, AdmissionFailure> {
     let items = object
         .member("populations")
@@ -1000,7 +1000,7 @@ fn read_invocation_call(
     object: Object<'_>,
     model: ModelHeader,
     read_parameters: bool,
-    meter: &mut ReadMeter,
+    meter: &mut ReadSteps,
 ) -> Result<InvocationCall, AdmissionFailure> {
     let context = object
         .member("context")
@@ -1051,7 +1051,7 @@ fn read_invocation_call(
 fn read_invocation_body(
     object: Object<'_>,
     model: ModelHeader,
-    meter: &mut ReadMeter,
+    meter: &mut ReadSteps,
 ) -> Result<InvocationDocument, AdmissionFailure> {
     let call = read_invocation_call(object, model, true, meter)?;
     let post = object
@@ -4703,10 +4703,7 @@ fn admit_population_values_with_clock_shapes<'t>(
                     Ok(false) => {}
                     Err(refusal) => {
                         return Err(match refusal.cause.denial() {
-                            Some(denial) => super::caller_budget_refusal(
-                                &denial,
-                                refusal.cause.catalog_code().cause(),
-                            ),
+                            Some(denial) => super::caller_budget_refusal(&denial),
                             None => fault("conformance-walk-refused"),
                         });
                     }
@@ -6366,8 +6363,8 @@ fn slot_name(
 /// [`crate::model::population::check_subsetting`] through `admit_binding`
 /// with its own meter.
 #[implements("FR-106-AC-93")]
-pub(super) fn subsetting_meter(ancestor_steps: u64) -> crate::model::population::AdmissionMeter {
-    crate::model::population::AdmissionMeter::new(
+pub(super) fn subsetting_meter(ancestor_steps: u64) -> crate::model::population::AdmissionSteps {
+    crate::model::population::AdmissionSteps::new(
         crate::model::population::PopulationAdmissionLimits {
             ancestor_steps,
             ..crate::model::population::PopulationAdmissionLimits::default()
@@ -6389,7 +6386,7 @@ pub(super) fn check_population_subsetting(
     types: &TypeEnvironment,
     snapshot: &SnapshotDocument,
     values: &PopulationValues<'_>,
-    meter: &mut crate::model::population::AdmissionMeter,
+    meter: &mut crate::model::population::AdmissionSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(), AdmissionFailure> {
@@ -6482,10 +6479,7 @@ pub(super) fn check_population_subsetting(
         )? {
             None => {}
             Some(AdmissionOutcome::Incomplete(incomplete)) => {
-                return Err(super::caller_budget_refusal(
-                    &incomplete.denial(),
-                    super::INSUFFICIENT_NEXT_CHARGE,
-                ));
+                return Err(super::caller_budget_refusal(&incomplete.denial()));
             }
             Some(AdmissionOutcome::Stopped(stop)) => return Err(AdmissionFailure::Stopped(stop)),
             Some(AdmissionOutcome::Refused(refusal)) => {
@@ -6503,7 +6497,7 @@ pub(super) fn check_population_subsetting(
                     ),
                     cause => match cause.denial() {
                         Some(denial) => {
-                            super::caller_budget_refusal(&denial, cause.catalog_code().cause())
+                            super::caller_budget_refusal(&denial)
                         }
                         None => fault("subsetting-check-refused"),
                     },

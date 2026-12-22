@@ -129,7 +129,7 @@ fn path_first_step_is(path: &RuntimeValuePath, step: &ValuePathStep) -> bool {
 
 fn view_of(document: &Value) -> EffectiveView {
     let (domain, _) = crate::tc235_business_meaning_runtime::read_k2(document);
-    let (outcome, _) = kernel::normalize_with_meter(&domain, ModelNormalizationLimits::default());
+    let (outcome, _) = kernel::normalize_with_steps(&domain, ModelNormalizationLimits::default());
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("the fixture normalizes: {outcome:?}");
     };

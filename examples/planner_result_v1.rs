@@ -501,9 +501,9 @@ pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>
         .as_array()
         .map(Vec::len)
         .ok_or("planner request has no slots array")?;
-    for max_work in 1..=64 {
+    for max_steps in 1..=64 {
         let mut request = original.clone();
-        request["limits"] = json!({"max_work": max_work});
+        request["limits"] = json!({"max_steps": max_steps});
         let request_bytes = serde_json::to_vec(&request)?;
         let pair = match PlannerResultPair::settle_pair(
             &package,

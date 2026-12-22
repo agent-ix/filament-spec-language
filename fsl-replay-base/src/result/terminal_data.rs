@@ -153,8 +153,8 @@ pub enum ModelCheckLimit {
     /// `i2.diagnostics`.
     I2Diagnostics,
     /// FR-255: the I2 reader's work ceiling reached by a read-back of the checked package; setting
-    /// `i2.work_units`.
-    I2WorkUnits,
+    /// `i2.steps`.
+    I2Steps,
 }
 
 /// A limit a run reached and the value it was set to.

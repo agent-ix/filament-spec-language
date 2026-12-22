@@ -76,10 +76,10 @@ impl TimedReadContext<'_, '_> {
             })
     }
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
-    pub(crate) fn work(&self, amount: u128) -> Result<(), ProbabilityReadFailure> {
+    pub(crate) fn work(&self, _amount: u128) -> Result<(), ProbabilityReadFailure> {
         self.preparation
             .borrow_mut()
-            .work(amount)
+            .poll()
             .map_err(|original| {
                 crate::input_preparation::InputPreparationFailure::Stop(original).into()
             })
@@ -88,7 +88,7 @@ impl TimedReadContext<'_, '_> {
     pub(crate) fn storage<T>(&self) -> Result<(), ProbabilityReadFailure> {
         let mut preparation = self.preparation.borrow_mut();
         preparation
-            .storage(1, std::mem::size_of::<T>() as u128)
+            .reserve_bytes(std::mem::size_of::<T>() as u128)
             .map_err(|original| {
                 crate::input_preparation::InputPreparationFailure::Stop(original).into()
             })

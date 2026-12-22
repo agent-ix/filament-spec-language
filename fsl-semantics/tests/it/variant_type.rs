@@ -18,7 +18,7 @@ use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::{Code, IntakeLimits};
 use fsl_semantics::check::AssemblyCause;
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationSteps};
 use fsl_semantics::model::admitted::{AdmittedModelPackage, DeclarationKind};
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, EnumRecord, ValueTypeRef, VariantRecord,
@@ -164,7 +164,7 @@ fn read(document: &Value) -> Result<DomainPackage, Vec<ModelRefusal>> {
 
 fn admitted(document: &Value) -> DomainPackage {
     let package = read(document).expect("the variant types are read");
-    let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, _) = crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
     assert!(
         matches!(outcome, NormalizeOutcome::Completed(_)),
         "{outcome:?}"
@@ -179,7 +179,7 @@ fn refusals(document: &Value) -> Vec<ModelRefusal> {
         Ok(package) => package,
         Err(refusals) => return refusals,
     };
-    let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, _) = crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
     match outcome {
         NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
         other => panic!("the document must refuse, got {other:?}"),
@@ -288,7 +288,7 @@ fn a_variant_type_is_admitted_as_one_enum_and_one_variant_per_case() {
     // The admitted package finds each case under its owner and name.
     let admitted_package = AdmittedModelPackage::admit(
         package.clone(),
-        &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
+        &mut NormalizationSteps::new(ModelNormalizationLimits::default()),
     )
     .expect("the variant types admit for linking");
     for name in ["Gold", "Standard"] {
@@ -871,7 +871,7 @@ fn an_undeclared_signature_type_keeps_the_operations_origin() {
             }
         }
     }
-    let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+    let (outcome, _) = crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
     let NormalizeOutcome::Refused(found) = outcome else {
         panic!("the undeclared type must refuse: {outcome:?}");
     };
@@ -932,7 +932,7 @@ fn an_empty_and_mis_shaped_variant_type_reports_both() {
 /// The effective view normalization completes for `document`.
 fn view_of(document: &Value) -> EffectiveView {
     let package = read(document).expect("the variant types are read");
-    match crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default()).0 {
+    match crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default()).0 {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("normalization must complete, got {other:?}"),
     }

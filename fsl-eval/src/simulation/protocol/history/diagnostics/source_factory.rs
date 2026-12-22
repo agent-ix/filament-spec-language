@@ -222,7 +222,7 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
             )));
         }
         // These two actual original owners prove an empty relation independently
-        // of O. Do not construct a diagnostic model, point, meter or baseline.
+        // of O, without constructing a diagnostic model, point or baseline.
         if !entry::has_endpoints(&system.program) || system.over_values.len() == 0 {
             return Ok((complete(), None));
         }

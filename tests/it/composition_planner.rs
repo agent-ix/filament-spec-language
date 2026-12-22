@@ -621,12 +621,12 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
 
     // An exhausted budget.
     let mut exhausted = positive(&chain);
-    exhausted["limits"] = json!({"max_work": 2});
+    exhausted["limits"] = json!({"max_steps": 2});
     let result = chain.settled(&exhausted);
     assert_eq!(result.value, PlannerValue::Incomplete);
     assert_eq!(
         result.to_wire().expect("wire")["cause"]["limit"],
-        "max_work"
+        "max_steps"
     );
 
     // An unsupported rule: `interface` derives a FR-331 `composition` request

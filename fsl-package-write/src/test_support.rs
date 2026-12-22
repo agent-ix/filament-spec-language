@@ -87,9 +87,9 @@ pub enum S4Phase {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WriteIndexDiagnostics {
     /// Linear mapping build, one-pass slot visits/lookups and sidecars.
-    pub linear_work_units: usize,
+    pub linear_steps: usize,
     /// Slot visits and path allowances for repeated replacement scans.
-    pub repeated_scan_work_units: usize,
+    pub repeated_scan_steps: usize,
     /// ID slots visited by one pass over document nodes.
     pub one_pass_id_slots: usize,
     /// Number of structural ID rewrites collected.
@@ -102,9 +102,9 @@ pub struct WriteIndexDiagnostics {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DocumentNodeDiagnostics {
     /// Linear slot visits, path inspections, and operand-row lookups.
-    pub linear_work_units: usize,
+    pub linear_steps: usize,
     /// Slot visits and path allowances for repeated replacement scans.
-    pub repeated_scan_work_units: usize,
+    pub repeated_scan_steps: usize,
     /// ID slots visited by one pass over document nodes.
     pub one_pass_id_slots: usize,
     /// Number of structural ID replacements collected.

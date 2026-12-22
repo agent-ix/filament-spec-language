@@ -176,8 +176,8 @@ pub(super) trait GraphProvision: KeyWork {
         // The caller polls before and after; there is no interior native poll.
         let path_length = id.path.len() as u128;
         let _admitted_node_count = admitted_node_count;
-        self.work_units(0)?;
-        self.work_units(1 + 5 * path_length)?;
+        self.steps(0)?;
+        self.steps(1 + 5 * path_length)?;
         self.retain(2 + 2 * path_length)
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
@@ -190,7 +190,7 @@ pub(super) trait GraphProvision: KeyWork {
         self.held_copy(id, admitted_node_count)?;
         let resolved = resolve_held_id(id, held)
             .map_err(|refusal| held_error(id, refusal, admitted_node_count, None));
-        let after = self.work_units(0);
+        let after = self.steps(0);
         match resolved {
             Err(original) => Err(original.into()),
             Ok(resolved) => {
@@ -534,11 +534,11 @@ impl<'a> CallerKey<'a> {
 impl CallerKey<'_> {
     #[implements("FR-226-AC-13")]
     fn storage(&mut self, bytes: usize) -> Result<(), WireGraphPreparationError> {
-        Ok(self.ledger.charge_bytes(bytes as u128)?)
+        Ok(self.ledger.reserve_bytes(bytes as u128)?)
     }
     #[implements("FR-226-AC-13")]
     fn work_amount(&mut self, _amount: usize) -> Result<(), WireGraphPreparationError> {
-        Ok(self.ledger.work()?)
+        Ok(self.ledger.poll()?)
     }
     #[implements("FR-226-AC-13")]
     fn compare_keys(
@@ -546,7 +546,7 @@ impl CallerKey<'_> {
         left: &NodeKey,
         right: &NodeKey,
     ) -> Result<Ordering, WireGraphPreparationError> {
-        self.ledger.work()?;
+        self.ledger.poll()?;
         Ok(left.cmp(right))
     }
 }
@@ -559,8 +559,8 @@ impl KeyProvision for CallerKey<'_> {
     }
     #[implements("FR-226-AC-13")]
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
-    fn work_units(&mut self, _units: u128) -> Result<(), Self::Error> {
-        Ok(self.ledger.work()?)
+    fn steps(&mut self, _units: u128) -> Result<(), Self::Error> {
+        Ok(self.ledger.poll()?)
     }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
         self.work()?;
@@ -713,7 +713,7 @@ impl NodeIdentitySink for KeyComparison<'_> {
     type Error = WireGraphPreparationError;
     #[implements("FR-226-AC-13")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        self.ledger.work()?;
+        self.ledger.poll()?;
         self.structure = self
             .structure
             .checked_add(2)
@@ -764,9 +764,8 @@ impl NodeIdentitySink for KeyComparison<'_> {
                 .checked_add(1)
                 .ok_or(Self::Error::SizeOverflow)?,
         );
-        self.ledger.work()?;
-        self.ledger
-            .charge_bytes(std::mem::size_of::<NodePathIter<'a>>() as u128)?;
+        self.ledger.poll()?;
+        self.ledger.reserve_bytes(std::mem::size_of::<NodePathIter<'a>>() as u128)?;
         stack.try_reserve_exact(1)?;
         stack.push(path);
         Ok(())
@@ -893,27 +892,27 @@ pub fn try_clone_node_id_with(
     budget: &mut (impl CheckedTraversalBudget + ?Sized),
 ) -> Result<CheckedNodeId, WireGraphPreparationError> {
     let mut ledger = NativeLedger::of(&*budget)?;
-    ledger.work()?;
-    ledger.charge_bytes(8)?;
+    ledger.poll()?;
+    ledger.reserve_bytes(8)?;
     let package = Arc::clone(&id.package);
     let mut path = Vec::new();
     for segment in &id.path {
-        ledger.work()?;
-        ledger.charge_bytes(std::mem::size_of::<CheckedNodePathSegment>() as u128)?;
+        ledger.poll()?;
+        ledger.reserve_bytes(std::mem::size_of::<CheckedNodePathSegment>() as u128)?;
         path.try_reserve_exact(1)?;
         path.push(match segment {
             CheckedNodePathSegment::Name(text) => {
-                ledger.charge_bytes(8)?;
+                ledger.reserve_bytes(8)?;
                 CheckedNodePathSegment::Name(Arc::clone(text))
             }
             CheckedNodePathSegment::Node(node) => {
-                ledger.charge_bytes(8)?;
+                ledger.reserve_bytes(8)?;
                 CheckedNodePathSegment::Node(Arc::clone(node))
             }
             CheckedNodePathSegment::Index(index) => CheckedNodePathSegment::Index(*index),
             CheckedNodePathSegment::Operand(slot) => CheckedNodePathSegment::Operand(*slot),
             CheckedNodePathSegment::Dependency { package, node } => {
-                ledger.charge_bytes(8)?;
+                ledger.reserve_bytes(8)?;
                 CheckedNodePathSegment::Dependency {
                     package: Arc::clone(package),
                     node: *node,

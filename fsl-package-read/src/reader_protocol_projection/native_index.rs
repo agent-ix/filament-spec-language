@@ -36,8 +36,8 @@ pub(crate) fn room_at<T>(
     preparation: &mut InputPreparation<'_>,
     locus: NativeJoinLocus,
 ) -> Result<(), InputPreparationFailure> {
-    preparation.work(1)?;
-    preparation.storage(1, std::mem::size_of::<T>() as u128)?;
+    preparation.poll()?;
+    preparation.reserve_bytes(std::mem::size_of::<T>() as u128)?;
     if values.len() == values.capacity() {
         let additional = values.len().max(1);
         let bytes = values
@@ -248,8 +248,8 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             let bounds = input.bounds();
             let storage = input.storage_owner();
             term.visit_reference_targets_bounded(bounds, storage, |id| {
-                    input.work(1)?;
-                    input.storage(1, std::mem::size_of::<&CheckedNodeId>() as u128)?;
+                    input.poll()?;
+                    input.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
                     if references.len() == references.capacity() {
                         let additional = references.len().max(1);
                         let bytes = references
@@ -353,10 +353,10 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
         let mut preparation = self.preparation.borrow_mut();
         let mut entries = Vec::new();
         for node in &admitted.resolved_graph().nodes {
-            preparation.work(1)?;
+            preparation.poll()?;
             let key = graph.try_key_native(&node.node_id, &mut **preparation)?;
             room(&mut entries, &mut preparation)?;
-            preparation.storage(1, 0)?;
+            preparation.reserve_bytes(0)?;
             entries.push((key, &node.node_id));
         }
         Ok(entries)
@@ -393,7 +393,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
                 // The old raw-ID map kept the last original row for a duplicate.
                 // Canonical equivalence alone never establishes raw membership.
                 for node in &admitted.resolved_graph().nodes {
-                    preparation.work(1)?;
+                    preparation.poll()?;
                     if crate::wire_id::compare_node_ids_native(&node.node_id, id, preparation)?
                         .is_eq()
                     {
@@ -401,7 +401,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
                     }
                 }
                 if selected.is_some() {
-                    preparation.storage(1, 0)?;
+                    preparation.reserve_bytes(0)?;
                 }
                 Ok(selected)
             })
@@ -420,12 +420,12 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
                 // Original insertion order and reverse search preserve the old
                 // inverse map's last-row choice, including equal canonical keys.
                 for (original, id) in entries.iter().rev() {
-                    preparation.work(1)?;
+                    preparation.poll()?;
                     let same =
                         crate::wire_id::compare_node_keys_native(original, key, preparation)?
                             .is_eq();
                     if same {
-                        preparation.storage(1, 0)?;
+                        preparation.reserve_bytes(0)?;
                         return Ok(Some(*id));
                     }
                 }
@@ -445,7 +445,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             .apply(|preparation| {
                 let mut selected: Option<&CheckedSemanticNodeV2> = None;
                 for node in &admitted.resolved_graph().nodes {
-                    preparation.work(1)?;
+                    preparation.poll()?;
                     let Some(declaration) = &node.declaration else {
                         continue;
                     };
@@ -453,7 +453,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
                         continue;
                     }
                     preparation
-                        .work(name.len() as u128 + declaration.qualified_name[0].len() as u128)?;
+                        .poll()?;
                     if declaration.qualified_name[0].as_ref() == name
                         && matches!(
                             admitted.node_kind_with_budget(
@@ -484,7 +484,7 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
                     }
                 }
                 if selected.is_some() {
-                    preparation.storage(1, 0)?;
+                    preparation.reserve_bytes(0)?;
                 }
                 Ok(selected)
             })

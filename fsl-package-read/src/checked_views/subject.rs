@@ -1084,7 +1084,7 @@ fn select_capture_parameters<'p>(
                 .poll()
                 .map_err(|stop| NativeRowError::stopped(stop, CLAUSE_BODIES))?;
             if let Some((budget, locus)) = &mut native {
-                native_row::work(budget, *locus, 1)?;
+                native_row::poll(budget, *locus)?;
             }
             // Formula metadata borrows the exact original owner's node id.
             if std::ptr::eq(&candidate.node_id, atom.node) {
@@ -1101,7 +1101,7 @@ fn select_capture_parameters<'p>(
                             bounds
                                 .poll()
                                 .map_err(|stop| NativeRowError::stopped(stop, *locus))?;
-                            native_row::work(budget, *locus, 1)?;
+                            native_row::poll(budget, *locus)?;
                             if crate::introduced_binders::compare_ids_native(
                                 &candidate.node_id,
                                 id,
@@ -1172,19 +1172,14 @@ fn record_capture_parameter<'p>(
         return Err(ViewRefusal::UnresolvedClause.into());
     };
     if let Some((budget, locus)) = &mut native {
-        native_row::work(budget, *locus, members.len() as u128)?;
+        native_row::poll(budget, *locus)?;
     }
     let name = binding(members, "name")
         .and_then(crate::protocol_view::text)
         .ok_or(ViewRefusal::UnresolvedClause)?;
     let level = binding(members, "level").ok_or(ViewRefusal::UnresolvedClause)?;
     if let Some((budget, locus)) = &mut native {
-        native_row::work(budget, *locus, name.len() as u128)?;
-        if let CheckedTerm::Literal { value, .. } = level {
-            if let Some(digits) = value.as_str() {
-                native_row::work(budget, *locus, digits.len() as u128)?;
-            }
-        }
+        native_row::poll(budget, *locus)?;
     }
     let level = crate::protocol_view::integer(level)
         .and_then(|level| usize::try_from(level).ok())
@@ -1196,7 +1191,7 @@ fn record_capture_parameter<'p>(
         return Ok(());
     };
     if let Some((budget, locus)) = &mut native {
-        native_row::work(budget, *locus, names[index].len() as u128)?;
+        native_row::poll(budget, *locus)?;
     }
     if names[index] != name {
         return Ok(());
@@ -1429,7 +1424,7 @@ impl LiteralWork for MeteredFormula<'_, '_> {
 impl FormulaWork for MeteredFormula<'_, '_> {
     type Error = ClauseBodyRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
-        Ok(native_row::work(self.budget, self.locus, 1)?)
+        Ok(native_row::poll(self.budget, self.locus)?)
     }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
         if list.len() == list.capacity() {

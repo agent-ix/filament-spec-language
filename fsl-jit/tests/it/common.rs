@@ -53,7 +53,7 @@ pub fn package_of(declarations: &str) -> CheckedPackage {
             .with_tokens(1 << 24)
             .with_nodes(1 << 24)
             .with_source_bytes(1 << 26)
-            .with_work_units(1 << 40),
+            .with_steps(1 << 40),
     )
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());

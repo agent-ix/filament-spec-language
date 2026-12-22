@@ -2048,7 +2048,7 @@ impl<'p> PackageModelInput<'p> {
                     }
                 })?;
             preparation
-                .storage(1, 0)
+                .reserve_bytes(0)
                 .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
         }
         let claim_forms = package_preparation::probability_claim_forms(
@@ -2138,7 +2138,7 @@ impl<'p> PackageModelInput<'p> {
             let mut selected = Vec::new();
             for claim in package.package().schedulability_claims() {
                 context
-                    .work(1)
+                    .poll()
                     .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)?;
                 if unavailable_sources
                     .task_refusal(
@@ -2148,7 +2148,7 @@ impl<'p> PackageModelInput<'p> {
                     )?
                     .is_none()
                 {
-                    context.storage(1, 0).map_err(
+                    context.reserve_bytes(0).map_err(
                         fsl_package_read::input_preparation::InputPreparationFailure::from,
                     )?;
                     selected.push((claim.declaration(), claim.occurrence().ordinal));

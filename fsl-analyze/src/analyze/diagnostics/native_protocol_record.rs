@@ -461,7 +461,7 @@ mod tests {
                 kernel: None,
             };
             let stop = if incomplete {
-                DiagnosticStop::AdmissionIncomplete(Box::new(admission))
+                DiagnosticStop::AdmissionStepLimit(Box::new(admission))
             } else {
                 DiagnosticStop::AdmissionRefused(Box::new(admission))
             };

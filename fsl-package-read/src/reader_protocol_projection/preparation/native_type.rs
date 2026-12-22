@@ -8,7 +8,6 @@ use filament_contract_model::{
     CheckedLiteralRead, CheckedNodeComparisonError, CheckedNodeId, CheckedNodeKind,
     CheckedPackageV2, CheckedTerm, NativeJoinLocus, NativeJoinLocusSource,
 };
-use crate::native_row::NativeChargeKind;
 use filament_exact::{EffectiveId, NodeKey, UnitId, ValueType};
 use ix_trace_rs::implements;
 use fsl_semantics::model::state::StateModel;
@@ -385,36 +384,38 @@ struct ComparisonFunding<'a, 'input>(&'a NativeTypePreparation<'input>);
 impl fsl_package_base::internal::native_row::NativeRowFunding for ComparisonFunding<'_, '_> {
     type Error = TypeError;
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    fn row_charge(
+    fn row_poll(&mut self, _at: NativeJoinLocus) -> Result<(), Self::Error> {
+        self.0.apply(|input| input.poll().map_err(Into::into))
+    }
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    fn row_reserve(
         &mut self,
         _at: NativeJoinLocus,
-        _kind: NativeChargeKind,
-        amount: u128,
+        _bytes: u128,
     ) -> Result<(), Self::Error> {
-        self.0.apply(|input| input.work(amount).map_err(Into::into))
+        self.0.apply(|input| input.poll().map_err(Into::into))
     }
 }
 impl fsl_package_base::internal::native_row::NativeRowFunding for RowFunding<'_, '_> {
     type Error = TypeError;
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    fn row_charge(
+    fn row_poll(&mut self, _at: NativeJoinLocus) -> Result<(), Self::Error> {
+        self.0.apply(|input| input.poll().map_err(Into::into))
+    }
+    #[implements("FR-940-AC-67", "FR-940-AC-77")]
+    fn row_reserve(
         &mut self,
         _at: NativeJoinLocus,
-        kind: NativeChargeKind,
-        amount: u128,
+        _bytes: u128,
     ) -> Result<(), Self::Error> {
-        self.0.apply(|input| match kind {
-            NativeChargeKind::Work => input.work(amount).map_err(Into::into),
-            // Preserve the original row policy's logical ownership units;
-            // allocator bytes are not substituted for that native policy.
-            NativeChargeKind::Storage => input.storage(amount, 0).map_err(Into::into),
-        })
+        // The materialization methods reserve their own actual allocation bytes.
+        self.0.apply(|input| input.poll().map_err(Into::into))
     }
 }
 
 impl NativeTypeProvision for NativeTypePreparation<'_> {
-    fn work_at(&self, units: usize, locus: NativeJoinLocus) -> Result<(), TypeError> {
-        self.apply(|input| input.at_locus(locus, |input| input.work(units as u128)).map_err(Into::into))
+    fn work_at(&self, _units: usize, locus: NativeJoinLocus) -> Result<(), TypeError> {
+        self.apply(|input| input.at_locus(locus, |input| input.poll()).map_err(Into::into))
     }
     #[implements("FR-1039-AC-19", "FR-940-AC-77")]
     fn model_type_identity(
@@ -428,7 +429,7 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
             node: self.text(node)?,
         };
         self.apply(|preparation| {
-            model.type_identity_with_work(&owner, &mut |units| preparation.work(units.into()))?
+            model.type_identity_with_work(&owner, &mut |_| preparation.poll())?
                 .map(|identity| preparation.copy_effective(identity))
                 .transpose()
         })
@@ -454,14 +455,14 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
         self.apply(|input| Ok(construct(input.bounds(), input.storage_owner())?))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    fn work(&self, units: usize) -> Result<(), TypeError> {
-        self.apply(|input| input.work(units as u128).map_err(Into::into))
+    fn work(&self, _units: usize) -> Result<(), TypeError> {
+        self.apply(|input| input.poll().map_err(Into::into))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
-    fn storage(&self, units: usize, bytes: usize) -> Result<(), TypeError> {
+    fn storage(&self, _units: usize, bytes: usize) -> Result<(), TypeError> {
         self.apply(|input| {
             input
-                .storage(units as u128, bytes as u128)
+                .reserve_bytes(bytes as u128)
                 .map_err(Into::into)
         })
     }
@@ -469,7 +470,7 @@ impl NativeTypeProvision for NativeTypePreparation<'_> {
     fn permit(&self, _bytes: usize) -> Result<(), TypeError> {
         // The bytes the copy owns are reserved by its storage request; an
         // allocation step observes cancellation.
-        self.apply(|input| input.work(0).map_err(Into::into))
+        self.apply(|input| input.poll().map_err(Into::into))
     }
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn allocation(

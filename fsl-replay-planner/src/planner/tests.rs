@@ -937,10 +937,10 @@ fn trust_is_the_weakest_deciding_premise_and_certified_is_never_read_from_bytes(
 #[trace("FSpec-TC-986", "FSpec-FR-492-AC-9")]
 #[trace("TC-1329", "FR-529-AC-4")]
 #[test]
-fn a_work_budget_below_the_slot_count_settles_incomplete_naming_max_work() {
+fn a_work_budget_below_the_slot_count_settles_incomplete_naming_max_steps() {
     let declaration = declaration();
     let mut request = request_for(&declaration);
-    request["limits"] = json!({"max_work": 2});
+    request["limits"] = json!({"max_steps": 2});
     let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Incomplete);
     let wire = result.to_wire().expect("wire");
@@ -950,16 +950,16 @@ fn a_work_budget_below_the_slot_count_settles_incomplete_naming_max_work() {
         wire["cause"],
         json!({
             "type": "limit-reached",
-            "limit": "max_work",
+            "limit": "max_steps",
             "value": 2,
-            "setting": "planner.max_work",
+            "setting": "planner.max_steps",
         })
     );
     // A budget equal to the slot count completes.
-    request["limits"] = json!({"max_work": 7});
+    request["limits"] = json!({"max_steps": 7});
     assert_eq!(settled(&declaration, &request).value, PlannerValue::Proved);
     // The other stops stay distinct: unsupported and an exhausted premise
-    // bound are the slot's own causes, not `max_work`.
+    // bound are the slot's own causes, not `max_steps`.
     assert_ne!(
         settled(&declaration, &request).value,
         PlannerValue::Incomplete
@@ -1433,13 +1433,13 @@ fn the_document_and_its_members_are_checked_first() {
     role["item"]["role"] = json!("composition");
     assert_eq!(refusal(&declaration, &role), invalid("/item/role"));
     let mut limits = request_for(&declaration);
-    limits["limits"] = json!({"max_work": "many"});
+    limits["limits"] = json!({"max_steps": "many"});
     assert_eq!(
         refusal(&declaration, &limits),
         (
             "invalid_runtime_input",
             "wrong-value-kind",
-            "/limits/max_work".to_owned()
+            "/limits/max_steps".to_owned()
         )
     );
 
@@ -1601,13 +1601,13 @@ fn incomplete_schedulability_entries_read_and_bind_task_search_frontiers() {
         }],
         "edges": [],
         "frontier": [{"node": 0, "reason": "work-limit", "open": ["successors"]}],
-        "limit": {"type": "limit-reached", "limit": "max_work", "value": 1, "setting": "max_work"}
+        "limit": {"type": "limit-reached", "limit": "max_steps", "value": 1, "setting": "max_steps"}
     });
     let entry = with(
         base("incomplete"),
         json!({
             "kind": "schedulability",
-            "cause": {"type": "limit-reached", "limit": "max_work", "value": 1, "setting": "max_work"},
+            "cause": {"type": "limit-reached", "limit": "max_steps", "value": 1, "setting": "max_steps"},
             "task_search": search
         }),
     );

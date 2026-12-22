@@ -126,7 +126,7 @@ mod tests {
         for invalid in [
             json!(["0"]),
             json!(null),
-            json!({"work_units":"0", "retained_bytes":"0"}),
+            json!({"steps":"0", "retained_bytes":"0"}),
         ] {
             assert!(serde_json::from_value::<DiagnosticUsage>(invalid).is_err());
         }

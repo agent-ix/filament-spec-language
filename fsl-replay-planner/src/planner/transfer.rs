@@ -32,7 +32,7 @@ use fsl_replay_base::proof_result::{
 };
 
 /// The work one transfer spends: one unit for each of its two premise slots
-/// (FSpec FR-492 `limits.max_work` counts one unit per slot read).
+/// (FSpec FR-492 `limits.max_steps` counts one unit per slot read).
 const TRANSFER_WORK: u64 = 2;
 
 /// Checked package facts against which a transfer settlement request is
@@ -629,11 +629,11 @@ fn transfer_decision(
     request: &TransferSettlement,
     budget: Budget,
 ) -> Result<(PlannerValue, Option<PlannerCause>, Option<Certification>), super::KeyWireError> {
-    if budget.max_work < TRANSFER_WORK {
+    if budget.max_steps < TRANSFER_WORK {
         return Ok((
             PlannerValue::Incomplete,
-            Some(PlannerCause::WorkLimit {
-                value: budget.max_work,
+            Some(PlannerCause::StepLimit {
+                value: budget.max_steps,
             }),
             None,
         ));

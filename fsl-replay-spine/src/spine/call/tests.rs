@@ -910,7 +910,7 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
     use fsl_semantics::model::intake::SelectedModel;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
 
@@ -952,14 +952,14 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
             field_values: Vec::new(),
         }],
     };
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let AdmissionOutcome::Admitted(binding) = admit_binding(
         &foreign_view,
         &document,
         &foreign_population,
         GeneralizationClosure::Closed,
         Some(1),
-        &mut meter,
+        &mut admission,
         &bounds,
         &storage,
     ) else {
@@ -1310,7 +1310,7 @@ fn tc_792_lookup_present_absent_malformed_and_cancelled_vectors_preserve_owners(
     use filament_semantic_value::absence::AbsenceMode;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_binding, lookup, AdmissionMeter, AdmissionOutcome, LookupKey, LookupOutcome,
+        admit_binding, lookup, AdmissionSteps, AdmissionOutcome, LookupKey, LookupOutcome,
         PopulationAdmissionLimits, PopulationDocument, PopulationMember,
     };
 
@@ -1328,7 +1328,7 @@ fn tc_792_lookup_present_absent_malformed_and_cancelled_vectors_preserve_owners(
             field_values: Vec::new(),
         }],
     };
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let AdmissionOutcome::Admitted(binding) = admit_binding(
         &view,
         &document,
@@ -1845,7 +1845,7 @@ fn convert_outcome_returns_typed_projection_exhaustion() {
 /// FR-100-AC-9 (TC-452 step 4): the outcome mapping converts every S6a
 /// outcome category the mapping table names, over the literal fixture unit
 /// `F`.
-#[trace("TC-452", "FR-100-AC-9")]
+#[trace("TC-452", "FR-100-AC-9", "FR-255-AC-1", "FR-255-AC-9")]
 #[test]
 fn tc_452_step_4_outcome_mapping_covers_every_category() {
     let compiled = compose(
@@ -2351,28 +2351,20 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     )))
     .unwrap()
     {
-        // QSL-745 (b): a reached walk ceiling is a denied charge carrying the
-        // charge record of FR-255 Behavior 1, so it is a record.
+        // FR-255 AC-1/9: a reached named model limit uses the common
+        // BudgetDenial payload and catalog code.
         CallOutcome::Refused(CallRefusal::Record { code, fields, .. }) => {
             assert_eq!(
                 code,
-                CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+                CatalogCode::new("stage_limit_exceeded", "node-count-exceeded")
             );
             assert_eq!(
                 fields,
                 BTreeMap::from([
                     ("setting", "model.ancestor_steps".to_owned()),
-                    ("limit", "5".to_owned()),
+                    ("bound", "5".to_owned()),
                     ("actual", "6".to_owned()),
-                    ("stage", "model-normalization".to_owned()),
-                    (
-                        "accounting_contract",
-                        "ModelNormalizationLimitsV1".to_owned()
-                    ),
-                    ("limit_kind", "ancestor_steps".to_owned()),
-                    ("consumed", "5".to_owned()),
-                    ("next_charge", "1".to_owned()),
-                    ("charge_point", "model.ancestor-edge".to_owned()),
+                    ("kind", "node-count-exceeded".to_owned()),
                 ])
             );
         }
@@ -2394,23 +2386,15 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         CallOutcome::Refused(CallRefusal::Record { code, fields, .. }) => {
             assert_eq!(
                 code,
-                CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+                CatalogCode::new("stage_limit_exceeded", "node-count-exceeded")
             );
             assert_eq!(
                 fields,
                 BTreeMap::from([
                     ("setting", "model.family_steps".to_owned()),
-                    ("limit", "3".to_owned()),
+                    ("bound", "3".to_owned()),
                     ("actual", "4".to_owned()),
-                    ("stage", "model-normalization".to_owned()),
-                    (
-                        "accounting_contract",
-                        "ModelNormalizationLimitsV1".to_owned()
-                    ),
-                    ("limit_kind", "family_steps".to_owned()),
-                    ("consumed", "3".to_owned()),
-                    ("next_charge", "1".to_owned()),
-                    ("charge_point", "model.family-edge".to_owned()),
+                    ("kind", "node-count-exceeded".to_owned()),
                 ])
             );
         }

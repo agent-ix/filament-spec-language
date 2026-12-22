@@ -12,9 +12,7 @@ pub fn catalog_error_code(
 ) -> Code {
     use fsl_package_read::reference_catalog::ReferenceCatalogError;
     match cause {
-        ReferenceCatalogError::Normalization(_) | ReferenceCatalogError::Allocation => {
-            Code::ResourceExhausted
-        }
+        ReferenceCatalogError::Allocation => Code::ResourceExhausted,
         ReferenceCatalogError::Denied(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
         ReferenceCatalogError::Projection(error) => match error.code {
             filament_contract_model::ExactTypeProjectionErrorCode::Stopped => error
@@ -45,11 +43,6 @@ pub fn catalog_error_cause(
     cause: &fsl_package_read::reference_catalog::ReferenceCatalogError,
 ) -> Option<&'static str> {
     match cause {
-        fsl_package_read::reference_catalog::ReferenceCatalogError::Normalization(cause) => Some(
-            fsl_semantics::model::observation::normalization_limit_record(cause)
-                .catalog
-                .cause(),
-        ),
         fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(stop) => {
             Some(crate::shared_wire::diagnostic::stop_catalog(stop).1)
         }
@@ -78,12 +71,6 @@ pub fn reference_error_code(error: &ReferenceCodecError) -> Code {
             crate::shared_wire::diagnostic::stop_catalog(cause).0
         }
         ReferenceCodecError::Universe { .. } => Code::RuntimeInvariant,
-        ReferenceCodecError::Normalization { cause, .. } => Code::from_code(
-            fsl_semantics::model::observation::normalization_limit_record(cause)
-                .catalog
-                .code(),
-        )
-        .unwrap_or(Code::ResourceExhausted),
         ReferenceCodecError::Native { cause, .. } => match cause {
             AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
                 Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
@@ -154,7 +141,6 @@ fn key_code(error: &ModelKeyError) -> Code {
 pub fn reference_error_pointer(error: &ReferenceCodecError) -> &str {
     match error {
         ReferenceCodecError::HelperUnavailable { pointer, .. }
-        | ReferenceCodecError::Normalization { pointer, .. }
         | ReferenceCodecError::IdentityCopy { pointer, .. }
         | ReferenceCodecError::Universe { pointer, .. }
         | ReferenceCodecError::Native { pointer, .. }
@@ -169,7 +155,6 @@ pub fn reference_error_cause(error: &ReferenceCodecError) -> Option<&'static str
     use fsl_semantics::model::observation::AdmissionFailure;
     match error {
         ReferenceCodecError::HelperUnavailable { .. } => Some("helper-unavailable"),
-        ReferenceCodecError::Normalization { .. } => Some("normalization-limit"),
         ReferenceCodecError::Native { cause, .. } => match cause {
             AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
                 Some(record.catalog.cause())
@@ -222,7 +207,6 @@ pub fn reference_stop(error: &ReferenceCodecError) -> Option<&filament_exact::St
             ..
         } => Some(stop),
         ReferenceCodecError::HelperUnavailable { .. }
-        | ReferenceCodecError::Normalization { .. }
         | ReferenceCodecError::Universe { .. }
         | ReferenceCodecError::Key { .. }
         | ReferenceCodecError::Native { .. }

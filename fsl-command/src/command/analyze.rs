@@ -1077,7 +1077,7 @@ mod package_intake_tests {
         );
         for (refusal, bound) in [
             (
-                PackageClauseRefusal::Horizon(LimitExceeded::new(Setting::S3WorkUnits, 7, 8)),
+                PackageClauseRefusal::Horizon(LimitExceeded::new(Setting::S3Steps, 7, 8)),
                 7,
             ),
             (refusal, 0),

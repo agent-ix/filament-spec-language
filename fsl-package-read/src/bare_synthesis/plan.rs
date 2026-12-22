@@ -68,7 +68,7 @@ impl BarePackage<'_> {
         input: &mut InputPreparation<'_>,
     ) -> Result<bool, PlanSynthesisReadFailure> {
         for (key, identity) in view.type_identities() {
-            input.work(0).map_err(PlanSynthesisReadFailure::from_stop)?;
+            input.poll().map_err(PlanSynthesisReadFailure::from_stop)?;
             if object == identity && view.model_index().is_object_type(key) {
                 return Ok(true);
             }
@@ -148,10 +148,10 @@ impl BarePackage<'_> {
         let selected = (|| {
             let mut selected: Option<&fsl_semantics::model::normalize::EffectiveView> = None;
             for model in models {
-                input.work(0)?;
+                input.poll()?;
                 let view = model.view();
                 for (key, identity) in view.type_identities() {
-                    input.work(0)?;
+                    input.poll()?;
                     if grammar == identity && view.model_index().is_object_type(key) {
                         if selected.is_some_and(|found| !std::ptr::eq(found, view)) {
                             return Ok(None);

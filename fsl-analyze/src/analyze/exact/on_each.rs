@@ -1275,7 +1275,7 @@ fn encode(
         cancel,
         stop: None,
     };
-    let result = super::keys::encode_charged(document, limits.bytes, &mut storage);
+    let result = super::keys::encode_reserved(document, limits.bytes, &mut storage);
     if let Some(stop) = storage.stop.take() {
         return Err(stop);
     }

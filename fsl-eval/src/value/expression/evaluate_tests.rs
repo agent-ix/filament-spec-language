@@ -19,7 +19,7 @@ mod tests {
     use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
     use ix_trace_rs::trace;
@@ -342,7 +342,7 @@ mod tests {
                 field_values: Vec::new(),
             }],
         };
-        let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+        let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
         match admit_binding(
             &view,
             &document,

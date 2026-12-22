@@ -103,7 +103,7 @@ fn inspect(
 
 #[trace("FR-226-AC-13")]
 #[test]
-fn native_input_preparation_preserves_zero_exact_preconsumed_work_storage_and_owner() {
+fn native_input_preparation_preserves_zero_exact_preconsumed_steps_storage_and_owner() {
     with_body(|body| {
         let (result, exact) = inspect(body, 1_000_000, 0);
         assert!(result.is_ok());

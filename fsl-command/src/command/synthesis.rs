@@ -27,7 +27,7 @@ const DEFAULT_MAX_WORK: u64 = 100_000_000;
 #[derive(Clone, Debug)]
 pub(super) struct SearchLimits {
     pub(super) max_candidates: Option<u64>,
-    pub(super) max_work: Option<u64>,
+    pub(super) max_steps: Option<u64>,
     cancel: Option<filament_exact::Cancel>,
 }
 
@@ -35,7 +35,7 @@ impl Default for SearchLimits {
     fn default() -> Self {
         Self {
             max_candidates: Some(DEFAULT_MAX_CANDIDATES),
-            max_work: Some(DEFAULT_MAX_WORK),
+            max_steps: Some(DEFAULT_MAX_WORK),
             cancel: None,
         }
     }
@@ -49,7 +49,7 @@ impl SearchLimits {
     /// The limit that stops the run once `work` units are spent, before any
     /// further evaluation.
     fn work_stop(&self, work: u64) -> Option<StopCause> {
-        if let Some(maximum) = self.max_work.filter(|maximum| work >= *maximum) {
+        if let Some(maximum) = self.max_steps.filter(|maximum| work >= *maximum) {
             return Some(StopCause::Work(maximum));
         }
         None
@@ -72,7 +72,7 @@ impl SearchLimits {
 pub(super) enum StopCause {
     /// `synthesis.max_candidates` candidates were enumerated.
     Candidates(u64),
-    /// `synthesis.max_work` evaluations were spent.
+    /// `synthesis.max_steps` evaluations were spent.
     Work(u64),
     /// The caller-owned route was cancelled.
     Cancelled(filament_exact::CancelCause),
@@ -102,7 +102,7 @@ impl StopCause {
                 value,
                 "synthesis.max_candidates".to_owned(),
             ),
-            Self::Work(value) => limit_reached("max_work", value, "synthesis.max_work".to_owned()),
+            Self::Work(value) => limit_reached("max_steps", value, "synthesis.max_steps".to_owned()),
             Self::Cancelled(cause) => serde_json::json!({
                 "kind": "cancelled",
                 "cause": super::cancel_cause_name(cause),
@@ -207,8 +207,8 @@ struct Explored {
 struct OutcomeLimits {
     #[serde(rename = "synthesis.max_candidates")]
     max_candidates: u64,
-    #[serde(rename = "synthesis.max_work")]
-    max_work: u64,
+    #[serde(rename = "synthesis.max_steps")]
+    max_steps: u64,
 }
 
 /// A lineage entry identifying one candidate and both in-process engines.
@@ -249,7 +249,7 @@ impl SynthesisOutcomeDocument {
         visited: u64,
         work: u64,
         max_candidates: u64,
-        max_work: u64,
+        max_steps: u64,
     ) -> Self {
         Self {
             format: "filament.synthesis-outcome/v1",
@@ -265,7 +265,7 @@ impl SynthesisOutcomeDocument {
             counterexample: None,
             limits: OutcomeLimits {
                 max_candidates,
-                max_work,
+                max_steps,
             },
             cause: None,
         }
@@ -811,7 +811,7 @@ fn run_value_synthesis(
         0,
         0,
         limits.max_candidates.unwrap_or(DEFAULT_MAX_CANDIDATES),
-        limits.max_work.unwrap_or(DEFAULT_MAX_WORK),
+        limits.max_steps.unwrap_or(DEFAULT_MAX_WORK),
     );
     if let Some(cause) = limits.stop_before(0, 0) {
         match cause {
@@ -1080,8 +1080,8 @@ struct Selection {
 /// (FSpec FR-805).
 struct Requested {
     declaration: Option<String>,
-    /// The `i2.work_units` bound a plan request states (FSpec FR-805-AC-13).
-    i2_work_units: Option<std::num::NonZeroU64>,
+    /// The `i2.steps` bound a plan request states (FSpec FR-805-AC-13).
+    i2_steps: Option<std::num::NonZeroU64>,
     member: Value,
 }
 
@@ -1093,7 +1093,7 @@ impl Requested {
         let declaration = read_declaration(object)?;
         let mut requested = Self {
             declaration,
-            i2_work_units: None,
+            i2_steps: None,
             member,
         };
         // Validate the closed union of request members before source intake.
@@ -1124,7 +1124,7 @@ impl Requested {
             }
             super::plan_request::PlanRequestReadError::Stopped(stop) => super::ctx_stop(ctx, stop),
         })?;
-        requested.i2_work_units = parsed.i2_work_units;
+        requested.i2_steps = parsed.i2_steps;
         Ok(requested)
     }
 
@@ -1135,8 +1135,8 @@ impl Requested {
 
     /// Apply the request's I2 reader work bound; absent, use its published default.
     #[implements("FSpec-FR-805-AC-13")]
-    fn apply_i2_work_units(&self, spine: &mut fsl_replay::spine::SpineLimits) {
-        if let Some(work) = self.i2_work_units {
+    fn apply_i2_steps(&self, spine: &mut fsl_replay::spine::SpineLimits) {
+        if let Some(work) = self.i2_steps {
             spine.imports.work = work.get();
         }
     }
@@ -1219,7 +1219,7 @@ pub(super) fn run_bytes(
     }
     let mut spine =
         effective_limits(RunRoute::Synthesis, RequestLimits::default(), overrides)?.spine;
-    requested.apply_i2_work_units(&mut spine);
+    requested.apply_i2_steps(&mut spine);
     exclusive_member(&request)?;
     if request.integer_division.is_some()
         || request.libraries.iter().any(|library| {
@@ -1636,7 +1636,7 @@ fn run_package_synthesis(
         .ok_or_else(|| refused("/request/package", "expected a package selection"))?;
     super::package_run::validate_request(request)?;
     let mut spine = overrides.spine_limits();
-    requested.apply_i2_work_units(&mut spine);
+    requested.apply_i2_steps(&mut spine);
     let (admitted, mut intake) = super::package_run::admit_files_retaining_intake(
         directory,
         request,
@@ -1855,7 +1855,7 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
         };
         if let Some(key) = object
             .keys()
-            .find(|key| !["max_candidates", "max_work"].contains(&key.as_str()))
+            .find(|key| !["max_candidates", "max_steps"].contains(&key.as_str()))
         {
             return Err(unknown_member(&format!("/request/synthesis/limits/{key}")));
         }
@@ -1864,7 +1864,7 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
             "max_candidates",
             DEFAULT_MAX_CANDIDATES,
         )?);
-        limits.max_work = Some(read_limit(object, "max_work", DEFAULT_MAX_WORK)?);
+        limits.max_steps = Some(read_limit(object, "max_steps", DEFAULT_MAX_WORK)?);
     }
     let deadline_ms = match object.get("deadline_ms") {
         None => None,
@@ -2212,7 +2212,7 @@ mod tests {
         let result = search(
             SearchLimits {
                 max_candidates: Some(3),
-                max_work: None,
+                max_steps: None,
                 cancel: None,
                 ..SearchLimits::default()
             },
@@ -2660,7 +2660,7 @@ mod tests {
             outcome["limits"],
             serde_json::json!({
                 "synthesis.max_candidates": 10_000_000,
-                "synthesis.max_work": 20_000_000
+                "synthesis.max_steps": 20_000_000
             })
         );
         assert_eq!(outcome["lineage"]["symmetry"], "identity");
