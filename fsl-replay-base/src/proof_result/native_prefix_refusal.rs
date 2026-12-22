@@ -54,6 +54,14 @@ pub enum NativeProtocolPrefixRefusal {
     /// A requirement evaluation stopped with an admitted portable record.
     #[error("recording requirement evaluation stopped")]
     RecordedStop(Box<fsl_foundation::stop_record::StopRecord>),
+    /// The original join's discrete visit limit refused a step.
+    #[error("native prefix original visit limit refused: {denied:?}")]
+    Visits {
+        /// The first refused visit.
+        denied: filament_contract_model::NativeJoinVisitDenial,
+        /// Original non-owning first-denial location.
+        locus: Option<filament_contract_model::NativeJoinLocus>,
+    },
     /// The existing identity codec's typed refusal.
     #[error(transparent)]
     Key(fsl_eval::simulation::model::ModelKeyError),

@@ -906,15 +906,10 @@ fn an_execution_point_on_a_clause_of_the_operation_gives_no_transition() {
     };
     let selected = control
         .emission
-        .selected_operation_members(&admitted, &bounds, &storage)
+        .selected_operation_members(&admitted, 32)
         .expect("the rows join the admitted control package");
     for row in control_rows {
-        assert_eq!(
-            selected
-                .read_bounded(&admitted, &row.anchor, &bounds, &storage)
-                .expect("the validated row remains readable"),
-            row
-        );
+        assert_eq!(selected.read(&admitted, &row.anchor), Ok(row));
     }
     // Point-specific emissions exercise the no-transition behavior; the
     // valid control emission above exercises the typed row join.

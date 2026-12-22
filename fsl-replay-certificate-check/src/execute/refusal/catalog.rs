@@ -43,6 +43,10 @@ fn native_protocol_key_catalog(
                 fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
             (code, Some(cause))
         }
+        P::Visits { .. } => (
+            Code::StageLimitExceeded,
+            Some(fsl_foundation::Setting::I2WorkUnits.kind().catalog_cause()),
+        ),
         P::Key(K::Encoding(E::Limit(limit))) => (
             Code::from_code(limit.catalog_code().code()).unwrap_or(Code::RuntimeInvariant),
             Some(limit.catalog_code().cause()),
