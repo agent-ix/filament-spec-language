@@ -15,7 +15,10 @@ use std::convert::Infallible;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use filament_canonical::Limits as CanonicalLimits;
+use filament_canonical::{
+    Error as CanonicalError, LimitExceeded, LimitKind, Limits as CanonicalLimits, Reservation,
+    ReservationDenied, Sink,
+};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::OperationEffect;
 use filament_checked::model::operation_clause::CheckedOperationClause;
@@ -71,6 +74,106 @@ type ComputedCollection = (Value, ReferenceOrigins, Vec<(Value, Provenance)>);
 /// order; a larger one stops the expansion.
 const RESULT_ORDER_LIMIT: u128 = 1 << 16;
 
+/// A canonical key whose output bytes are reserved before the vector grows.
+/// A failed reservation is kept separately from the encoder's error so the
+/// caller can return the route's storage-limit stop unchanged.
+struct OrderedKeySink<'a> {
+    budget: &'a StorageBudget,
+    bytes: Vec<u8>,
+    lease: Option<filament_exact::StorageLease>,
+    denied: Option<Stop>,
+}
+
+impl<'a> OrderedKeySink<'a> {
+    fn new(budget: &'a StorageBudget) -> Self {
+        Self {
+            budget,
+            bytes: Vec::new(),
+            lease: None,
+            denied: None,
+        }
+    }
+
+    fn finish(self) -> (Vec<u8>, Option<filament_exact::StorageLease>) {
+        (self.bytes, self.lease)
+    }
+}
+
+impl Sink for OrderedKeySink<'_> {
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), CanonicalError> {
+        let growth = u64::try_from(bytes.len()).map_err(|_| {
+            CanonicalError::Limit(LimitExceeded {
+                kind: LimitKind::CanonicalBytes,
+                bound: 0,
+                required: u64::MAX,
+            })
+        })?;
+        let reservation = match self.budget.reserve(growth) {
+            Ok(reservation) => reservation,
+            Err(stop) => {
+                self.denied = Some(stop);
+                return Err(CanonicalError::Limit(LimitExceeded {
+                    kind: LimitKind::CanonicalBytes,
+                    bound: 0,
+                    required: growth.max(1),
+                }));
+            }
+        };
+        if self.bytes.try_reserve(bytes.len()).is_err() {
+            return Err(CanonicalError::Allocation {
+                requested: bytes.len(),
+            });
+        }
+        self.bytes.extend_from_slice(bytes);
+        self.lease = Some(match self.lease.take() {
+            Some(mut held) => {
+                held.merge(reservation)
+                    .expect("key leases share one budget");
+                held
+            }
+            None => reservation,
+        });
+        Ok(())
+    }
+}
+
+/// Reservations for canonical writer scratch that must be admitted before
+/// the writer grows its own pending buffers. They live only for one encode.
+struct OrderedKeyReservation<'a> {
+    budget: &'a StorageBudget,
+    lease: Option<filament_exact::StorageLease>,
+    denied: Option<Stop>,
+}
+
+impl<'a> OrderedKeyReservation<'a> {
+    fn new(budget: &'a StorageBudget) -> Self {
+        Self {
+            budget,
+            lease: None,
+            denied: None,
+        }
+    }
+}
+
+impl Reservation for OrderedKeyReservation<'_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        let bytes = u64::try_from(bytes).map_err(|_| ReservationDenied)?;
+        let lease = self.budget.reserve(bytes).map_err(|stop| {
+            self.denied = Some(stop);
+            ReservationDenied
+        })?;
+        self.lease = Some(match self.lease.take() {
+            Some(mut held) => {
+                held.merge(lease)
+                    .expect("key writer leases share one budget");
+                held
+            }
+            None => lease,
+        });
+        Ok(())
+    }
+}
+
 /// Ordinary calls keep the original value vector; paid native diagnostic calls
 /// retain the source domain and only its charged ordering indices.
 enum OrderedResults {
@@ -93,21 +196,32 @@ fn order_result_candidates(
     let mut leases = Vec::new();
     for value in candidates {
         ctx.bounds().poll().map_err(ExpansionStop::from_stop)?;
-        let bytes = filament_canonical::to_vec(&value_enc(&value, typing), text_limits())
-            .map_err(|_| stop(BROKEN))?;
+        let mut sink = OrderedKeySink::new(ctx.builder());
+        let mut reservation = OrderedKeyReservation::new(ctx.builder());
+        if filament_canonical::encode_with_reservation(
+            &mut sink,
+            &value_enc(&value, typing),
+            text_limits(),
+            &mut reservation,
+        )
+        .is_err()
+        {
+            let denied = reservation.denied.or(sink.denied);
+            return Err(denied.map_or_else(|| stop(BROKEN), ExpansionStop::from_stop));
+        }
+        let (bytes, key_lease) = sink.finish();
         if distinct.contains_key(&bytes) {
             continue;
         }
-        let retained = bytes
-            .len()
-            .checked_add(std::mem::size_of::<Value>())
-            .and_then(|retained| u64::try_from(retained).ok())
-            .ok_or_else(|| stop(EXHAUSTED))?;
+        let retained = u64::try_from(std::mem::size_of::<Value>()).map_err(|_| stop(EXHAUSTED))?;
         leases.push(
             ctx.builder()
                 .reserve(retained)
                 .map_err(ExpansionStop::from_stop)?,
         );
+        if let Some(key_lease) = key_lease {
+            leases.push(key_lease);
+        }
         distinct.insert(bytes, value);
         if distinct.len() as u128 > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
@@ -159,11 +273,18 @@ pub(super) mod test_context {
     }
 
     pub(in crate::simulation::model) fn root(bounds: &Bounds) -> EvalContext<'_> {
+        root_with_builder(bounds, 1 << 30)
+    }
+
+    pub(in crate::simulation::model) fn root_with_builder(
+        bounds: &Bounds,
+        builder_bytes: u64,
+    ) -> EvalContext<'_> {
         EvalContext::route_root(
             bounds,
             StorageLimits {
                 pending_bytes: 1 << 30,
-                builder_bytes: 1 << 30,
+                builder_bytes,
             },
             StorageSettings {
                 builder: "storage.builder_bytes",
@@ -222,6 +343,30 @@ mod result_order_tests {
                 .collect();
             assert_eq!(bits, expected);
         }
+    }
+
+    #[trace("FSpec-FR-804-AC-9", "FR-255-AC-77")]
+    #[test]
+    fn a_large_result_key_stops_at_the_builder_storage_limit() {
+        let bounds = test_context::bounds();
+        let ctx = test_context::root_with_builder(&bounds, 0);
+        let stopped = order_result_candidates(
+            [Value::Integer(filament_exact::Integer::from(1_i64))],
+            Typing::none(),
+            &ctx,
+        )
+        .expect_err("the key must be admitted before its canonical buffer grows");
+        assert_eq!(
+            stopped.limit,
+            Some(crate::simulation::expansion::ExpansionLimit::Storage(
+                filament_exact::StorageClass::Builder
+            ))
+        );
+        assert_eq!(stopped.allocation_requested, None);
+        assert!(matches!(
+            stopped.kernel.as_deref(),
+            Some(filament_exact::Stop::Physical(_))
+        ));
     }
 
     /// Distinct results past the limit stop the ordering as soon as the
