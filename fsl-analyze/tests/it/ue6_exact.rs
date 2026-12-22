@@ -255,20 +255,22 @@ fn ue6_exact_refused_guard_every_scheduler_stays_proved() {
     );
 }
 
-/// The product decided before the undefined contract is expanded: the sweep
-/// past decided control builds the same path and keys.
+/// FR-196-AC-21: each form that reads past decided control expands the state
+/// at position 1 and retains the undefined precondition as its path.
+#[trace("FR-196-AC-21")]
 #[test]
 fn the_sweep_past_decided_control_keeps_its_undefined_path() {
     use fsl_analyze::exact_probabilistic::build_product;
-    let digests = [
+    use fsl_analyze::exact_probabilistic::{ProbBuild, UndefinedRead};
+    let claims = [
         "probabilistic P using inf on M over (c: M::Cell) under every scheduler on origin \
          { probability >= 0.99 [ eventually holds(c.v = 0) ] }\n",
         "probabilistic P using inf on M over (c: M::Cell) under Even on origin \
          { probability >= 0.99 [ eventually holds(c.v = 1) ] }\n",
         "probabilistic P using ev on M over (c: M::Cell) under Even on origin \
          { probability >= 0.99 [ eventually[0,2] holds(c.v = 0) ] }\n",
-    ]
-    .map(|claim| {
+    ];
+    for claim in claims {
         let world = world(claim);
         let build = build_product(
             world.request("P", ModelCheckLimits::default()),
@@ -277,18 +279,15 @@ fn the_sweep_past_decided_control_keeps_its_undefined_path() {
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
         .unwrap_or_else(|refusal| panic!("{refusal:?}"));
-        let text = format!("{build:?}");
-        let hash = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        });
-        (hash, text.len())
-    });
-    assert_eq!(
-        digests,
-        [
-            (15_018_006_603_268_152_160, 23_300),
-            (17_344_511_516_792_135_336, 18_904),
-            (1_666_534_787_601_091_635, 18_982),
-        ]
-    );
+        let ProbBuild::Undefined(path) = build else {
+            panic!("an undefined precondition ends the build: {build:?}");
+        };
+        assert_eq!(path.position, 1, "the contract is read at v = 1");
+        let UndefinedRead::Contract(contract) = path.read else {
+            panic!("the undefined read is the model contract: {:?}", path.read);
+        };
+        assert_eq!(contract.clause, "CanInc");
+        assert!(contract.guard_of.is_some(), "the clause guards a transition");
+        assert_eq!(path.cause, contract.cause);
+    }
 }
