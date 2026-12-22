@@ -1268,7 +1268,6 @@ fn check_plan_policies(cases: &[Case]) {
                     &system,
                     vec![node],
                     &mut exec,
-                    u64::MAX,
                 )
                 .map_err(|error| format!("{error:?}"))?;
                 let mut checker = AcceptCertificate;
@@ -2100,7 +2099,6 @@ fn plan_policy_refuses_conflicting_identity() {
         &system,
         vec![node],
         &mut exec,
-        u64::MAX,
     )
         .map(|_| ())
         .map_err(|error| format!("{error:?}"));
@@ -2148,7 +2146,6 @@ fn a_conflict_outside_the_over_type_refuses_nothing() {
         &system,
         vec![node],
         &mut exec,
-        u64::MAX,
     )
         .map(|_| ())
         .expect("the plan rules admit the subject");

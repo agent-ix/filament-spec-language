@@ -1006,7 +1006,6 @@ fn try_compile_plan_root(
         edges: 10_000_000,
         occurrences: 10_000_000,
         diagnostics: 10_000,
-        work: 1_000_000_000,
     };
     match read_checked_package(emission.package().bytes(), limits, &evidence) {
         CheckedPackageDispatchResult::AdmittedV2(admitted) => {

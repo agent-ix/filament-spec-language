@@ -779,7 +779,7 @@ fn a_limit_that_is_not_a_prepare_limit_is_a_fault() {
 }
 
 /// FR-279-AC-5: over FR-100-AC-4's unit, `execute` with the interpreter for
-/// `id(4)` under `supplied.admission_steps` 0 returns the same
+/// `id(4)` under `supplied.numeric_magnitude_bits` 0 returns the same
 /// `CallFailure::Supplied` that `call_supplied` returns under a supplied-value
 /// run with those limits, while `SuppliedLimits::default()` returns the
 /// `Evaluation` of FR-279-AC-1. (The `compile_fail` doctest for
@@ -791,7 +791,7 @@ fn supplied_limits_reach_the_function_call() {
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
-    let tight = SuppliedLimits::default().with_admission_steps(0);
+    let tight = SuppliedLimits::default().with_numeric_magnitude_bits(0);
     let execute_limits = limits();
     let mut through_run = supplied(tight, cancel.clone());
     let through = fsl_eval::execution::execute(

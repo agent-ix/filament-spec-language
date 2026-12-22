@@ -78,7 +78,6 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
             edges: 10000000,
             occurrences: 10000000,
             diagnostics: 10000,
-            work: 1000000000,
         },
         order: filament_canonical::Limits::new(1048576),
     };

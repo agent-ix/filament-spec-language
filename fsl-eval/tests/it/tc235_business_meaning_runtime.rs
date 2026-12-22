@@ -175,7 +175,6 @@ pub(crate) fn model_package(
     document: &serde_json::Value,
     body: &str,
 ) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-{
     let (domain, packages) = read_k2(document);
     let (outcome, _steps) =
         kernel::normalize_with_steps(&domain, ModelNormalizationLimits::default());

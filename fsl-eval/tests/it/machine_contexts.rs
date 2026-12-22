@@ -21,7 +21,7 @@ use fsl_semantics::model::observation::{
 
 use crate::tc235_business_meaning_runtime::{
     lifecycle_document_ref, lifecycle_document_with, lifecycle_identity, lifecycle_selection,
-    lifecycle_selection_with, model_package_unpinned, truth,
+    lifecycle_selection_with, model_package, truth,
 };
 use crate::tc235_k2::{declaration, field, id, operation, origin, type_named_mut};
 
@@ -320,7 +320,7 @@ impl Orders {
              invariant Owner using v on M::Owned at current { self.label = self.label }\n\
              invariant PumpKept using v on M::Pump at current { true }\n\
              post PumpServiced using v on M::Pump::service { true }";
-        let (package, _, packages) = model_package_unpinned(&document, &[units, clauses].concat())
+        let (package, _, packages) = model_package(&document, &[units, clauses].concat())
             .expect("the Orders fixture checks");
         let model = json!({
             "identity": crate::tc235_k2::PACKAGE,
