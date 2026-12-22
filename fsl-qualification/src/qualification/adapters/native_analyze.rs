@@ -147,6 +147,7 @@ mod tests {
             &self,
             _item: &fsl_analyze::analyze::ClaimItem,
             _candidates: &fsl_route::CandidateOutcome,
+            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
         ) -> (
             fsl_route::routing::RouteDisposition,
             Option<fsl_analyze::analyze::DispositionDiagnostic>,

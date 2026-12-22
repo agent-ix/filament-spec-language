@@ -24,7 +24,7 @@ use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, NodeKey, Stop};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::context::EvalContext;
+pub use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
 use fsl_foundation::ident::PopulationName;
@@ -1848,11 +1848,15 @@ pub struct ResolvedClaim {
 /// candidates, and the caller settles each item from them, as CG's
 /// `negotiate_*` does in the driver.
 pub trait Negotiate {
-    /// The disposition and its diagnostic for `item` over `candidates`.
+    /// The disposition and its diagnostic for `item` over `candidates`, using
+    /// the request owner for any bounded negotiation work. The owner is the
+    /// same context used to resolve and settle this item; callers must not
+    /// create a per-item root.
     fn negotiate(
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
+        owner: &EvalContext<'_>,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>);
 }
 
@@ -6925,7 +6929,7 @@ fn negotiate_items(
             settled.insert(item.request_index, SettledItem::echoed(record));
             continue;
         }
-        let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates);
+        let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates, exec);
         // A member no route reads settles `unsupported`, except where
         // negotiation refused the item as invalid first: a kind its
         // claim's family does not admit (FR-507, FR-627-AC-4).

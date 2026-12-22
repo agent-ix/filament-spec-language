@@ -605,6 +605,7 @@ impl fsl_analyze::analyze::document::Negotiate for ClosedFormNegotiation {
         &self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -630,7 +631,7 @@ impl fsl_analyze::analyze::document::Negotiate for ClosedFormNegotiation {
         assert_eq!(item.candidates.len(), 1);
         assert_eq!(item.candidates[0].id().as_str(), "en-7");
         self.0.set(self.0.get() + 1);
-        crate::analyze_cli_support::Fr290.negotiate(item, candidates)
+        crate::analyze_cli_support::Fr290.negotiate(item, candidates, _owner)
     }
 }
 

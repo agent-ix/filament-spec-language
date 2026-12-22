@@ -15,6 +15,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
             &self,
             _: &ClaimItem,
             _: &CandidateOutcome,
+            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
         ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
             self.0.cancel(filament_exact::CancelCause::Requested);
             (RouteDisposition::Unsupported, None)

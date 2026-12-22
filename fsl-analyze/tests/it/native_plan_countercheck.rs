@@ -192,6 +192,7 @@ impl Negotiate for SingleCandidate {
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         self.calls.borrow_mut().push(item.request_index.get());
         match candidates {

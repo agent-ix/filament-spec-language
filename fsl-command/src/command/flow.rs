@@ -117,6 +117,7 @@ impl Negotiate for Supported {
         &self,
         _item: &fsl_analyze::analyze::ClaimItem,
         candidates: &CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -383,6 +384,7 @@ mod tests {
             &self,
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &CandidateOutcome,
+            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
         ) -> (
             fsl_route::routing::RouteDisposition,
             Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -398,7 +400,7 @@ mod tests {
                     }),
                 );
             }
-            Supported.negotiate(item, candidates)
+            Supported.negotiate(item, candidates, _owner)
         }
     }
 
