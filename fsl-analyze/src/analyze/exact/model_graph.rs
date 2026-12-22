@@ -14,7 +14,9 @@ use filament_checked::model::task::Workload;
 use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PredicateReading, Unsteppable};
+use fsl_eval::simulation::model::{
+    ModelKeyExpansionError, ModelSimState, ModelSystem, PredicateReading, Unsteppable,
+};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityGraphError, ProbabilityDocumentError,
@@ -56,10 +58,7 @@ fn expansion_stop(
     exec: &EvalContext<'_>,
     stop: fsl_eval::simulation::ExpansionStop,
 ) -> ProbabilityDocumentError {
-    match stop.kernel {
-        Some(kernel) => super::candidate::stop_error(exec, *kernel),
-        None => ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop))),
-    }
+    super::candidate::expansion_refusal(exec, ModelKeyExpansionError::Expansion(stop))
 }
 
 impl From<ProbabilityDocumentError> for Built {
