@@ -152,11 +152,9 @@ pub(crate) fn replay_frame(
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<FrameCounterexample>,
     replay_limits: ReplayLimits,
-    cancel: &filament_exact::Cancel,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
-    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let bounds = ctx.bounds();
     // FR-116's three envelope checks, in order, after decode and before the
     // recompile.
     let Some(replay_target) = request.replay_target() else {
@@ -222,7 +220,7 @@ pub(crate) fn replay_frame(
     sources.push(compiled.checked.source().clone());
     sources.extend(compiled.checked.libraries().iter().cloned());
     let run = CompiledRun {
-        bounds: &bounds,
+        bounds,
         consequent_limits: None,
         packages,
         model_limits: limits.spine.model,
@@ -246,7 +244,7 @@ pub(crate) fn replay_frame(
         context,
         operation_frame,
         &payload.invocation,
-        &mut ctx,
+        ctx,
     );
     // A stop the check carried is the replay's refusal, never a verdict.
     if let Some(stop) = report.disposition.take_stop(&ctx) {
