@@ -150,6 +150,15 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
     /// first, until the reservation fits.
     #[implements("FR-255-AC-75")]
     pub fn insert(&mut self, key: K, value: V, payload: u64) -> Admission {
+        self.insert_with(key, payload, || value)
+    }
+
+    /// Cache a value built after its byte reservation succeeds.
+    ///
+    /// A cache entry that cannot fit is skipped without calling `build`, so
+    /// the optional cache does not allocate its value before admission.
+    #[implements("FR-255-AC-75")]
+    pub fn insert_with(&mut self, key: K, payload: u64, build: impl FnOnce() -> V) -> Admission {
         self.remove(&key);
         let bytes = Self::entry_bytes(payload);
         let free = self.owner.bound().saturating_sub(self.owner.live());
@@ -166,6 +175,7 @@ impl<K: Clone + Ord, V> BoundedCache<K, V> {
             }
             evicted += 1;
         };
+        let value = build();
         self.held = self.held.saturating_add(bytes);
         let sequence = self.next_sequence;
         self.next_sequence = self.next_sequence.wrapping_add(1);
@@ -287,6 +297,24 @@ mod tests {
         assert_eq!(cache.get(&2, Some(&cancel)), Ok(Some(&20)));
         assert_eq!(cache.get(&3, Some(&cancel)), Ok(Some(&30)));
         assert_eq!(owner.live(), entry() * 2);
+    }
+
+    #[test]
+    #[trace("TC-3312", "FR-255-AC-75")]
+    fn an_unadmittable_value_is_not_built() {
+        let owner = cache_owner(0);
+        let mut cache = BoundedCache::<u32, Vec<u8>>::new(owner.clone());
+        let mut built = false;
+        assert_eq!(
+            cache.insert_with(1, 1, || {
+                built = true;
+                vec![0]
+            }),
+            Admission::Skipped
+        );
+        assert!(!built);
+        assert!(cache.is_empty());
+        assert_eq!(owner.live(), 0);
     }
 
     #[test]
