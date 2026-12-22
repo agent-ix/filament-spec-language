@@ -22,7 +22,7 @@ use fsl_package::CheckedPackage;
 use fsl_semantics::check::{
     checked_dispatch_operation, DispatchRoot, NodeTag, OperationClauses, PackageDeclarations,
 };
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationSteps};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
@@ -246,7 +246,7 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
         &clauses,
         declarations.source.clone(),
         "fixture".to_owned(),
-        &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
+        &mut NormalizationSteps::new(ModelNormalizationLimits::default()),
         IdentityLimits::default(),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),

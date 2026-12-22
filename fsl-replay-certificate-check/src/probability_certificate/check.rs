@@ -417,6 +417,26 @@ impl<'a> ProbabilityCheck<'a> {
         }
     }
 
+    /// A document-owned working-byte refusal, named by its configured setting.
+    pub fn storage_limit_error(
+        &self,
+        setting: &'static str,
+        bound: u64,
+        actual: u64,
+    ) -> ProbabilityDocumentError {
+        let stop = filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+            class: filament_exact::StorageClass::Workspace,
+            bound,
+            requested: filament_exact::Needed::Exact(actual),
+        });
+        match self.exec.stop_record_with_storage_setting(stop, setting) {
+            Ok(record) => ProbabilityDocumentError::Stopped(record),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                ProbabilityDocumentError::Kernel(Box::new(stop))
+            }
+        }
+    }
+
     /// The kernel bounds of this check, for operations that take them directly.
     #[must_use]
     pub fn bounds(&self) -> &'a Bounds {

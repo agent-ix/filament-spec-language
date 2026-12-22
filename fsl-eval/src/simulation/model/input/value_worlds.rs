@@ -53,9 +53,9 @@ impl PackageModelInput<'_> {
                 .into(),
             ))
         })?;
-        preparation.work(1).map_err(InputPreparationFailure::from)?;
+        preparation.poll().map_err(InputPreparationFailure::from)?;
         for (candidate, occurrence, parameters) in facts.iter() {
-            preparation.work(1).map_err(InputPreparationFailure::from)?;
+            preparation.poll().map_err(InputPreparationFailure::from)?;
             if *candidate == owner && occurrence == declaration {
                 return Ok(Some(parameters.clone()));
             }
@@ -77,8 +77,7 @@ impl PackageModelInput<'_> {
             return Ok(None);
         };
         preparation
-            .storage(
-                1,
+            .reserve_bytes(
                 std::mem::size_of::<(
                     usize,
                     OccurrenceKey,
@@ -118,7 +117,7 @@ impl PackageModelInput<'_> {
             })?;
         for bytes in [entry_bytes, arc_bytes] {
             preparation
-                .storage(1, bytes as u128)
+                .reserve_bytes(bytes as u128)
                 .map_err(InputPreparationFailure::from)?;
         }
         facts.try_reserve_exact(1).map_err(|original| {
@@ -166,27 +165,26 @@ impl PackageModelInput<'_> {
                     form: "model-test-value-world",
                 },
             );
-            preparation.work(1).map_err(InputPreparationFailure::from)?;
+            preparation.poll().map_err(InputPreparationFailure::from)?;
             if self.world.belongs_to(package) {
                 return Ok(self.world.clone());
             }
             let mut admitted = false;
             for dependency in self.package.dependency_views() {
-                preparation.work(1).map_err(InputPreparationFailure::from)?;
+                preparation.poll().map_err(InputPreparationFailure::from)?;
                 admitted |= std::ptr::eq(dependency, package);
             }
             if !admitted {
                 return Err(PendingPackageForm::InvalidBinding);
             }
             for world in worlds.iter() {
-                preparation.work(1).map_err(InputPreparationFailure::from)?;
+                preparation.poll().map_err(InputPreparationFailure::from)?;
                 if world.belongs_to(package) {
                     return Ok(world.clone());
                 }
             }
             preparation
-                .storage(
-                    1,
+                .reserve_bytes(
                     std::mem::size_of::<std::sync::Arc<fsl_package_read::BareWorld>>() as u128,
                 )
                 .map_err(InputPreparationFailure::from)?;

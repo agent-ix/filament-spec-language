@@ -426,7 +426,7 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
                 ) => assert_eq!(actual, expected),
                 (
                     AdmissionFailure::Incomplete(expected),
-                    Some(DiagnosticStop::AdmissionIncomplete(actual)),
+                    Some(DiagnosticStop::AdmissionStepLimit(actual)),
                 ) => assert_eq!(actual, expected),
                 (AdmissionFailure::Fault(expected), Some(DiagnosticStop::Fault(actual))) => {
                     assert_eq!(actual, expected)

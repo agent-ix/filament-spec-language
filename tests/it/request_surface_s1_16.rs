@@ -1122,17 +1122,17 @@ fn a_plan_synthesis_applies_the_callers_observation_setting() {
 /// naming the limit, never `no-candidate`.
 #[test]
 #[trace("FSpec-TC-1602", "FSpec-FR-194-AC-10")]
-fn a_work_limited_synthesis_is_incomplete() {
+fn a_max_steps_limited_synthesis_is_incomplete() {
     let (_, value) = run(
         &pick("Pick * Pick = 50", ""),
         false,
         (
             "synthesis",
-            json!({"declaration": "Pick", "limits": {"max_work": 1}}),
+            json!({"declaration": "Pick", "limits": {"max_steps": 1}}),
         ),
     );
     assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    refusal_names(&value["synthesis"]["cause"], "synthesis.max_work");
+    refusal_names(&value["synthesis"]["cause"], "synthesis.max_steps");
 }
 
 fn reach(objective: &str, policy: Value) -> Value {
@@ -1219,7 +1219,7 @@ fn the_planner_reports_infeasible_and_incomplete() {
     let (_, value) = run_plan(
         &wide,
         json!({"declaration": "Reach",
-        "initial": "spine-snapshot.json", "limits": {"max_work": 1}}),
+        "initial": "spine-snapshot.json", "limits": {"max_steps": 1}}),
     );
     assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
 }
@@ -5693,8 +5693,7 @@ fn run_member(
     }
 }
 
-/// A value predicate true of every argument, whose evaluation charges more
-/// than five work units.
+/// A value predicate true of every argument, with six addition operations.
 fn costly_predicate() -> (String, Value) {
     (
         format!(

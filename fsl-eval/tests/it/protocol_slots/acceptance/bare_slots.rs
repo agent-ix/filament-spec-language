@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-533, TC-1333: the protocol-slot call of a package read from its bytes
-//! alone returns the in-process route's value and charge log.
+//! alone returns the in-process route's value and outcome.
 
 use super::tc1070::model;
 use super::*;
@@ -97,8 +97,8 @@ fn in_bytes_environment(
 /// FR-533-AC-16 and FR-531-AC-1 (evaluate halves), and the source-route
 /// halves of AC-1 and AC-2: over every TC-1070 slot
 /// that reads no observation, the bare route returns the source route's
-/// value, outcome and ordered charge log, at the exact budget, one short of
-/// each used counter, and with every binder unavailable; the integer
+/// value and outcome, including cancellation and every binder being unavailable.
+/// The integer
 /// equality of `Refund`'s retry relation and recovery predicate is among
 /// them and reads the equality rows of the handoff.
 #[trace(
@@ -111,7 +111,7 @@ fn in_bytes_environment(
     "FR-531-AC-10"
 )]
 #[test]
-fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_slot() {
+fn the_bare_route_returns_the_source_value_for_every_unobserved_slot() {
     let package = fixture();
     let read = read_checked_package(&package);
     let v2 = read.admitted();
@@ -194,7 +194,7 @@ fn the_bare_route_returns_the_source_value_and_charge_log_for_every_unobserved_s
         assert_eq!(
             without_location(&source),
             without_location(&bytes),
-            "{}: value, outcome and ordered charge log",
+            "{}: value and outcome",
             spec.name
         );
         assert_eq!(
@@ -1066,7 +1066,7 @@ fn repeat_source() -> String {
 /// FR-533-AC-12 (repeat guard), FR-390-AC-65, B4: a `repeat`'s guard and
 /// visible entry are selected by (node, member, index) alone and take the
 /// origin of the `decision` family the source route locates them under, and
-/// the guard evaluates on both routes to the same value and charge log. An
+/// the guard evaluates on both routes to the same value. An
 /// origin named by any other family (`related`) or none fails the test.
 #[trace("FR-533-AC-12", "FR-390-AC-65", "TC-1333")]
 #[test]
@@ -1582,7 +1582,7 @@ fn registration_capture(package: &CheckedPackage) -> ProtocolSlot {
 /// FR-533-AC-5 (a)-(d): over fixture E-P with the same domain documents,
 /// snapshot and limits on both routes, the bare admission returns the source
 /// admission, a slot call over either route's admitted observation gives the
-/// same result and charges, the bare host's population types and the bare
+/// same result, the bare host's population types and the bare
 /// environment equal the source's, and a model the package does not select
 /// refuses `wrong-model-selection` with no fields, also without a supply.
 #[trace("FR-533-AC-5", "FR-390-AC-21", "FR-531-AC-10", "TC-1333")]

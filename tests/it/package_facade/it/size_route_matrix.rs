@@ -94,7 +94,7 @@ fn checked_package(source_text: &str) -> CheckedPackage {
             source_bytes: 1 << 28,
             tokens: 2_000_000,
             nodes: 2_000_000,
-            work_units: 1 << 30,
+            steps: 1 << 30,
             diagnostics: 100,
         },
     )
@@ -348,7 +348,11 @@ fn extends_chain_rows(
     )
     .expect("the identity rows join the admitted package");
     identity_rows
-        .selected_source_objects(read.admitted())
+        .selected_source_objects(
+            read.admitted(),
+            &fsl_replay_base::test_support::fixture_bounds(),
+            &fsl_replay_base::test_support::fixture_storage(),
+        )
         .expect("the source-object rows match the admitted nodes");
     assert_eq!(identity_rows.source_objects().len(), LINK_TYPES);
     let objects: std::collections::BTreeMap<&str, _> = identity_rows

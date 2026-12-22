@@ -577,7 +577,7 @@ fn recover_under(body: &str, limits: SyntaxLimits) -> Result<fsl_cst::ParsedSour
 #[test]
 fn recovery_stops_at_the_work_budget() {
     let records_first_error = |work: usize| {
-        recover_under(THREE_RECORDS, SyntaxLimits::default().with_work_units(work)).is_ok_and(
+        recover_under(THREE_RECORDS, SyntaxLimits::default().with_steps(work)).is_ok_and(
             |parsed| {
                 parsed
                     .diagnostics()
@@ -586,7 +586,7 @@ fn recovery_stops_at_the_work_budget() {
             },
         )
     };
-    let (mut low, mut high) = (0_usize, SyntaxLimits::default().work_units);
+    let (mut low, mut high) = (0_usize, SyntaxLimits::default().steps);
     assert!(records_first_error(high));
     while low + 1 < high {
         let middle = low + (high - low) / 2;
@@ -596,12 +596,12 @@ fn recovery_stops_at_the_work_budget() {
             low = middle;
         }
     }
-    let parsed = recover_under(THREE_RECORDS, SyntaxLimits::default().with_work_units(high))
+    let parsed = recover_under(THREE_RECORDS, SyntaxLimits::default().with_steps(high))
         .expect("the first error is recorded");
     assert!(!parsed.is_admissible());
     let last = parsed.diagnostics().last().expect("diagnostics");
     assert_eq!(last.cause.as_str(), "diagnostic-list-cut");
-    assert!(last.message.contains("s1.work_units"), "{}", last.message);
+    assert!(last.message.contains("s1.steps"), "{}", last.message);
     // The cut is located at the token at which the budget ran out: one whole
     // token of the unit, after the first recorded error.
     let span = last.byte_span().expect("the cut is located");

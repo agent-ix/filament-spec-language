@@ -110,7 +110,7 @@ fn push(nodes: &mut Vec<RawNode>, node: RawNode) -> usize {
 /// The charge `read_raw_value` makes for each value form it reads: it runs
 /// once per form, as the tree is walked, so a document is refused at the
 /// first form past a limit and the walk never outruns it.
-type Charge<'c, E> = &'c mut dyn FnMut() -> Result<(), E>;
+type StepVisit<'c, E> = &'c mut dyn FnMut() -> Result<(), E>;
 
 /// Read one FR-106 value form from `json`, or `Ok(None)` when it is neither a
 /// native payload object nor one of the tagged shapes. Defective object
@@ -128,7 +128,7 @@ type Charge<'c, E> = &'c mut dyn FnMut() -> Result<(), E>;
 #[ix_trace_rs::string_edge]
 pub(super) fn read_raw_value<E>(
     json: Json<'_>,
-    charge: Charge<'_, E>,
+    charge: StepVisit<'_, E>,
 ) -> Result<Option<SnapshotValue>, E> {
     /// A form whose payload is still being read.
     enum Open {

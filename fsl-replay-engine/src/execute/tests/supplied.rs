@@ -235,53 +235,28 @@ fn a_wire_supplied_object_is_closed_complete_and_u64() {
     );
 }
 
-/// FR-098-AC-9 (TC-906), FR-277: the per-argument converted-node counter C
-/// and occurrence count keep their meaning and are denied as phase-marked
-/// pre-call records, not as a kernel `Incomplete` with a `FunctionCall`
-/// charge point; neither is spent by helper events.
+/// FR-098-AC-9 (TC-906), FR-277: the semantic occurrence limit is reported
+/// as a phase-marked pre-call record.
 #[trace("TC-906", "FR-098-AC-9")]
 #[test]
-fn the_node_and_occurrence_limits_are_conversion_phase_pre_call_records() {
+fn the_occurrence_limit_is_a_conversion_phase_pre_call_record() {
     let unit = unit();
     let count = 3;
-    let nodes = u64::try_from(count + 1).unwrap();
-    let mut wire = unit.request("seq", vec![booleans(count)]);
-    wire.value_limits.integer_bits = nodes - 1;
-    let result = run(wire);
-    let stop = pre_call(&result);
-    assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
-    assert_eq!(stop.context.event, Some(SuppliedEvent::ConvertedNode));
-    assert_eq!(
-        stop.context.consumed,
-        nodes - 1,
-        "the successful per-argument prefix"
-    );
-    let limit = stop.limit().expect("a limit");
-    assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
-    assert_eq!(limit.limit, nodes - 1);
-    assert_eq!(limit.next_charge, 1);
-    assert_eq!(limit.counter, AttemptedCount::Count(nodes));
-
-    let mut at_bound = unit.request("seq", vec![booleans(count)]);
-    at_bound.value_limits.integer_bits = nodes;
-    // Evaluation needs its own allowance: the converted nodes do not seed it.
-    let at_bound = run(at_bound);
-    let at_bound = at_bound.as_ref().expect("the replay runs");
-    assert!(at_bound.pre_call_limit().is_none(), "C at its bound admits");
-
     // A sequence of `count` booleans holds one occurrence per element and
     // one for itself.
-    let occurrences = nodes;
+    let occurrences = u64::try_from(count + 1).unwrap();
     let mut wire = unit.request("seq", vec![booleans(count)]);
     wire.value_limits.value_occurrences = occurrences - 1;
     let result = run(wire);
     let stop = pre_call(&result);
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueOccurrence));
-    assert_eq!(stop.context.consumed, 0);
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
     assert_eq!(limit.limit, occurrences - 1);
-    assert_eq!(limit.next_charge, occurrences, "the count reached");
+    assert_eq!(limit.counter, AttemptedCount::Count(occurrences));
+    let mut at_bound = unit.request("seq", vec![booleans(count)]);
+    at_bound.value_limits.value_occurrences = occurrences;
+    assert_reproduced(&run(at_bound));
 }
 
 fn supplied_stop(result: Result<ReplayResult, ReplayRefusal>) -> SuppliedStop {
@@ -476,7 +451,7 @@ fn the_full_size_supplied_tree_is_bounded_by_occurrences() {
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
     assert_eq!(limit.limit, occurrences - 1);
-    assert_eq!(limit.next_charge, occurrences);
+    assert_eq!(limit.counter, AttemptedCount::Count(occurrences));
     assert_reproduced(&run_wide(request(SuppliedLimits::default(), occurrences)));
 }
 
@@ -549,7 +524,7 @@ fn integer_and_rational_membership_keep_the_resolved_bound() {
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.field(), "supplied.numeric_magnitude_bits");
     assert_eq!(limit.limit, 3);
-    assert_eq!(limit.next_charge, 4);
+    assert_eq!(limit.counter, AttemptedCount::Count(4));
     assert_eq!(
         limit.operand.map(|operand| operand.as_str()),
         Some("value-denominator")
@@ -561,7 +536,7 @@ fn integer_and_rational_membership_keep_the_resolved_bound() {
 /// declared domain then refuses it by kind), and a 4097-bit operand stops
 /// on operand `value` with the `limit` cause for
 /// `supplied.numeric_magnitude_bits`, at event value-visit, as a pre-call
-/// result with zero charges and no kernel `Incomplete`.
+/// result.
 #[trace("TC-906", "FR-098-AC-12", "FR-277-AC-7", "FR-486-AC-3")]
 #[test]
 fn the_default_magnitude_bound_admits_4096_bits_and_stops_4097_on_the_value() {
@@ -579,11 +554,9 @@ fn the_default_magnitude_bound_admits_4096_bits_and_stops_4097_on_the_value() {
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.field(), "supplied.numeric_magnitude_bits");
     assert_eq!(limit.limit, 4096);
-    assert_eq!(limit.next_charge, 4097);
     assert_eq!(limit.counter, AttemptedCount::Count(4097));
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("value"));
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
-    assert_eq!(stop.context.consumed, 0);
     assert_eq!(stop.context.parameter, Some(0));
 }
 
@@ -608,12 +581,12 @@ fn a_stated_magnitude_bound_overrides_the_default_exactly() {
     let three = run(with(3));
     let limit = pre_call(&three).limit().expect("a limit");
     assert_eq!(limit.limit, 3);
-    assert_eq!(limit.next_charge, 4);
+    assert_eq!(limit.counter, AttemptedCount::Count(4));
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("upper"));
     let one = run(with(1));
     let limit = pre_call(&one).limit().expect("a limit");
     assert_eq!(limit.limit, 1);
-    assert_eq!(limit.next_charge, 2);
+    assert_eq!(limit.counter, AttemptedCount::Count(2));
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("value"));
 
     // Zero counts as one bit: B = 1 admits it and B = 0 admits no operand.
@@ -626,10 +599,14 @@ fn a_stated_magnitude_bound_overrides_the_default_exactly() {
     };
     let upper = run(zero(1));
     let limit = pre_call(&upper).limit().expect("a limit");
-    assert_eq!(limit.next_charge, 4, "zero passes, the endpoint 9 does not");
+    assert_eq!(
+        limit.counter,
+        AttemptedCount::Count(4),
+        "zero passes, the endpoint 9 does not"
+    );
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("upper"));
     let none = run(zero(0));
     let limit = pre_call(&none).limit().expect("a limit");
-    assert_eq!(limit.next_charge, 1);
+    assert_eq!(limit.counter, AttemptedCount::Count(1));
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("value"));
 }

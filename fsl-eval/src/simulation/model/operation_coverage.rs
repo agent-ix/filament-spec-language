@@ -696,7 +696,7 @@ mod tests {
                 "bounds": []}),
             json!({"operation": operation, "status": "uncovered", "reason": "not-generated"}),
             json!({"operation": operation, "status": "uncovered", "reason": "undetermined",
-                "limit": "work_units", "value": 1}),
+                "limit": "steps", "value": 1}),
             json!({"operation": operation, "status": "uncovered", "reason": "unreachable",
                 "extra": 1}),
         ] {

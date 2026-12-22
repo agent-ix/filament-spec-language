@@ -298,10 +298,10 @@ fn finite_paths_reserves_working_storage_before_materializing_a_tree() {
 
 #[trace("FR-877-AC-10")]
 #[test]
-fn finite_paths_preserves_cancellation_and_work_limits() {
+fn finite_paths_preserves_cancellation_and_search_limits() {
     let world = skew_world("<= 1 ms");
     run(
-        "finite_paths_preserves_cancellation_and_work_limits",
+        "finite_paths_preserves_cancellation_and_search_limits",
         &[(&world, "Probe", false)],
     );
 }

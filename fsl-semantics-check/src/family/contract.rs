@@ -104,7 +104,7 @@ impl ScopeStack {
 /// - **Producer**: `crate::check::family::measure_declaration`'s preimage
 ///   pass builds a length-prefixed byte buffer over the declaration's
 ///   structure. `input_bytes` is that buffer's own logical byte length
-///   (accumulated as the pass writes; see `DeclarationMeter`'s own doc).
+///   (accumulated as the pass writes; see `DeclarationSteps`'s own doc).
 /// - **Consumer**: `CheckContext::check_input_bytes` compares that metric
 ///   against `input_bytes` and returns `LimitKind::InputBytes` when it is
 ///   exceeded. `ValueFunctionFamily::check` (`crate::check::family`) calls
@@ -113,13 +113,13 @@ impl ScopeStack {
 ///   walks under, and a family's `check` reads it from
 ///   `CheckContext::limits`.
 ///
-/// **The work budget is not a field here.** `LimitKind::WorkBudget` is
+/// **The work budget is not a field here.** `LimitKind::StepBudget` is
 /// produced through `CheckContext::exec`, the stage context every
 /// family's `check` receives (FR-062 "checked input"):
 /// `ValueFunctionFamily::check` charges it the declaration's field-write
 /// count as discrete work, sized by the same preimage pass,
-/// and maps a denied charge to `Limit{WorkBudget}` naming the stage's own
-/// configured `work_units` bound. `input_bytes` bounds one declaration's own
+/// and maps a denied charge to `Limit{StepBudget}` naming the stage's own
+/// configured `steps` bound. `input_bytes` bounds one declaration's own
 /// shape; the work budget bounds the checking stage's total spend.
 ///
 /// **The node count has no stage-entry check.** The package-wide node limit

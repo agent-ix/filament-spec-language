@@ -275,7 +275,7 @@ pub(crate) fn bind_subject_limits(
             Setting::ModelDispatchCandidates.name(),
             n.dispatch_candidates,
         ),
-        (Setting::ModelWorkUnits.name(), n.work_units),
+        (Setting::ModelSteps.name(), n.steps),
         (Setting::ModelAncestorSteps.name(), n.ancestor_steps),
         (Setting::ModelFamilySteps.name(), n.family_steps),
         (Setting::IntakeInputBytes.name(), n.intake.input_bytes),
@@ -349,7 +349,7 @@ mod tests {
     #[trace("FR-1051-AC-43", "FR-255-AC-57")]
     fn graph_subject_limit_binding_reaches_the_actual_reader_without_replacing_other_domains() {
         let mut subject = subject_limits();
-        subject.normalization.work_units = 31;
+        subject.normalization.steps = 31;
         subject.normalization.intake.sequence_maximum = 37;
         subject.observation.document_bytes = 41;
         subject.observation.objects_per_document = 43;
@@ -406,7 +406,7 @@ mod tests {
         use fsl_foundation::SettingLimits;
         let subject = subject_limits();
         for setting in [
-            fsl_foundation::Setting::ModelWorkUnits,
+            fsl_foundation::Setting::ModelSteps,
             fsl_foundation::Setting::ObservationValues,
         ] {
             let mut stage = subject

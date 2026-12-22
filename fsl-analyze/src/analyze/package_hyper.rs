@@ -100,7 +100,7 @@ impl<'a> PackageHyperSubject<'a> {
             let form = &self.form;
             let limits = self.limits;
             let simulation = ModelSimulationRequest {
-                input: self.input.clone(),
+                input: self.input.clone().with_session_limits(limits.evaluation),
                 packages: self.binding.packages,
                 snapshots: self.binding.snapshots,
                 initial: self.binding.initial.clone(),

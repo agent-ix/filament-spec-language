@@ -82,7 +82,6 @@ impl ModelCheckLimit {
             Self::ZoneMaxCheckWork => "max_check_work",
             Self::AnalysisRetainedBytes => "retained_bytes",
             Self::StorageCheckerBytes => "checker_bytes",
-            Self::TaskProductWork => "max_task_product_work",
             Self::MaxClocks => "max_clocks",
             Self::IdentityInputBytes => "input_bytes",
             Self::CertificateMaxEdges => "max_certificate_edges",
@@ -96,7 +95,7 @@ impl ModelCheckLimit {
             Self::I2Edges => "edges",
             Self::I2Occurrences => "occurrences",
             Self::I2Diagnostics => "diagnostics",
-            Self::I2WorkUnits => "work_units",
+            Self::I2Steps => "steps",
         }
     }
 
@@ -118,7 +117,7 @@ impl ModelCheckLimit {
             S::I2Edges => Some(Self::I2Edges),
             S::I2Occurrences => Some(Self::I2Occurrences),
             S::I2Diagnostics => Some(Self::I2Diagnostics),
-            S::I2WorkUnits => Some(Self::I2WorkUnits),
+            S::I2Steps => Some(Self::I2Steps),
             _ => None,
         }
     }
@@ -177,7 +176,6 @@ impl ModelCheckLimit {
             Self::ZoneMaxCheckWork => "zone_check.max_check_work",
             Self::AnalysisRetainedBytes => "analysis.retained_bytes",
             Self::StorageCheckerBytes => "storage.checker_bytes",
-            Self::TaskProductWork => "temporal.limits.max_task_product_work",
             Self::MaxClocks => "model_check.max_clocks",
             Self::IdentityInputBytes => "identity.input_bytes",
             Self::CertificateMaxEdges => "certificate_check.max_certificate_edges",
@@ -192,7 +190,7 @@ impl ModelCheckLimit {
             Self::I2Edges => "i2.edges",
             Self::I2Occurrences => "i2.occurrences",
             Self::I2Diagnostics => "i2.diagnostics",
-            Self::I2WorkUnits => "i2.work_units",
+            Self::I2Steps => "i2.steps",
         }
     }
 }
@@ -247,7 +245,6 @@ impl ReachedLimit {
             ModelCheckLimit::ZoneMaxCheckWork,
             ModelCheckLimit::AnalysisRetainedBytes,
             ModelCheckLimit::StorageCheckerBytes,
-            ModelCheckLimit::TaskProductWork,
             ModelCheckLimit::MaxClocks,
             ModelCheckLimit::IdentityInputBytes,
             ModelCheckLimit::CertificateMaxEdges,
@@ -262,7 +259,7 @@ impl ReachedLimit {
             ModelCheckLimit::I2Edges,
             ModelCheckLimit::I2Occurrences,
             ModelCheckLimit::I2Diagnostics,
-            ModelCheckLimit::I2WorkUnits,
+            ModelCheckLimit::I2Steps,
             ModelCheckLimit::Statistical(
                 crate::limits::statistical_limits::StatisticalLimit::MaxSamples,
             ),
@@ -432,7 +429,7 @@ mod tests {
             ModelCheckLimit::I2Edges => ("edges", "i2.edges"),
             ModelCheckLimit::I2Occurrences => ("occurrences", "i2.occurrences"),
             ModelCheckLimit::I2Diagnostics => ("diagnostics", "i2.diagnostics"),
-            ModelCheckLimit::I2WorkUnits => ("work_units", "i2.work_units"),
+            ModelCheckLimit::I2Steps => ("steps", "i2.steps"),
             ModelCheckLimit::SolverSteps => ("max_solver_steps", "hybrid.max_solver_steps"),
             ModelCheckLimit::SmtMaxSolverSteps => ("max_solver_steps", "smt.max_solver_steps"),
             ModelCheckLimit::SmtMaxSolverTime => ("max_solver_time", "smt.max_solver_time"),
@@ -512,10 +509,6 @@ mod tests {
             ModelCheckLimit::ZoneMaxCheckWork => ("max_check_work", "zone_check.max_check_work"),
             ModelCheckLimit::AnalysisRetainedBytes => ("retained_bytes", "analysis.retained_bytes"),
             ModelCheckLimit::StorageCheckerBytes => ("checker_bytes", "storage.checker_bytes"),
-            ModelCheckLimit::TaskProductWork => (
-                "max_task_product_work",
-                "temporal.limits.max_task_product_work",
-            ),
             ModelCheckLimit::MaxClocks => ("max_clocks", "model_check.max_clocks"),
             ModelCheckLimit::IdentityInputBytes => ("input_bytes", "identity.input_bytes"),
             ModelCheckLimit::CertificateMaxEdges => (
@@ -587,7 +580,7 @@ mod tests {
             ModelCheckLimit::I2Edges,
             ModelCheckLimit::I2Occurrences,
             ModelCheckLimit::I2Diagnostics,
-            ModelCheckLimit::I2WorkUnits,
+            ModelCheckLimit::I2Steps,
             ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
             ModelCheckLimit::Statistical(StatisticalLimit::MaxDraws),
             ModelCheckLimit::Statistical(StatisticalLimit::MaxCycleSteps),
@@ -599,7 +592,6 @@ mod tests {
             ModelCheckLimit::ZoneMaxCheckWork,
             ModelCheckLimit::AnalysisRetainedBytes,
             ModelCheckLimit::StorageCheckerBytes,
-            ModelCheckLimit::TaskProductWork,
             ModelCheckLimit::MaxClocks,
             ModelCheckLimit::IdentityInputBytes,
             ModelCheckLimit::CertificateMaxEdges,

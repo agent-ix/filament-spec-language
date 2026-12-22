@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::ValueLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::Setting;
 use fsl_semantics::check::AssemblyLimits;
@@ -113,8 +112,8 @@ pub struct ExportLimits {
     pub output_bytes: Option<u64>,
     /// `export.nodes`, the nodes of the dependency closures read.
     pub nodes: Option<u64>,
-    /// `export.work_units`, one per node mapped and per region written.
-    pub work_units: Option<u64>,
+    /// `export.steps`, one per node mapped and per region written.
+    pub steps: Option<u64>,
 }
 
 /// FR-255: the `export.*` settings that were given.
@@ -123,7 +122,7 @@ impl fsl_foundation::SettingLimits for ExportLimits {
         [
             (Setting::ExportOutputBytes, self.output_bytes),
             (Setting::ExportNodes, self.nodes),
-            (Setting::ExportWorkUnits, self.work_units),
+            (Setting::ExportSteps, self.steps),
         ]
         .into_iter()
         .filter_map(|(setting, bound)| bound.map(|bound| (setting, bound)))
@@ -134,7 +133,7 @@ impl fsl_foundation::SettingLimits for ExportLimits {
         let slot = match setting {
             Setting::ExportOutputBytes => &mut self.output_bytes,
             Setting::ExportNodes => &mut self.nodes,
-            Setting::ExportWorkUnits => &mut self.work_units,
+            Setting::ExportSteps => &mut self.steps,
             _ => return false,
         };
         *slot = Some(bound);
@@ -289,7 +288,7 @@ pub struct PackageEmissionLimits {
     /// `output.projected_nodes`. Defaults to 1048576.
     pub projected_nodes: u64,
     /// Cumulative work of one consuming-use metadata producer.
-    pub use_location_work_units: u64,
+    pub use_location_steps: u64,
     /// Cumulative logical ownership of its rows and scratch state.
     pub use_location_storage: u64,
 }
@@ -299,7 +298,7 @@ impl Default for PackageEmissionLimits {
         Self {
             output_bytes: EMIT_OUTPUT_BYTES_DEFAULT,
             projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
-            use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
+            use_location_steps: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
             use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
         }
     }
@@ -318,7 +317,7 @@ impl PackageEmissionLimits {
     pub const fn emit(self) -> fsl_package_base::EmitLimits {
         fsl_package_base::EmitLimits::new(self.output_bytes)
             .with_projected_nodes(self.projected_nodes)
-            .with_use_location_limits(self.use_location_work_units, self.use_location_storage)
+            .with_use_location_limits(self.use_location_steps, self.use_location_storage)
     }
 }
 
@@ -332,11 +331,11 @@ impl fsl_foundation::SettingLimits for PackageEmissionLimits {
     fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
         let mut emit = self.emit();
         let changed = emit.set_bound(setting, bound);
-        let (output_bytes, use_location_work_units, use_location_storage) =
+        let (output_bytes, use_location_steps, use_location_storage) =
             fsl_package_base::internal::emit_limit_values(&emit);
         self.output_bytes = output_bytes;
         self.projected_nodes = emit.projected_nodes;
-        self.use_location_work_units = use_location_work_units;
+        self.use_location_steps = use_location_steps;
         self.use_location_storage = use_location_storage;
         changed
     }
@@ -367,7 +366,7 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::RenderOutputBytes
             | Setting::ExportOutputBytes
             | Setting::ExportNodes
-            | Setting::ExportWorkUnits
+            | Setting::ExportSteps
             | Setting::ExportEvidenceMaxWallTime
             | Setting::ExportEvidenceMaxMemory
             | Setting::ExportEvidenceMaxOutput
@@ -375,7 +374,7 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::ExploreStates
             | Setting::ExploreTransitions
             | Setting::InspectMaxViewEntries
-            | Setting::PrepareCompileWorkUnits
+            | Setting::PrepareCompileSteps
             | Setting::PrepareCodeBytes
             | Setting::ProgressCoveredPositions
             | Setting::SimulationMaxSteps
@@ -405,10 +404,10 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::MonitorRetainedPositions
             | Setting::MonitorRetainedIdentities
             | Setting::MonitorMaxActivations
-            | Setting::MonitorPreparationWorkUnits
+            | Setting::MonitorPreparationSteps
             | Setting::MonitorPreparationStorage
             | Setting::GenerateOutputBytes
-            | Setting::GenerateWorkUnits
+            | Setting::GenerateSteps
     ) && !setting.is_item_engine_setting()
 }
 
@@ -548,7 +547,7 @@ mod tests {
         assert_eq!(limits.imports.read_storage_bytes, 16_777_216);
         assert!(limits
             .bounds()
-            .contains(&(Setting::I2WorkUnits, 16_777_216)));
+            .contains(&(Setting::I2Steps, 16_777_216)));
         assert_eq!(limits.imports.storage, 16_777_216);
         assert!(limits
             .bounds()
@@ -556,7 +555,7 @@ mod tests {
         assert!(limits.set_bound(Setting::I2NativeJoinStorage, 4096));
         assert_eq!(limits.imports.storage, 4096);
         assert_eq!(limits.imports.work, 16_777_216);
-        assert!(limits.set_bound(Setting::I2WorkUnits, 1_000_000));
+        assert!(limits.set_bound(Setting::I2Steps, 1_000_000));
         assert_eq!(limits.imports.work, 1_000_000);
         assert_eq!(limits.imports.storage, 4096);
     }

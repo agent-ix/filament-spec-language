@@ -894,7 +894,7 @@ fn with_package_settlement<R>(
             },
         );
         for item in &named {
-            context.work(1).map_err(|stop| {
+            context.poll().map_err(|stop| {
                 input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
             })?;
             if let Named::Schedule {
@@ -903,7 +903,7 @@ fn with_package_settlement<R>(
                 ..
             } = item
             {
-                context.storage(1, 0).map_err(|stop| {
+                context.reserve_bytes(0).map_err(|stop| {
                     input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
                 })?;
                 selected_tasks.push((declaration, *ordinal));
@@ -1372,7 +1372,7 @@ fn with_package_settlement<R>(
                 })?
             {
                 preparation
-                    .storage(1, (model.identity.len() + alias.len()) as u128)
+                    .reserve_bytes((model.identity.len() + alias.len()) as u128)
                     .map_err(|stop| {
                         input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
                     })?;
@@ -2377,7 +2377,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
     /// route's stop when the route has stopped, else a fault.
     fn refused(&self) -> PackageRunError {
         match self.exec.poll() {
-            Err(record) => AnalyzeDocumentError::Stopped(record).into(),
+            Err(record) => super::stopped_record(record).into(),
             Ok(()) => AnalyzeDocumentError::Fault.into(),
         }
     }
@@ -4182,7 +4182,6 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             options: ItemOptions {
                 required: selection.required.unwrap_or(true),
                 max_cases: None,
-                max_task_product_work: None,
                 max_check_work: None,
                 max_states: None,
                 max_transitions: None,
@@ -4226,11 +4225,6 @@ fn options(selection: &ItemSelection, backend_options: BTreeMap<String, String>)
     ItemOptions {
         required: selection.required.unwrap_or(true),
         max_cases: selection.check.map(|check| check.limits.max_cases),
-        max_task_product_work: selection
-            .temporal
-            .as_ref()
-            .and_then(|temporal| temporal.limits)
-            .and_then(|limits| limits.max_task_product_work),
         max_check_work: selection
             .temporal
             .as_ref()

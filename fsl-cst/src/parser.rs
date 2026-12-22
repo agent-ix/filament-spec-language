@@ -643,7 +643,7 @@ fn parse_with_declaration_recovery(
                         span.start,
                         span.end,
                         format!(
-                            "the diagnostic list was cut after {reported} syntax errors because s1.work_units was reached; raise s1.work_units to see the rest"
+                            "the diagnostic list was cut after {reported} syntax errors because s1.steps was reached; raise s1.steps to see the rest"
                         ),
                     ));
                     return Ok((None, tokens, diagnostics, recoveries));
@@ -2426,7 +2426,7 @@ enum Step<'g> {
     Return(Outcome<'g>),
 }
 
-/// Interpreter steps the work budget allows per significant token.
+/// Parser steps allowed per significant token.
 ///
 /// Derivation. The engine charges one step per rule entry and one per
 /// production entry. Without backtracking that re-reads input, the steps a
@@ -2472,7 +2472,7 @@ enum Step<'g> {
 /// production that matched, so such a re-read costs one step per production
 /// it reuses and work stays linear in bracket depth
 /// (`tests::nested_trailing_comma_work_is_linear_in_depth`).
-pub(crate) const DEFAULT_WORK_UNITS: usize = 288;
+pub(crate) const DEFAULT_STEPS_PER_TOKEN: usize = 288;
 
 /// A bounded interpreter for the declarative grammar table.
 ///
@@ -2492,7 +2492,7 @@ pub(crate) const DEFAULT_WORK_UNITS: usize = 288;
 /// and work ceilings.
 ///
 /// Memory. `matches` and `links` are append-only for the engine's lifetime,
-/// so they are bounded by the work budget, not by the node ceiling: a failed
+/// so they are bounded by the parser-step bound, not by the node ceiling: a failed
 /// attempt's matches stay stored. A new match costs at least two charged
 /// steps (its production entry and its rule entry) and takes 72 bytes; a
 /// child link costs at least one step and takes 8 bytes; `pending` holds at
@@ -2501,7 +2501,7 @@ pub(crate) const DEFAULT_WORK_UNITS: usize = 288;
 /// bytes per token for the memo heads. At the default ceilings
 /// (100,000 tokens, so 28,800,288 steps) that is about 1 GiB in the worst
 /// case. The measured inputs at the default
-/// [`SyntaxLimits::work_units`] store at most 0.17
+/// [`SyntaxLimits::steps`] store at most 0.17
 /// matches and 0.17 links per step, about 14 bytes per step.
 struct Engine<'a> {
     grammar: &'a Grammar,
@@ -2534,7 +2534,7 @@ struct Engine<'a> {
 }
 
 impl<'a> Engine<'a> {
-    /// The work budget is [`SyntaxLimits::work_units`] steps per significant
+    /// The parser-step bound is [`SyntaxLimits::steps`] per significant
     /// token, plus one token's worth for the end of input, so parsing work
     /// is linear in the input.
     fn new(
@@ -2560,7 +2560,7 @@ impl<'a> Engine<'a> {
                 maximum_steps: tokens
                     .len()
                     .saturating_add(1)
-                    .saturating_mul(limits.work_units),
+                    .saturating_mul(limits.steps),
                 ledger: None,
             },
             farthest: 0,
@@ -2600,9 +2600,9 @@ impl<'a> Engine<'a> {
         Outcome::No(failure)
     }
 
-    fn work_exhausted(&self) -> Outcome<'a> {
+    fn steps_exhausted(&self) -> Outcome<'a> {
         Outcome::Exhausted(Refusal {
-            limit: SyntaxLimit::Work {
+            limit: SyntaxLimit::Steps {
                 bound: self.tally.maximum_steps,
             },
             position: self.farthest,
@@ -2645,7 +2645,7 @@ impl<'a> Engine<'a> {
     ///
     /// The store and memo persist across calls on one engine: the tokens are
     /// the same, so a memoized match stays valid, and every call charges the
-    /// one work budget. Clearing them per call would cost O(tokens) each time
+    /// one parser-step bound. Clearing them per call would cost O(tokens) each time
     /// `selection_prelude_nodes` reads one more declaration.
     ///
     /// `farthest_failure` is scoped to this one call: it is reset on entry
@@ -2731,7 +2731,7 @@ impl<'a> Engine<'a> {
 
     fn enter_production(&mut self, production: Production, position: usize) -> Step<'a> {
         if !self.charge(position) {
-            return Step::Return(self.work_exhausted());
+            return Step::Return(self.steps_exhausted());
         }
         if production == Production::Declaration {
             if let Some(started) = self.declaration_starts.get_mut(position) {
@@ -2773,7 +2773,7 @@ impl<'a> Engine<'a> {
 
     fn enter_rule(&mut self, rule: &'a Rule, position: usize) -> Step<'a> {
         if !self.charge(position) {
-            return Step::Return(self.work_exhausted());
+            return Step::Return(self.steps_exhausted());
         }
         let first = self.pending.len();
         match rule {
@@ -3387,7 +3387,7 @@ mod tests {
         }
     }
 
-    // Re-measures the table recorded at `DEFAULT_WORK_UNITS`.
+    // Re-measures the table recorded at `DEFAULT_STEPS_PER_TOKEN`.
     #[test]
     fn measured_work_leaves_headroom_under_the_budget() {
         let temporal = |formula: String| {
@@ -3420,7 +3420,7 @@ mod tests {
         ];
         for text in inputs {
             let (steps, tokens) = work(&text);
-            let budget_third = (tokens + 1) * DEFAULT_WORK_UNITS / 3;
+            let budget_third = (tokens + 1) * DEFAULT_STEPS_PER_TOKEN / 3;
             assert!(
                 steps <= budget_third,
                 "{steps} steps for {tokens} tokens exceeds a third of the budget: {}",

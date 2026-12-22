@@ -144,7 +144,7 @@ fn settle_under_statuses(
         fsl_replay_base::test_support::FixtureContext::new()
     };
     let cancel = fixture.bounds().cancel();
-    let base = settle_run_with_temporal_smt_outcomes(
+    let base = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
         make_run(),
         &crate::analyze_cli_support::Fr290,
         cancel,
@@ -169,7 +169,7 @@ fn settle_under_statuses(
             &mut TestRoot::new().exec(),
         )
         .expect("the observed solver status is recorded");
-        let result = settle_run_with_temporal_smt_outcomes(
+        let result = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
             &crate::analyze_cli_support::Fr290,
             cancel,

@@ -5004,13 +5004,12 @@ fn tc465_row32_an_object_of_an_undeclared_member_type_refuses_wrong_role_mapping
 /// of their own. An object whose type sits 70 edges below its population's
 /// member type is admitted under the default `model.ancestor_steps` (a fixed
 /// 64 refused it as `wrong-role-mapping`), and under `ancestor_steps` 60 the
-/// same document stops with `resource_exhausted`/`insufficient-next-charge`
-/// (the walk is a one-edge charge past the limit, FSpec FR-150-AC-11) naming
-/// `model.ancestor_steps` and its limit, never `wrong-role-mapping`: a
-/// `ModelNormalizationLimitsV1` ceiling is a caller budget wherever it is
-/// read (ADR-014 section 1), so admission re-emits the compile path's code.
+/// same document stops naming `model.ancestor_steps` and its actual count,
+/// never `wrong-role-mapping`. FR-255 AC-1/9 define named-bound payloads;
+/// QSL-4936 §7 R6 makes charge metadata diagnostic, while R4 retains the
+/// stage-owned `model.steps` bound.
 #[trace("TC-465", "FR-106-AC-3")]
-#[trace("TC-720", "FR-255-AC-1")]
+#[trace("TC-720", "FR-255-AC-1", "FR-255-AC-9")]
 #[test]
 fn a_deep_hierarchy_is_judged_by_the_callers_ancestor_steps_not_a_fixed_ceiling() {
     const DEPTH: usize = 70;
@@ -5055,46 +5054,21 @@ fn a_deep_hierarchy_is_judged_by_the_callers_ancestor_steps_not_a_fixed_ceiling(
         ancestor_steps: 60,
         ..fsl_semantics::model::accounting::ModelNormalizationLimits::default()
     };
-    let record = assert_tc465_refused(run(tight), "resource_exhausted", "insufficient-next-charge");
+    let record = assert_tc465_refused(run(tight), "stage_limit_exceeded", "node-count-exceeded");
     let field = |name: &str| record.fields.get(name).map(String::as_str);
     assert_eq!(field("setting"), Some("model.ancestor_steps"));
     assert_eq!(field("limit"), Some("60"));
     assert_eq!(field("actual"), Some("61"));
-    assert_eq!(field("stage"), Some("model-normalization"));
-    assert_eq!(
-        field("accounting_contract"),
-        Some("ModelNormalizationLimitsV1")
-    );
-    assert_eq!(field("limit_kind"), Some("ancestor_steps"));
-    assert_eq!(field("consumed"), Some("60"));
-    assert_eq!(field("next_charge"), Some("1"));
-    assert_eq!(field("charge_point"), Some("model.ancestor-edge"));
-    assert!(!record.fields.contains_key("kind"));
-    assert!(!record.fields.contains_key("bound"));
-    // A tight work budget is a denied charge: `insufficient-next-charge`.
+    // The model's named stage visit bound remains an execution bound (R4);
+    // only its per-build charge evidence is diagnostic (R6).
     let starved = fsl_semantics::model::accounting::ModelNormalizationLimits {
-        work_units: 1,
+        steps: 1,
         ..fsl_semantics::model::accounting::ModelNormalizationLimits::default()
     };
-    let record = assert_tc465_refused(
-        run(starved),
-        "resource_exhausted",
-        "insufficient-next-charge",
-    );
-    assert_eq!(
-        record.fields.get("setting").map(String::as_str),
-        Some("model.work_units")
-    );
+    let record = assert_tc465_refused(run(starved), "stage_limit_exceeded", "node-count-exceeded");
+    assert_eq!(record.fields.get("setting").map(String::as_str), Some("model.steps"));
     assert_eq!(record.fields.get("limit").map(String::as_str), Some("1"));
-    let field = |name: &str| record.fields.get(name).map(String::as_str);
-    assert_eq!(field("stage"), Some("model-normalization"));
-    assert_eq!(
-        field("accounting_contract"),
-        Some("ModelNormalizationLimitsV1")
-    );
-    assert_eq!(field("consumed"), Some("1"));
-    assert!(field("next_charge").is_some_and(|charge| charge != "0"));
-    assert!(field("charge_point").is_some_and(|point| point.starts_with("normalize.")));
+    assert_eq!(record.fields.get("actual").map(String::as_str), Some("2"));
 }
 
 /// Row 39 (check 11.1 over 11.2): `Sub` specializes `ConfigVersion` and is
@@ -6136,17 +6110,17 @@ fn the_frame_check_scopes_a_deletion_to_the_receiver_or_the_argument() {
 
 /// FSpec FR-013-AC-7 over FR-106 check 11: each changed field charges one
 /// `frame.write` and one `frame.redefines-link` per `redefines` link, against
-/// the model `work_units` limit, and the first denied charge ends the check
+/// the model `steps` limit, and the first denied charge ends the check
 /// with the caller-budget record and no frame verdict.
 ///
 /// `child.versionNumber` (granted outright) costs 1; each `Sub` object's
 /// `version` (one link to the granted `versionNumber`) costs 2. With
-/// `work_units = 60`, `child` and 29 `Sub` objects consume 59 and the 30th
-/// `Sub` write takes the 60th unit, so its link is the denied charge; at 59
-/// its `frame.write` is.
-#[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-7")]
+/// `steps = 60`, `child` and 29 `Sub` objects consume 59 and the 30th
+/// FR-4936 §7 R4: the `model.steps` bound stops at the next actual frame visit;
+/// R6 keeps the emitted charge metadata diagnostic-only.
+#[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-7", "FR-255-AC-1", "FR-255-AC-9")]
 #[test]
-fn a_denied_frame_charge_ends_check_eleven_with_the_budget_record() {
+fn a_model_steps_bound_stops_check_eleven_without_charge_payload() {
     let document = tc465_document_with_sub_redefining_version_number();
     let sub = "ix://example/config-version/Sub";
     let sub_objects = |version: &str| -> Vec<serde_json::Value> {
@@ -6159,7 +6133,7 @@ fn a_denied_frame_charge_ends_check_eleven_with_the_budget_record() {
             })
             .collect()
     };
-    let run = |work_units: u64| {
+    let run = |steps: u64| {
         run_tc465_invocation_under(
             &document,
             tc465_push_objects(sub_objects("1")),
@@ -6167,28 +6141,18 @@ fn a_denied_frame_charge_ends_check_eleven_with_the_budget_record() {
             |_| {},
             fsl_semantics::model::observation::ObservationLimits::default(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default()
-                .with_work_units(work_units),
+                .with_steps(steps),
         )
     };
-    for (work_units, charge_point) in [(60, "frame.redefines-link"), (59, "frame.write")] {
-        let record = assert_tc465_refused(
-            run(work_units),
-            "resource_exhausted",
-            "insufficient-next-charge",
-        );
-        let field = |name: &str| record.fields.get(name).map(String::as_str);
-        assert_eq!(field("limit_kind"), Some("work_units"), "{work_units}");
-        assert_eq!(field("charge_point"), Some(charge_point), "{work_units}");
-        assert_eq!(field("limit"), Some(work_units.to_string().as_str()));
-        assert_eq!(field("consumed"), Some(work_units.to_string().as_str()));
-        assert_eq!(field("next_charge"), Some("1"), "{work_units}");
-        assert_eq!(field("stage"), Some("model-normalization"), "{work_units}");
+    for steps in [60, 59] {
+        let record = assert_tc465_refused(run(steps), "stage_limit_exceeded", "node-count-exceeded");
+        assert_eq!(record.fields.get("setting").map(String::as_str), Some("model.steps"));
+        assert_eq!(record.fields.get("limit").map(String::as_str), Some(steps.to_string().as_str()));
+        assert!(record.fields.get("actual").is_some());
+        assert!(!record.fields.contains_key("consumed"));
+        assert!(!record.fields.contains_key("next_steps"));
+        assert!(!record.fields.contains_key("step_stage"));
     }
-    // Control: the default limit admits the same invocation, so the denial
-    // above is the frame's charge and not a defect of the documents.
-    let admitted =
-        run(fsl_semantics::model::accounting::ModelNormalizationLimits::default().work_units);
-    assert!(admitted.is_ok(), "expected admission, got {admitted:?}");
 }
 
 /// The function-body `deref(r).f` range fact (QSL-907). No requirement owns

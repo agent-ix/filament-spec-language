@@ -262,10 +262,11 @@ fn ir_lowering(package: &CheckedPackageV2, id: &CheckedNodeId) -> CompleteLoweri
         required_source_selections: Vec::new(),
         supported_tags: CheckedNodeTag::ALL.iter().copied().collect(),
         require_bounds: true,
-        work_limit: u64::MAX,
     };
+    let (bounds, storage) = crate::emit::tests::execution();
     package
-        .lower(std::slice::from_ref(id), &profile)
+        .lower(std::slice::from_ref(id), &profile, &bounds, &storage)
+        .expect("the fixture lowers under generous bounds")
         .records
         .remove(0)
 }

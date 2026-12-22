@@ -201,7 +201,7 @@ fn type_id(at: usize) -> EffectiveId {
 fn check(shapes: &[Shape]) -> Result<bool, TestCaseError> {
     let model = Model::new(shapes);
     let (outcome, meter) =
-        crate::kernel::normalize_with_meter(&model.package(), ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_steps(&model.package(), ModelNormalizationLimits::UNLIMITED);
     let view = match outcome {
         NormalizeOutcome::Completed(view) => view,
         // Two redefiners of one target that neither dominates the other.

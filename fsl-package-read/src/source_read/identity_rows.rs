@@ -64,7 +64,7 @@ fn identity_input_rows(
             source: NativeJoinLocusSource::AdapterRow(index),
             form: "identity_declaration_input",
         };
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         declaration(budget, locus, row)?;
         declarations.push(row.clone());
     }
@@ -73,7 +73,7 @@ fn identity_input_rows(
     for &index in field_indexes {
         let row = &emission.selected_exact_field_rows()[index];
         let locus = adapter_locus(index, "identity_field_input");
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         field(budget, locus, row)?;
         fields.push(row.clone());
     }
@@ -98,7 +98,7 @@ fn identity_output_rows(
             source: NativeJoinLocusSource::AdapterRow(index),
             form: "identity_declaration_output",
         };
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         declaration(budget, locus, row)?;
         declarations.push(row.clone());
     }
@@ -107,7 +107,7 @@ fn identity_output_rows(
     let mut fields = Vec::with_capacity(joined.field_rows().len());
     for (index, row) in joined.field_rows().iter().enumerate() {
         let locus = adapter_locus(index, "identity_field_output");
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         field(budget, locus, row)?;
         fields.push(row.clone());
     }
@@ -123,14 +123,14 @@ fn identity_output_rows(
     let mut tuples = Vec::with_capacity(emission.selected_source_tuple_rows().len());
     for (index, row) in emission.selected_source_tuple_rows().iter().enumerate() {
         let locus = adapter_locus(index, "identity_tuple_output");
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         charge::node(budget, locus, &row.structural_node)?;
         charge::text(budget, locus, &row.source_authority)?;
         charge::text(budget, locus, &row.source_identity)?;
         charge::texts(budget, locus, &row.qualified_declaration)?;
         charge::items(budget, locus, row.positions.len())?;
         for position in &row.positions {
-            charge::work(budget, locus, 1)?;
+            charge::poll(budget, locus)?;
             if let Some(node) = &position.type_node {
                 charge::node(budget, locus, node)?;
             }
@@ -169,7 +169,7 @@ fn identity_output_rows(
             facts
                 .iter()
                 .map(|fact| {
-                    charge::work(budget, locus, 1)?;
+                    charge::poll(budget, locus)?;
                     let (original_member_identity, admitted_name, _, value_type) =
                         fsl_package_base::internal::source_object_member_facts(fact);
                     charge::text(budget, locus, original_member_identity)?;
@@ -191,7 +191,7 @@ fn identity_output_rows(
         source_object_operations.push(
             own.iter()
                 .map(|operation| {
-                    charge::work(budget, locus, 1)?;
+                    charge::poll(budget, locus)?;
                     let (identity, _) =
                         fsl_package_base::internal::source_object_operation_facts(operation);
                     charge::text(budget, locus, identity)?;
@@ -238,7 +238,7 @@ fn identity_output_rows(
         .enumerate()
     {
         let locus = adapter_locus(index, "identity_model_enum_declaration_output");
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         charge::node(budget, locus, &row.structural_node)?;
         charge::text(budget, locus, &row.selected_document)?;
         charge::text(budget, locus, &row.original_identity)?;
@@ -254,7 +254,7 @@ fn identity_output_rows(
         .enumerate()
     {
         let locus = adapter_locus(index, "identity_model_enum_member_output");
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         charge::node(budget, locus, &row.structural_node)?;
         charge::node(budget, locus, &row.declaration_node)?;
         charge::text(budget, locus, &row.selected_document)?;
@@ -285,16 +285,16 @@ fn identity_output_rows(
         .enumerate()
     {
         let locus = adapter_locus(index, "identity_model_tuple_output");
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         charge::node(budget, locus, &row.structural_node)?;
         charge::text(budget, locus, &row.selected_document)?;
         charge::text(budget, locus, &row.original_identity)?;
         let mut pending = vec![row.node_key.view()];
         while let Some(view) = pending.pop() {
-            charge::work(budget, locus, 1)?;
+            charge::poll(budget, locus)?;
             charge::text(budget, locus, view.package())?;
             for segment in view.path() {
-                charge::work(budget, locus, 1)?;
+                charge::poll(budget, locus)?;
                 match segment {
                     PathSegmentView::Text(text) => charge::text(budget, locus, text)?,
                     PathSegmentView::Node(node) => pending.push(node),
@@ -334,7 +334,7 @@ fn copy_source_object(
     budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
 ) -> Result<SelectedSourceObjectRow, NativeRowError> {
-    charge::work(budget, locus, 1)?;
+    charge::poll(budget, locus)?;
     charge::node(budget, locus, &row.structural_node)?;
     charge::text(budget, locus, &row.source_authority)?;
     charge::text(budget, locus, &row.source_identity)?;
@@ -349,7 +349,7 @@ fn copy_source_object(
             .iter()
             .flat_map(|operation| &operation.parameters),
     ) {
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         charge::text(budget, locus, &member.name)?;
         if let Some(node) = &member.type_node {
             charge::node(budget, locus, node)?;
@@ -361,7 +361,7 @@ fn copy_source_object(
     }
     charge::items(budget, locus, row.populations.len())?;
     for population in &row.populations {
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         charge::text(budget, locus, &population.name)?;
     }
     Ok(row.clone())
@@ -372,7 +372,7 @@ fn copy_source_operation(
     budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
 ) -> Result<SelectedSourceOperationRow, NativeRowError> {
-    charge::work(budget, locus, 1)?;
+    charge::poll(budget, locus)?;
     charge::text(budget, locus, &row.source_authority)?;
     charge::text(budget, locus, &row.source_identity)?;
     charge::node(budget, locus, &row.anchor_id)?;
@@ -395,7 +395,7 @@ fn copy_source_record(
         record_key,
         members,
     ) = fsl_package_base::internal::source_record_fields(row);
-    charge::work(budget, locus, 1)?;
+    charge::poll(budget, locus)?;
     charge::node(budget, locus, structural_node)?;
     charge::text(budget, locus, source_authority)?;
     charge::text(budget, locus, source_identity)?;
@@ -406,7 +406,7 @@ fn copy_source_record(
             source: locus.source,
             form: "identity_record_member_output",
         };
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         let (
             original_member_identity,
             admitted_name,
@@ -471,7 +471,7 @@ fn copy_source_union(
     budget: &mut NativeLedger<'_>,
     locus: NativeJoinLocus,
 ) -> Result<SelectedSourceUnionRow, NativeRowError> {
-    charge::work(budget, locus, 1)?;
+    charge::poll(budget, locus)?;
     union(budget, locus, row)?;
     Ok(row.clone())
 }
@@ -558,7 +558,7 @@ fn union(
             source: locus.source,
             form: "identity_union_member_output",
         };
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         charge::text(budget, locus, member.member.identifier())?;
         charge::text(budget, locus, member.member.variant().case())?;
         charge::items(budget, locus, member.payload_nodes.len())?;
@@ -596,7 +596,7 @@ fn model_union(
             source: locus.source,
             form: "identity_model_union_case_output",
         };
-        charge::work(budget, locus, 1)?;
+        charge::poll(budget, locus)?;
         charge::text(budget, locus, &case.name)?;
         charge::text(budget, locus, case.original_case.package())?;
         charge::text(budget, locus, case.original_case.node())?;

@@ -17,7 +17,7 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 
 use super::location_paths::Paths;
-use super::{checked_occurrence, source_artifact, EmitRefusal, OutputMeter};
+use super::{checked_occurrence, source_artifact, EmitRefusal, OutputSteps};
 
 /// The producer's one handle: `visit` observes the caller's cancellation,
 /// and `bounds`/`storage` are the caller's value bounds and live storage
@@ -61,7 +61,7 @@ pub(super) fn checked_use_locations(
     graph: &SourceCheckedGraph,
     graph_rows: UseGraph<'_>,
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
-    output: &mut OutputMeter,
+    output: &mut OutputSteps,
     budget: &mut impl UseProducerBudget,
 ) -> Result<Vec<CheckedUseSemanticLocation>, EmitRefusal> {
     let UseGraph {

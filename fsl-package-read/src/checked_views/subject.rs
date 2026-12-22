@@ -4,7 +4,6 @@
 //! FR-515 "The temporal subject": the view of one temporal clause of an
 //! admitted checked package.
 
-use filament_contract_model::CheckedPackageReadLimits;
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeId, CheckedNodeKind,
     CheckedOccurrenceRole, CheckedOperationInterval, CheckedOperationMember, CheckedPackageV2,
@@ -22,19 +21,10 @@ use crate::source_read::resolve_clause_root_base as resolve_clause_root;
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, Stop, StorageBudget};
 
-/// The most formula applications one view expands: the pinned Contract IR
-/// reader's own 1,000,000-visit bound, independent of `i2.work_units` and other
-/// caller settings. A formula node shared by several parents is read
-/// once per parent, so the expansion of a package of `n` nodes can exceed `n`
-/// exponentially; the view refuses past this count instead.
-///
-/// The bound is linear, not small: each visit keeps one `OperatorUse` (a
-/// borrowed identity and an interval clone, on the order of 100 bytes) and
-/// each `holds` visit one `CheckedNodeId` clone (a path vector of about seven
-/// segments, a few hundred bytes), so a formula at the limit holds on the
-/// order of a hundred megabytes. The spec's `&[CheckedNodeId]` accessors need
-/// owned ids, so the per-visit cost is not reduced here.
-pub const FORMULA_VISITS: u64 = CheckedPackageReadLimits::bounded().work;
+/// The separate per-view expansion ceiling required by FR-515-AC-31. This is
+/// a structural view bound; caller-owned execution stops are still polled
+/// during traversal.
+pub const FORMULA_VISITS: u64 = 1_000_000;
 
 /// The temporal operation a checked formula node applies (FR-337). A package
 /// spells it as an operation identity; [`FormulaOperation::of`] is the one
@@ -563,10 +553,11 @@ impl<'p> TemporalSubjectView<'p> {
 ///
 /// Refuses [`ViewRefusal::UnresolvedClause`] for a node the package does not
 /// hold, one that is no clause root, or one whose body lacks a fact FR-337
-/// states, and [`ViewRefusal::FormulaTooLarge`] for a formula whose per-use
-/// expansion exceeds the separate [`FORMULA_VISITS`] bound; no refusal leaves a
-/// partial view. The read's keys and literals are built under the caller's
-/// `bounds` and `storage`; their stop is the outer error.
+/// states, and [`ViewRefusal::FormulaTooLarge`] when its per-use expansion
+/// exceeds the view's `FORMULA_VISITS` ceiling; no refusal leaves a partial
+/// view. Formula traversal polls the caller's `bounds`, and the read's keys
+/// and literals are built under the caller's `bounds` and `storage`; their
+/// stop is the outer error.
 ///
 /// The view's lifetime is the package's borrow: the package cannot be moved
 /// or dropped while the view is in use.
@@ -611,7 +602,7 @@ pub fn temporal_subject<'p>(
     subject_in(
         &Graph::new(package),
         clause,
-        FORMULA_VISITS,
+        Some(FORMULA_VISITS),
         bounds,
         storage,
     )
@@ -638,9 +629,8 @@ pub(crate) fn formula_graph_with_predicates<'p>(
     formula_reads(&graph, at, FORMULA_VISITS)
 }
 
-/// [`temporal_subject`] with an explicit formula-visit budget, so a test can
-/// read the [`ViewRefusal::FormulaTooLarge`] path without a package of a
-/// million expansions.
+/// [`temporal_subject`] with an explicit visit limit for testing the
+/// [`ViewRefusal::FormulaTooLarge`] path.
 #[cfg(feature = "test-support")]
 pub fn temporal_subject_within<'p>(
     package: &'p CheckedPackageV2,
@@ -649,7 +639,7 @@ pub fn temporal_subject_within<'p>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Result<TemporalSubjectView<'p>, ViewRefusal>, Stop> {
-    subject_in(&Graph::new(package), clause, visits, bounds, storage)
+    subject_in(&Graph::new(package), clause, Some(visits), bounds, storage)
 }
 
 /// The view of `clause` over a graph index the caller built once; the
@@ -657,7 +647,7 @@ pub fn temporal_subject_within<'p>(
 pub(super) fn subject_in<'p>(
     graph: &Graph<'p>,
     clause: &CheckedNodeId,
-    visits: u64,
+    visits: Option<u64>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Result<TemporalSubjectView<'p>, ViewRefusal>, Stop> {
@@ -668,7 +658,7 @@ pub(super) fn subject_in<'p>(
 fn subject_read<'p>(
     graph: &Graph<'p>,
     clause: &CheckedNodeId,
-    visits: u64,
+    visits: Option<u64>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<TemporalSubjectView<'p>, SubjectFailure> {
@@ -714,7 +704,12 @@ fn subject_read<'p>(
         .iter()
         .find(|entry| entry.node_id == *declaration && entry.role == CheckedOccurrenceRole::Claim)
         .ok_or(ViewRefusal::UnresolvedClause)?;
-    let (formula_graph, predicate_leaves) = formula_reads(graph, formula_at, visits)?;
+    let (formula_graph, predicate_leaves) = formula_reads_with(
+        graph,
+        formula_at,
+        visits,
+        &mut ExactFormula { bounds, storage },
+    )?;
     let formula = formula_graph
         .iter()
         .map(|node| OperatorUse {
@@ -1089,7 +1084,7 @@ fn select_capture_parameters<'p>(
                 .poll()
                 .map_err(|stop| NativeRowError::stopped(stop, CLAUSE_BODIES))?;
             if let Some((budget, locus)) = &mut native {
-                native_row::work(budget, *locus, 1)?;
+                native_row::poll(budget, *locus)?;
             }
             // Formula metadata borrows the exact original owner's node id.
             if std::ptr::eq(&candidate.node_id, atom.node) {
@@ -1106,7 +1101,7 @@ fn select_capture_parameters<'p>(
                             bounds
                                 .poll()
                                 .map_err(|stop| NativeRowError::stopped(stop, *locus))?;
-                            native_row::work(budget, *locus, 1)?;
+                            native_row::poll(budget, *locus)?;
                             if crate::introduced_binders::compare_ids_native(
                                 &candidate.node_id,
                                 id,
@@ -1177,19 +1172,14 @@ fn record_capture_parameter<'p>(
         return Err(ViewRefusal::UnresolvedClause.into());
     };
     if let Some((budget, locus)) = &mut native {
-        native_row::work(budget, *locus, members.len() as u128)?;
+        native_row::poll(budget, *locus)?;
     }
     let name = binding(members, "name")
         .and_then(crate::protocol_view::text)
         .ok_or(ViewRefusal::UnresolvedClause)?;
     let level = binding(members, "level").ok_or(ViewRefusal::UnresolvedClause)?;
     if let Some((budget, locus)) = &mut native {
-        native_row::work(budget, *locus, name.len() as u128)?;
-        if let CheckedTerm::Literal { value, .. } = level {
-            if let Some(digits) = value.as_str() {
-                native_row::work(budget, *locus, digits.len() as u128)?;
-            }
-        }
+        native_row::poll(budget, *locus)?;
     }
     let level = crate::protocol_view::integer(level)
         .and_then(|level| usize::try_from(level).ok())
@@ -1201,7 +1191,7 @@ fn record_capture_parameter<'p>(
         return Ok(());
     };
     if let Some((budget, locus)) = &mut native {
-        native_row::work(budget, *locus, names[index].len() as u128)?;
+        native_row::poll(budget, *locus)?;
     }
     if names[index] != name {
         return Ok(());
@@ -1387,6 +1377,7 @@ struct ExactFormula<'b> {
 impl FormulaWork for ExactFormula<'_> {
     type Error = SubjectFailure;
     fn visit(&mut self) -> Result<(), Self::Error> {
+        self.bounds.poll()?;
         Ok(())
     }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
@@ -1433,7 +1424,7 @@ impl LiteralWork for MeteredFormula<'_, '_> {
 impl FormulaWork for MeteredFormula<'_, '_> {
     type Error = ClauseBodyRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
-        Ok(native_row::work(self.budget, self.locus, 1)?)
+        Ok(native_row::poll(self.budget, self.locus)?)
     }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
         if list.len() == list.capacity() {

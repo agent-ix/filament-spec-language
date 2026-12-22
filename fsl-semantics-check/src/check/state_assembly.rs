@@ -33,6 +33,18 @@ impl From<Stop> for StateObjectTypesFailure {
     }
 }
 
+impl From<crate::model::accounting::NormalizationVisitFailure> for StateObjectTypesFailure {
+    fn from(failure: crate::model::accounting::NormalizationVisitFailure) -> Self {
+        use crate::model::accounting::NormalizationVisitFailure;
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Admission(AdmissionFailure::Refused(
+                Box::new(crate::model::observation::normalization_limit_record(&limit)),
+            )),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
 /// S3 operations that assemble checked types from an admitted model. Every
 /// read runs under the caller's `bounds` (which carry its cancellation) and
 /// retains under its `storage`.
@@ -121,7 +133,7 @@ impl StateModelAssembly for StateModel {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<&TypeEnvironment, StateObjectTypesFailure> {
-        use crate::model::accounting::NormalizationChargePoint;
+        use crate::model::accounting::NormalizationStage;
         let exact = Exact::new(bounds, storage);
         let mut read: Option<TypeEnvironment> = None;
         for source in sources {
@@ -141,16 +153,11 @@ impl StateModelAssembly for StateModel {
                     ))
                 })?;
             owner
-                .charge_reference_work(
-                    NormalizationChargePoint::NormalizeDeclaration,
+                .visit_normalization(
+                    NormalizationStage::NormalizeDeclaration,
                     u64::try_from(dense_declaration_count(view)).unwrap_or(u64::MAX)
                         .saturating_add(original_union_key_work(types)),
-                )
-                .map_err(|incomplete| {
-                    StateObjectTypesFailure::Admission(AdmissionFailure::Refused(Box::new(
-                        crate::model::observation::normalization_limit_record(&incomplete),
-                    )))
-                })?;
+                )?;
             let environment = filament_semantic_value::declaration::TypeEnvironmentLimits {
                 ancestor_steps: owner.normalization_limits().ancestor_steps,
             };
@@ -195,7 +202,7 @@ impl StateModelAssembly for StateModel {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<&TypeEnvironment, StateObjectTypesFailure> {
-        use crate::model::accounting::NormalizationChargePoint;
+        use crate::model::accounting::NormalizationStage;
         let owners = self.normalized_models.clone().ok_or_else(|| {
             StateObjectTypesFailure::Admission(observation_admission(
                 "state-object-types-need-retained-owners",
@@ -211,16 +218,11 @@ impl StateModelAssembly for StateModel {
                 continue;
             }
             owner
-                .charge_reference_work(
-                    NormalizationChargePoint::NormalizeDeclaration,
+                .visit_normalization(
+                    NormalizationStage::NormalizeDeclaration,
                     u64::try_from(declarations).unwrap_or(u64::MAX)
                         .saturating_add(original_union_key_work(types)),
-                )
-                .map_err(|incomplete| {
-                    StateObjectTypesFailure::Admission(AdmissionFailure::Refused(Box::new(
-                        crate::model::observation::normalization_limit_record(&incomplete),
-                    )))
-                })?;
+                )?;
             let environment = filament_semantic_value::declaration::TypeEnvironmentLimits {
                 ancestor_steps: owner.normalization_limits().ancestor_steps,
             };

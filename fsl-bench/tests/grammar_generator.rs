@@ -127,9 +127,9 @@ fn an_internal_fault_is_an_oracle_violation() {
 #[trace("TC-903")]
 #[test]
 fn a_stage_limit_is_admitted_with_its_setting() {
-    let failure = StageFailure::Limit(LimitExceeded::new(Setting::S3WorkUnits, 4096, 4097));
+    let failure = StageFailure::Limit(LimitExceeded::new(Setting::S3Steps, 4096, 4097));
     match oracle(&Err(failure)) {
-        Ok(Verdict::Limit { setting }) => assert_eq!(setting, Setting::S3WorkUnits),
+        Ok(Verdict::Limit { setting }) => assert_eq!(setting, Setting::S3Steps),
         other => panic!("expected an admitted limit, got {other:?}"),
     }
 }
@@ -140,14 +140,14 @@ fn a_stage_limit_is_admitted_with_its_setting() {
 #[test]
 fn an_unlocated_limit_refusal_is_admitted_with_its_setting() {
     let refusal = fsl_replay::spine::CompileRefusal::Limit(LimitExceeded::new(
-        Setting::S3WorkUnits,
+        Setting::S3Steps,
         4096,
         4097,
     ));
     assert!(refusal.limit().is_some());
     assert!(refusal.region().is_none());
     match refused(refusal) {
-        Ok(Verdict::Limit { setting }) => assert_eq!(setting, Setting::S3WorkUnits),
+        Ok(Verdict::Limit { setting }) => assert_eq!(setting, Setting::S3Steps),
         other => panic!("expected an admitted limit, got {other:?}"),
     }
 }

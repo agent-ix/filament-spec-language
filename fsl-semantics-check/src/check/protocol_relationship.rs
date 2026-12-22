@@ -222,7 +222,7 @@ pub(crate) fn check(
         };
         let end = |key: &DeclarationKey| model.object_type_id(key).map(ValueType::Reference);
         use crate::model::systems::{ConnectionCheckOutcome, ConnectionOutcome};
-        match model.connection_admission(&record.key) {
+        match model.connection_admission(&record.key, exact.bounds().cancel()) {
             Some(ConnectionCheckOutcome::Completed(ConnectionOutcome::Refused(failures))) => {
                 for failure in failures {
                     refusals.push((
@@ -266,6 +266,15 @@ pub(crate) fn check(
                     },
                 ));
                 continue;
+            }
+            Some(ConnectionCheckOutcome::Stopped(stop)) => {
+                return Err(vec![(
+                    target.span,
+                    SemanticCheckRefusal {
+                        location: Location::root(Origin::Expression),
+                        cause: Box::new(CheckCause::Stopped(stop)),
+                    },
+                )]);
             }
             Some(ConnectionCheckOutcome::Completed(ConnectionOutcome::Admitted)) | None => {}
         }

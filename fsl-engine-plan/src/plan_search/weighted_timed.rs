@@ -370,7 +370,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 let claim = timing.evidence(self.ctx, &cell).map_err(|original| {
                     Stop::Cause(self.ops.timed_region_stop(original, self.ctx))
                 })?;
-                self.charge(super::PlanLimit::MaxWork)?;
+                self.poll()?;
                 let scenarios = project_support(
                     system,
                     &self.nodes[parent].scenarios,

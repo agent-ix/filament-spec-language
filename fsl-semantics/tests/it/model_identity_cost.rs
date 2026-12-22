@@ -99,20 +99,20 @@ fn edges(nodes: &[Node]) -> u64 {
 
 struct Counters {
     facts: u64,
-    work_units: u64,
+    steps: u64,
     declarations: u64,
 }
 
 fn counters(nodes: &[Node]) -> Counters {
     let (outcome, meter) =
-        crate::kernel::normalize_with_meter(&package(nodes), ModelNormalizationLimits::default());
+        crate::kernel::normalize_with_steps(&package(nodes), ModelNormalizationLimits::default());
     match outcome {
         NormalizeOutcome::Completed(_) => {}
         other => panic!("the shape completes at the defaults, got {other:?}"),
     }
     Counters {
         facts: meter.consumed(NormalizationLimitKind::DerivationFacts),
-        work_units: meter.consumed(NormalizationLimitKind::WorkUnits),
+        steps: meter.consumed(NormalizationLimitKind::Steps),
         declarations: meter.consumed(NormalizationLimitKind::EffectiveDeclarations),
     }
 }
@@ -123,7 +123,7 @@ fn assert_closed_formulas(nodes: &[Node]) {
     let counters = counters(nodes);
     assert_eq!(counters.declarations, types);
     assert_eq!(counters.facts, types + edges, "types plus edges");
-    assert_eq!(counters.work_units, 3 * types + 2 * edges, "3V + 2E");
+    assert_eq!(counters.steps, 3 * types + 2 * edges, "3V + 2E");
 }
 
 /// TC-1024 steps 1 to 4: chains, a 500-layer ladder whose paths are

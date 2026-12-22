@@ -891,19 +891,25 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
         small.states = 1;
         assert!(matches!(
             check_with(&world, "Likely", &bytes, small),
-            Err(ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::States,
-                ..
-            })
+            Err(ProbabilityDocumentError::Stopped(ref stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::SearchLimit
+                    && stop.setting == Some("exact_prob.max_states")
+                    && stop.position == Some(fsl_foundation::stop_record::RoutePosition {
+                        kind: "state",
+                        index: 1,
+                    })
         ));
         let mut small = limits();
         small.edges = 1;
         assert!(matches!(
             check_with(&world, "Likely", &bytes, small),
-            Err(ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::Edges,
-                ..
-            })
+            Err(ProbabilityDocumentError::Stopped(ref stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::SearchLimit
+                    && stop.setting == Some("exact_prob.max_transitions")
+                    && stop.position == Some(fsl_foundation::stop_record::RoutePosition {
+                        kind: "edge",
+                        index: 1,
+                    })
         ));
         let cancel = Cancel::new();
         let mut tight = limits();
@@ -1870,22 +1876,46 @@ fn setters() -> Vec<(&'static str, Setter)> {
 fn is_cause(label: &str, error: &ProbabilityDocumentError, bound: u64) -> bool {
     use ProbabilityDocumentLimit as L;
     match (label, error) {
-        ("bytes", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::Bytes,
+        ("bytes", ProbabilityDocumentError::Stopped(record)) => {
+            record.cause == fsl_foundation::stop_record::StopCause::InputLimit
+                && record.setting == Some(L::Bytes.setting())
+                && record.bound == Some(bound)
+                && record.needed.as_ref().is_some_and(|needed|
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
+        }
         ("storage", ProbabilityDocumentError::Stopped(record)) => {
             record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                && record.setting.as_deref() == Some("exact_prob.storage_bytes")
+                && record.setting == Some("certificate_check.max_working_bytes")
                 && record.bound == Some(bound)
                 && record.needed.is_some_and(|needed|
                     needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
         }
-        ("states", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::States,
-        ("edges", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::Edges,
-        ("scalar bits", ProbabilityDocumentError::Limit { limit, .. }) => *limit == L::RationalBits,
-        ("scalar bits", ProbabilityDocumentError::IntegerText { .. }) => true,
+        ("states", ProbabilityDocumentError::Stopped(record)) => {
+            record.cause == fsl_foundation::stop_record::StopCause::SearchLimit
+                && record.setting == Some(L::States.setting())
+                && record.bound == Some(bound)
+                && record.position == Some(fsl_foundation::stop_record::RoutePosition {
+                    kind: "state",
+                    index: bound,
+                })
+        }
+        ("edges", ProbabilityDocumentError::Stopped(record)) => {
+            record.cause == fsl_foundation::stop_record::StopCause::SearchLimit
+                && record.setting == Some(L::Edges.setting())
+                && record.bound == Some(bound)
+                && record.position == Some(fsl_foundation::stop_record::RoutePosition {
+                    kind: "edge",
+                    index: bound,
+                })
+        }
         ("scalar bits", ProbabilityDocumentError::Stopped(record)) => {
             record.cause == fsl_foundation::stop_record::StopCause::ValueLimit
-                && record.setting.as_deref() == Some("value.integer_bits")
+                && record.setting == Some(L::RationalBits.setting())
+                && record.bound == Some(bound)
+                && record.needed.as_ref().is_some_and(|needed|
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Bits)
         }
+        ("scalar bits", ProbabilityDocumentError::IntegerText { .. }) => true,
         _ => false,
     }
 }
@@ -1981,21 +2011,12 @@ fn exhausting_a_ceiling_stops_with_its_own_typed_cause_at_every_observable_stage
         }
     };
     // Admission-time ceilings stop before the first stage or in original
-    // admission; the cumulative ceilings stop in every later stage that
-    // allocates or sums.
+    // admission; cumulative ceilings can stop in each later stage that
+    // allocates or sums. FR-201-AC-63 requires the typed cause at every stop.
     has("bytes", &["None"]);
     has("states", &["None"]);
     has("edges", &["OriginalAdmission"]);
-    has(
-        "storage",
-        &[
-            "OriginalAdmission",
-            "Components",
-            "CertificateGraph",
-            "Rows",
-            "ActionSums",
-        ],
-    );
+    has("storage", &["None"]);
     has("scalar bits", &["OriginalAdmission"]);
 }
 
@@ -2545,7 +2566,12 @@ fn cyclic_state_proof_document_refuses_multiple_bindings_directly() {
         &item_exec,
     );
     assert!(
-        matches!(result, Err(ProbabilityDocumentError::Unsupported)),
+        matches!(
+            result,
+            Err(ProbabilityDocumentError::Graph(
+                fsl_replay::ExactProbabilityGraphError::UnsupportedBinding
+            ))
+        ),
         "the proof-document construction path refuses multi-binding state graphs: {result:?}"
     );
 }

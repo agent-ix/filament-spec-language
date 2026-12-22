@@ -264,8 +264,8 @@ impl<M: MemoryModel> RecordingFunds for NativeFunds<'_, '_, '_, M> {
     }
 }
 
-/// The funding and definition-reading callbacks of one raw assessment.
-pub(super) struct RecordingCharges<'s> {
+/// The storage admission and definition-reading callbacks of one raw assessment.
+pub(super) struct RecordingCallbacks<'s> {
     pub(super) funds: &'s mut dyn RecordingFunds,
     pub(super) definition: &'s mut (dyn FnMut(
         &ObservationEvidence,

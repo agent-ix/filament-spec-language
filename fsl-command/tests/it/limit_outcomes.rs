@@ -109,7 +109,7 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
     // Evaluation work is bounded by the route context rather than setting operands.
     for name in names
         .into_iter()
-        .filter(|setting| !setting.name().ends_with("work_units"))
+        .filter(|setting| !setting.name().ends_with("steps"))
     {
         // The same parser a caller goes through decides which counts must be positive.
         let bound = u64::from(name.is_positive_count());
@@ -207,12 +207,13 @@ impl fsl_analyze::analyze::document::Negotiate for CancelAtNegotiation<'_> {
         &self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         self.0.cancel(CancelCause::Requested);
-        Fr290.negotiate(item, candidates)
+        Fr290.negotiate(item, candidates, _owner)
     }
 }
 

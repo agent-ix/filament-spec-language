@@ -13,7 +13,7 @@ use fsl_semantics::source::ModelTimeSource;
 
 use super::PlanRoot;
 
-mod charge;
+mod admission;
 
 /// Original canonical model-step order value, admitted by the FSL producer.
 /// Its node components are original checker keys, not final writer addresses.
@@ -145,7 +145,7 @@ impl Selection for OriginalSelection {
     }
 }
 
-impl Selection for super::progress::charge::Charge<'_> {
+impl Selection for super::progress::admission::SelectionBudget<'_> {
     type Error = super::PlanAuthorityRefusal;
     fn poll(&mut self) -> Result<(), Self::Error> {
         self.poll()
@@ -190,12 +190,12 @@ impl Selection for super::progress::charge::Charge<'_> {
     }
 }
 
-pub(super) fn selected_time_source_charged<'a>(
+pub(super) fn selected_time_source_bounded<'a>(
     root: &'a PlanRoot,
-    charge: &mut super::progress::charge::Charge<'_>,
+    selection_budget: &mut super::progress::admission::SelectionBudget<'_>,
 ) -> Result<(&'a CheckedTemporalClauseNode, &'a ModelTimeSource, usize), super::PlanAuthorityRefusal>
 {
-    select_time_source(root, charge)
+    select_time_source(root, selection_budget)
 }
 
 fn select_time_source<'a, Policy: Selection>(
@@ -270,13 +270,13 @@ impl PlanRoot {
         self.model_step_order_with_period(limits, None, bounds, storage)
     }
 
-    pub(super) fn model_step_order_with_period_charged(
+    pub(super) fn model_step_order_with_period_bounded(
         &self,
         limits: Limits,
         admitted_period: Option<&filament_contract_model::CheckedRational>,
-        budget: &mut super::progress::charge::Charge<'_>,
+        budget: &mut super::progress::admission::SelectionBudget<'_>,
     ) -> Result<ModelStepOrder, super::PlanAuthorityRefusal> {
-        let (_, source, _) = selected_time_source_charged(self, budget)?;
+        let (_, source, _) = selected_time_source_bounded(self, budget)?;
         if matches!(source.source, TimeSourceKind::Tick { .. }) && admitted_period.is_none() {
             return Err(super::PlanAuthorityRefusal::FinalEmission);
         }
@@ -287,7 +287,7 @@ impl PlanRoot {
             )),
         };
         let value = order_value(source, period, |key| budget.node_id(key))?;
-        charge::encode(&value, limits, budget)
+        admission::encode(&value, limits, budget)
     }
 
     // Only the same-emission constructor supplies an already compared IR period.

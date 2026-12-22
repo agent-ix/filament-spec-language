@@ -18,6 +18,91 @@ use serde_json::{json, Value};
 
 use crate::counter::{clause_text, document, unit_text, CONTRACT};
 
+/// Test entry for callers that begin with limits and a cancellation handle.
+/// Production settlement paths pass their already-created execution context.
+pub(crate) fn settle_run_for_test(
+    run: fsl_analyze::analyze::document::AnalyzeRun<'_>,
+    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    cancel: &filament_exact::Cancel,
+) -> Result<
+    fsl_analyze::analyze::document::SettledRun,
+    fsl_analyze::analyze::document::AnalyzeDocumentError,
+> {
+    let root = run.limits.route_root(cancel);
+    let mut owner = root.exec();
+    fsl_analyze::analyze::document::settle_run(run, negotiate, &mut owner)
+}
+
+pub(crate) fn settle_run_with_checkpoint_for_test(
+    run: fsl_analyze::analyze::document::AnalyzeRun<'_>,
+    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    cancel: &filament_exact::Cancel,
+    operation: fsl_replay::Operation,
+    checkpoint: fsl_analyze::analyze::ItemCheckpoint<'_>,
+) -> Result<
+    fsl_analyze::analyze::document::SettledRun,
+    fsl_analyze::analyze::document::AnalyzeDocumentError,
+> {
+    let root = run.limits.route_root(cancel);
+    let mut owner = root.exec();
+    fsl_analyze::analyze::document::settle_run_with_checkpoint(
+        run,
+        negotiate,
+        &mut owner,
+        operation,
+        checkpoint,
+    )
+}
+
+pub(crate) fn settle_run_with_temporal_smt_outcomes_for_test(
+    run: fsl_analyze::analyze::document::AnalyzeRun<'_>,
+    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    cancel: &filament_exact::Cancel,
+    evidence: Vec<fsl_analyze::analyze::document::TemporalSmtOutcomeEvidence>,
+) -> Result<
+    fsl_analyze::analyze::document::SettledRun,
+    fsl_analyze::analyze::document::AnalyzeDocumentError,
+> {
+    let root = run.limits.route_root(cancel);
+    let mut owner = root.exec();
+    fsl_analyze::analyze::document::settle_run_with_temporal_smt_outcomes(
+        run,
+        negotiate,
+        &mut owner,
+        evidence,
+    )
+}
+
+pub(crate) fn analyze_document_for_test(
+    run: fsl_analyze::analyze::document::AnalyzeRun<'_>,
+    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    cancel: &filament_exact::Cancel,
+) -> Result<(serde_json::Value, u8), fsl_analyze::analyze::document::AnalyzeDocumentError> {
+    let root = run.limits.route_root(cancel);
+    let mut owner = root.exec();
+    fsl_analyze::analyze::document::analyze_document(run, negotiate, &mut owner)
+}
+
+pub(crate) fn with_admitted_analyze_for_test<'a, R>(
+    run: fsl_analyze::analyze::document::AnalyzeRun<'a>,
+    registry: &'a fsl_route::Registry,
+    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    cancel: &'a filament_exact::Cancel,
+    visit: impl FnOnce(
+        fsl_analyze::analyze::document::AdmittedAnalyze<'_, fsl_analyze::analyze::document::AnalyzeDocumentError>,
+    ) -> R,
+) -> Result<R, fsl_analyze::analyze::document::AnalyzeDocumentError> {
+    let root = run.limits.route_root(cancel);
+    let mut owner = root.exec();
+    fsl_analyze::analyze::document::with_admitted_analyze(
+        run,
+        registry,
+        negotiate,
+        &mut owner,
+        visit,
+    )
+}
+
 /// The output owner of the explicitly supplied analysis request limits.
 pub(crate) fn output_admission_for_limits(
     limits: &fsl_analyze::analyze::AnalyzeLimits,
@@ -206,6 +291,7 @@ impl fsl_analyze::analyze::document::Negotiate for Fr290 {
         &self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -765,7 +851,7 @@ pub(crate) fn native_with_search_controls_cancel(
         &limits,
         &mut crate::route::TestRoot::with_limits(limits.value, cancel).exec(),
     );
-    settle_run(
+    crate::analyze_cli_support::settle_run_for_test(
         AnalyzeRun {
             source_observation: input.source_observation,
             package,

@@ -507,6 +507,7 @@ mod tests {
         let mut resources = TaskReplayResources {
             exec: &mut exec,
             identity: IdentityLimits::default(),
+            storage: crate::certificate::resources::checker_storage(1_073_741_824),
         };
         let Err(TaskReplayResourceRefusal::Stopped(record)) = Scope::borrow(&mut resources) else {
             panic!("a cancelled route opens no scope");
@@ -519,6 +520,7 @@ mod tests {
         let mut resources = TaskReplayResources {
             exec: &mut exec,
             identity: IdentityLimits::default(),
+            storage: crate::certificate::resources::checker_storage(1_073_741_824),
         };
         let scope = Scope::borrow(&mut resources).expect("an uncancelled handle");
         assert!(funding::spend(&scope, 10).is_ok());

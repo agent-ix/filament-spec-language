@@ -12,7 +12,7 @@ use filament_semantic_value::declaration::ObjectTypeDeclaration;
 use fsl_semantics::check::{
     checked_dispatch_operation, AdmittedModel, DispatchRoot, OperationClauses,
 };
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationSteps};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Multiplicity, NativeValueType, ObjectTypeRecord,
@@ -425,7 +425,7 @@ fn acme_dispatch_package(root: &str) -> CheckedPackage {
         None,
         Expression::boolean(true),
     );
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
     let mut declarations = checked_dispatch_operation(
         &view,
         fsl_semantics::check::model_type_environment("fixture", &view, &bounds, &storage).unwrap(),

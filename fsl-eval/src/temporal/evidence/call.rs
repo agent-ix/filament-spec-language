@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-516: the temporal evidence call, `evaluate_temporal_evidence`.
 //!
-//! The call refuses before it charges anything (a refused binding, control,
-//! progress, relation, delivery contradiction or trigger selection is
-//! `Err(CallFailure::Admission)` with an empty charge log), then admits the
+//! The call resolves refused bindings, control, progress, relations,
+//! delivery contradictions and trigger selection as `Err(CallFailure::Admission)`
+//! before it admits the
 //! clause, resolves the instances (FR-524), assesses the one the request's
 //! `trigger` names under the finite-window evaluator (FR-501) and chains the
 //! result to its predecessor (FR-526).
@@ -41,7 +41,7 @@ use crate::context::EvalContext;
 use crate::temporal::finite_window::{
     evaluate_finite_window_at, Basis, ClockCover, IndeterminateReason, LowerBoundary,
     ProgressedRefusal, SampleProgress, TimestampedObservation, TimestampedTrace, Valuation,
-    Watermark, WindowCharge, WindowClock, WindowProgress, WindowUnit, WindowVerdict,
+    Watermark, WindowVisitAdmission, WindowClock, WindowProgress, WindowVisit, WindowVerdict,
 };
 use crate::temporal::ledger::{
     ObservedPosition, ProgressAssertion, ProgressClosure, ProgressCompleteness,
@@ -248,7 +248,7 @@ fn incomplete_of(stop: EvidenceStop) -> EvidenceIncomplete {
 ///
 /// # Errors
 ///
-/// `Err(CallFailure::Admission)` with an empty charge log for a refused
+/// `Err(CallFailure::Admission)` for a refused
 /// binding (FR-522), a control that does not map to the clause, a progress
 /// contradiction (FR-502), a relation refusal (FR-526), a delivery
 /// contradiction (FR-524) or a `trigger-required` / `trigger-unknown`
@@ -437,7 +437,7 @@ fn admit<'a>(
 }
 
 /// Refuse a sample of a kind its package aggregate does not consume before
-/// the call charges any work (FR-516-AC-50).
+/// the call begins the evaluation (FR-516-AC-50).
 fn admit_aggregate_samples(
     formula: &crate::temporal::facts::ClauseFormula,
     request: &EvidenceRequest,
@@ -477,7 +477,7 @@ fn admit_aggregate_samples(
 }
 
 /// Refuse a valuation keyed by an atom the clause's formula does not have,
-/// before the call charges any work (FR-043-AC-16 `OperandNotInFormula`, on
+/// before the call begins the evaluation (FR-043-AC-16 `OperandNotInFormula`, on
 /// the request's atom keys). Such a key is never read, so admitting it would
 /// let it change `input_identity` without meaning anything.
 fn admit_valuation_atoms(
@@ -1060,14 +1060,14 @@ fn result_bytes(outcome: &Outcome, facts: &Facts<'_>) -> (u64, u64) {
     totals(&lengths)
 }
 
-/// Counts the evaluator's units on the call's counters; the evaluator
-/// dispatches the execution context itself.
-struct UnitCharger<'c> {
+/// Admits the evaluator's visits against the call's stage bounds.
+/// The evaluator dispatches the execution context itself.
+struct WindowVisits<'c> {
     counts: &'c mut Counts,
     stop: Option<EvidenceStop>,
 }
 
-impl UnitCharger<'_> {
+impl WindowVisits<'_> {
     fn count(&mut self, visit: Visit) -> Result<(), Box<StopRecord>> {
         match self.counts.count(visit) {
             Ok(()) => Ok(()),
@@ -1080,15 +1080,15 @@ impl UnitCharger<'_> {
     }
 }
 
-impl WindowCharge for UnitCharger<'_> {
-    fn charge(&mut self, unit: WindowUnit) -> Result<(), Box<StopRecord>> {
-        let visit = match unit {
-            WindowUnit::Step => Visit::Step,
-            WindowUnit::Scan => Visit::Scan,
-            WindowUnit::Lookup => Visit::Lookup,
-            WindowUnit::SilentLookup => Visit::SilentLookup,
-            WindowUnit::SilentStep => Visit::SilentStep,
-            WindowUnit::SilentScan => Visit::SilentScan,
+impl WindowVisitAdmission for WindowVisits<'_> {
+    fn admit_visit(&mut self, visit: WindowVisit) -> Result<(), Box<StopRecord>> {
+        let visit = match visit {
+            WindowVisit::Step => Visit::Step,
+            WindowVisit::Scan => Visit::Scan,
+            WindowVisit::Lookup => Visit::Lookup,
+            WindowVisit::SilentLookup => Visit::SilentLookup,
+            WindowVisit::SilentStep => Visit::SilentStep,
+            WindowVisit::SilentScan => Visit::SilentScan,
         };
         self.count(visit)
     }
@@ -1746,7 +1746,7 @@ fn assess(
     Ok(outcome)
 }
 
-/// What the admission established before the first charge.
+/// What the admission established before instance evaluation.
 struct Prepared {
     scope: TriggerScope,
     input: ActivationInput,
@@ -1776,7 +1776,7 @@ fn run_instance(
         call.assess(trigger.as_bytes());
     }
     let (bytes, longest) = request_bytes(request);
-    if let Err(limit) = call.charge(&[
+    if let Err(limit) = call.admit_counts(&[
         (EvidenceCounter::RequestBytes, bytes),
         (EvidenceCounter::MemberBytes, longest),
     ]) {
@@ -1807,13 +1807,13 @@ fn run_instance(
                 .map(|trigger| trigger.as_bytes().into()),
         })));
     };
-    if let Err(limit) = call.charge(&[(EvidenceCounter::Lineage, lineage)]) {
+    if let Err(limit) = call.admit_counts(&[(EvidenceCounter::Lineage, lineage)]) {
         return Ok(Outcome::stopped(EvidenceIncomplete::Limit(limit)));
     }
     let activation = match activate(shape, &facts.obligation, input.clone(), call) {
         Ok(activation) => activation,
         Err(ActivationStop::Contradiction(_) | ActivationStop::Surplus(_)) => {
-            return Err(fault("refusals-precede-charges"));
+            return Err(fault("refusals-precede-instance-evaluation"));
         }
         Err(ActivationStop::Stop(stop)) => return Ok(Outcome::stopped(incomplete_of(stop))),
     };
@@ -1894,12 +1894,12 @@ fn run_instance(
     if outcome.incomplete.is_none() {
         outcome.ledger = Some(activation.ledger);
         let (bytes, longest) = result_bytes(&outcome, facts);
-        let charged = call.charge(&[
+        let admitted = call.admit_counts(&[
             (EvidenceCounter::Support, outcome.support.len() as u64),
             (EvidenceCounter::ResultBytes, bytes),
             (EvidenceCounter::MemberBytes, longest),
         ]);
-        if let Err(limit) = charged {
+        if let Err(limit) = admitted {
             outcome = Outcome::stopped(EvidenceIncomplete::Limit(limit));
         }
     }
@@ -2004,22 +2004,22 @@ fn evaluate(
         insufficient: Vec::new(),
     };
     let (counts, ctx) = call.parts();
-    let mut charger = UnitCharger { counts, stop: None };
+    let mut visits = WindowVisits { counts, stop: None };
     let evaluation = evaluate_finite_window_at(
         clause_facts,
         trace,
         activation_position,
         &mut letters,
-        &mut charger,
+        &mut visits,
         ctx,
     );
-    let stop = charger.stop.take();
+    let stop = visits.stop.take();
     let evaluation = match evaluation {
         Ok(evaluation) => evaluation,
         Err(refused) => {
             if let Some(evicted) = letters.evicted.take() {
                 // One `evicted` visit for the hit (FR-524); the result is an
-                // `Incomplete`, whichever charge stops it.
+                // `Incomplete`, whichever limit stops it.
                 return Ok(Outcome::stopped(match call.visit(Visit::Evicted) {
                     Ok(()) => evicted,
                     Err(stop) => incomplete_of(stop),
@@ -2038,7 +2038,7 @@ fn evaluate(
                 )),
                 // A refusal of the evaluation itself (for example two
                 // positions of one stamp with no usable order) is a result
-                // of a call that ran, not a refusal before any charge.
+                // of a call that ran after admission.
                 other => {
                     let (kind, detail) = refusal_kind(&other);
                     let mut outcome = Outcome::of(ActivationState::Active).with_non_value(
@@ -2414,7 +2414,7 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
     }
 }
 
-/// A kernel `stop` of reading the call's subject before any charge: a
+/// A kernel `stop` while reading the call's subject during admission: a
 /// cancellation is the call's own `Cancelled`; any other stop is carried
 /// unchanged as the call's storage stop of its request (parameter 0).
 pub(super) fn subject_stop(stop: Stop) -> CallFailure {

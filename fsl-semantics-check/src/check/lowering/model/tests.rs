@@ -650,7 +650,7 @@ fn dispatch_with(acme: &Acme, root: &str, clauses: &OperationClauses) -> Package
         clauses,
         fixture_source(),
         "fixture".to_owned(),
-        &mut crate::model::accounting::NormalizationMeter::new(ModelNormalizationLimits::default()),
+        &mut crate::model::accounting::NormalizationSteps::new(ModelNormalizationLimits::default()),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         bounds(),
         storage(),

@@ -13,7 +13,7 @@ use super::PlanAuthorityRefusal;
 
 /// Borrows the route's bounds and live storage owner; holds the lease of the
 /// bytes this selection reserved.
-pub(in crate::monitor_root) struct Charge<'route> {
+pub(in crate::monitor_root) struct SelectionBudget<'route> {
     pub(in crate::monitor_root) bounds: &'route Bounds,
     pub(in crate::monitor_root) storage: &'route StorageBudget,
     held: Option<StorageLease>,
@@ -25,7 +25,7 @@ fn unrepresentable() -> Stop {
     })
 }
 
-impl<'route> Charge<'route> {
+impl<'route> SelectionBudget<'route> {
     pub(in crate::monitor_root) fn new(
         bounds: &'route Bounds,
         storage: &'route StorageBudget,

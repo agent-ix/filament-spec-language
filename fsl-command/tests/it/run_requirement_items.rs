@@ -1104,12 +1104,13 @@ impl fsl_analyze::analyze::document::Negotiate for Counting {
         &self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         self.negotiations.fetch_add(1, Ordering::SeqCst);
-        fsl_analyze::analyze::document::Negotiate::negotiate(&Fr290, item, candidates)
+        fsl_analyze::analyze::document::Negotiate::negotiate(&Fr290, item, candidates, _owner)
     }
 }
 

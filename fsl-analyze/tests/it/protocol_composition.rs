@@ -854,7 +854,7 @@ fn kernel_replay_items_without(
         },
         form: None,
     };
-    let settled = settle_run(
+    let settled = crate::analyze_cli_support::settle_run_for_test(
         AnalyzeRun {
             source_observation: Some(source_observation),
             selections: &[],

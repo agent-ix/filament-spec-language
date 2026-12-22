@@ -351,6 +351,7 @@ mod tests {
             let mut resources = CheckerResources {
                 exec: &mut exec,
                 identity: IdentityLimits::default(),
+                storage: crate::certificate::resources::checker_storage(1_073_741_824),
             };
             let scope = Scope::borrow(&mut resources).unwrap();
             let declarations = [("N", "other"), ("M", "own"), ("O", "third")]

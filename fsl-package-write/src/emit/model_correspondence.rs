@@ -16,7 +16,7 @@ use fsl_semantics::model::view_declarations::DeclarationRef;
 use ix_trace_rs::implements;
 
 use super::{
-    node_id, push_scalar_type, source_artifact, Admission, EmitRefusal, OutputMeter, GRAPH_V2,
+    node_id, push_scalar_type, source_artifact, Admission, EmitRefusal, OutputSteps, GRAPH_V2,
 };
 
 /// Append one model-correspondence node per `model_root` that has an admitted
@@ -39,7 +39,7 @@ pub(super) fn append<'a>(
     regions: &impl Fn(&filament_semantic_value::location::ExpressionLocation) -> Option<SourceRegion>,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
-    meter: &mut OutputMeter,
+    meter: &mut OutputSteps,
     admission: Admission<'_>,
 ) -> Result<
     Vec<(

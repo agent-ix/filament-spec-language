@@ -125,11 +125,17 @@ fn the_edge_ceiling_is_reported_when_the_second_edge_exceeds_it() {
     assert!(
         matches!(
             stopped,
-            Err(fsl_replay::ProbabilityDocumentError::Limit {
-                limit: fsl_replay::ProbabilityDocumentLimit::Edges,
-                bound: 1,
-                actual: 2,
-            })
+            Err(fsl_replay::ProbabilityDocumentError::Stopped(ref record))
+                if record.cause == fsl_foundation::stop_record::StopCause::SearchLimit
+                    && record.setting == Some("exact_prob.max_transitions")
+                    && record.bound == Some(1)
+                    && record.position == Some(fsl_foundation::stop_record::RoutePosition {
+                        kind: "edge",
+                        index: 1,
+                    })
+                    && record.needed.as_ref().is_some_and(|needed|
+                        needed.unit == fsl_foundation::stop_record::StopUnit::Count
+                            && needed.amount == filament_exact::Needed::Exact(2))
         ),
         "{stopped:?}"
     );

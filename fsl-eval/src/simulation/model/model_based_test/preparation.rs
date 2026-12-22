@@ -31,17 +31,14 @@ fn find_prepared(
     positions: u64,
     preparation: &mut InputPreparation<'_>,
 ) -> Result<Option<usize>, InputPreparationFailure> {
-    preparation.work(1)?;
+    preparation.poll()?;
     for (index, entry) in cache.entries.iter().enumerate() {
-        preparation.work(1)?;
+        preparation.poll()?;
         if entry.positions != positions {
             continue;
         }
         if let Some(origin) = origin {
-            preparation.work(
-                1 + origin.role().as_str().len() as u128
-                    + entry.claim.origin().role().as_str().len() as u128,
-            )?;
+            preparation.poll()?;
             if entry.claim.origin() != origin {
                 continue;
             }
@@ -346,11 +343,10 @@ impl super::super::PackageModelInput<'_> {
                     request.position_limit,
                     preparation,
                 )?;
-                if let Some(index) = found {
-                    preparation.work((cache.entries.len() - index) as u128)?;
+                if found.is_some() {
+                    preparation.poll()?;
                 }
-                preparation.storage(
-                    1,
+                preparation.reserve_bytes(
                     (std::mem::size_of::<Entry>() + key.origin().role().as_str().len()) as u128,
                 )?;
                 Ok(found)
@@ -397,7 +393,7 @@ impl super::super::PackageModelInput<'_> {
                         |preparation| {
                             let bytes = std::mem::size_of::<ValueTarget<'_>>()
                                 + 2 * std::mem::size_of::<usize>();
-                            preparation.storage(1, bytes as u128).map_err(Into::into)
+                            preparation.reserve_bytes(bytes as u128).map_err(Into::into)
                         },
                     )?;
                     PreparedTarget::Value(std::sync::Arc::new(target))
@@ -432,7 +428,7 @@ impl super::super::PackageModelInput<'_> {
                     .ok_or(InputPreparationFailure::Codec(
                         fsl_package_base::wire_id::WireGraphPreparationError::SizeOverflow,
                     ))?;
-                preparation.storage(1, requested as u128)?;
+                preparation.reserve_bytes(requested as u128)?;
                 Ok(())
             },
         )?;
@@ -458,7 +454,7 @@ impl super::super::PackageModelInput<'_> {
         storage: &StorageBudget,
     ) -> Result<&fsl_package_read::BarePackage<'_>, ModelBasedTestError> {
         self.fund_cache_access(node, "model-based-owner", bounds, storage, |preparation| {
-            preparation.work(index as u128 + 1)?;
+            preparation.poll()?;
             Ok(())
         })?;
         std::iter::once(self.package())
@@ -499,8 +495,8 @@ impl super::super::PackageModelInput<'_> {
                     preparation,
                 )?;
                 if let Some(index) = found {
-                    preparation.work(1)?;
-                    preparation.storage(1, std::mem::size_of::<PreparedTarget>() as u128)?;
+                    preparation.poll()?;
+                    preparation.reserve_bytes(std::mem::size_of::<PreparedTarget>() as u128)?;
                     Ok(Some(cache.entries[index].target.clone()))
                 } else {
                     Ok(None)
@@ -546,9 +542,9 @@ impl super::super::PackageModelInput<'_> {
                 };
                 match &cache.entries[index].target {
                     PreparedTarget::Temporal(target) => {
-                        preparation.work(1)?;
+                        preparation.poll()?;
                         preparation
-                            .storage(3, std::mem::size_of::<TemporalTarget<'_>>() as u128)?;
+                            .reserve_bytes(std::mem::size_of::<TemporalTarget<'_>>() as u128)?;
                         Ok(Some(target.clone()))
                     }
                     _ => Ok(None),

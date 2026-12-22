@@ -1077,7 +1077,7 @@ mod package_intake_tests {
         );
         for (refusal, bound) in [
             (
-                PackageClauseRefusal::Horizon(LimitExceeded::new(Setting::S3WorkUnits, 7, 8)),
+                PackageClauseRefusal::Horizon(LimitExceeded::new(Setting::S3Steps, 7, 8)),
                 7,
             ),
             (refusal, 0),
@@ -3088,6 +3088,8 @@ fn with_settled_items<'u, R>(
             "a selected function-target replay requires the caller-selected source observation identity",
         ));
     }
+    let root = routed.limits.route_root(settle.cancel);
+    let mut owner = root.exec();
     let run = AnalyzeRun {
         selections: routed.items.as_deref().unwrap_or_default(),
         package,
@@ -3107,7 +3109,7 @@ fn with_settled_items<'u, R>(
         let mut settled = settle_run_with_checkpoint(
             run,
             settle.negotiate,
-            settle.cancel,
+            &mut owner,
             fsl_replay::Operation::Prove,
             &|index| settle.checkpoint(index),
         )
@@ -3127,7 +3129,7 @@ fn with_settled_items<'u, R>(
         run,
         &registry,
         settle.negotiate,
-        settle.cancel,
+        &mut owner,
         &|index| settle.checkpoint(index),
         |admitted| {
             visit(admitted.map_settlement(|result| {
@@ -4012,7 +4014,7 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         }
         AnalyzeDocumentError::Accounting(_) => RunCause::AnalyzeFault,
         // A bound or an interruption of the run's own work is the run's stop.
-        AnalyzeDocumentError::Stopped(record) => {
+        AnalyzeDocumentError::Stopped { record, .. } => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
         }
         AnalyzeDocumentError::Kernel(stop) => input_stop_cause(

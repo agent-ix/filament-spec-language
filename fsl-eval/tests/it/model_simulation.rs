@@ -2131,9 +2131,14 @@ impl OrdersWorld {
     }
 
     fn system(&self) -> ModelSystem<'_> {
+        self.system_with_session(filament_eval::SessionLimits::default())
+    }
+
+    fn system_with_session(&self, session: filament_eval::SessionLimits) -> ModelSystem<'_> {
         ModelSystem::new(
             ModelSimulationRequest {
-                input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
+                input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package)
+                    .with_session_limits(session),
                 packages: &self.packages,
                 snapshots: &self.snapshots,
                 initial: vec![self.reference.clone()],
@@ -2157,6 +2162,16 @@ impl OrdersWorld {
         )
         .expect("the dispatch model admits")
     }
+}
+
+#[test]
+fn model_check_request_keeps_its_live_occurrence_limit() {
+    let world = OrdersWorld::new("pre Low using v on M::A::ready { self.ready() }");
+    let system = world.system_with_session(filament_eval::SessionLimits {
+        live_occurrences: 1,
+        ..filament_eval::SessionLimits::default()
+    });
+    assert_eq!(system.input().session_limits().live_occurrences, 1);
 }
 
 /// FR-188-AC-8 (TC-623 step 6): over `OrdersUndecided` (FR-120-AC-9's

@@ -62,7 +62,7 @@ use fsl_semantics::model::key::EffectiveId;
 use fsl_semantics::model::normalize::{normalize, EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::population::{
-    admit_binding, admit_invocation, AdmissionMeter, AdmissionOutcome, InvocationContext,
+    admit_binding, admit_invocation, AdmissionSteps, AdmissionOutcome, InvocationContext,
     InvocationDelta, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
     PopulationMember,
 };
@@ -372,7 +372,7 @@ fn fixture_f1_with_second_population() -> DomainPackage {
 }
 
 fn admitted_binding(view: &EffectiveView, document: &PopulationDocument) -> PopulationBinding {
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     match admit_binding(
         view,
         document,
@@ -540,8 +540,8 @@ fn l07_scenario() -> Scenario {
         declared_created: &[],
         declared_deleted: &["a2".to_owned()],
     };
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut pre_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut post_meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_invocation(
         context,
         &p1("test/orders"),
@@ -1380,7 +1380,7 @@ fn tc_227_checked_evaluate_uses_reflexive_coverage_without_query_walk() {
         members: Vec::new(),
     };
     let mut admission =
-        AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED.with_ancestor_steps(0));
+        AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED.with_ancestor_steps(0));
     let binding = match admit_binding(
         &view,
         &document,
@@ -3632,7 +3632,7 @@ fn tc_293_evaluator_resolves_population_id_through_recorded_correspondence() {
         model_identity: "test/orders".to_owned(),
         members: vec![member("a9", "model.A")],
     };
-    let mut meter1 = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut meter1 = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let b1_binding = match admit_binding(
         &view,
         &b1_document,
@@ -3646,7 +3646,7 @@ fn tc_293_evaluator_resolves_population_id_through_recorded_correspondence() {
         AdmissionOutcome::Admitted(binding) => binding,
         other => panic!("expected an admitted B1 binding, got {other:?}"),
     };
-    let mut meter2 = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut meter2 = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let b2_binding = match admit_binding(
         &view,
         &b2_document,
@@ -3838,7 +3838,7 @@ fn tc_295_population_type_pairing_checks_the_resolved_maximum() {
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
 
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &p1("test/orders"),
@@ -3928,7 +3928,7 @@ fn tc_295_population_maximum_mismatch_refuses_even_when_unconsumed() {
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
 
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &p1("test/orders"),
@@ -4081,7 +4081,7 @@ fn tc_391_call_refuses_a_population_maximum_mismatch_at_admission() {
         .expect("the universe has an identity");
     let a = type_id(&view, "model.A");
     let b = type_id(&view, "model.B");
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &p1("test/orders"),
@@ -4150,7 +4150,7 @@ fn model_query_refusal_reaches_the_caller_with_its_own_code() {
         model_identity: "test/orders".to_owned(),
         members: vec![member("a1", "model.A"), member("a2", "model.A")],
     };
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let binding = match admit_binding(
         &view,
         &document,
@@ -4230,7 +4230,7 @@ fn both_family_outcome_arms_reach_a_caller_through_the_s6a_seam() {
             model_identity: "test/orders".to_owned(),
             members,
         };
-        let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+        let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
         match admit_binding(
             &view,
             &document,
@@ -4304,7 +4304,7 @@ fn both_family_outcome_arms_reach_a_caller_through_the_s6a_seam() {
 /// `document` admitted under `p1`'s population key with no declared
 /// maximum: an unbounded population (FSpec FR-153-AC-9, ADR-014 §2).
 fn unbounded_binding(view: &EffectiveView, document: &PopulationDocument) -> PopulationBinding {
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     match admit_binding(
         view,
         document,
@@ -4708,7 +4708,7 @@ fn empty_admitted_member_faults_through_public_call_and_evaluate_with_exact_pref
     let domain = fixture_f1();
     let view = view_of(&domain);
     for object in ["", "valid"] {
-        let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+        let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
         let document = PopulationDocument {
             model_identity: "test/orders".to_owned(),
             members: vec![member(object, "model.A")],
@@ -5006,7 +5006,7 @@ pub(super) fn the_adapter_validates_a_population_request_by_its_declared_maximum
         .expect("the universe has an identity");
     let (a, b) = (type_id(&view, "model.A"), type_id(&view, "model.B"));
     let admit = |key: DeclarationKey, maximum: Option<u64>| {
-        let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+        let mut meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
         match admit_binding(
             &view,
             &p1("test/orders"),

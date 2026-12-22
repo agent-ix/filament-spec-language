@@ -89,7 +89,7 @@ fn prepare_stops_at_a_compile_work_unit_or_code_byte_limit() {
     let package = package_of(SOURCE);
     for limits in [
         PrepareLimits {
-            compile_work_units: 0,
+            compile_steps: 0,
             ..PrepareLimits::default()
         },
         PrepareLimits {

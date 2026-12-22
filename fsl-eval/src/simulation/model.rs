@@ -278,12 +278,12 @@ impl<'k> SelectedKeys<'k> for BTreeSet<&'k str> {
 
 /// The selected keys of a bounded listing: cancellation is polled at each
 /// inspection and byte comparison, and capacity is reserved before it grows.
-struct MeteredKeys<'k, 'b, 'm> {
+struct BoundedKeys<'k, 'b, 'm> {
     budget: &'b fsl_eval_kernel::policy_budget::Budget<'m, crate::automaton::PolicyStateError>,
     keys: Vec<&'k str>,
 }
 
-impl<'k> SelectedKeys<'k> for MeteredKeys<'k, '_, '_> {
+impl<'k> SelectedKeys<'k> for BoundedKeys<'k, '_, '_> {
     type Stop = crate::automaton::PolicyStateError;
     fn inspect_state(&mut self) -> Result<(), Self::Stop> {
         self.budget.work(1)
@@ -462,8 +462,8 @@ pub enum NoClaimInstances {
     NoInstance,
 }
 
-/// `resource_exhausted`/`insufficient-next-charge`: a candidate count, or an
-/// evaluation meter, ran out (FR-120 "Post-states", "Contract clauses").
+/// `resource_exhausted`/`insufficient-next-charge`: a named candidate or
+/// evaluation resource bound was exceeded (FR-120 "Post-states", "Contract clauses").
 pub(crate) const EXHAUSTED: CatalogCode =
     CatalogCode::new("resource_exhausted", "insufficient-next-charge");
 /// `runtime_invariant`/`established-invariant-broken`: the simulator built an
@@ -559,7 +559,7 @@ pub struct ExpansionLimits {
 
 /// The resolved limits a model subject's system runs under (FR-255
 /// "Resolved limit views"): FR-106's normalization and document limits, the
-/// per-expansion candidate bound, the evaluation meter and the emission
+/// per-expansion candidate bound, the value limits and the emission
 /// ceiling. Every request that runs a model subject carries this one view.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SubjectRunLimits {
@@ -1492,7 +1492,7 @@ struct Clauses {
 }
 
 /// One boundary of the native relation's ordered, gated invocation walk.
-/// No expression meter is borrowed while the visitor is called.
+/// The evaluation context is available when the visitor is called.
 #[implements("FR-262-AC-14")]
 pub enum NativeCandidateEvent<'a> {
     /// Gate one logical operation/receiver/argument invocation before its
@@ -5816,7 +5816,7 @@ impl<'a> ModelSystem<'a> {
             }
         }
         let mut instances = Vec::new();
-        let mut selected = MeteredKeys {
+        let mut selected = BoundedKeys {
             budget: &budget,
             keys: Vec::new(),
         };

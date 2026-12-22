@@ -73,7 +73,7 @@ pub enum DiagnosticStop {
     /// A refused admission with its original ordered path and kernel cause.
     AdmissionRefused(Box<AdmissionRecord>),
     /// Admission lacked required evidence; this is not a refusal or a fault.
-    AdmissionIncomplete(Box<AdmissionRecord>),
+    AdmissionStepLimit(Box<AdmissionRecord>),
     /// An original native allocator refusal, without a configured limit.
     Allocation {
         /// The exact requested reservation, retained without formatting it.

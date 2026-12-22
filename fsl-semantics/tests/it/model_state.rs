@@ -23,7 +23,7 @@ use fsl_semantics::model::observation::{
     AnchorKind, DocumentRef, ObservationLimits, SelectedAnchor,
 };
 use fsl_semantics::model::population::{
-    decide_frame, FrameCharge, FrameDecision, FrameObject, FrameStop,
+    decide_frame, FrameVisit, FrameDecision, FrameObject, FrameStop,
 };
 use fsl_semantics::model::state::{ModelState, StateModel, StateObject};
 use serde_json::json;
@@ -560,7 +560,7 @@ fn decide(
         &frame_objects(pre),
         &frame_objects(post),
         |_, pre, post| Ok(same(pre.map(|value| &**value), post.map(|value| &**value))),
-        &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
+        &mut |_: FrameVisit| Ok::<(), std::convert::Infallible>(()),
     )
     .map(|delta| (delta.created, delta.deleted))
     .map_err(|stop| match stop {

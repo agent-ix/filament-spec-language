@@ -633,7 +633,6 @@ mod refinement_cas;
 use fsl_replay_base::reference_budget;
 use fsl_replay_base::reference_codec;
 use fsl_replay_spine::admitted;
-pub use reference_budget::NormalizationReferenceBudget;
 #[cfg(test)]
 #[path = "../../examples/config-version/spine_unit_data.rs"]
 mod reference_fixture;
@@ -657,6 +656,9 @@ use fsl_replay_base::exact_probabilistic;
 #[cfg(test)]
 use fsl_replay_spine::route;
 use fsl_replay_certificate_check::certificate;
+
+/// Construct the independently bounded storage owner used by certificate checks.
+pub use fsl_replay_certificate_check::certificate::resources::checker_storage;
 pub use fsl_replay_certificate_check::contract_check;
 use fsl_replay_certificate_check::hybrid;
 /// Canonical checked-expression atom labels shared by lowering and reporting.

@@ -597,7 +597,7 @@ mod host_allocation_admission_tests {
 
         let limit = || {
             Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::I2WorkUnits,
+                fsl_foundation::Setting::I2Steps,
                 0,
                 1,
             )))

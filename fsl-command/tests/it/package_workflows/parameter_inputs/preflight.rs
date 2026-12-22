@@ -16,6 +16,7 @@ impl Negotiate for Count {
         &self,
         _: &ClaimItem,
         _: &CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         self.0.set(self.0.get() + 1);
         (RouteDisposition::Unsupported, None)

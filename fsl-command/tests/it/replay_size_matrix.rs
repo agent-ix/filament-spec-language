@@ -380,12 +380,26 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
             },
             "backend": wire.backend.as_str(),
             "state_environment": [],
+            "evaluation_bounds": evaluation_bounds(wire.value_limits),
             "stage_limits": stage_limits,
             "supplied_limits": null,
             "object_environment": null,
             "declared_domains": [],
             "byte_provision": provisions
         }
+    })
+}
+
+fn evaluation_bounds(limits: filament_exact::ValueLimits) -> Value {
+    json!({
+        "value.integer_bits": limits.integer_bits.to_string(),
+        "value.decimal_digits": limits.decimal_digits.to_string(),
+        "value.scale_expansion": limits.scale_expansion.to_string(),
+        "value.text_input_bytes": limits.text_input_bytes.to_string(),
+        "value.text_scalars": limits.text_scalars.to_string(),
+        "value.normalized_scalars": limits.normalized_scalars.to_string(),
+        "value.unit_edges": limits.unit_edges.to_string(),
+        "value.value_occurrences": limits.value_occurrences.to_string(),
     })
 }
 

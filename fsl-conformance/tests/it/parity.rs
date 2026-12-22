@@ -350,7 +350,7 @@ impl ExecutionBackend for PrepareLimitBackend {
     ) -> Result<Self::Prepared<'p>, PrepareFailure> {
         Err(PrepareFailure::Limit(
             fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::PrepareCompileWorkUnits,
+                fsl_foundation::Setting::PrepareCompileSteps,
                 0,
                 1,
             ),
@@ -1160,7 +1160,7 @@ fn prepare_failure_and_all_unsupported_are_reported() {
     assert!(matches!(
         prepare_finding.prepare_failure,
         Some(PrepareFailure::Limit(ref limit))
-            if limit.setting() == fsl_foundation::Setting::PrepareCompileWorkUnits
+            if limit.setting() == fsl_foundation::Setting::PrepareCompileSteps
     ));
     assert!(!prepare_finding.source.is_empty());
     assert!(!prepare_finding.entry.is_empty());
@@ -1351,7 +1351,7 @@ impl ExecutionBackend for FirstPrepareFails {
             ))
         } else {
             PrepareFailure::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::PrepareCompileWorkUnits,
+                fsl_foundation::Setting::PrepareCompileSteps,
                 0,
                 1,
             ))
@@ -1397,7 +1397,7 @@ fn reference_preparation_failures_are_findings() {
                     assert!(finding.reference.is_none());
                     assert_eq!(
                         limit.setting(),
-                        fsl_foundation::Setting::PrepareCompileWorkUnits
+                        fsl_foundation::Setting::PrepareCompileSteps
                     );
                 }
                 other => panic!("unexpected finding {other:?}"),

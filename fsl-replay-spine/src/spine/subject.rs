@@ -149,14 +149,12 @@ pub(super) struct StaticSubjectInput<'a> {
     pub(super) graph: &'a fsl_semantics::check::SourceCheckedGraph,
 }
 
-/// The resource configuration and stage usage of the successful check that
+/// The resource configuration of the successful check that
 /// produced a checked unit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BuildProvenance {
     /// Limits supplied to the spine check.
     pub limits: SpineLimits,
-    /// Work reported by the check stage.
-    pub usage: fsl_foundation::diagnostic::StageWork,
 }
 
 impl StaticSubject {

@@ -17,10 +17,11 @@ use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::{
     probabilistic_undefined_wire, probabilistic_wire, CounterexampleWireError, ExactProbLimits,
     ExactProbabilityGraphError, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    ProbabilisticCounterexample, ProbabilisticValueSchema, ProbabilityUndefinedWitness,
-    ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+    ProbabilisticCounterexample, ProbabilisticValueSchema, ProbabilityDocumentLimits,
+    ProbabilityUndefinedWitness, ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
+    UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
+use fsl_replay_certificate_check::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -722,13 +723,37 @@ fn graph_arithmetic_limits_and_cyclic_models_cannot_reproduce() {
         max_rational_bits: 3,
         ..ExactProbLimits::default()
     };
+    let arithmetic_limit = replay(&world, &witness, &limits, &Cancel::new());
     assert!(matches!(
-        replay(&world, &witness, &limits, &Cancel::new()),
+        &arithmetic_limit,
         Err(ProbabilityWitnessError::Limit {
             limit: ModelCheckLimit::ExactProbMaxRationalBits,
             value: 3
         })
-    ));
+    ), "arithmetic replay result: {arithmetic_limit:?}");
+    let broad_limits = ExactProbLimits::default();
+    let mut scoped_document_limits = ProbabilityDocumentLimits::for_exact(&broad_limits);
+    scoped_document_limits.scalar_bits = 3;
+    let work_cancel = Cancel::new();
+    let work_bounds = ProbabilityBounds::new(&scoped_document_limits, &work_cancel);
+    let work = ProbabilityCheck::start(&work_bounds);
+    let scoped_replay = world.checker().replay_witness_with_work_scope(
+        &witness.item,
+        &witness,
+        &broad_limits,
+        &work_cancel,
+        Some(&work),
+    );
+    assert!(
+        matches!(
+            &scoped_replay,
+            Err(ProbabilityWitnessError::Limit {
+                limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                value: 3
+            })
+        ),
+        "scoped arithmetic replay result: {scoped_replay:?}"
+    );
     let mut model = prob_world::link(CLAIMS);
     model.body = model.body.replace(
         "self.attempts - pre(self.attempts) = 1",

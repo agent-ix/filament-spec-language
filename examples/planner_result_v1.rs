@@ -491,8 +491,8 @@ pub fn produce_unsupported() -> Result<Value, Box<dyn std::error::Error>> {
     Ok(pair.to_wire())
 }
 
-/// Emit a genuine work-limited result with a nonempty visited-slot prefix.
-pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>> {
+/// Emit a genuine `planner.max_steps`-limited result with a visited-slot prefix.
+pub fn produce_step_limited_prefix() -> Result<Value, Box<dyn std::error::Error>> {
     let context = FixtureContext::new();
     let exec = context.exec();
     let (package, request_bytes, dependencies) = producer_input(true, MEMBERS, &exec)?;
@@ -501,9 +501,9 @@ pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>
         .as_array()
         .map(Vec::len)
         .ok_or("planner request has no slots array")?;
-    for max_work in 1..=64 {
+    for max_steps in 1..=64 {
         let mut request = original.clone();
-        request["limits"] = json!({"max_work": max_work});
+        request["limits"] = json!({"max_steps": max_steps});
         let request_bytes = serde_json::to_vec(&request)?;
         let pair = match PlannerResultPair::settle_pair(
             &package,
@@ -548,7 +548,7 @@ pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>
             return Ok(document);
         }
     }
-    Err("no work limit produced a nonempty incomplete prefix with discharges".into())
+    Err("no planner.max_steps bound produced an incomplete prefix with discharges".into())
 }
 
 /// Emit a real proof result downgraded by the `RequireCertified` policy.

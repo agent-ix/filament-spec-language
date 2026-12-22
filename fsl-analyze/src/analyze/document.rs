@@ -24,7 +24,7 @@ use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, NodeKey, Stop};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::context::EvalContext;
+pub use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
 use fsl_foundation::ident::PopulationName;
@@ -832,7 +832,6 @@ count_members! {
     read_max_relation_tuples => "temporal.limits.max_relation_tuples",
     read_max_candidates => "temporal.limits.max_candidates",
     read_max_clocks => "temporal.limits.max_clocks",
-    read_max_task_product_work => "temporal.limits.max_task_product_work",
     read_max_check_work => "temporal.limits.max_check_work",
     read_max_store_buffer => "temporal.limits.max_store_buffer",
     read_max_messages => "temporal.limits.max_messages",
@@ -986,9 +985,6 @@ pub struct TemporalLimitsSelection {
     /// `max_clocks` (FSpec FR-415).
     #[serde(default, deserialize_with = "read_max_clocks")]
     pub max_clocks: Option<NonZeroU64>,
-    /// `max_task_product_work` (FSpec FR-415).
-    #[serde(default, deserialize_with = "read_max_task_product_work")]
-    pub max_task_product_work: Option<NonZeroU64>,
     /// `max_check_work`, EN-6's search-pass and certificate checker work
     /// bound (setting `zone_check.max_check_work`, FR-239).
     #[serde(default, deserialize_with = "read_max_check_work")]
@@ -1409,18 +1405,13 @@ impl ItemSelection {
                                 != Some(capability_wire(Capability::GlobalConformance))
                                 || self.recording.is_none())
                     })
-                    // EN-6's task-product search reads `max_task_product_work`
-                    // for a schedulability item; no other item does.
                     || (self
                         .kind
                         .as_deref()
                         .is_some_and(|kind| kind != capability_wire(Capability::Schedulability))
                         && temporal
                             .limits
-                            .is_some_and(|limits| {
-                                limits.max_task_product_work.is_some()
-                                    || limits.max_check_work.is_some()
-                            }))
+                            .is_some_and(|limits| limits.max_check_work.is_some()))
             })
     }
 }
@@ -1857,11 +1848,15 @@ pub struct ResolvedClaim {
 /// candidates, and the caller settles each item from them, as CG's
 /// `negotiate_*` does in the driver.
 pub trait Negotiate {
-    /// The disposition and its diagnostic for `item` over `candidates`.
+    /// The disposition and its diagnostic for `item` over `candidates`, using
+    /// the request owner for any bounded negotiation work. The owner is the
+    /// same context used to resolve and settle this item; callers must not
+    /// create a per-item root.
     fn negotiate(
         &self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
+        owner: &EvalContext<'_>,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>);
 }
 
@@ -3019,7 +3014,6 @@ fn resolve_call_item(
         options: ItemOptions {
             required: true,
             max_cases: None,
-            max_task_product_work: None,
             max_check_work: None,
             max_states: None,
             max_transitions: None,
@@ -3254,7 +3248,6 @@ fn resolve_derived(
     claim.item.options = ItemOptions {
         required: selection.required.unwrap_or(true),
         max_cases: None,
-        max_task_product_work: None,
         max_check_work: None,
         max_states: None,
         max_transitions: None,
@@ -3400,11 +3393,6 @@ fn resolve_schedule_claim(
             options: ItemOptions {
                 required: selection.required.unwrap_or(true),
                 max_cases: None,
-                max_task_product_work: selection
-                    .temporal
-                    .as_ref()
-                    .and_then(|temporal| temporal.limits)
-                    .and_then(|limits| limits.max_task_product_work),
                 max_check_work: selection
                     .temporal
                     .as_ref()
@@ -3814,7 +3802,6 @@ fn resolve_protocol_freedom(
             options: ItemOptions {
                 required: selection.required.unwrap_or(true),
                 max_cases: None,
-                max_task_product_work: None,
                 max_check_work: None,
                 max_states: None,
                 max_transitions: None,
@@ -4538,7 +4525,6 @@ fn derived_claim(
             options: ItemOptions {
                 required: true,
                 max_cases: None,
-                max_task_product_work: None,
                 max_check_work: None,
                 max_states: None,
                 max_transitions: None,
@@ -4981,11 +4967,8 @@ impl ClaimItem {
             item.insert("temporal".to_owned(), Value::Object(member));
         } else if self.kind == Capability::Schedulability {
             let mut limits = Map::new();
-            if let Some(max_work) = self.options.max_task_product_work {
-                limits.insert("max_task_product_work".to_owned(), json!(max_work.get()));
-            }
-            if let Some(max_work) = self.options.max_check_work {
-                limits.insert("max_check_work".to_owned(), json!(max_work.get()));
+            if let Some(max_steps) = self.options.max_check_work {
+                limits.insert("max_check_work".to_owned(), json!(max_steps.get()));
             }
             if let Some(max_states) = self.options.max_states {
                 limits.insert("max_states".to_owned(), json!(max_states.get()));
@@ -5255,8 +5238,13 @@ pub enum AnalyzeDocumentError {
     TemporalSmtOutcome(#[from] TemporalSmtOutcomeRefusal),
     /// A value bound, the storage owner, a cancellation or the deadline
     /// stopped the run's own admission work: a stop, never a fault.
-    #[error("the analyze run stopped: {0:?}")]
-    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
+    #[error("the analyze run stopped: {stop:?} ({record:?})")]
+    Stopped {
+        /// The typed kernel stop that produced the portable record.
+        stop: filament_exact::Stop,
+        /// The request owner's portable record for the stop.
+        record: Box<fsl_foundation::stop_record::StopRecord>,
+    },
     /// A kernel operation of the run's own admission work refused for a
     /// reason that is not a bound stop: a semantic refusal or a physical
     /// allocation or capacity failure.
@@ -5268,9 +5256,28 @@ pub enum AnalyzeDocumentError {
 /// under `exec`: the portable stop record, or the kernel refusal itself when
 /// it is not a bound stop.
 pub(super) fn stopped(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> AnalyzeDocumentError {
-    match exec.route().stop_record(stop) {
-        Ok(record) => AnalyzeDocumentError::Stopped(record),
+    match exec.route().stop_record(stop.clone()) {
+        Ok(record) => AnalyzeDocumentError::Stopped { stop, record },
         Err(fsl_foundation::stop_record::NotAStop(stop)) => AnalyzeDocumentError::Kernel(stop),
+    }
+}
+
+/// Retain the typed interruption represented by an owner's portable poll.
+fn stopped_record(
+    record: Box<fsl_foundation::stop_record::StopRecord>,
+) -> AnalyzeDocumentError {
+    let cause = match record.cause {
+        fsl_foundation::stop_record::StopCause::Deadline => {
+            filament_exact::CancelCause::Deadline
+        }
+        fsl_foundation::stop_record::StopCause::Cancelled => {
+            filament_exact::CancelCause::Requested
+        }
+        _ => unreachable!("owner polling only returns cancellation or deadline records"),
+    };
+    AnalyzeDocumentError::Stopped {
+        stop: filament_exact::Stop::Cancelled { cause },
+        record,
     }
 }
 
@@ -5403,7 +5410,7 @@ pub enum TemporalSmtOutcomeRefusal {
     },
 }
 
-/// Negotiate `run`'s items with `negotiate`, analyze them under `cancel`
+/// Negotiate `run`'s items with `negotiate`, analyze them under `owner`
 /// and write FR-621's `filament-outcome/1` document with its FR-285 exit
 /// code.
 ///
@@ -5415,9 +5422,9 @@ pub enum TemporalSmtOutcomeRefusal {
 pub fn analyze_document(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<(Value, u8), AnalyzeDocumentError> {
-    settle_run(run, negotiate, cancel).map(|settled| (settled.document, settled.exit_code))
+    settle_run(run, negotiate, owner).map(|settled| (settled.document, settled.exit_code))
 }
 
 /// Write an FR-621 document with cvc5 temporal SMT outcomes.
@@ -5436,10 +5443,10 @@ pub fn analyze_document(
 pub fn analyze_document_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<(Value, u8), AnalyzeDocumentError> {
-    settle_run_with_temporal_smt_outcomes(run, negotiate, cancel, evidence)
+    settle_run_with_temporal_smt_outcomes(run, negotiate, owner, evidence)
         .map(|settled| (settled.document, settled.exit_code))
 }
 
@@ -5538,7 +5545,7 @@ impl SettledRun {
     }
 }
 
-/// Negotiate `run`'s items with `negotiate`, run them under `cancel`
+/// Negotiate `run`'s items with `negotiate`, run them under `owner`
 /// (sending each external provider its one request after every item is
 /// negotiated, FR-950) and settle each as one record: the one settlement
 /// path `analyze` and `run` share (FR-961, FR-963).
@@ -5549,12 +5556,12 @@ impl SettledRun {
 pub fn settle_run(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
         run,
         negotiate,
-        cancel,
+        owner,
         Vec::new(),
         fsl_replay::Operation::Analyze,
         &|_| None,
@@ -5567,12 +5574,12 @@ pub fn settle_run(
 pub fn settle_prove_run(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
         run,
         negotiate,
-        cancel,
+        owner,
         Vec::new(),
         fsl_replay::Operation::Prove,
         &|_| None,
@@ -5594,13 +5601,13 @@ pub fn settle_prove_run(
 pub fn settle_run_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
         run,
         negotiate,
-        cancel,
+        owner,
         evidence,
         fsl_replay::Operation::Analyze,
         &|_| None,
@@ -5608,22 +5615,22 @@ pub fn settle_run_with_temporal_smt_outcomes(
 }
 
 /// Settle an analyze or prove route with the frontend's original deadline
-/// sampled at each item decision. Other callers retain their Cancel-only API.
+/// sampled at each item decision, using the caller's request context.
 pub fn settle_run_with_checkpoint<'a>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    settle_run_for_operation(run, negotiate, cancel, Vec::new(), operation, checkpoint)
+    settle_run_for_operation(run, negotiate, owner, Vec::new(), operation, checkpoint)
 }
 
 #[implements("FR-620-AC-18")]
 fn settle_run_for_operation<'a>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
@@ -5631,7 +5638,7 @@ fn settle_run_for_operation<'a>(
     with_settlement(
         run,
         negotiate,
-        cancel,
+        owner,
         evidence,
         operation,
         checkpoint,
@@ -5655,10 +5662,10 @@ pub fn with_admitted_analyze<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
     negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
-    with_admitted_analyze_and_checkpoint(run, registry, negotiate, cancel, &|_| None, visit)
+    with_admitted_analyze_and_checkpoint(run, registry, negotiate, owner, &|_| None, visit)
 }
 
 /// Admit an analyze operation and retain its frontend item checkpoint through
@@ -5667,16 +5674,17 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
     negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     checkpoint: super::ItemCheckpoint<'a>,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let source_owner = run.package;
     let certification = run.certification;
+    let cancel = owner.bounds().cancel().clone();
     with_settlement(
         run,
         negotiate,
-        cancel,
+        owner,
         Vec::new(),
         fsl_replay::Operation::Analyze,
         checkpoint,
@@ -5713,7 +5721,7 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    owner: &'a mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
@@ -5728,6 +5736,10 @@ fn with_settlement<'a, R>(
         Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
+    let cancel = owner.bounds().cancel().clone();
+    owner
+        .poll()
+        .map_err(stopped_record)?;
     let AnalyzeRun {
         package,
         binding,
@@ -5746,8 +5758,7 @@ fn with_settlement<'a, R>(
         .map_err(AnalyzeDocumentError::from)?;
     refuse_clock_claim_items(package, &items)?;
     // The source run's own route funds package read and later normalization.
-    let root = limits.route_root(cancel);
-    let mut exec = root.exec();
+    let mut exec = owner;
     let source_read = crate::provider::read_package_with_graph(
         package,
         binding.packages,
@@ -5789,7 +5800,14 @@ fn with_settlement<'a, R>(
             exec.bounds(),
             exec.builder(),
         )
-        .map_err(|failure| AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)))?;
+        .map_err(|failure| match failure {
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                stopped(exec, stop)
+            }
+            failure => {
+                AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure))
+            }
+        })?;
     let requires_function_invocation = items.iter().any(|item| match item {
         ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(
             &analysis.model,
@@ -5854,7 +5872,7 @@ fn with_settlement<'a, R>(
             registrations: engines,
             operation,
         },
-        &mut exec,
+        &mut *exec,
     )?;
     let echoes = composition_native::bind_policies(echoes, certification);
     let mut indexed_evidence = BTreeMap::new();
@@ -5941,13 +5959,14 @@ fn with_settlement<'a, R>(
         super::request::AnalyzeExecution {
             engines,
             limits: &limits,
-            cancel,
+            cancel: &cancel,
             certification,
             source_read: Some(source_read),
             checkpoint,
         },
         |emission, source_input, analyze| {
-            let mut execute_exec = &mut exec;
+            let mut execute_exec = &mut *exec;
+            let execution_cancel = cancel.clone();
             let execute = Box::new(move || {
                 let mut outcome = analyze()
                     .map_err(|failure| analysis_failure(&*execute_exec, failure))?
@@ -6264,7 +6283,7 @@ fn with_settlement<'a, R>(
                         binding,
                         &limits,
                         item,
-                        cancel,
+                        &execution_cancel,
                         &mut output_admission,
                     ) {
                         Ok(written) => simulated.push(written),
@@ -6910,7 +6929,7 @@ fn negotiate_items(
             settled.insert(item.request_index, SettledItem::echoed(record));
             continue;
         }
-        let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates);
+        let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates, exec);
         // A member no route reads settles `unsupported`, except where
         // negotiation refused the item as invalid first: a kind its
         // claim's family does not admit (FR-507, FR-627-AC-4).
@@ -8674,7 +8693,12 @@ mod front_end_stop_adapter_tests {
 
         assert!(matches!(
             error,
-            AnalyzeDocumentError::Stopped(record) if record.cause == StopCause::Deadline
+            AnalyzeDocumentError::Stopped { record, stop }
+                if record.cause == StopCause::Deadline
+                    && stop
+                        == (filament_exact::Stop::Cancelled {
+                            cause: filament_exact::CancelCause::Deadline,
+                        })
         ));
     }
 

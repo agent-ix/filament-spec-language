@@ -29,6 +29,19 @@ const PLAN_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
        (result implies convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1)\n\
        and (not result implies self.versionNumber = pre(self.versionNumber)) }\n";
 
+fn settle_run_with_test_owner(
+    run: fsl_analyze::analyze::document::AnalyzeRun<'_>,
+    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    cancel: &filament_exact::Cancel,
+) -> Result<
+    fsl_analyze::analyze::document::SettledRun,
+    fsl_analyze::analyze::document::AnalyzeDocumentError,
+> {
+    let root = run.limits.route_root(cancel);
+    let mut owner = root.exec();
+    fsl_analyze::analyze::document::settle_run(run, negotiate, &mut owner)
+}
+
 /// FR-447's `Braking` without `t`, with `SlowEnough` over it.
 const BRAKING: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile p = \"filament.temporal.infinite-trace/v1\";\n\
@@ -220,7 +233,7 @@ synthesis Reach using v grammar M::Robot domain Lengths satisfies { forall(s in 
     );
     assert_eq!(exit, 0, "{second}");
     assert_eq!(first.to_string(), second.to_string());
-    let limited = json!({"limits":{"max_work":1}});
+    let limited = json!({"limits":{"max_steps":1}});
     let (_, first) = plan_in(
         directory.path(),
         unit,
@@ -457,7 +470,7 @@ fn an_infeasible_plan_exits_ten_and_a_malformed_request_refuses() {
 fn the_plan_search_stops_at_its_named_limits() {
     let unit = plan_unit("Int[0, 3]", "", "Reach.length >= 3");
     for (member, setting) in [
-        ("max_work", "plan_search.max_work"),
+        ("max_steps", "plan_search.max_steps"),
         ("max_states", "plan_search.max_states"),
     ] {
         let (exit, value) = plan(&unit, json!({"limits": {member: 1}}));
@@ -478,7 +491,7 @@ fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
     let unit = plan_unit("Int[0, 3]", "", "Reach.length >= 1");
     let defaults = json!({
         "plan_search.max_states": 10_000_000_u64,
-        "plan_search.max_work": 100_000_000_u64,
+        "plan_search.max_steps": 100_000_000_u64,
         "plan_search.max_certificate_entries": 16_777_216_u64,
         "plan_search.max_check_work": 100_000_000_u64,
         "plan_search.max_state_key_bytes": 1_048_576_u64,
@@ -501,10 +514,10 @@ fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
         ),
         (json!("10"), "wrong-value-kind"),
     ] {
-        let (exit, value) = plan(&unit, json!({"limits": {"max_work": limit}}));
+        let (exit, value) = plan(&unit, json!({"limits": {"max_steps": limit}}));
         assert_eq!(exit, 20, "{value}");
         names(&value, cause);
-        names(&value, "/synthesis/limits/max_work");
+        names(&value, "/synthesis/limits/max_steps");
         assert!(value["synthesis"].get("status").is_none(), "{value}");
     }
     let (exit, value) = plan(&unit, json!({"limits": {"max_steps": 1}}));
@@ -518,13 +531,13 @@ fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
 #[test]
 #[trace("TC-2861", "FR-1011-AC-2")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
-fn a_bounded_plan_search_names_its_work_limit() {
+fn a_bounded_plan_search_names_its_max_steps_limit() {
     let (_, value) = plan(
         &plan_unit("Int[0, 3]", "", "Reach.length >= 3"),
-        json!({"limits": {"max_work": 1}}),
+        json!({"limits": {"max_steps": 1}}),
     );
     assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(value["synthesis"]["cause"]["limit"], "max_work", "{value}");
+    assert_eq!(value["synthesis"]["cause"]["limit"], "max_steps", "{value}");
     assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
 }
 
@@ -912,15 +925,6 @@ fn the_six_reference_planning_examples_plan_as_specified() {
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
         std::fs::copy(&envelope, &request).unwrap();
-        if case == "o1-rollout" {
-            let mut request_value: Value =
-                serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
-            let synthesis = request_value["request"]["synthesis"]
-                .as_object_mut()
-                .expect("published synthesis request");
-            synthesis.remove("accounting");
-            std::fs::write(&request, serde_json::to_vec(&request_value).unwrap()).unwrap();
-        }
         let (exit, value) = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
             &request,
             &crate::negotiation::Fr290,
@@ -974,16 +978,11 @@ fn the_reference_rollout_plans_with_its_published_request() {
         include_bytes!("../../examples/planning/o1-rollout/request.json"),
     )
     .unwrap();
-    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let published: Value =
         serde_json::from_slice(&std::fs::read(directory.path().join("plan.json")).unwrap())
             .unwrap();
     assert_eq!(request["request"]["synthesis"], published);
-    let synthesis = request["request"]["synthesis"]
-        .as_object_mut()
-        .expect("synthesis request");
-    synthesis.remove("accounting");
-    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     eprintln!("bounded rollout request: {request}");
     let (exit, value) = run_plan_path(&path);
     let outcome = &value["synthesis"];
@@ -1095,7 +1094,7 @@ fn the_reference_rollout_plans_with_its_published_request() {
 #[test]
 #[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
-fn a_rollout_request_uses_bounded_search_work_limits() {
+fn a_rollout_request_uses_bounded_search_step_limits() {
     let mut explored = Vec::new();
     for bound in [1_u64, 1_000_001, 10_000_000] {
         let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
@@ -1106,12 +1105,11 @@ fn a_rollout_request_uses_bounded_search_work_limits() {
         let synthesis = request["request"]["synthesis"]
             .as_object_mut()
             .expect("synthesis request");
-        synthesis.remove("accounting");
-        synthesis.insert("limits".to_owned(), json!({"max_work": bound}));
+        synthesis.insert("limits".to_owned(), json!({"max_steps": bound}));
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(actual, request);
-        assert_eq!(request["request"]["synthesis"]["limits"]["max_work"], bound);
+        assert_eq!(request["request"]["synthesis"]["limits"]["max_steps"], bound);
         let (exit, value) = run_plan_path(&path);
         let outcome = &value["synthesis"];
         eprintln!(
@@ -1124,9 +1122,9 @@ fn a_rollout_request_uses_bounded_search_work_limits() {
         match outcome["status"].as_str() {
             Some("incomplete") => {
                 assert_eq!(exit, 22, "{value}");
-                assert_eq!(outcome["cause"]["limit"], "max_work", "{value}");
+                assert_eq!(outcome["cause"]["limit"], "max_steps", "{value}");
                 assert_eq!(
-                    outcome["cause"]["setting"], "plan_search.max_work",
+                    outcome["cause"]["setting"], "plan_search.max_steps",
                     "{value}"
                 );
             }
@@ -1933,7 +1931,7 @@ fn a_hybrid_model_plans_through_its_provider() {
 /// states and candidate evaluations to the request's named limits.
 #[test]
 #[trace("FR-1011-AC-1", "FR-1021-AC-1")]
-fn hybrid_plan_search_enforces_actual_state_and_work_limits() {
+fn hybrid_plan_search_enforces_actual_state_and_step_limits() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
 
     let mut member = tank_member(Some(rational("1", "1")));
@@ -1955,12 +1953,12 @@ fn hybrid_plan_search_enforces_actual_state_and_work_limits() {
     );
 
     let mut member = tank_member(Some(rational("1", "1")));
-    member["limits"] = json!({"max_work": 1});
+    member["limits"] = json!({"max_steps": 1});
     let (_, value) = run_with_providers(&unit, member, reference_hybrid_providers());
     assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(value["synthesis"]["cause"]["limit"], "max_work", "{value}");
+    assert_eq!(value["synthesis"]["cause"]["limit"], "max_steps", "{value}");
     assert_eq!(
-        value["synthesis"]["cause"]["setting"], "plan_search.max_work",
+        value["synthesis"]["cause"]["setting"], "plan_search.max_steps",
         "{value}"
     );
     assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
@@ -2297,7 +2295,7 @@ fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
 fn the_canonical_exploration_pins_stopped_counts() {
     for (limits, states, work) in [
         (json!({"max_states": 2}), 2, 6),
-        (json!({"max_work": 1}), 1, 1),
+        (json!({"max_steps": 1}), 1, 1),
     ] {
         let first = fixture("counter", &|unit| unit, json!({"limits": limits}));
         let second = fixture("counter", &|unit| unit, json!({"limits": limits}));
@@ -2377,7 +2375,7 @@ fn timed_objectives_admit_only_supported_continuous_extrema() {
         let (exit, value) = fixture(
             "timed-go",
             &|unit| unit.replace("minimize Reach.elapsed", objective),
-            json!({"limits":{"max_work":1}}),
+            json!({"limits":{"max_steps":1}}),
         );
         assert_eq!(exit, 21, "{value}");
         assert_eq!(value["code"], "unsupported_construct", "{value}");
@@ -3113,7 +3111,8 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     let subject_limits = limits.subject;
     let fixture = FixtureContext::new();
     let wire_exec = fixture.exec();
-    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
+    let bounds =
+        fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
     let route_exec = || fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         package,
@@ -3158,14 +3157,14 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                 .request_item_wire(subject, &bounds, &wire_storage)
                 .unwrap_or_else(|stop| panic!("bounded request item wire: {stop:?}")),
         )
-            .unwrap()
-            .key
+        .unwrap()
+        .key
     };
     let refinement_key = key(&resolved[0], concrete);
     let claim_key = key(&resolved_claim[0], abstract_subject);
     let mut provision = SourceProvision::default();
     provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
-    let native = settle_run(
+    let native = settle_run_with_test_owner(
         AnalyzeRun {
             package,
             binding: concrete_binding.clone(),
@@ -3193,7 +3192,9 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     )
     .unwrap();
     let supply = fsl_package::source_supply(&read, fixture.bounds(), fixture.storage()).unwrap();
-    let bare = supply.bare(&read, fixture.bounds(), fixture.storage()).unwrap();
+    let bare = supply
+        .bare(&read, fixture.bounds(), fixture.storage())
+        .unwrap();
     let equality = supply
         .equality_bytes(&read, fixture.bounds(), fixture.storage())
         .unwrap();
@@ -3543,7 +3544,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     cancel.cancel(filament_exact::CancelCause::Requested);
     let mut provision = SourceProvision::default();
     provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
-    let cancelled = settle_run(
+    let cancelled = settle_run_with_test_owner(
         AnalyzeRun {
             package,
             binding: abstract_binding.clone(),
@@ -3772,7 +3773,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     let unrelated_key = key(&unrelated_items[0], concrete);
     let mut unrelated_provision = SourceProvision::default();
     unrelated_provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
-    let unrelated = settle_run(
+    let unrelated = settle_run_with_test_owner(
         AnalyzeRun {
             package,
             binding: concrete_binding.clone(),
@@ -3841,7 +3842,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     );
     let mut changed_provision = SourceProvision::default();
     changed_provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
-    let substituted = settle_run(
+    let substituted = settle_run_with_test_owner(
         AnalyzeRun {
             package,
             binding: changed_binding,
@@ -4767,7 +4768,8 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
     let limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
+    let bounds =
+        fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
     let mut exec = fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         checked.package(),
@@ -5756,8 +5758,8 @@ fn malformed_plan_members_refuse_before_source_compilation() {
             "unknown-member",
         ),
         (
-            json!({"limits":{"max_work":0}}),
-            "/request/synthesis/limits/max_work",
+            json!({"limits":{"max_steps":0}}),
+            "/request/synthesis/limits/max_steps",
             "invalid-value",
         ),
         (
@@ -6081,7 +6083,7 @@ fn a_plan_policy_with_no_admitted_instance_is_inconclusive() {
         "spine-model.semantic-ir.json",
         "spine-initial.json",
         json!({"policy":["SomeTime"], "limits":{
-            "max_states":1, "max_work":1, "max_certificate_entries":1,
+            "max_states":1, "max_steps":1, "max_certificate_entries":1,
             "max_check_work":1, "max_state_key_bytes":1
         }}),
     );
@@ -6103,7 +6105,7 @@ fn a_plan_policy_with_no_admitted_instance_is_inconclusive() {
             "explored":{"states":0, "work":0, "nan_objectives":0, "undefined_objectives":0},
             "limits":{
                 "plan_search.max_states":1,
-                "plan_search.max_work":1,
+                "plan_search.max_steps":1,
                 "plan_search.max_certificate_entries":1,
                 "plan_search.max_check_work":1,
                 "plan_search.max_state_key_bytes":1
@@ -6167,11 +6169,11 @@ fn an_unknown_later_policy_refuses_before_no_instance() {
     assert!(value.get("synthesis").is_none(), "{value}");
 }
 
-/// Policy instances follow snapshot order, and a low max_work bound retains
+/// Policy instances follow snapshot order, and a low max_steps bound retains
 /// its explored prefix when the second instance would decide the result.
 #[test]
 #[trace("TC-2862", "FR-1012-AC-10", "FSpec-TC-1953", "FSpec-FR-803-AC-8")]
-fn policy_work_limit_preserves_ordered_instance_visits() {
+fn policy_max_steps_preserves_ordered_instance_visits() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
@@ -6229,7 +6231,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         (4, json!({"policy":["NeverFour"]}), "infeasible", 10, 1, 1),
         (
             0,
-            json!({"policy":["NeverFour"], "limits":{"max_work":1}}),
+            json!({"policy":["NeverFour"], "limits":{"max_steps":1}}),
             "incomplete",
             22,
             1,
@@ -6274,7 +6276,7 @@ fn ambiguous_multi_object_plan_projections_refuse_before_search() {
     ] {
         let (exit, value) = plan(
             &plan_unit("Int[0,1]", objective, goal),
-            json!({"limits":{"max_work":1}}),
+            json!({"limits":{"max_steps":1}}),
         );
         assert_eq!(exit, 21, "{value}");
         assert_eq!(value["code"], "unsupported_construct", "{value}");
@@ -6310,8 +6312,8 @@ fn an_unbounded_plan_domain_names_its_unbounded_extent() {
 fn source_step_expansion_preserves_the_canonical_work_prefix() {
     let unit = plan_unit("Int[1,1]", "", "true");
     for (work, states, expected_plan) in [(1, 2, false), (3, 3, true)] {
-        let (exit, value) = plan(&unit, json!({"limits":{"max_work":work}}));
-        let (repeat_exit, repeat) = plan(&unit, json!({"limits":{"max_work":work}}));
+        let (exit, value) = plan(&unit, json!({"limits":{"max_steps":work}}));
+        let (repeat_exit, repeat) = plan(&unit, json!({"limits":{"max_steps":work}}));
         assert_eq!(repeat_exit, exit, "{repeat}");
         assert_eq!(
             repeat.to_string(),
@@ -6322,7 +6324,7 @@ fn source_step_expansion_preserves_the_canonical_work_prefix() {
         let outcome = &value["synthesis"];
         assert_eq!(outcome["status"], "incomplete", "{value}");
         assert_eq!(
-            outcome["cause"]["setting"], "plan_search.max_work",
+            outcome["cause"]["setting"], "plan_search.max_steps",
             "{value}"
         );
         assert_eq!(outcome["explored"]["work"], work, "{value}");
@@ -6393,6 +6395,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     assert_eq!(outcome["explored"]["states"], 1, "{value}");
     assert_eq!(outcome["explored"]["work"], 1, "{value}");
     assert!(outcome["plan"].is_null(), "{value}");
+    assert!(value.get("synthesis").is_none(), "{value}");
 }
 
 /// An unbounded result constrained only by a lower bound is refused before
@@ -6432,7 +6435,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         unit,
         "numeric-result-model.semantic-ir.json",
         "planning-initial.json",
-        json!({"limits":{"max_work":1}}),
+        json!({"limits":{"max_steps":1}}),
     );
     assert_eq!(exit, 21, "{value}");
     assert_eq!(value["code"], "unsupported_construct", "{value}");
@@ -6518,7 +6521,7 @@ fn unsupported_native_result_domains_refuse_before_plan_search() {
             NUMERIC_RESULT_PLAN,
             "numeric-result-model.semantic-ir.json",
             "planning-initial.json",
-            json!({"limits":{"max_work":1}}),
+            json!({"limits":{"max_steps":1}}),
         );
         assert_eq!(exit, 21, "{value}");
         assert_eq!(value["code"], "unsupported_construct", "{value}");
@@ -6589,7 +6592,7 @@ fn a_result_outside_the_producer_vocabulary_refuses_before_planning() {
         NUMERIC_RESULT_PLAN,
         "numeric-result-model.semantic-ir.json",
         "planning-initial.json",
-        json!({"limits":{"max_work":1}}),
+        json!({"limits":{"max_steps":1}}),
     );
     assert_eq!(exit, 20, "{value}");
     assert_eq!(value["code"], "invalid-request", "{value}");
@@ -6968,16 +6971,14 @@ fn autoscaling_reads_step_arguments_at_their_own_type() {
 #[test]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
 fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
-    for (i2, pointer, cause) in [(
-        json!({"nodes": 1}),
-        "/request/synthesis/i2/nodes",
-        "unknown-member",
-    )] {
-        let (exit, value) = fixture("o3-production-schedule", &|unit| unit, json!({"i2": i2}));
-        assert_eq!(exit, 20, "{value}");
-        names(&value, pointer);
-        names(&value, cause);
-    }
+    let (exit, value) = fixture(
+        "o3-production-schedule",
+        &|unit| unit,
+        json!({"i2": {"nodes": 1}}),
+    );
+    assert_eq!(exit, 20, "{value}");
+    names(&value, "/request/synthesis/i2/nodes");
+    names(&value, "unknown-member");
 }
 
 /// FSpec FR-810-AC-2 and FR-120-AC-43 (FR-120 "Directly solved assignments"): an operation

@@ -12,6 +12,8 @@ use alloc::{string::String, vec::Vec};
 
 use filament_exact::{CancelCause, LimitKind, Location, Needed, PhysicalStop, Stop};
 use ix_trace_rs::implements;
+use serde::ser::{SerializeSeq, SerializeStruct};
+use serde::{Serialize, Serializer};
 
 /// The closed vocabulary of `StopRecord.cause` (FR-286).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -222,6 +224,158 @@ impl PartialEq for StopRecord {
 }
 
 impl Eq for StopRecord {}
+
+/// A borrowed FR-286 wire view of a [`StopRecord`].
+///
+/// `filament-exact::Location` has no generic Serde form. Supply the caller's
+/// typed location projection; the rest of FR-286's stop shape, including the
+/// build-specific `steps` string, is serialized here.
+pub struct StopRecordWire<'a, Where, Project> {
+    record: &'a StopRecord,
+    project: Project,
+    where_type: core::marker::PhantomData<fn() -> Where>,
+}
+
+impl StopRecord {
+    /// Project this record to its FR-286 JSON wire shape.
+    ///
+    /// The projection is applied to the primary location and every call-frame
+    /// location. `Where` must implement [`Serialize`].
+    #[must_use]
+    #[implements("FR-286-AC-5")]
+    pub fn wire<Where, Project>(&self, project: Project) -> StopRecordWire<'_, Where, Project>
+    where
+        Project: Fn(&Location) -> Where,
+    {
+        StopRecordWire {
+            record: self,
+            project,
+            where_type: core::marker::PhantomData,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct CallFrameWire<'a, Where> {
+    callee: &'a str,
+    location: Option<Where>,
+}
+
+struct CallStackWire<'a, Where, Project> {
+    frames: &'a [CallFrame],
+    project: &'a Project,
+    where_type: core::marker::PhantomData<fn() -> Where>,
+}
+
+impl<Where, Project> Serialize for CallStackWire<'_, Where, Project>
+where
+    Where: Serialize,
+    Project: Fn(&Location) -> Where,
+{
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut output = serializer.serialize_seq(Some(self.frames.len()))?;
+        for frame in self.frames {
+            output.serialize_element(&CallFrameWire {
+                callee: &frame.callee,
+                location: frame.location.as_ref().map(self.project),
+            })?;
+        }
+        output.end()
+    }
+}
+
+impl<Where, Project> Serialize for StopRecordWire<'_, Where, Project>
+where
+    Where: Serialize,
+    Project: Fn(&Location) -> Where,
+{
+    #[implements("FR-286-AC-5")]
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct NeededWire {
+            kind: &'static str,
+            amount: Option<crate::scalar_wire::U64String>,
+            unit: &'static str,
+        }
+
+        #[derive(Serialize)]
+        struct PositionWire {
+            kind: &'static str,
+            index: crate::scalar_wire::U64String,
+        }
+
+        let record = self.record;
+        let needed = record.needed.map(|needed| {
+            let (kind, amount) = match needed.amount {
+                Needed::Exact(amount) => ("exact", Some(amount)),
+                Needed::AtLeast(amount) => ("at-least", Some(amount)),
+                Needed::Unrepresentable => ("unrepresentable", None),
+            };
+            NeededWire {
+                kind,
+                amount: amount.map(crate::scalar_wire::U64String),
+                unit: needed.unit.as_str(),
+            }
+        });
+        let location = record.location.as_ref().map(&self.project);
+        let call_stack = (!record.call_stack.is_empty()).then_some(CallStackWire {
+            frames: &record.call_stack,
+            project: &self.project,
+            where_type: core::marker::PhantomData,
+        });
+        let position = record.position.map(|position| PositionWire {
+            kind: position.kind,
+            index: crate::scalar_wire::U64String(position.index),
+        });
+        let mut output = serializer.serialize_struct("StopRecord", 8)?;
+        output.serialize_field("cause", record.cause.as_str())?;
+        output.serialize_field("setting", &record.setting)?;
+        output.serialize_field("bound", &record.bound.map(crate::scalar_wire::U64String))?;
+        output.serialize_field("needed", &needed)?;
+        output.serialize_field("location", &location)?;
+        output.serialize_field("call_stack", &call_stack)?;
+        output.serialize_field("position", &position)?;
+        output.serialize_field("steps", &record.steps.map(crate::scalar_wire::U64String))?;
+        output.end()
+    }
+}
+
+#[cfg(test)]
+mod wire_tests {
+    use super::{StopCause, StopNeeded, StopRecord, StopUnit};
+    use alloc::vec::Vec;
+    use filament_exact::Needed;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-286-AC-5")]
+    #[test]
+    fn wire_preserves_step_diagnostics_and_portable_fields() {
+        let record = StopRecord {
+            cause: StopCause::SearchLimit,
+            setting: Some("search.max_states"),
+            bound: Some(7),
+            needed: Some(StopNeeded {
+                amount: Needed::AtLeast(8),
+                unit: StopUnit::Count,
+            }),
+            location: None,
+            call_stack: Vec::new(),
+            position: Some(super::RoutePosition {
+                kind: "state",
+                index: 3,
+            }),
+            steps: Some(19),
+        };
+        let wire = serde_json::to_value(record.wire(|_| "location".to_owned()))
+            .expect("stop record wire serializes");
+        assert_eq!(wire["cause"], "search-limit");
+        assert_eq!(wire["bound"], "7");
+        assert_eq!(wire["needed"]["kind"], "at-least");
+        assert_eq!(wire["needed"]["amount"], "8");
+        assert_eq!(wire["position"]["index"], "3");
+        assert_eq!(wire["steps"], "19");
+    }
+}
 
 /// The setting a stop names for the live-frame bound.
 pub const LIVE_FRAMES_SETTING: &str = "evaluation.live_occurrences";

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Explicit facade for ADR-041 rank-1 domain model paths.
 
-/// Model-normalization limits, ordered charges and first-denial records.
+/// Model-normalization limits and named limit stops.
 pub mod accounting {
     pub use fsl_semantics_model::model::accounting::{
-        ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
-        NormalizationLimitKind, NormalizationMeter, MODEL_NORMALIZATION_OWNER,
+        ModelNormalizationLimits, NormalizationLimitKind, NormalizationStage,
+        NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
     };
 }
 /// Admitted domain-package declarations indexed for native model linking.
@@ -163,7 +163,7 @@ pub mod model_query {
 /// Domain-package qualification, inheritance, redefinition and canonical effective views.
 pub mod normalize {
     pub use fsl_semantics_model::model::normalize::{
-        normalize, normalize_on, normalize_shared, normalize_with_meter,
+        normalize, normalize_on, normalize_shared, normalize_with_steps,
         EffectiveParameterType, EffectiveView, EmptyRefusals, IntakeLimit, MemberPath, MemberRoot,
         ModelRefusal, ModelRefusalCause, NormalizeOutcome, ObjectUniverse, OfferedSelection,
         OwnedMemberPath, Refusals, UniverseIdentityError, ViewEntry, ViewOrderFailure,
@@ -241,13 +241,13 @@ pub mod origin {
 pub mod population {
     pub use fsl_semantics_model::model::population::{
         admit_binding, admit_binding_bounded, admit_invocation, admit_invocation_bound,
-        all_instances, decide_frame, lookup, AdmissionChargePoint, AdmissionIncomplete,
-        AdmissionLimitKind, AdmissionMeter, AdmissionOutcome, AllInstancesOutcome,
-        BoundedAdmissionOutcome, FrameCharge, FrameDecision, FrameDelta, FrameObject, FrameStop,
+        all_instances, decide_frame, lookup, AdmissionStage, AdmissionStepLimit,
+        AdmissionLimitKind, AdmissionSteps, AdmissionOutcome, AllInstancesOutcome,
+        BoundedAdmissionOutcome, FrameVisit, FrameDecision, FrameDelta, FrameObject, FrameStop,
         InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
         MemberFieldValues, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
         PopulationId, PopulationMember, ReferenceKey, ReferenceSet, SubtypeClosureIncomplete,
-        TypedReference, ADMISSION_OWNER,
+        TypedReference,
     };
 }
 /// Resolution of aliased systems-model names against admitted effective declarations.

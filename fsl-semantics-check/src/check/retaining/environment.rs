@@ -38,7 +38,7 @@ pub(in crate::check) struct Environment<S = Scope> {
     pub(in crate::check) model_inputs: Option<(
         Vec<crate::model::intake::SelectedModel>,
         BTreeMap<String, String>,
-        crate::model::accounting::NormalizationMeter,
+        crate::model::accounting::NormalizationSteps,
     )>,
     /// The selected version of each model, by identity.
     pub(in crate::check) model_versions: BTreeMap<String, String>,

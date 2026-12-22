@@ -439,7 +439,7 @@ fn native_stage_limit_pairs_preserve_output_input_and_logical_storage() {
         let fields = fields.unwrap();
         let mut expected = json!({"kind":kind,"setting":setting,"bound":"5","actual":"6"});
         assert_eq!(serde_json::to_value(&fields).unwrap(), expected);
-        let record = with_stop(DiagnosticStop::AdmissionIncomplete(Box::new(
+        let record = with_stop(DiagnosticStop::AdmissionStepLimit(Box::new(
             AdmissionRecord {
                 catalog: pair,
                 fields,

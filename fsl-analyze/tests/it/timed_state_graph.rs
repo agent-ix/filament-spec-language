@@ -1323,7 +1323,7 @@ fn settle_over_base_with(
         &limits,
         &mut exec,
     );
-    analyze_document(
+    crate::analyze_cli_support::analyze_document_for_test(
         AnalyzeRun {
             source_observation: None,
             selections: if stated { &selections } else { &[] },

@@ -156,7 +156,7 @@ fn refusals_of(document: &Value) -> Vec<fsl_semantics::model::normalize::ModelRe
     match read(document) {
         Err(refusals) => refusals,
         Ok(package) => {
-            match crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default())
+            match crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default())
                 .0
             {
                 NormalizeOutcome::Refused(refusals) => refusals.iter().cloned().collect(),
@@ -442,7 +442,7 @@ fn prohibited_record_forms_refuse_and_a_finite_recursive_record_is_retained() {
     // The control: the unmutated K2 package reads and normalizes.
     let control = read(&k2).expect("the K2 package reads");
     assert!(matches!(
-        crate::kernel::normalize_with_meter(&control, ModelNormalizationLimits::default()).0,
+        crate::kernel::normalize_with_steps(&control, ModelNormalizationLimits::default()).0,
         NormalizeOutcome::Completed(_)
     ));
 

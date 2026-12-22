@@ -751,7 +751,7 @@ fn horizon_refusal(actual: u128, location: Location) -> SemanticCheckRefusal {
         location,
         cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
             stage: CheckingStage::Typing,
-            kind: CheckingLimitKind::WorkBudget,
+            kind: CheckingLimitKind::StepBudget,
             limit: u64::MAX,
             actual,
             region: None,

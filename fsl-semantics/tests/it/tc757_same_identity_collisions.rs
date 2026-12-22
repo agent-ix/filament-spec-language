@@ -102,7 +102,7 @@ fn assert_admitted(document: &Value) {
     let package = read_k2(document)
         .unwrap_or_else(|refusals| panic!("distinct identities are admitted, got {refusals:?}"));
     let (outcome, _meter) =
-        crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
+        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
     assert!(
         matches!(outcome, NormalizeOutcome::Completed(_)),
         "distinct identities are admitted, got {outcome:?}"

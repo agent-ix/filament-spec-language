@@ -430,7 +430,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Res
         &limits,
         &mut root.exec(),
     );
-    let settled = settle_run(
+    let settled = crate::analyze_cli_support::settle_run_for_test(
         AnalyzeRun {
             source_observation: None,
             selections: &[],

@@ -567,6 +567,7 @@ impl fsl_analyze::analyze::document::Negotiate for RejectItems<'_> {
         &self,
         _item: &fsl_analyze::analyze::ClaimItem,
         _candidates: &fsl_route::CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -2632,9 +2633,9 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     let path = fixture.corpus.join("inputs/request.json");
     let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let supplied = filament_semantic_value::supplied_stop::SuppliedLimits::default()
-        .with_admission_work_units(0);
+        .with_admission_steps(0);
     request["supplied_limits"] = json!({
-        "admission_work_units":"0", "conversion_work_units":supplied.conversion_work_units().to_string(),
+        "admission_steps":"0", "conversion_steps":supplied.conversion_steps().to_string(),
         "numeric_magnitude_bits":supplied.numeric_magnitude_bits().to_string()
     });
     fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -2660,7 +2661,7 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     assert_eq!(row["supplied"]["cause"]["kind"], "limit");
     assert_eq!(
         row["supplied"]["cause"]["field"],
-        "supplied.admission_work_units"
+        "supplied.admission_steps"
     );
     assert_eq!(row["supplied"]["cause"]["limit"], "0");
     assert!(row["value"].is_null());

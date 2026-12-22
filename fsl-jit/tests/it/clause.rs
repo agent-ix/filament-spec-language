@@ -278,6 +278,9 @@ fn compare_clause(body: &str) {
         prepared.evaluate(
             &crate::common::name("TankLevel"),
             &observations,
+            &fsl_eval::execution::CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
             ctx,
             bounds.cancel(),
         )

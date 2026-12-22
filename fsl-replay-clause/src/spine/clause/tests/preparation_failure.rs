@@ -26,9 +26,9 @@ fn value_invariant_input_keeps_storage_denial_and_cancellation_out_of_pending_fo
             },
         );
         let stop = if cancelled {
-            preparation.work(4)
+            preparation.poll()
         } else {
-            preparation.storage(1, 1)
+            preparation.reserve_bytes(1)
         }
         .unwrap_err();
         let expected_stop = format!("{stop:?}");

@@ -23,8 +23,7 @@
     "synthesis": {
       "declaration": "Reach",
       "initial": "snapshot.json",
-      "policy": ["KeepServing"],
-      "accounting": {"work_units": 100000000}
+      "policy": ["KeepServing"]
     }
   }
 }

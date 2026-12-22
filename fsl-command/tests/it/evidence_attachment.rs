@@ -39,6 +39,7 @@ impl Negotiate for NativeOnly {
         &self,
         _: &ClaimItem,
         candidates: &CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         let CandidateOutcome::Candidates(set) = candidates else {
             panic!("original recording must have a candidate");

@@ -40,7 +40,7 @@ pub use crate::exact_probabilistic::{
 };
 pub(crate) use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 use crate::ProductAction;
-use crate::{ExactProbLimits, ModelCheckLimit};
+use crate::{ExactProbBuildIssue, ExactProbLimits, ModelCheckLimit};
 use filament_exact::Value as SemanticValue;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::{
@@ -848,8 +848,21 @@ fn replay_probabilistic_witness_impl(
             if let Some(error) = key_error.borrow_mut().take() {
                 return error;
             }
-            issue.map_or(ProbabilityWitnessError::Graph(error), |issue| {
-                ProbabilityWitnessError::Build(Box::new(issue))
+            issue.map_or(ProbabilityWitnessError::Graph(error), |issue| match issue {
+                ExactProbBuildIssue::Expansion(stop) => match stop.kernel.as_deref() {
+                    Some(filament_exact::Stop::ValueLimit {
+                        limit: filament_exact::LimitKind::IntegerBits,
+                        bound,
+                        ..
+                    }) => ProbabilityWitnessError::Limit {
+                        limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                        value: *bound,
+                    },
+                    _ => ProbabilityWitnessError::Build(Box::new(
+                        ExactProbBuildIssue::Expansion(stop),
+                    )),
+                },
+                issue => ProbabilityWitnessError::Build(Box::new(issue)),
             })
         })?;
         let mut storage = graph_storage.into_inner();

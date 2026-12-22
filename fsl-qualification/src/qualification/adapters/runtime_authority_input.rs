@@ -44,7 +44,7 @@ pub(super) enum PlanInputError {
 pub(super) struct PlanInput {
     pub fixture: String,
     pub authority_limits: [usize; 13],
-    pub read_limits: [u64; 6],
+    pub read_limits: [u64; 5],
     pub order_bytes: u64,
     pub storage_bytes: u64,
     pub program: String,
@@ -209,7 +209,7 @@ mod tests {
     fn document() -> Value {
         json!({
             "fixture":"plan-authority", "authority_limits":[1048576,1048576,128,1048576,10000,10000,10000,10000,10000,10000,10000,10000,1000000],
-            "read_limits":[67108864,1000000,10000000,10000000,10000,1000000000],
+            "read_limits":[67108864,1000000,10000000,10000000,10000],
             "order_bytes":1048576, "storage_bytes":100000000,
             "program":"monitor.native", "models":["model.json"],
             "progress":"progress.json", "events":null,

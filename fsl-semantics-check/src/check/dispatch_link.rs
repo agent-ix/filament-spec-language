@@ -41,7 +41,7 @@ use super::lowering::ModelClause;
 use super::refusal::{DispatchLinkCause, DispatchSubtypeFailure};
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use crate::model::accounting::{
-    ModelNormalizationLimits, NormalizationMeter,
+    ModelNormalizationLimits, NormalizationSteps,
 };
 use crate::model::dispatch::{DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome};
 use crate::model::domain_package::DomainPackageRecord;
@@ -172,7 +172,7 @@ impl PackageDeclarations {
             )]
         };
         let called = self.called_members();
-        let mut meter = NormalizationMeter::new(limits);
+        let mut meter = NormalizationSteps::new(limits).with_cancel(bounds.cancel().clone());
         let mut pending = PendingLinks::default();
         let mut linked = Vec::new();
         let mut clauses: BTreeMap<String, Option<OperationClauses>> = BTreeMap::new();
@@ -363,9 +363,9 @@ impl PackageDeclarations {
             key: key.clone(),
             closure: GeneralizationClosure::Closed,
         };
-        let (linked, cancelled) = state.observe_native(|cancel, exact| {
-            let mut meter = NormalizationMeter::new(limits).with_cancel(cancel.clone());
-            let linked = checked_dispatch_core(
+        let linked = state.observe_native(|cancel, exact| {
+            let mut meter = NormalizationSteps::new(limits).with_cancel(cancel.clone());
+            checked_dispatch_core(
                 view,
                 &root,
                 clauses,
@@ -374,22 +374,21 @@ impl PackageDeclarations {
                 &mut meter,
                 self.identity,
                 exact,
-            );
-            (linked, meter.cancelled())
+            )
         });
         let linked = match linked {
             Ok(linked) => linked,
             Err(DispatchBridgeRefusal::Unlinked(outcome)) => {
                 if let LinkCheckOutcome::Incomplete(_) = *outcome {
-                    if cancelled.is_none() {
-                        state.incomplete_dispatch = true;
-                    }
+                    state.incomplete_dispatch = true;
                     return false;
                 }
                 return true;
             }
-            // The query stops observing; its own cancellation or limit reports.
-            Err(DispatchBridgeRefusal::Stopped(_)) => return false,
+            Err(DispatchBridgeRefusal::Stopped(stop)) => {
+                let _ = state.keep_stop::<()>(Err(stop));
+                return false;
+            }
             Err(_) => return true,
         };
         let Some(owner) = CallSite::owner_of(key, clauses) else {
@@ -1174,13 +1173,18 @@ fn link_causes(
                 vec![invariant(operation)]
             }
             LinkCheckOutcome::Refused(model) => vec![model_cause(operation, model)],
-            LinkCheckOutcome::Incomplete(incomplete) => vec![DispatchLinkCause {
-                operation,
-                code: Code::ResourceExhausted,
-                catalog: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                denial: Some(incomplete.denial()),
-                subtype: None,
-            }],
+            LinkCheckOutcome::Incomplete(incomplete) => {
+                let denial = incomplete.denial();
+                vec![DispatchLinkCause {
+                    operation,
+                    code: denial.code(),
+                    catalog: denial.catalog_code(),
+                    denial: Some(denial),
+                    subtype: None,
+                }]
+            }
+            // The bridge propagates a stop before constructing an unlinked outcome.
+            LinkCheckOutcome::Stopped(_) => vec![invariant(operation)],
             LinkCheckOutcome::OpenClosure(open) => vec![DispatchLinkCause {
                 operation,
                 code: open.code,

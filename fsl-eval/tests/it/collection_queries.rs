@@ -1597,8 +1597,7 @@ fn tc_441_an_unbounded_source_has_no_proved_size_maximum() {
 }
 
 /// One kernel-mode `sum<Three>(x in q: x)` evaluation: its outcome, its
-/// location, the summand's and the `sum` node's own locations, and every
-/// admitted charge point.
+/// location, and the summand's and the `sum` node's own locations.
 struct SumRun {
     outcome: FamilyOutcome<Value>,
     location: Option<Location>,

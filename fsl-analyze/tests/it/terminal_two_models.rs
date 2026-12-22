@@ -1894,7 +1894,7 @@ fn settled_items(
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &mut TestRoot::new().exec(),
     );
-    settle_run(
+    crate::analyze_cli_support::settle_run_for_test(
         AnalyzeRun {
             source_observation: None,
             selections: &[],

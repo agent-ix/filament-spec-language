@@ -168,7 +168,7 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
                     &result,
                     Err(ProbabilityDocumentError::Stopped(record))
                         if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                            && record.setting == Some("exact_prob.storage_bytes")
+                            && record.setting == Some("certificate_check.max_working_bytes")
                             && record.bound == Some(1)
                             && record.needed.is_some_and(|needed|
                                 needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
@@ -180,26 +180,55 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
                 ),
                 "quota {which}: {result:?}"
             );
-        } else {
-            let (expected_limit, expected_bound) = match which {
-                1 => (fsl_replay::ProbabilityDocumentLimit::Bytes, 1),
-                2 => (fsl_replay::ProbabilityDocumentLimit::States, 1),
-                3 => (fsl_replay::ProbabilityDocumentLimit::Edges, 1),
-                _ => (fsl_replay::ProbabilityDocumentLimit::RationalBits, 1),
+        } else if which == 1 || which == 2 || which == 3 || which == 4 {
+            // FR-255-AC-1 requires common records for input, search, and value limits.
+            let (cause, setting, unit) = match which {
+                1 => (
+                    fsl_foundation::stop_record::StopCause::InputLimit,
+                    "certificate_check.max_certificate_bytes",
+                    fsl_foundation::stop_record::StopUnit::Bytes,
+                ),
+                2 => (
+                    fsl_foundation::stop_record::StopCause::SearchLimit,
+                    "exact_prob.max_states",
+                    fsl_foundation::stop_record::StopUnit::Count,
+                ),
+                3 => (
+                    fsl_foundation::stop_record::StopCause::SearchLimit,
+                    "exact_prob.max_transitions",
+                    fsl_foundation::stop_record::StopUnit::Count,
+                ),
+                _ => (
+                    fsl_foundation::stop_record::StopCause::ValueLimit,
+                    "exact_prob.max_rational_bits",
+                    fsl_foundation::stop_record::StopUnit::Bits,
+                ),
             };
             assert!(
                 matches!(
                     &result,
-                    Err(ProbabilityDocumentError::Limit { limit, bound, actual })
-                        if *limit == expected_limit && *bound == expected_bound && *actual > *bound
+                    Err(ProbabilityDocumentError::Stopped(record))
+                        if record.cause == cause
+                            && record.setting == Some(setting)
+                            && record.bound == Some(1)
+                            && record.needed.is_some_and(|needed|
+                                needed.unit == unit
+                                    && matches!(
+                                        needed.amount,
+                                        filament_exact::Needed::Exact(n)
+                                            | filament_exact::Needed::AtLeast(n) if n > 1
+                                    ))
                 ),
                 "quota {which}: {result:?}"
             );
+        } else {
+            unreachable!("all five quotas have typed stop expectations")
         }
     }
     let initial = World::new(&model(1, "x.phase = 1", "<= 0", false));
     let bytes = produce(&initial, "Cost");
-    let document = read_probability_proof_document(&bytes, limits(), root.bounds().cancel()).unwrap();
+    let document =
+        read_probability_proof_document(&bytes, limits(), root.bounds().cancel()).unwrap();
     assert_eq!(document.document().values.len(), 1);
     assert_eq!(document.document().values[0].value, fixture_rational(0, 1));
     assert_eq!(document.document().ranking[0].1, 0);

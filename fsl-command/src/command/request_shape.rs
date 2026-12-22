@@ -533,11 +533,12 @@ const REPLAY: &[Entry] = &[
     required(crate::replay_request::MEMBERS[6], Shape::Leaf("\"fsl\"")),
     required(crate::replay_request::MEMBERS[7], Shape::Leaf("[]")),
     required(crate::replay_request::MEMBERS[8], Shape::Leaf("{}")),
-    required(crate::replay_request::MEMBERS[9], Shape::Leaf("null")),
+    required(crate::replay_request::MEMBERS[9], Shape::Leaf("{}")),
     required(crate::replay_request::MEMBERS[10], Shape::Leaf("null")),
-    required(crate::replay_request::MEMBERS[11], Shape::Leaf("[]")),
+    required(crate::replay_request::MEMBERS[11], Shape::Leaf("null")),
+    required(crate::replay_request::MEMBERS[12], Shape::Leaf("[]")),
     required(
-        crate::replay_request::MEMBERS[12],
+        crate::replay_request::MEMBERS[13],
         Shape::Leaf(
             "[{\"authority\":\"example\",\"bytes_path\":\"entry.fsl\",\"identity\":\"entry\"},{\"authority\":\"example\",\"bytes_path\":\"source-invocation.json\",\"identity\":\"replay-example-invocation\"},{\"authority\":\"example\",\"bytes_path\":\"source-pre.json\",\"identity\":\"replay-example-pre\"}]",
         ),
@@ -1309,6 +1310,7 @@ mod tests {
             &self,
             _item: &fsl_analyze::analyze::ClaimItem,
             _candidates: &fsl_route::CandidateOutcome,
+            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
         ) -> (
             fsl_route::routing::RouteDisposition,
             Option<fsl_analyze::analyze::DispositionDiagnostic>,

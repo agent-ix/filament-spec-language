@@ -51,9 +51,8 @@ fn value_free(world: &World, targets: Vec<fsl_replay::ProbabilityProductKey>) ->
     let cancel = Cancel::new();
     let identity = claim_identity(request(world, CLAIM).claim).expect("original claim");
     let system = world.system();
-    let timed =
-        TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
-            .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity,
@@ -137,11 +136,13 @@ fn the_tie_certifies_only_a_value_free_lower_bound() {
     limited.scalar_bits = 1;
     assert!(matches!(
         check_limited(&tie, CLAIM, &valued, limited),
-        Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::RationalBits,
-            bound: 1,
-            actual: 2
-        })
+        Err(ProbabilityDocumentError::Stopped(ref stop))
+            if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                && stop.setting == Some("exact_prob.max_rational_bits")
+                && stop.bound == Some(1)
+                && stop.needed.as_ref().is_some_and(|needed|
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Bits
+                        && needed.amount == filament_exact::Needed::Exact(2))
     ));
 
     let upper = free_delay_mean_world(
@@ -213,11 +214,13 @@ fn the_rebuilt_tie_probabilities_require_two_bits() {
     assert!(
         matches!(
             short,
-            Err(ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::RationalBits,
-                bound: 1,
-                actual: 2
-            })
+            Err(ProbabilityDocumentError::Stopped(ref stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                    && stop.setting == Some("exact_prob.max_rational_bits")
+                    && stop.bound == Some(1)
+                    && stop.needed.as_ref().is_some_and(|needed|
+                        needed.unit == fsl_foundation::stop_record::StopUnit::Bits
+                            && needed.amount == filament_exact::Needed::Exact(2))
         ),
         "{short:?}"
     );
@@ -293,8 +296,32 @@ fn a_tie_requires_the_complete_check() {
         (storage, ProbabilityDocumentLimit::StorageBytes, 1),
     ] {
         let result = run(budget);
+        let (cause, unit) = if expected == ProbabilityDocumentLimit::StorageBytes {
+            (
+                fsl_foundation::stop_record::StopCause::StorageLimit,
+                fsl_foundation::stop_record::StopUnit::Bytes,
+            )
+        } else {
+            (
+                fsl_foundation::stop_record::StopCause::SearchLimit,
+                fsl_foundation::stop_record::StopUnit::Count,
+            )
+        };
         assert!(
-            matches!(result, Err(ProbabilityDocumentError::Limit { limit, bound, actual }) if limit == expected && bound == amount && actual > bound),
+            matches!(
+                result,
+                Err(ProbabilityDocumentError::Stopped(ref stop))
+                    if stop.cause == cause
+                        && stop.setting == Some(expected.setting())
+                        && stop.bound == Some(amount)
+                        && stop.needed.as_ref().is_some_and(|needed|
+                            needed.unit == unit
+                                && matches!(
+                                    needed.amount,
+                                    filament_exact::Needed::Exact(n)
+                                        | filament_exact::Needed::AtLeast(n) if n > amount
+                                ))
+            ),
             "{expected:?}: {result:?}"
         );
     }

@@ -45,8 +45,7 @@ pub(super) fn graph_indexes(
                     .unwrap_or_else(&failure)
             })?;
         preparation
-            .storage(
-                1,
+            .reserve_bytes(
                 std::mem::size_of::<(filament_exact::NodeKey, CheckedNodeId)>() as u128,
             )
             .map_err(BareTimedModelFailure::Stopped)?;
@@ -77,7 +76,7 @@ pub(super) fn graph_indexes(
             continue;
         }
         preparation
-            .work(1)
+            .poll()
             .map_err(BareTimedModelFailure::Stopped)?;
         let [CheckedTerm::Reference { target: template }, ..] = arguments.as_slice() else {
             return Err(failure());
@@ -90,7 +89,7 @@ pub(super) fn graph_indexes(
         })?;
         let bytes = std::mem::size_of::<NodeKey>();
         preparation
-            .storage(1, bytes as u128)
+            .reserve_bytes(bytes as u128)
             .map_err(BareTimedModelFailure::Stopped)?;
         clock_size_places.try_reserve_exact(1).map_err(|source| {
             let original = fsl_package_base::wire_id::NativeWireGraphError::Allocation(source);
@@ -113,7 +112,7 @@ pub(super) fn has_shared_expressions(
     let mut seen = false;
     for occurrence in occurrences {
         preparation
-            .work(1)
+            .poll()
             .map_err(BareTimedModelFailure::Stopped)?;
         if occurrence.role == CheckedOccurrenceRole::Expression {
             if seen {
@@ -145,7 +144,7 @@ pub(super) fn shared_time_source_region<'a>(
     let mut declaration = None;
     for row in source_map {
         preparation
-            .work(1)
+            .poll()
             .map_err(BareTimedModelFailure::Stopped)?;
         if row.role == CheckedOccurrenceRole::Declaration
             && row.ordinal == 0
@@ -166,7 +165,7 @@ pub(super) fn shared_time_source_region<'a>(
     let mut selected = None;
     for row in source_map {
         preparation
-            .work(1)
+            .poll()
             .map_err(BareTimedModelFailure::Stopped)?;
         if row.role != CheckedOccurrenceRole::Expression
             || !same_source_node(&row.node_id, &source.node_id, preparation)?
@@ -175,10 +174,10 @@ pub(super) fn shared_time_source_region<'a>(
         }
         for region in &row.regions {
             preparation
-                .work(1)
+                .poll()
                 .map_err(BareTimedModelFailure::Stopped)?;
             preparation
-                .work(2)
+                .poll()
                 .map_err(BareTimedModelFailure::Stopped)?;
             if region.start == declaration.start
                 && region.end == declaration.end
@@ -201,7 +200,7 @@ pub(super) fn shared_time_source_region<'a>(
     let (region, ordinal) = selected.ok_or_else(bad)?;
     for occurrence in &source.occurrences {
         preparation
-            .work(1)
+            .poll()
             .map_err(BareTimedModelFailure::Stopped)?;
         if occurrence.role == CheckedOccurrenceRole::Expression && occurrence.ordinal == ordinal {
             return Ok((region, ordinal));
@@ -259,13 +258,13 @@ impl<'a> ConsumedSourceOccurrences<'a> {
             for _ in 0..2 {
                 if same_source_node(earlier, node, preparation)? {
                     preparation
-                        .work(1)
+                        .poll()
                         .map_err(BareTimedModelFailure::Stopped)?;
                 }
             }
         }
         preparation
-            .storage(1, std::mem::size_of::<(&CheckedNodeId, u64)>() as u128)
+            .reserve_bytes(std::mem::size_of::<(&CheckedNodeId, u64)>() as u128)
             .map_err(BareTimedModelFailure::Stopped)?;
         Ok(self.0.insert((node, ordinal)))
     }
@@ -279,7 +278,7 @@ impl<'a> ConsumedSourceOccurrences<'a> {
     ) -> Result<bool, BareTimedModelFailure> {
         for &(earlier, occurrence) in &self.0 {
             preparation
-                .work(1)
+                .poll()
                 .map_err(BareTimedModelFailure::Stopped)?;
             if occurrence == ordinal && same_source_node(earlier, node, preparation)? {
                 return Ok(true);

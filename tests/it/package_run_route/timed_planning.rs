@@ -591,7 +591,6 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
                 min_length: 0,
                 max_length: 0,
                 max_state_key_bytes: 1 << 20,
-                max_check_work: 1 << 20,
             },
             entries: Vec::new(),
         };
@@ -1776,7 +1775,6 @@ fn directly_check_policy_admission(
                     min_length: length,
                     max_length: length,
                     max_state_key_bytes: 1 << 20,
-                    max_check_work: 1 << 20,
                 },
                 entries: Vec::new(),
             },
@@ -1868,7 +1866,7 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
                 "models": models,
                 "synthesis": {
                     "declaration": "Reach", "initial": "initial.json",
-                    "limits": {"max_work": search_work},
+                    "limits": {"max_steps": search_work},
                 },
             });
             request
@@ -1918,8 +1916,8 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
             assert_eq!(outcome["cause"], cause, "{outcome}");
         };
         let search_cutoff = json!({
-            "type": "limit-reached", "limit": "max_work",
-            "setting": "plan_search.max_work", "value": AFTER_BEST,
+            "type": "limit-reached", "limit": "max_steps",
+            "setting": "plan_search.max_steps", "value": AFTER_BEST,
         });
         assert_best(run(AFTER_BEST, &Cancel::new()), search_cutoff);
     }
@@ -2110,7 +2108,7 @@ fn dense_safety_prunes_at_the_first_decisive_model_position() {
         } else {
             unit
         };
-        synthesis["limits"] = json!({"max_work":work});
+        synthesis["limits"] = json!({"max_steps":work});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(
             directory.path(),
@@ -2188,7 +2186,7 @@ fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
     // Initial policy, three authored trials per expanded node, two admitted
     // policy updates, one terminal goal and one objective. Early is a raw
     // trial at the live mark node, with no admitted timed child to update.
-    synthesis["limits"] = json!({"max_work":11});
+    synthesis["limits"] = json!({"max_steps":11});
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
     let from_source = run(
         directory.path(),

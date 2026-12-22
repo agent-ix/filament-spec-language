@@ -1610,7 +1610,7 @@ impl EngineBounds {
 /// A route root holds one and builds its [`EvalContext`] over it; nested work
 /// borrows that context and never builds one of its own.
 #[derive(Debug)]
-pub(crate) struct RouteRoot {
+pub struct RouteRoot {
     bounds: Bounds,
 }
 
@@ -1623,7 +1623,7 @@ impl RouteRoot {
     }
 
     /// The execution context of the route, which nested work borrows.
-    pub(crate) fn exec(&self) -> EvalContext<'_> {
+    pub fn exec(&self) -> EvalContext<'_> {
         let mut storage = filament_eval::StorageLimits::default();
         // Deep generated operation-contract types retain intermediate values
         // while the iterative walk runs; allow headroom above the default
@@ -1701,6 +1701,8 @@ pub struct AnalyzeLimits {
     pub subject: SubjectRunLimits,
     /// The eight value limits every route of the request evaluates under.
     pub value: ValueLimits,
+    /// The live evaluation occurrence ceiling for model-check clauses.
+    pub evaluation: filament_eval::SessionLimits,
     /// The state exploration and trace length of a `model_based_test` plan
     /// step; an `analyze` item's own `simulation` member keeps its settings.
     pub simulation: SimulationLimits,
@@ -1738,7 +1740,7 @@ impl AnalyzeLimits {
     /// The execution context of one route of this request. The request's
     /// cancel handle, armed by the frontend's deadline, is the context's
     /// cancel handle, so every poll and kernel operation observes it.
-    pub(crate) fn route_root(&self, cancel: &Cancel) -> RouteRoot {
+    pub fn route_root(&self, cancel: &Cancel) -> RouteRoot {
         RouteRoot::new(self.value, cancel)
     }
 
@@ -1806,6 +1808,7 @@ impl AnalyzeLimits {
             protocol_selection_bound: None,
             diagnostics: None,
             value: fsl_foundation::default_value_limits(),
+            evaluation: filament_eval::SessionLimits::default(),
             subject: SubjectRunLimits {
                 observation: ObservationLimits::default(),
                 normalization: ModelNormalizationLimits::default(),
@@ -6976,10 +6979,10 @@ fn settle_model_record(
     })
 }
 
-/// The output bytes one retained protocol or model record is charged: the
-/// record with its diagnostic stream inline, whatever its stored layout.
+/// The bytes reserved for a retained protocol or model record with its
+/// diagnostic stream inline, whatever its stored layout.
 #[implements("FR-226-AC-6", "FR-226-AC-16")]
-const fn model_record_charge<T: fsl_eval::simulation::SubjectTransition>() -> usize {
+const fn model_record_storage_bytes<T: fsl_eval::simulation::SubjectTransition>() -> usize {
     std::mem::size_of::<
         ModelCheckRecord<T, ProtocolDiagnosticSource<fsl_replay::RecordedDiagnosticStream>>,
     >()
@@ -7016,7 +7019,7 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
         )));
     }
     let lease = match exec.bounds().poll().and_then(|()| {
-        exec.builder().reserve(filament_exact::length_amount(model_record_charge::<T>()))
+        exec.builder().reserve(filament_exact::length_amount(model_record_storage_bytes::<T>()))
     }) {
         Ok(lease) => lease,
         Err(failure) => return Err(NativeModelRetention::Metadata { original: model, failure }),
@@ -8090,13 +8093,13 @@ mod proof_value_tests {
     }
 
     /// The concrete search's outcome: closed (`RegionClosureRequired`), or
-    /// stopped at its work limit.
+    /// stopped before closure.
     fn outcome(closed: bool) -> TaskProductSearchOutcome {
         TaskProductSearchOutcome::Stopped {
             cause: if closed {
                 TaskProductSearchStop::RegionClosureRequired
             } else {
-                TaskProductSearchStop::WorkLimit(5)
+                TaskProductSearchStop::UnresolvedChoice
             },
             frontier: Vec::new(),
             expanded: 0,

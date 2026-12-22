@@ -494,7 +494,7 @@ fn access_views(
 type ModelInputs = (
     Vec<crate::model::intake::SelectedModel>,
     BTreeMap<String, String>,
-    crate::model::accounting::NormalizationMeter,
+    crate::model::accounting::NormalizationSteps,
 );
 
 /// Run the model conformance stage, then complete the staged type admission.

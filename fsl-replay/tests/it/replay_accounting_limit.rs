@@ -176,7 +176,7 @@ fn replay_recompile_applies_each_s1_s3_setting_and_omitted_defaults() {
         ("s1.tokens", SOURCE, "p", 0, 100_000, SpineStage::Source, 1),
         ("s1.nodes", SOURCE, "p", 0, 50_000, SpineStage::Source, 1),
         (
-            "s1.work_units",
+            "s1.steps",
             SOURCE,
             "p",
             0,

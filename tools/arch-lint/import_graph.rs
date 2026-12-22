@@ -1529,7 +1529,7 @@ mod tests {
             "fsl-semantics-check/src/check/fixture.rs",
             "use crate::value::identity::SourceOwner;\n\
              use crate::value::node_path::node_key;\n\
-             pub fn f() -> u64 {\n    crate::value::limits::SCALAR_LIMITS_UNLIMITED.work_units\n}\n",
+             pub fn f() -> u64 {\n    crate::value::limits::SCALAR_LIMITS_UNLIMITED.steps\n}\n",
         );
         let edges = check_layer_edges(dir.path()).expect("scan runs");
         let modules: Vec<&str> = edges.iter().map(|edge| edge.module.as_str()).collect();

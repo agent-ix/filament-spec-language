@@ -2977,7 +2977,7 @@ fn argument_stopped(stop: &filament_semantic_value::supplied_stop::SuppliedStop)
         SuppliedLimitKind::ScaleExpansion => LimitKind::ScaleExpansion,
         SuppliedLimitKind::NumericMagnitudeBits => LimitKind::IntegerBits,
         SuppliedLimitKind::AdmissionWorkUnits | SuppliedLimitKind::ConversionWorkUnits => {
-            panic!("argument admission stopped on a work allowance: {stop:?}")
+            panic!("argument admission stopped on a stage visit bound: {stop:?}")
         }
     };
     Expected::ArgumentStopped {
@@ -3424,7 +3424,7 @@ accounting_source_vectors!("FR-093-AC-58", "FSpec-TC-187"; u13_source_accounting
 accounting_source_vectors!("FSpec-FR-142-AC-2", "FSpec-TC-187"; u14_source_accounting=>"U14");
 
 /// Every QSL-3060 member has an explicit source status. Each scalar-limits
-/// member's cases assert a literal result and node charge sequence; F23/F29
+/// member's cases assert a literal result. F23/F29
 /// have no ScalarLimitsV1 tuple in their pinned rows, so their source result
 /// is qualified without a synthetic budget tuple.
 #[trace(

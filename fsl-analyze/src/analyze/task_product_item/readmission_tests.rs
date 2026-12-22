@@ -100,7 +100,6 @@ fn candidate(
     let mut check_exec = check_root.exec();
     let outcome = crate::zone_check::check_task_product(
         &product,
-        crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
         &mut check_exec,
     )
     .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -170,6 +169,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
             &mut fsl_replay::TaskReplayResources {
                 exec: &mut exec,
                 identity: system.identity_limits(),
+                storage: fsl_replay::checker_storage(1_073_741_824),
             },
             &mut output_owner(),
         );
@@ -230,6 +230,7 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
         &mut fsl_replay::TaskReplayResources {
             exec: &mut exec,
             identity: system.identity_limits(),
+            storage: fsl_replay::checker_storage(1_073_741_824),
         },
         &mut output_owner(),
     )
@@ -253,7 +254,7 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
     "FSpec-FR-272-AC-19"
 )]
 #[test]
-fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
+fn a_readmission_stop_keeps_the_index_native_limit_and_entered_stage() {
     use super::super as analysis;
     let world = world();
     let (claim, _) = candidate(&world);
@@ -273,7 +274,6 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
         let mut check_exec = check_root.exec();
         let outcome = crate::zone_check::check_task_product(
             &product,
-            crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
             &mut check_exec,
         )
         .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -288,20 +288,19 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
             &mut fsl_replay::TaskReplayResources {
                 exec: &mut exec,
                 identity: system.identity_limits(),
+                storage: fsl_replay::checker_storage(1_073_741_824),
             },
             outcome,
             &mut output_owner(),
         )
     };
     let pre_entry = || {
-        let check_root = TestRoot::new();
-        let mut check_exec = check_root.exec();
-        let outcome = crate::zone_check::check_task_product(
-            &product,
-            crate::zone_check::TaskProductSearchLimits { max_work: 0 },
-            &mut check_exec,
-        )
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+        let outcome = crate::zone_check::TaskProductSearchOutcome::Stopped {
+            cause: crate::zone_check::TaskProductSearchStop::UnresolvedChoice,
+            frontier: Vec::new(),
+            expanded: 0,
+            transitions: 0,
+        };
         assert!(matches!(
             outcome,
             crate::zone_check::TaskProductSearchOutcome::Stopped { .. }
@@ -317,6 +316,7 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
             &mut fsl_replay::TaskReplayResources {
                 exec: &mut exec,
                 identity: system.identity_limits(),
+                storage: fsl_replay::checker_storage(1_073_741_824),
             },
             outcome,
             &mut output_owner(),
@@ -486,6 +486,7 @@ fn readmission_keeps_a_native_semantic_refusal_after_accounting_settlement_chang
         &mut fsl_replay::TaskReplayResources {
             exec: &mut exec,
             identity: system.identity_limits(),
+            storage: fsl_replay::checker_storage(1_073_741_824),
         },
         &mut output_owner(),
     ));

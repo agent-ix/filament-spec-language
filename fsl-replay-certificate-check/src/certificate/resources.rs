@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared resource admission for independent certificate and replay work.
 //!
-//! The scope borrows the route's execution context: its value bounds, its
-//! cancellation handle and its storage owner. It owns no quota, task plan,
+//! The scope borrows the route's execution context and request checker storage
+//! owner. It owns no quota, task plan,
 //! source model, trace or producer judgement. Retained bytes are reserved
 //! against the storage owner before they grow and are released when the scope
 //! drops. A cancel, deadline or storage stop is reported as stopped and
@@ -21,6 +21,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelKeyError;
+use fsl_foundation::exec::StorageOwner;
 use fsl_foundation::stop_record::NotAStop;
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -28,18 +29,25 @@ use std::fmt::{self, Write};
 
 use filament_exact::Integer;
 
+#[path = "resources/storage.rs"]
+mod storage;
+pub use storage::checker_storage;
+
 /// The route's execution context borrowed for one independent checking stage.
 pub struct CheckerResources<'a, 'b> {
-    /// The route's value bounds, cancellation handle and storage owner,
-    /// lent for the stage's model evaluations.
+    /// The route's value bounds and cancellation handle, lent for the stage's
+    /// model evaluations.
     pub exec: &'a mut EvalContext<'b>,
     /// The caller's identity byte ceiling, unchanged during checking.
     pub identity: IdentityLimits,
+    /// The request's independently bounded checker storage owner.
+    pub storage: StorageOwner,
 }
 
 pub(crate) struct Scope<'e, 'b> {
     exec: LentRoute<'e, 'b>,
     identity: IdentityLimits,
+    storage: StorageOwner,
     retained: RefCell<Option<StorageLease>>,
     denied: RefCell<Option<CheckerResourceRefusal>>,
 }
@@ -56,17 +64,23 @@ impl<'e, 'b> Scope<'e, 'b> {
     pub(crate) fn borrow(
         resources: &'e mut CheckerResources<'_, 'b>,
     ) -> Result<Self, CheckerResourceRefusal> {
-        Self::new(&mut *resources.exec, resources.identity)
+        Self::new(
+            &mut *resources.exec,
+            resources.identity,
+            resources.storage.clone(),
+        )
     }
 
     /// Open a scope over a route's context.
     pub(crate) fn new(
         exec: &'e mut EvalContext<'b>,
         identity: IdentityLimits,
+        storage: StorageOwner,
     ) -> Result<Self, CheckerResourceRefusal> {
         let scope = Self {
             exec: LentRoute::new(exec),
             identity,
+            storage,
             retained: RefCell::new(None),
             denied: RefCell::new(None),
         };
@@ -116,11 +130,19 @@ impl<'e, 'b> Scope<'e, 'b> {
     pub(crate) fn retain(&self, bytes: usize) -> Result<(), CheckerResourceRefusal> {
         self.poll()?;
         let bytes = u64::try_from(bytes).map_err(|_| CheckerResourceRefusal::SizeOverflow)?;
-        let lease = self
-            .exec
-            .storage()
-            .reserve(bytes)
-            .map_err(|stop| self.kernel_stop(stop))?;
+        let lease = self.storage.budget().reserve(bytes).map_err(|stop| {
+            let refusal = match self.exec.storage_stop(stop, self.storage.setting()) {
+                Ok(record) => CheckerResourceRefusal::Stopped(record),
+                Err(NotAStop(Stop::Physical(PhysicalStop::Allocation { .. }))) => {
+                    CheckerResourceRefusal::Allocation
+                }
+                Err(NotAStop(Stop::Physical(PhysicalStop::Capacity { .. }))) => {
+                    CheckerResourceRefusal::SizeOverflow
+                }
+                Err(NotAStop(_)) => Self::fault("checker-storage-reservation-has-a-value"),
+            };
+            self.stop(refusal)
+        })?;
         self.keep(lease);
         #[cfg(feature = "test-support")]
         crate::measurement_support::record_retained_bytes(bytes);
@@ -131,7 +153,7 @@ impl<'e, 'b> Scope<'e, 'b> {
         let mut held = self.retained.borrow_mut();
         match held.as_mut() {
             None => *held = Some(lease),
-            // Every lease of this scope comes from the one storage owner, so
+            // Every lease of this scope comes from the one checker owner, so
             // the merge cannot be refused.
             Some(held) => drop(held.merge(lease)),
         }
@@ -417,9 +439,11 @@ mod tests {
         let _ = crate::measurement_support::take_retained_bytes_measurement();
         let root = Root::new().with_retained_bytes(56);
         let mut exec = root.ctx();
+        let storage = checker_storage(56);
         let mut resources = CheckerResources {
             exec: &mut exec,
             identity: IdentityLimits::default(),
+            storage,
         };
         let scope = Scope::borrow(&mut resources).expect("checker resource scope");
         assert_eq!(scope.retain(37), Ok(()));
@@ -442,18 +466,25 @@ mod tests {
     fn a_storage_stop_is_stopped_and_dropping_the_scope_releases_the_bytes() {
         let root = Root::new().with_retained_bytes(40);
         let mut exec = root.ctx();
+        let storage = checker_storage(40);
+        let mut resources = CheckerResources {
+            exec: &mut exec,
+            identity: IdentityLimits::default(),
+            storage: storage.clone(),
+        };
         {
-            let scope = Scope::new(&mut exec, IdentityLimits::default()).expect("scope");
+            let scope = Scope::borrow(&mut resources).expect("scope");
             assert_eq!(scope.retain(30), Ok(()));
-            assert_eq!(scope.exec.read(|ctx| ctx.builder().live()), 30);
+            assert_eq!(storage.budget().live(), 30);
             let denied = scope.retain(11).expect_err("over the byte bound");
             let record = stopped(&denied);
             assert_eq!(record.cause, StopCause::StorageLimit);
+            assert_eq!(record.setting, Some("storage.checker_bytes"));
             assert_eq!(record.bound, Some(40));
             // The first stop is sticky: nothing later establishes a verdict.
             assert_eq!(scope.retain(1), Err(denied));
         }
-        assert_eq!(exec.builder().live(), 0);
+        assert_eq!(storage.budget().live(), 0);
     }
 
     #[trace("FR-163-AC-14", "FR-183-AC-14")]
@@ -466,7 +497,8 @@ mod tests {
             let cancel = Cancel::new();
             let root = Root::with_cancel(&cancel);
             let mut exec = root.ctx();
-            let scope = Scope::new(&mut exec, IdentityLimits::default()).expect("uncancelled");
+            let scope = Scope::new(&mut exec, IdentityLimits::default(), checker_storage(40))
+                .expect("uncancelled");
             assert_eq!(scope.poll(), Ok(()));
             cancel.cancel(cause);
             let stop = scope.poll().expect_err("cancelled");
@@ -487,7 +519,7 @@ mod tests {
         cancel.cancel(CancelCause::Deadline);
         let root = Root::with_cancel(&cancel);
         let mut exec = root.ctx();
-        let refused = Scope::new(&mut exec, IdentityLimits::default())
+        let refused = Scope::new(&mut exec, IdentityLimits::default(), checker_storage(40))
             .err()
             .expect("cancelled before the first poll");
         assert_eq!(stopped(&refused).cause, StopCause::Deadline);
@@ -502,7 +534,8 @@ mod tests {
         };
         let root = Root::with_limits(limits, &Cancel::new());
         let mut exec = root.ctx();
-        let scope = Scope::new(&mut exec, IdentityLimits::default()).expect("scope");
+        let scope =
+            Scope::new(&mut exec, IdentityLimits::default(), checker_storage(40)).expect("scope");
         let refused = scope
             .integer_text(&fixture_integer_value(1000))
             .expect_err("ten bits against an eight-bit limit");
@@ -510,7 +543,8 @@ mod tests {
         assert_eq!(record.cause, StopCause::ValueLimit);
         assert_eq!(record.bound, Some(8));
         drop(scope);
-        let fresh = Scope::new(&mut exec, IdentityLimits::default()).expect("scope");
+        let fresh =
+            Scope::new(&mut exec, IdentityLimits::default(), checker_storage(40)).expect("scope");
         assert_eq!(
             fresh.integer_text(&fixture_integer_value(200)),
             Ok("200".to_owned())
@@ -526,6 +560,7 @@ mod tests {
         let mut resources = CheckerResources {
             exec: &mut exec,
             identity,
+            storage: checker_storage(64),
         };
         let scope = Scope::borrow(&mut resources).expect("original resources");
         assert_eq!(scope.identity(), identity);

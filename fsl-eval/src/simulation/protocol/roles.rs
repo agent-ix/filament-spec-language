@@ -434,7 +434,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     }
 
     /// Evaluate the actual source guard or admitted package guard slot with
-    /// its original trigger and over binders and the model's evaluation meter.
+    /// its original trigger and over binders and the model's evaluation context.
     #[implements("FR-1048-AC-5")]
     fn evaluate_activation_guard(
         &self,

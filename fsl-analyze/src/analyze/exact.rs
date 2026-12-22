@@ -813,7 +813,7 @@ fn try_early_bounded_always_refutation(
         if let Err(record) = exec.poll() {
             return Some(stopped(&record));
         }
-        if let Err(issue) = witness_charge(&mut budget.retained, 0, limits, cancel) {
+        if let Err(issue) = reserve_witness_storage(&mut budget.retained, 0, limits, cancel) {
             return Some(settled(*issue, subject, exec));
         }
         if state.pending.is_some() || state.accumulator.is_some() {
@@ -825,7 +825,7 @@ fn try_early_bounded_always_refutation(
         if let Err(record) = exec.poll() {
             return Some(stopped(&record));
         }
-        if let Err(issue) = witness_charge(&mut budget.retained, 0, limits, cancel) {
+        if let Err(issue) = reserve_witness_storage(&mut budget.retained, 0, limits, cancel) {
             return Some(settled(*issue, subject, exec));
         }
         let Some(value) = terminal.get_mut(state.index()) else {
@@ -916,7 +916,7 @@ fn try_early_bounded_always_refutation(
         if let Err(record) = exec.poll() {
             return Some(stopped(&record));
         }
-        if let Err(issue) = witness_charge(&mut budget.retained, 0, limits, cancel) {
+        if let Err(issue) = reserve_witness_storage(&mut budget.retained, 0, limits, cancel) {
             return Some(settled(*issue, subject, exec));
         }
         let (Some(reject), Some(stop)) = (
@@ -1329,6 +1329,19 @@ fn precision_budget(
 /// stop.
 fn stopped(record: &fsl_foundation::stop_record::StopRecord) -> EngineReport {
     EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(record)))
+}
+
+/// Preserve configured-limit details from checker routes at the settlement
+/// boundary. Deadline and cancellation keep their existing top-level causes.
+fn stopped_with_record(record: &fsl_foundation::stop_record::StopRecord) -> EngineReport {
+    use fsl_foundation::stop_record::StopCause;
+    if matches!(record.cause, StopCause::Deadline | StopCause::Cancelled) {
+        stopped(record)
+    } else {
+        EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(record.clone()),
+        }))
+    }
 }
 
 fn settled(
@@ -6425,7 +6438,7 @@ fn document_failure(
 ) -> EngineReport {
     match error {
         ProbabilityDocumentError::Kernel(stop) => match exec.fail(*stop) {
-            Fail::Stopped(record) => stopped(&record),
+            Fail::Stopped(record) => stopped_with_record(&record),
             Fail::Kernel(_) => broken(),
         },
         ProbabilityDocumentError::Subject(error) => {
@@ -6442,11 +6455,7 @@ fn document_failure(
             subject,
             exec,
         ),
-        ProbabilityDocumentError::Stopped(record) => stopped(&record),
-        ProbabilityDocumentError::Kernel(stop) => match exec.route().stop_record(*stop) {
-            Ok(record) => stopped(&record),
-            Err(_) => broken(),
-        },
+        ProbabilityDocumentError::Stopped(record) => stopped_with_record(&record),
         ProbabilityDocumentError::IntegerText { bit_bound, .. } => settled(
             ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxRationalBits,
@@ -6880,18 +6889,30 @@ fn interval_failure(
     subject: SubjectLimits<'_>,
     exec: &ItemExec<'_>,
 ) -> EngineReport {
-    let scalar_stop = matches!(
-        &error,
-        ProbabilityDocumentError::Limit {
+    match error {
+        ProbabilityDocumentError::Stopped(mut record)
+            if record.setting == Some("exact_prob.max_rational_bits") =>
+        {
+            let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
+            if limit == ModelCheckLimit::ExactProbMaxPrecisionBits {
+                record.setting = Some(limit.setting());
+                record.bound = Some(value);
+                if let Some(needed) = &mut record.needed {
+                    needed.amount = ProbabilityDocumentLimits::interval_scalar_needed(needed.amount);
+                }
+            }
+            stopped_with_record(&record)
+        }
+        error @ ProbabilityDocumentError::Limit {
             limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
             ..
-        } | ProbabilityDocumentError::IntegerText { .. }
-    );
-    if !scalar_stop {
-        return document_failure(error, subject, exec);
+        }
+        | error @ ProbabilityDocumentError::IntegerText { .. } => {
+            let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
+            settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
+        }
+        error => document_failure(error, subject, exec),
     }
-    let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
-    settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
 }
 
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
@@ -6908,6 +6929,10 @@ fn interval_failure_at_claim(
             limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
             ..
         } | ProbabilityDocumentError::IntegerText { .. }
+    ) || matches!(
+        &error,
+        ProbabilityDocumentError::Stopped(stop)
+            if stop.setting.as_deref() == Some("exact_prob.max_rational_bits")
     ) {
         interval_failure(error, limits, subject, exec)
     } else {
@@ -7286,7 +7311,7 @@ fn reserve_certificate_storage(
     Ok(())
 }
 
-fn witness_charge(
+fn reserve_witness_storage(
     storage: &mut u64,
     bytes: usize,
     limits: &crate::exact_probabilistic::ExactProbLimits,
@@ -7354,7 +7379,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &ItemExec<'_>) -> 
             target: target @ (ReachTarget::Until(..) | ReachTarget::Always(_)),
             ..
         } => {
-            if let Err(issue) = witness_charge(
+            if let Err(issue) = reserve_witness_storage(
                 &mut producer_storage,
                 product.states.len().saturating_mul(
                     std::mem::size_of::<bool>() + std::mem::size_of::<Option<bool>>(),
@@ -7380,7 +7405,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &ItemExec<'_>) -> 
             }
             terminal.resize(product.states.len(), true);
             for edge in &product.edges {
-                if let Err(issue) = witness_charge(&mut producer_storage, 0, limits, cancel) {
+                if let Err(issue) = reserve_witness_storage(&mut producer_storage, 0, limits, cancel) {
                     return settled(*issue, subject, exec);
                 }
                 if !matches!(
@@ -7397,7 +7422,7 @@ fn replay_refutation(request: ReplayRefutation<'_, '_>, exec: &ItemExec<'_>) -> 
                 }
             }
             for (index, labels) in product.labels.iter().enumerate() {
-                if let Err(issue) = witness_charge(&mut producer_storage, 0, limits, cancel) {
+                if let Err(issue) = reserve_witness_storage(&mut producer_storage, 0, limits, cancel) {
                     return settled(*issue, subject, exec);
                 }
                 let Some(terminal) = terminal.get(index).copied() else {
@@ -7946,7 +7971,7 @@ fn replay_produced_witness<
                     Ok(key) => key,
                     Err(error) => return document_failure_at_claim(error, subject, claim, exec),
                 };
-                if let Err(issue) = witness_charge(
+                if let Err(issue) = reserve_witness_storage(
                     &mut producer_storage,
                     pending.as_bytes().len(),
                     limits,
@@ -7992,7 +8017,7 @@ fn replay_produced_witness<
                         exec,
                     );
                 }
-                if let Err(issue) = witness_charge(
+                if let Err(issue) = reserve_witness_storage(
                     &mut producer_storage,
                     std::mem::size_of::<ProbabilityWitnessStep>(),
                     limits,
@@ -8086,7 +8111,7 @@ fn replay_produced_witness<
                             if post_model.as_ref().is_some_and(|actual| {
                                 replay_model_state_matches(to, actual.as_slice())
                             }) {
-                                if let Err(issue) = witness_charge(
+                                if let Err(issue) = reserve_witness_storage(
                                     &mut producer_storage,
                                     post_key.as_bytes().len().saturating_mul(2),
                                     limits,
@@ -8175,7 +8200,7 @@ fn replay_produced_witness<
                             exec,
                         );
                     }
-                    if let Err(issue) = witness_charge(
+                    if let Err(issue) = reserve_witness_storage(
                         &mut producer_storage,
                         steps
                             .len()
@@ -8719,8 +8744,9 @@ fn replay_timed_paths(
     // The search for the operations of a tied instant is bounded by the item's
     // storage and polls its cancellation.
     let mut search_storage = 0u64;
-    let mut charge = |bytes: usize| {
-        witness_charge(&mut search_storage, bytes, limits, cancel).map_err(TimedStepFailure::Issue)
+    let mut reserve_storage = |bytes: usize| {
+        reserve_witness_storage(&mut search_storage, bytes, limits, cancel)
+            .map_err(TimedStepFailure::Issue)
     };
     for path in produced.paths {
         let mut previous_key = initial_key.clone();
@@ -8897,7 +8923,7 @@ fn replay_timed_paths(
                                 own.as_deref(),
                                 &step.elapsed,
                                 wanted.as_ref(),
-                                &mut charge,
+                                &mut reserve_storage,
                                 exec,
                                 &mut *exec.ctx_mut(),
                             ) {
@@ -8968,7 +8994,7 @@ fn replay_timed_paths(
         if !matches!(claim.scheduler(), ProbScheduler::Workload(_)) {
             let mut duplicate = false;
             for previous in &paths {
-                if let Err(failure) = charge(0) {
+                if let Err(failure) = reserve_storage(0) {
                     return timed_step_failure(failure, cancel, subject, exec);
                 }
                 if previous.steps.len() != steps.len() {
@@ -8976,7 +9002,7 @@ fn replay_timed_paths(
                 }
                 let mut same = true;
                 for (left, right) in previous.steps.iter().zip(&steps) {
-                    if let Err(failure) = charge(0) {
+                    if let Err(failure) = reserve_storage(0) {
                         return timed_step_failure(failure, cancel, subject, exec);
                     }
                     if left.post_key != right.post_key {
@@ -9145,9 +9171,8 @@ fn timed_key_discrete(key: &ProbabilityProductKey) -> Option<serde_json::Value> 
 /// left one that would repeat a transition is [`TimedStepFailure::Unbuilt`];
 /// a step expansion or key encoding that stops names its stop; only a search
 /// that exhausted every chain without reaching the wanted state is a fault.
-/// The chains of a tie grow with the subsets of its operations, so `charge` is
-/// called at each expansion, successor and comparison, and its stop ends the
-/// search.
+/// The chains of a tie grow with the subsets of its operations. The storage
+/// and cancellation check runs at each expansion, successor and comparison.
 #[implements("FR-204-AC-21", "FR-204-AC-38")]
 #[allow(clippy::too_many_arguments)]
 fn timed_step_for(
@@ -9159,7 +9184,7 @@ fn timed_step_for(
     runs: Option<&[filament_semantic_value::model_transition::ModelTransition]>,
     elapsed: &Rational,
     wanted: Option<&serde_json::Value>,
-    charge: &mut dyn FnMut(usize) -> Result<(), TimedStepFailure>,
+    reserve_storage: &mut dyn FnMut(usize) -> Result<(), TimedStepFailure>,
     item: &ItemExec<'_>,
     context: &mut EvalContext<'_>,
 ) -> Result<
@@ -9175,8 +9200,9 @@ fn timed_step_for(
     let valuation = match threaded {
         Some(threaded) => threaded.clone(),
         None => {
-            match crate::exact_probabilistic::digital_clock_valuation(system, claim, previous, item)
-            {
+            match crate::exact_probabilistic::digital_clock_valuation_with_context(
+                system, claim, previous, item, context,
+            ) {
                 Ok(Some(valuation)) => valuation,
                 Ok(None) => return Err(TimedStepFailure::Unbuilt),
                 Err(Fail::Stopped(record)) => {
@@ -9250,12 +9276,12 @@ fn timed_step_for(
                         return Ok(Ok((None, state.clone(), state, at.clocks().clone())));
                     }
                 }
-                charge(0)?;
+                reserve_storage(0)?;
                 let steps = timed
                     .steps(&at, context)
                     .map_err(TimedStepFailure::Stopped)?;
                 for (step, post) in steps {
-                    charge(0)?;
+                    reserve_storage(0)?;
                     if taken.contains(step.transition()) {
                         left = true;
                         continue;
@@ -9291,7 +9317,7 @@ fn timed_step_for(
                     taken.push(step.transition().clone());
                     let mut known = false;
                     for other in &next {
-                        charge(0)?;
+                        reserve_storage(0)?;
                         known = other.key == key
                             && other.at.clocks() == post.clocks()
                             && other.first.as_ref().map(|first| &first.0)
@@ -9303,7 +9329,7 @@ fn timed_step_for(
                         }
                     }
                     if !known {
-                        charge(key.len())?;
+                        reserve_storage(key.len())?;
                         next.push(Chain {
                             at: post,
                             key,

@@ -98,9 +98,7 @@ fn tc235_m16_process_field_invariant_and_operation_sources_are_bound() {
     });
 
     let package = read_k2(&document).expect("M16 fixture passes the reader");
-    // Twenty-seven top-level IR records are retained; the operation's
-    // parameter/effect shape is inline and adds no separate charge.
-    let view = record_charges(&package, 27);
+    let view = crate::kernel::normalized_view(&package);
     assert_eq!(
         field_for(&package, "Fulfilment/attempts").value_type,
         ValueTypeRef::Native(fsl_semantics::model::domain_package::NativeValueType::Integer),
@@ -185,7 +183,7 @@ fn tc235_m20_process_subtype_inherits_identity_and_steps() {
 
     let positive = with_process_subtype(false);
     let package = read_k2(&positive).expect("M20 subtype package reads");
-    let view = record_charges(&package, 23);
+    let view = crate::kernel::normalized_view(&package);
     let subtype = package.records.iter().find_map(|record| match record {
         DomainPackageRecord::Process(process) if process.key == key("ExpressFulfilment") => {
             Some(process)
@@ -227,7 +225,7 @@ fn tc235_m20_process_subtype_inherits_identity_and_steps() {
 
     let with_event_step = with_process_subtype(true);
     let package = read_k2(&with_event_step).expect("M20 event step package reads");
-    record_charges(&package, 23);
+    crate::kernel::normalized_view(&package);
     let event_subtype = package.records.iter().find_map(|record| match record {
         DomainPackageRecord::Process(process) if process.key == key("ExpressFulfilment") => {
             Some(process)
@@ -364,9 +362,8 @@ fn tc235_m20_process_subtype_inherits_identity_and_steps() {
         }
     }
     let cyclic_package = DomainPackage::new(package.model_selection.clone(), records);
-    let (outcome, meter) =
-        crate::kernel::normalize_with_meter(&cyclic_package, ModelNormalizationLimits::default());
-    assert_record_charge_count(&meter, 23);
+    let (outcome, _) =
+        crate::kernel::normalize_with_steps(&cyclic_package, ModelNormalizationLimits::default());
     let NormalizeOutcome::Refused(refusals) = outcome else {
         panic!("cycle must be refused, got {outcome:?}");
     };
@@ -613,7 +610,7 @@ fn tc235_m21_relationship_sources_and_owner_rules_are_retained() {
             json!([relationship("Order", "fulfilments", "Fulfilment")]);
     });
     let package = read_k2(&order_link).expect("M21 object relationship reads");
-    let view = record_charges(&package, 22);
+    let view = crate::kernel::normalized_view(&package);
     let link = package.records.iter().find_map(|record| match record {
         DomainPackageRecord::Relationship(link)
             if link.key == key("relationship/Order-fulfilments-Fulfilment") =>
@@ -658,7 +655,7 @@ fn tc235_m21_relationship_sources_and_owner_rules_are_retained() {
         ]);
     });
     let package = read_k2(&fulfilment_link).expect("M21 reverse relationship reads");
-    record_charges(&package, 25);
+    crate::kernel::normalized_view(&package);
     let link = package.records.iter().find_map(|record| match record {
         DomainPackageRecord::Relationship(link)
             if link.key == key("relationship/Fulfilment-order-Order") =>
@@ -853,9 +850,7 @@ fn tc235_m22_flags_parameter_is_assembled_as_a_record() {
     });
 
     let package = read_k2(&document).expect("M22 K2 plus Flags passes the reader");
-    // Twenty-seven top-level IR records are retained; the invocation
-    // parameter/effect shape is inline and adds no separate charge.
-    let view = record_charges(&package, 27);
+    let view = crate::kernel::normalized_view(&package);
 
     let bytes = serde_json::to_vec(&document).expect("M22 package serializes");
     let packages = crate::package_input([bytes.as_slice()]).unwrap();
@@ -936,7 +931,7 @@ fn tc235_m02_record_value_field_and_clause_bind_to_order() {
     });
 
     let package = read_k2(&document).expect("M02 K2 reads with a record-valued field");
-    let view = record_charges(&package, 23);
+    let view = crate::kernel::normalized_view(&package);
 
     assert_eq!(
         field_for(&package, "Order/quoted").value_type,
@@ -1008,7 +1003,7 @@ fn tc235_m13_record_invariant_binds_all_reachable_value_sources() {
     });
 
     let package = read_k2(&document).expect("M13 K2 source reads");
-    let view = record_charges(&package, 26);
+    let view = crate::kernel::normalized_view(&package);
     let money_type = view.type_identities()[&key("Money")].clone();
     let invariant = clause_for(&package, "Money/NonNegative");
     assert_eq!(invariant.owner, key("Money"));
@@ -1088,7 +1083,7 @@ fn tc235_m13_record_invariant_binds_all_reachable_value_sources() {
         order["fields"].as_array_mut().unwrap().push(discount);
     });
     let pre_package = read_k2(&pre_document).expect("M13 pre-read clause is retained as source");
-    record_charges(&pre_package, 26);
+    crate::kernel::normalized_view(&pre_package);
     assert_eq!(
         clause_for(&pre_package, "Money/NonNegative").text,
         "pre(self.amount_minor) >= 0",
@@ -1124,7 +1119,7 @@ fn tc235_m14_event_invariant_is_bound_without_an_event_value() {
                 json!([clause("OrderPlaced", "Occurred", text)]);
         });
         let package = read_k2(&document).expect("M14 event clause source reads");
-        let view = record_charges(&package, 22);
+        let view = crate::kernel::normalized_view(&package);
         let event = package
             .records
             .iter()
@@ -1165,7 +1160,7 @@ fn tc235_m17_record_value_specialization_vectors() {
         ));
     });
     let package = read_k2(&positive_document).expect("M17 record subtype reads");
-    let view = record_charges(&package, 24);
+    let view = crate::kernel::normalized_view(&package);
     let taxed_key = key("TaxedMoney");
     let taxed_type = view.type_identities()[&taxed_key].clone();
     let DomainPackageRecord::RecordValueType(RecordValueTypeRecord { supertypes, .. }) = package

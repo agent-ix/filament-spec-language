@@ -428,10 +428,10 @@ pub fn read_unit_table(
         source: filament_contract_model::NativeJoinLocusSource::Package,
         form: "unit_definition_rows",
     };
-    preparation.charge_bytes(
+    preparation.reserve_bytes(
         rows.len() as u128 * std::mem::size_of::<NominalDeclarationRow<'_>>() as u128,
     )?;
-    preparation.charge_bytes(
+    preparation.reserve_bytes(
         rows.len() as u128 * std::mem::size_of::<filament_contract_model::CheckedNodeId>() as u128,
     )?;
     let mut declared = Vec::with_capacity(rows.len());
@@ -464,7 +464,7 @@ pub fn read_unit_table(
         requested.push(row.structural_node.clone());
     }
     let read = package
-        .read_unit_definition(&requested, &declared, bounds, storage)
+        .read_unit_definition_bounded(&requested, &declared, bounds, storage)
         .map_err(|failure| match failure {
             NominalReadBoundedError::Stopped(stop) => UnitTableReadFailure::Stopped(stop),
             NominalReadBoundedError::Refused(refusal) => Read(refusal.code).into(),

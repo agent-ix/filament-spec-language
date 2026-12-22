@@ -34,10 +34,11 @@ where
         &self,
         item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
+        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         self.count.set(self.count.get() + 1);
         (self.inspect)(item.form.as_ref().expect("a negotiated form"));
-        Fr290.negotiate(item, candidates)
+        Fr290.negotiate(item, candidates, _owner)
     }
 }
 
