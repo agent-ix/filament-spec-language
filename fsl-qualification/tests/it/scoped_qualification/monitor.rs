@@ -24,10 +24,13 @@ impl Negotiate for RefuseItems {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         (fsl_route::routing::RouteDisposition::InvalidRequest, None)
     }
 }

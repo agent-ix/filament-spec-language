@@ -334,9 +334,10 @@ fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
             _: &ClaimItem,
             _: &CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
-        ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
+        {
             self.0.set(self.0.get() + 1);
             (RouteDisposition::Unsupported, None)
         }

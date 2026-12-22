@@ -42,7 +42,7 @@ fn run(ws: &Workspace, members: &Value, caller: &Cancel) -> Run {
     let path = ws.write("case.json", input.to_string().as_bytes());
     Run::from_analyze_result(fsl_command::command::analyze_with_providers(
         &path,
-        &Fr290,
+        &mut Fr290,
         Vec::new(),
         &fsl_analyze::provider::ProviderOptions::default(),
         caller,
@@ -95,11 +95,13 @@ fn finite_replay_bounds_document_admission_before_strict_parsing() {
         );
         assert!(matches!(
             SuppliedTrace::read(&bytes, &context),
-            Err(TraceReadError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                class: StorageClass::Builder,
-                bound: 0,
-                ..
-            })))
+            Err(TraceReadError::Stopped(Stop::Physical(
+                PhysicalStop::WorkspaceLimit {
+                    class: StorageClass::Builder,
+                    bound: 0,
+                    ..
+                }
+            )))
         ));
         cancelled_at(ws, members, &[Read]);
         let control = run(ws, members, &Cancel::new());

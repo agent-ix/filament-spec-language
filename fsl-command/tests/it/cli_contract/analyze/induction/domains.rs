@@ -51,7 +51,8 @@ impl ExternalProvider for Domain {
                 CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
                 bounds,
                 storage,
-            ).expect("the fixture sequence type constructs"),
+            )
+            .expect("the fixture sequence type constructs"),
             Self::Recursive => ValueType::Composite(declaration("Link")),
         };
         assert_eq!(obligation.domain(), &expected);
@@ -167,9 +168,9 @@ fn link_witness(link: &filament_exact::NodeKey) -> Scalar {
     );
     let tail_type = ValueType::option(ValueType::Composite(link.clone()), bounds, storage)
         .expect("the recursive option type constructs");
-    let filament_exact::Outcome::Completed(tail) = OptionValue::construct_admitted(
-        ValueType::Composite(link.clone()), None, bounds, storage,
-    ) else {
+    let filament_exact::Outcome::Completed(tail) =
+        OptionValue::construct_admitted(ValueType::Composite(link.clone()), None, bounds, storage)
+    else {
         panic!("the fixture's absent option must construct");
     };
     let shape = CompositeShape::Record(vec![
@@ -178,24 +179,27 @@ fn link_witness(link: &filament_exact::NodeKey) -> Scalar {
     ]);
     TypeEnvironment::bounded(
         [CompositeDeclaration::new(link.clone(), "Link", shape)],
-        [], TypeEnvironmentLimits::default(), bounds, storage,
+        [],
+        TypeEnvironmentLimits::default(),
+        bounds,
+        storage,
     )
-        .unwrap()
-        .record(
-            link.clone(),
-            vec![
-                (
-                    "head",
-                    FieldValue::Present(Scalar::Integer(
-                        fsl_replay_base::test_support::fixture_integer_value(0),
-                    )),
-                ),
-                ("tail", FieldValue::Present(tail)),
-            ],
-            bounds,
-            storage,
-        )
-        .unwrap()
+    .unwrap()
+    .record(
+        link.clone(),
+        vec![
+            (
+                "head",
+                FieldValue::Present(Scalar::Integer(
+                    fsl_replay_base::test_support::fixture_integer_value(0),
+                )),
+            ),
+            ("tail", FieldValue::Present(tail)),
+        ],
+        bounds,
+        storage,
+    )
+    .unwrap()
 }
 
 fn check_base(domain: Domain) {

@@ -377,8 +377,10 @@ fn plain_run_settles_with_the_linked_engines_only() {
         json!([{"parameter": "n", "value": {"type":"integer","value":"4"}}]),
         Some(json!({"backend": PROVIDER})),
     );
-    let result = command::run(&mut fsl_command::command::RunRequest::new(&request, &mut Fr290))
-        .expect("the run completes");
+    let result = command::run(&mut fsl_command::command::RunRequest::new(
+        &request, &mut Fr290,
+    ))
+    .expect("the run completes");
     let (value, _) = documents(&result);
     assert_eq!(
         value["outcome"],
@@ -459,8 +461,8 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
                     .map(|item| item.get("options").cloned().unwrap_or(Value::Null)),
             );
             use fsl_analyze::provider::ProviderVerdict;
-            let fixture = fsl_replay_base::test_support::FixtureContext::new()
-                .with_cancel(cancel.clone());
+            let fixture =
+                fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
             request
                 .items()
                 .iter()
@@ -468,10 +470,14 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
                     let verdict = match &self.verdict {
                         ProviderVerdict::Proved => ProviderVerdict::Proved,
                         ProviderVerdict::Refuted { counterexample } => ProviderVerdict::Refuted {
-                            counterexample: counterexample.iter().map(|value| {
-                                value.checked_copy(fixture.bounds(), fixture.storage())
-                                    .expect("the fixture provider's assignment fits")
-                            }).collect(),
+                            counterexample: counterexample
+                                .iter()
+                                .map(|value| {
+                                    value
+                                        .checked_copy(fixture.bounds(), fixture.storage())
+                                        .expect("the fixture provider's assignment fits")
+                                })
+                                .collect(),
                         },
                         ProviderVerdict::Failed { limit, cause } => ProviderVerdict::Failed {
                             limit: *limit,
@@ -479,12 +485,8 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
                         },
                         _ => panic!("the recording provider fixture has no such verdict"),
                     };
-                    fsl_analyze::provider::ProviderAnswer::new(
-                        item.index(),
-                        item.kind(),
-                        verdict,
-                    )
-                    .expect("the actual routed item index")
+                    fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict)
+                        .expect("the actual routed item index")
                 })
                 .collect()
         })
@@ -688,7 +690,10 @@ fn package_scalar_requirement_records_equal_the_source_run() {
 fn package_scalar_held_claims_and_bad_calls_preserve_admission() {
     let directory = tempfile::tempdir().unwrap();
     let path = sq(directory.path(), Some(json!({})));
-    let baseline = command::run(&mut fsl_command::command::RunRequest::new(&path, &mut Fr290)).unwrap();
+    let baseline = command::run(&mut fsl_command::command::RunRequest::new(
+        &path, &mut Fr290,
+    ))
+    .unwrap();
     let held = entries(&documents(&baseline).0)[0]["request"]["claim"].clone();
     let bytes = compile_handoff(directory.path());
     let graph = crate::read_wire_graph(&bytes);
@@ -992,8 +997,10 @@ fn package_call_union_parameter_requirement_items_match_the_source() {
         }});
         std::fs::write(directory.path().join("unit.native"), UNIT).unwrap();
         std::fs::write(&path, probe_request.to_string()).unwrap();
-        let probe = command::run(&mut fsl_command::command::RunRequest::new(&path, &mut Fr290))
-            .expect("source union value establishes its canonical argument form");
+        let probe = command::run(&mut fsl_command::command::RunRequest::new(
+            &path, &mut Fr290,
+        ))
+        .expect("source union value establishes its canonical argument form");
         let (probe_value, _) = documents(&probe);
         canonical_arguments.push(probe_value["outcome"]["value"].clone());
     }
@@ -1107,12 +1114,17 @@ impl fsl_analyze::analyze::document::Negotiate for Counting {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         self.negotiations.fetch_add(1, Ordering::SeqCst);
-        fsl_analyze::analyze::document::Negotiate::negotiate(&mut Fr290, item, candidates, _owner)
+        fsl_analyze::analyze::document::Negotiate::negotiate(
+            &mut Fr290, item, candidates, _bounds, _storage, _cancel,
+        )
     }
 }
 
@@ -1890,8 +1902,10 @@ fn an_unused_temporal_declaration_keeps_run_requirements_and_held_selection() {
     request["request"]["clocks"] =
         json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
     std::fs::write(&path, request.to_string()).unwrap();
-    let selected = command::run(&mut fsl_command::command::RunRequest::new(&path, &mut Fr290))
-        .expect("the explicit clock permits complete emission");
+    let selected = command::run(&mut fsl_command::command::RunRequest::new(
+        &path, &mut Fr290,
+    ))
+    .expect("the explicit clock permits complete emission");
     let expected = entries(&documents(&selected).0);
     assert!(!expected.is_empty());
     assert!(expected
@@ -1899,14 +1913,18 @@ fn an_unused_temporal_declaration_keeps_run_requirements_and_held_selection() {
         .all(|item| item["record"]["result"] == "proved"));
     request["request"].as_object_mut().unwrap().remove("clocks");
     std::fs::write(&path, request.to_string()).unwrap();
-    let independent = command::run(&mut fsl_command::command::RunRequest::new(&path, &mut Fr290))
-        .expect("unused declaration does not refuse requirements");
+    let independent = command::run(&mut fsl_command::command::RunRequest::new(
+        &path, &mut Fr290,
+    ))
+    .expect("unused declaration does not refuse requirements");
     assert_eq!(entries(&documents(&independent).0), expected);
     request["request"]["call"]["requirements"] = json!({"items": [{
         "claim": expected[0]["request"]["claim"], "backend": "value-checker"}]});
     std::fs::write(&path, request.to_string()).unwrap();
-    let held = command::run(&mut fsl_command::command::RunRequest::new(&path, &mut Fr290))
-        .expect("held selection uses the original full graph");
+    let held = command::run(&mut fsl_command::command::RunRequest::new(
+        &path, &mut Fr290,
+    ))
+    .expect("held selection uses the original full graph");
     let actual = entries(&documents(&held).0);
     assert_eq!(
         actual[0]["request"]["claim"],
@@ -1922,8 +1940,10 @@ fn an_unused_temporal_declaration_keeps_run_requirements_and_held_selection() {
         .unwrap();
     request["request"]["items"] = json!({"selections": [{"call": call}, {"call": call}]});
     std::fs::write(&path, request.to_string()).unwrap();
-    let batch = command::run(&mut fsl_command::command::RunRequest::new(&path, &mut Fr290))
-        .expect("shared compilation retains configured selections");
+    let batch = command::run(&mut fsl_command::command::RunRequest::new(
+        &path, &mut Fr290,
+    ))
+    .expect("shared compilation retains configured selections");
     let batch = documents(&batch).0;
     let items = batch["items"].as_array().expect("batch items");
     assert_eq!(items.len(), 2, "{batch}");
@@ -2107,15 +2127,19 @@ fn a_program_call_settles_over_its_read_back_and_a_graph_only_one_over_the_sourc
 
     let path = unused_temporal_request(directory.path(), true);
     let before = reads();
-    let complete = command::run(&mut fsl_command::command::RunRequest::new(&path, &mut Fr290))
-        .expect("a complete emission settles");
+    let complete = command::run(&mut fsl_command::command::RunRequest::new(
+        &path, &mut Fr290,
+    ))
+    .expect("a complete emission settles");
     let complete_reads = reads() - before;
     let expected = entries(&documents(&complete).0);
 
     let path = unused_temporal_request(directory.path(), false);
     let before = reads();
-    let graph_only = command::run(&mut fsl_command::command::RunRequest::new(&path, &mut Fr290))
-        .expect("a graph-only emission settles");
+    let graph_only = command::run(&mut fsl_command::command::RunRequest::new(
+        &path, &mut Fr290,
+    ))
+    .expect("a graph-only emission settles");
     let graph_only_reads = reads() - before;
 
     assert_eq!(

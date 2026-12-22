@@ -385,13 +385,16 @@ mod tests {
             _item: &fsl_analyze::analyze::ClaimItem,
             _candidates: &fsl_route::CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
-            (fsl_route::routing::RouteDisposition::InvalidRequest, None)
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
+            Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None))
         }
     }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Use the product attachment entry while the original recording owner is live.
 
+use filament_exact::{StorageBudget, StorageClass};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_command::command::{self, RunLimits};
@@ -14,7 +15,6 @@ use fsl_foundation::{
     wire_format::WireFormat,
     RequestIndex,
 };
-use filament_exact::{StorageBudget, StorageClass};
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -31,18 +31,21 @@ impl Negotiate for LinkedRecording {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (
-        RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+    ) -> Result<
+        (
+            RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         if item.kind == filament_checked::model::capability::Capability::GlobalConformance {
             if let CandidateOutcome::Candidates(set) = candidates {
                 if let [candidate] = set.candidates() {
-                    return (RouteDisposition::Supported(candidate.clone()), None);
+                    return Ok((RouteDisposition::Supported(candidate.clone()), None));
                 }
             }
         }
-        (RouteDisposition::Unsupported, None)
+        Ok((RouteDisposition::Unsupported, None))
     }
 }
 
@@ -166,8 +169,8 @@ impl Comparison<'_, '_> {
             .bounds()
             .poll()
             .map_err(|stop| super::kernel_stop_failure(self.exec, stop))?;
-        let projected_nodes = u64::try_from(projected_nodes)
-            .map_err(|error| Failure::decode(self.path, error))?;
+        let projected_nodes =
+            u64::try_from(projected_nodes).map_err(|error| Failure::decode(self.path, error))?;
         self.output
             .admit_projected_nodes(projected_nodes)
             .map_err(|error| self.denied(error))
@@ -214,9 +217,10 @@ impl Comparison<'_, '_> {
         self.admit(N + 1)?;
         let bytes = fields
             .iter()
-            .try_fold(N * std::mem::size_of::<(String, Value)>(), |bytes, (key, _)| {
-                bytes.checked_add(key.len())
-            })
+            .try_fold(
+                N * std::mem::size_of::<(String, Value)>(),
+                |bytes, (key, _)| bytes.checked_add(key.len()),
+            )
             .ok_or_else(|| Failure::decode(self.path, "attachment comparison object size"))?;
         self.reserve_storage(bytes)?;
         Ok(Value::Object(Map::from_iter(
@@ -393,10 +397,8 @@ mod tests {
         );
         let product_limits = fsl_replay::CallerLimits::from_operands([])
             .expect("empty fixture operands retain published defaults");
-        let product_bounds = fsl_replay_spine::route::route_bounds(
-            product_limits.value,
-            &fsl_replay::Cancel::new(),
-        );
+        let product_bounds =
+            fsl_replay_spine::route::route_bounds(product_limits.value, &fsl_replay::Cancel::new());
         let product_storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
         let product = attach_evidence(
             graph,

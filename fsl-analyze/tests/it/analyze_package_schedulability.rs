@@ -27,10 +27,13 @@ impl fsl_analyze::analyze::document::Negotiate for CandidateCapture {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         *self.backend.borrow_mut() = item
             .backend
             .as_ref()
@@ -48,10 +51,12 @@ impl fsl_analyze::analyze::document::Negotiate for CandidateCapture {
         };
         *self.candidates.borrow_mut() = ids;
         fsl_analyze::analyze::document::Negotiate::negotiate(
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             item,
             candidates,
-            _owner,
+            _bounds,
+            _storage,
+            _cancel,
         )
     }
 }
@@ -279,7 +284,7 @@ fn package_release_backing_admits_task_product_candidates() {
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("the counter model package is admitted");
+    .expect("the counter model package is admitted");
     let mut evidence = filament_contract_model::CheckedPackageEvidence::new();
     for feature in package["lock"]["required_features"]
         .as_array()
@@ -305,19 +310,17 @@ fn package_release_backing_admits_task_product_candidates() {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the emitted package is admitted: {other:?}"),
     };
-    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
     let bounds = fixture.bounds();
     let identity_bytes = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
-    let identity_rows = fsl_package::ReadIdentityRows::read(&identity_bytes, &checked, bounds, &storage)
-        .expect("the package identity rows are admitted");
+    let identity_rows =
+        fsl_package::ReadIdentityRows::read(&identity_bytes, &checked, bounds, &storage)
+            .expect("the package identity rows are admitted");
     let equality_bytes = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
-    let equality_rows = fsl_package::ReadEqualityRows::read(
-        &equality_bytes,
-        &checked,
-        fixture.bounds(),
-        &storage,
-    )
-        .expect("the package equality rows are admitted");
+    let equality_rows =
+        fsl_package::ReadEqualityRows::read(&equality_bytes, &checked, fixture.bounds(), &storage)
+            .expect("the package equality rows are admitted");
     let bare = fsl_package::BarePackage::new(&checked)
         .with_canonical_bytes(&bytes)
         .with_supply(
@@ -329,9 +332,10 @@ fn package_release_backing_admits_task_product_candidates() {
             &storage,
         )
         .expect("the package supply joins");
-    let admitted_claims = fsl_package::schedulability_roots(bare.package(), fixture.bounds(), &storage)
-        .expect("the schedulability roots fit the fixture bounds")
-        .expect("the admitted package has schedulability roots");
+    let admitted_claims =
+        fsl_package::schedulability_roots(bare.package(), fixture.bounds(), &storage)
+            .expect("the schedulability roots fit the fixture bounds")
+            .expect("the admitted package has schedulability roots");
     let release_claim = admitted_claims
         .iter()
         .find(|claim| {
@@ -387,7 +391,7 @@ fn package_release_backing_admits_task_product_candidates() {
         backend: Some("en-6".to_owned()),
         ..fsl_analyze::analyze::document::ItemSelection::default()
     }];
-    let capture = CandidateCapture::default();
+    let mut capture = CandidateCapture::default();
     // The callback captures the package route's candidate output before the
     // item proceeds to package task-product execution.
     let result = fsl_analyze::analyze::document::settle_package_run(
@@ -411,7 +415,7 @@ fn package_release_backing_admits_task_product_candidates() {
             invocation: None,
             source_observation: None,
         },
-        &capture,
+        &mut capture,
         fixture.bounds().cancel(),
     );
     let settled = match &result {

@@ -393,9 +393,10 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
             _: &ClaimItem,
             _: &CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
-        ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
+        {
             self.0.set(self.0.get() + 1);
             (RouteDisposition::Unsupported, None)
         }
@@ -573,17 +574,22 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
     use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
     use fsl_route::{routing::RouteDisposition, CandidateOutcome};
     #[derive(Default)]
-    struct Recording(std::cell::RefCell<Vec<(usize, filament_semantic_value::provenance::OccurrenceKey)>>);
+    struct Recording(
+        std::cell::RefCell<Vec<(usize, filament_semantic_value::provenance::OccurrenceKey)>>,
+    );
     impl Negotiate for Recording {
         fn negotiate(
             &mut self,
             item: &ClaimItem,
             candidates: &CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
-        ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-            self.0.borrow_mut().push((item.request_index.get(), item.claim.clone()));
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
+        {
+            self.0
+                .borrow_mut()
+                .push((item.request_index.get(), item.claim.clone()));
             assert_eq!(item.backend.as_ref().unwrap().as_str(), fsl_route::tie::EN1);
             assert!(item.options.required);
             assert_eq!(item.options.max_cases.unwrap().get(), 6);
@@ -595,7 +601,10 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
                 item.kind,
                 filament_checked::model::capability::Capability::TemporalSatisfaction
             );
-            assert_eq!(item.extent, fsl_route::request::ExtentClassification::Bounded);
+            assert_eq!(
+                item.extent,
+                fsl_route::request::ExtentClassification::Bounded
+            );
             let Some(fsl_analyze::analyze::ItemForm::Temporal(form)) = &item.form else {
                 panic!("the authored model_check method retains its temporal form");
             };

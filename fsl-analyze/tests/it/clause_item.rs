@@ -21,7 +21,10 @@ use fsl_replay::{
     CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceObservation,
     ModelTraceValue, TerminalValue,
 };
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::{FixtureCheckedCopy, FixtureContext}};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_storage,
+    prelude::{FixtureCheckedCopy, FixtureContext},
+};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -49,19 +52,11 @@ fn occurrence(
 ) -> OccurrenceKey {
     let bounds = fixture_bounds();
     let storage = fixture_storage();
-    let role = filament_exact::Role::construct(
-        node.claim().role().as_str().to_owned(),
-        &bounds,
-        &storage,
-    )
-    .expect("fixture claim role copies within bounds");
-    let origin = filament_exact::Origin::construct(
-        role,
-        node.claim().ordinal(),
-        &bounds,
-        &storage,
-    )
-    .expect("fixture claim origin copies within bounds");
+    let role =
+        filament_exact::Role::construct(node.claim().role().as_str().to_owned(), &bounds, &storage)
+            .expect("fixture claim role copies within bounds");
+    let origin = filament_exact::Origin::construct(role, node.claim().ordinal(), &bounds, &storage)
+        .expect("fixture claim origin copies within bounds");
     OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(node.identity().view(), bounds, storage)
             .expect("fixture clause identity copies within bounds"),
@@ -86,9 +81,9 @@ fn assert_replay_cancelled(
 ) {
     let record = match result {
         Err(fsl_replay::ReplayRefusal::Stopped(record)) => record,
-        Err(fsl_replay::ReplayRefusal::ValueMaterialization(
-            filament_exact::Stop::Cancelled { cause: actual },
-        )) => {
+        Err(fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled {
+            cause: actual,
+        })) => {
             assert_eq!(actual, cause);
             return;
         }
@@ -138,7 +133,9 @@ fn clock_preflight_binds_the_complete_selected_declarations_rows() {
             &selected,
             item,
             std::slice::from_ref(&row),
-            &fsl_replay::SettlementClockSelection::Configured(rows), &TestRoot::new().exec())
+            &fsl_replay::SettlementClockSelection::Configured(rows),
+            &TestRoot::new().exec(),
+        )
     };
     check(vec![row.clone()]).expect("the original configured source reading is admitted");
     assert!(
@@ -174,7 +171,9 @@ fn clock_preflight_binds_the_complete_selected_declarations_rows() {
             &selected,
             item,
             &[],
-            &fsl_replay::SettlementClockSelection::RetainedNative, &TestRoot::new().exec())
+            &fsl_replay::SettlementClockSelection::RetainedNative,
+            &TestRoot::new().exec()
+        )
         .is_err(),
         "a configuration-required declaration cannot select retained native emptiness"
     );
@@ -741,8 +740,11 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
     .expect("the complete multi-unit replay subject is accepted");
     let mut raw_subject = world.subject(&["c"]);
     raw_subject.simulation.input = fsl_eval::simulation::model::ModelCheckInput::source(package);
-    let system = fsl_eval::simulation::model::ModelSystem::new(raw_subject.simulation.clone(), &mut TestRoot::new().exec())
-        .expect("the multi-unit system admits");
+    let system = fsl_eval::simulation::model::ModelSystem::new(
+        raw_subject.simulation.clone(),
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the multi-unit system admits");
     let letters = system
         .clause_letters(node, &TestRoot::new().exec())
         .expect("the multi-unit clause letters");
@@ -891,9 +893,11 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let identities =
-        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage).expect("the identity rows");
-    let equality = fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
-        .expect("the equality rows");
+        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("the identity rows");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("the equality rows");
     let identity_bytes = identities
         .to_bytes(&admitted, witness_bounds, &witness_storage)
         .expect("identities.json");
@@ -920,7 +924,10 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
     )
     .expect("the package route reads every form")
     .with_reference_budget(
-        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            witness_bounds,
+            &witness_storage,
+        )),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let clause = &world.package.checked().temporal_clauses()[0];
@@ -991,9 +998,11 @@ fn over_package_route(
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let identities =
-        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage).expect("the identity rows");
-    let equality = fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
-        .expect("the equality rows");
+        fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("the identity rows");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
+            .expect("the equality rows");
     let identity_bytes = identities
         .to_bytes(&admitted, witness_bounds, &witness_storage)
         .expect("identities.json");
@@ -1020,7 +1029,10 @@ fn over_package_route(
     )
     .expect("the package route reads every form")
     .with_reference_budget(
-        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            witness_bounds,
+            &witness_storage,
+        )),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     check(
@@ -1305,7 +1317,7 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
                 certification: Default::default(),
                 invocation: None,
             },
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &Cancel::new(),
         )
     };

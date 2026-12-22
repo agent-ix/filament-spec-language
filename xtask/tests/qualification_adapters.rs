@@ -570,10 +570,13 @@ impl fsl_analyze::analyze::document::Negotiate for RejectItems<'_> {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         self.0.set(self.0.get() + 1);
         (fsl_route::routing::RouteDisposition::InvalidRequest, None)
     }
@@ -2634,8 +2637,8 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     let mut direct = read_replay_fixture(&fixture);
     let path = fixture.corpus.join("inputs/request.json");
     let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let supplied = filament_semantic_value::supplied_stop::SuppliedLimits::default()
-        .with_admission_steps(0);
+    let supplied =
+        filament_semantic_value::supplied_stop::SuppliedLimits::default().with_admission_steps(0);
     request["supplied_limits"] = json!({
         "admission_steps":"0", "conversion_steps":supplied.conversion_steps().to_string(),
         "numeric_magnitude_bits":supplied.numeric_magnitude_bits().to_string()

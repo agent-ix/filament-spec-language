@@ -72,8 +72,8 @@ impl Negotiate for SingleCandidate {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-        match candidates {
+    ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
+        Ok(match candidates {
             CandidateOutcome::UnknownBackend(backend) => (
                 RouteDisposition::InvalidRequest,
                 Some(DispositionDiagnostic {
@@ -97,7 +97,7 @@ impl Negotiate for SingleCandidate {
                     )),
                 ),
             },
-        }
+        })
     }
 }
 

@@ -29,12 +29,14 @@ fn package_item(
     let identity_bytes = read("identities");
     let equality_bytes = std::fs::read(ws.path("handoff/equality.json")).ok();
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
-    let (_, witness_storage) = fsl_package::V2ReadLimits::bounded(1 << 24).execution_resources(witness_bounds.cancel());
+    let (_, witness_storage) =
+        fsl_package::V2ReadLimits::bounded(1 << 24).execution_resources(witness_bounds.cancel());
     let checked = compiled.admitted();
-    let identities = ReadIdentityRows::read(&identity_bytes, checked, witness_bounds, &witness_storage).unwrap();
-    let equality = equality_bytes
-        .as_deref()
-        .map(|rows| ReadEqualityRows::read(rows, checked, witness_bounds, &witness_storage).unwrap());
+    let identities =
+        ReadIdentityRows::read(&identity_bytes, checked, witness_bounds, &witness_storage).unwrap();
+    let equality = equality_bytes.as_deref().map(|rows| {
+        ReadEqualityRows::read(rows, checked, witness_bounds, &witness_storage).unwrap()
+    });
     let bare = BarePackage::new(checked)
         .with_canonical_bytes(&bytes)
         .with_supply(
@@ -69,7 +71,7 @@ fn package_item(
             invocation: input.invocation,
             source_observation: input.source_observation,
         },
-        &Fr290,
+        &mut Fr290,
         &filament_exact::Cancel::new(),
     )
     .unwrap();
@@ -161,7 +163,11 @@ fn global_search_aggregates_unequal_instances_and_preserves_the_later_witness() 
         assert!(inputs(&p) > inputs(&q) && inputs(&q) > 0);
         let total = inputs(&p) + inputs(&q);
         let memory = seeded(protocol, None, None, "in-memory");
-        let fixture = if protocol == &clean { "clean" } else { "blocked" };
+        let fixture = if protocol == &clean {
+            "clean"
+        } else {
+            "blocked"
+        };
         let disk = seeded(protocol, None, Some(1024), fixture);
         for item in [&memory, &disk] {
             assert_eq!(inputs(item), total);

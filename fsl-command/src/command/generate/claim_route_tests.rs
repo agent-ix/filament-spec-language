@@ -100,16 +100,15 @@ impl GenerateExecutor for Recorder {
                         .expect("fixture claim resolution completes"),
                 ),
                 Ok(route) => {
-                    let (_, _, parts) = match package
-                        .route_context_for(&route, index, &subject, bounds, storage)
-                    {
-                        Ok(context) => context,
-                        Err(error) => {
-                            return Err(error
-                                .settlement_for_item(index, item, None, bounds, storage)
-                                .expect("fixture claim projection completes"));
-                        }
-                    };
+                    let (_, _, parts) =
+                        match package.route_context_for(&route, index, &subject, bounds, storage) {
+                            Ok(context) => context,
+                            Err(error) => {
+                                return Err(error
+                                    .settlement_for_item(index, item, None, bounds, storage)
+                                    .expect("fixture claim projection completes"));
+                            }
+                        };
                     assert_eq!(parts.kind, kind);
                     self.parts.push(parts);
                     GenerateSelection::Selected {
@@ -783,10 +782,13 @@ impl fsl_analyze::analyze::document::Negotiate for NoProvider {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         (fsl_route::routing::RouteDisposition::Unsupported, None)
     }
 }

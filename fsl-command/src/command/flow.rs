@@ -120,10 +120,13 @@ impl Negotiate for Supported {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         match candidates {
             CandidateOutcome::Candidates(set) => match set.candidates() {
                 [candidate] => (
@@ -341,8 +344,9 @@ mod tests {
                 )
             })
             .collect::<BTreeSet<_>>();
-        let result = analyze_flow_report(raw.to_string().as_bytes(), &mut Supported, &Cancel::new())
-            .expect("supported report");
+        let result =
+            analyze_flow_report(raw.to_string().as_bytes(), &mut Supported, &Cancel::new())
+                .expect("supported report");
         let actual = result.value.as_value()["items"]
             .as_array()
             .unwrap()
@@ -389,10 +393,13 @@ mod tests {
             _bounds: &filament_exact::Bounds,
             _storage: &filament_exact::StorageBudget,
             _cancel: &filament_exact::Cancel,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             if item.request_index.get() == 0 {
                 use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
                 use fsl_semantics::check::NegotiationOutcome;
@@ -446,8 +453,12 @@ mod tests {
             ]},
             "denials":[],"remediations":[]
         });
-        let result = analyze_flow_report(report.to_string().as_bytes(), &mut Supported, &Cancel::new())
-            .expect("native implications");
+        let result = analyze_flow_report(
+            report.to_string().as_bytes(),
+            &mut Supported,
+            &Cancel::new(),
+        )
+        .expect("native implications");
         let items = &result.value.as_value()["items"];
         assert_eq!(items.as_array().expect("ordered items").len(), 6);
         assert!(items[0]["claim_name"]
@@ -467,9 +478,12 @@ mod tests {
     fn malformed_report_refuses_the_whole_request() {
         let mut malformed: Value = serde_json::from_slice(&report(false)).unwrap();
         malformed["rules"][0]["match"][0]["path"] = json!([]);
-        let refusal =
-            analyze_flow_report(malformed.to_string().as_bytes(), &mut Supported, &Cancel::new())
-                .expect_err("malformed report must refuse");
+        let refusal = analyze_flow_report(
+            malformed.to_string().as_bytes(),
+            &mut Supported,
+            &Cancel::new(),
+        )
+        .expect_err("malformed report must refuse");
         let FlowAnalyzeError::Native(error) = refusal else {
             panic!("refusal must use the native request error shape");
         };
@@ -535,9 +549,12 @@ mod tests {
     fn non_array_denials_refuse_the_whole_request() {
         let mut malformed: Value = serde_json::from_slice(&report(false)).unwrap();
         malformed["denials"] = json!({"fabricated":"denial"});
-        let refusal =
-            analyze_flow_report(malformed.to_string().as_bytes(), &mut Supported, &Cancel::new())
-                .expect_err("denials must be an array even though their contents are ignored");
+        let refusal = analyze_flow_report(
+            malformed.to_string().as_bytes(),
+            &mut Supported,
+            &Cancel::new(),
+        )
+        .expect_err("denials must be an array even though their contents are ignored");
         let FlowAnalyzeError::Native(error) = refusal else {
             panic!("refusal must use the native request error shape");
         };

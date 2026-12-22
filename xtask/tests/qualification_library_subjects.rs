@@ -68,10 +68,13 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
         _cancel: &filament_exact::Cancel,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         use filament_checked::model::capability::Capability;
         if let fsl_route::CandidateOutcome::Candidates(set) = candidates {
             if set.candidates().is_empty() {

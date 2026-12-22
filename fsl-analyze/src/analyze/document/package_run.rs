@@ -62,9 +62,9 @@ mod operation_contract;
 mod recording_activation;
 use recording_activation::recording_activation;
 mod resolution_helpers;
+pub(crate) use operation_contract::PackageSimulationInput;
 #[cfg(feature = "test-support")]
 pub use operation_contract::{simulation_extents, SimulationExtentsError};
-pub(crate) use operation_contract::PackageSimulationInput;
 pub use resolution_helpers::PendingPackageItem;
 use resolution_helpers::{declaration_pending_family, pending_refinement, protocol_parallel_name};
 mod claim_resolution;
@@ -931,9 +931,9 @@ fn with_package_settlement<R>(
     // Component packages below are the already joined views authenticated by
     // the request's own dependency closure; none is joined again.
     drop(selected_tasks);
-    let reference_budget = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-        exec.bounds(), exec.builder(),
-    ));
+    let reference_budget = std::sync::Arc::new(
+        fsl_eval::simulation::model::ReferenceExecution::new(exec.bounds(), exec.builder()),
+    );
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
         .map(|input| input.with_reference_budget(reference_budget.clone(), reference_identity));

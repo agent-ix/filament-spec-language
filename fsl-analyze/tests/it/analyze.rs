@@ -973,7 +973,7 @@ fn run_service_with_checkpoint(
             source_observation: None,
             selections: &[],
         },
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         cancel,
         fsl_replay::Operation::Analyze,
         &|request_index| {

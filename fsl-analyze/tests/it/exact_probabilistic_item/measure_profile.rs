@@ -750,7 +750,9 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
     assert!(
         matches!(
             actual,
-            Err(fsl_replay::ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+            Err(fsl_replay::ProbabilityDocumentError::Cancelled(
+                CancelCause::Deadline
+            ))
         ),
         "{actual:?}"
     );
@@ -1020,7 +1022,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
             certification: Default::default(),
             invocation: None,
         },
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &Cancel::new(),
     )
     .unwrap();
@@ -1055,11 +1057,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
     )
     .expect("the emitted package has a graph");
     let mut resolved = graph
-        .structural_value_bounded(
-            &carrier["document"],
-            fixture_bounds(),
-            fixture_storage(),
-        )
+        .structural_value_bounded(&carrier["document"], fixture_bounds(), fixture_storage())
         .expect("the held ids resolve");
     assert_eq!(resolved["identity"]["model"], "test/retry");
     resolved["identity"]["model"] = serde_json::Value::Null;
@@ -1775,9 +1773,9 @@ fn bounded_mean_refutation_roles_accept_upper_minimum_and_partial_lower_maximum(
             if lower {
                 assert!(
                     !fixture_less(
-                            token.mass().expect("producer path-set mass"),
-                            checked.mass().expect("checked path-set mass"),
-                        ),
+                        token.mass().expect("producer path-set mass"),
+                        checked.mass().expect("checked path-set mass"),
+                    ),
                     "a partial lower is bounded by the independently checked full optimum"
                 );
             }
