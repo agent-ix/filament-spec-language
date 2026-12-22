@@ -174,7 +174,13 @@ fn the_interpreter_evaluates_a_prepared_clause() {
         let input = admitted(&compiled, "ParentOrder", root, 2);
         let fixture = FixtureContext::new();
         let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
-        let evaluated = prepared.evaluate(&name("ParentOrder"), &input, &mut context, &Cancel::new());
+        let evaluated = prepared.evaluate(
+            &name("ParentOrder"),
+            &input,
+            &CallLimits::default(),
+            &mut context,
+            &Cancel::new(),
+        );
         let expected = reference(&compiled, "ParentOrder", &input);
         assert_eq!(format!("{evaluated:?}"), format!("{expected:?}"));
     }
@@ -183,7 +189,13 @@ fn the_interpreter_evaluates_a_prepared_clause() {
     let fixture = FixtureContext::new();
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let mismatch = prepared
-        .evaluate(&name("ParentOrder"), &other, &mut context, &Cancel::new())
+        .evaluate(
+            &name("ParentOrder"),
+            &other,
+            &CallLimits::default(),
+            &mut context,
+            &Cancel::new(),
+        )
         .expect_err("observations admitted for another clause");
     assert!(
         matches!(
@@ -223,7 +235,13 @@ fn a_cancelled_handle_stops_evaluate() {
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     assert_eq!(
         prepared
-            .evaluate(&name("ParentOrder"), &input, &mut context, &cancel)
+            .evaluate(
+                &name("ParentOrder"),
+                &input,
+                &CallLimits::default(),
+                &mut context,
+                &cancel,
+            )
             .expect_err("cancelled"),
         CallFailure::Cancelled(CancelCause::Requested)
     );
