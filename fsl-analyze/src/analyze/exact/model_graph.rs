@@ -50,6 +50,18 @@ pub(super) enum Built {
     Graph(ExactProbabilityGraphError),
 }
 
+/// A model expansion stop keeps its portable record when the kernel provides
+/// one; other expansion failures retain the build issue that describes them.
+fn expansion_stop(
+    exec: &EvalContext<'_>,
+    stop: fsl_eval::simulation::ExpansionStop,
+) -> ProbabilityDocumentError {
+    match stop.kernel {
+        Some(kernel) => super::candidate::stop_error(exec, *kernel),
+        None => ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop))),
+    }
+}
+
 impl From<ProbabilityDocumentError> for Built {
     fn from(error: ProbabilityDocumentError) -> Self {
         Self::Refused(error)
@@ -266,11 +278,9 @@ pub(super) fn build(
     scope: &mut Scope<'_, '_>,
 ) -> Result<Graph, Built> {
     poll_item(scope.item)?;
-    let initials = system.try_initial(scope.exec).map_err(|stop| {
-        Built::Refused(ProbabilityDocumentError::Build(Box::new(
-            ExactProbBuildIssue::Expansion(stop),
-        )))
-    })?;
+    let initials = system
+        .try_initial(scope.exec)
+        .map_err(|stop| Built::Refused(expansion_stop(scope.exec, stop)))?;
     if initials.is_empty() {
         return Err(Built::Graph(ExactProbabilityGraphError::NoInitialState));
     }
@@ -319,9 +329,7 @@ pub(super) fn build(
                     .state_predicates(&state, &[(target, binding)], scope.exec)
                     .map_err(|stop| match poll_item(scope.item) {
                         Err(error) => error,
-                        Ok(()) => ProbabilityDocumentError::Build(Box::new(
-                            ExactProbBuildIssue::Expansion(stop),
-                        )),
+                        Ok(()) => expansion_stop(scope.exec, stop),
                     })?;
                 match readings.into_iter().next() {
                     Some(PredicateReading::True) => Some(true),
