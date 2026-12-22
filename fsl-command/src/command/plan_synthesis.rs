@@ -174,6 +174,17 @@ fn objective_failure(
     }
 }
 
+/// The plan's value limits: its eight request entries over the finite defaults.
+fn plan_value_limits(request: &PlanRequest) -> filament_exact::ValueLimits {
+    let mut limits = fsl_replay_base::limits::default_value_limits();
+    for (setting, bound) in &request.accounting {
+        if let Some(field) = fsl_foundation::value_limit_field(&mut limits, *setting) {
+            *field = bound.get();
+        }
+    }
+    limits
+}
+
 /// Run `plan` over the plan synthesis.
 #[implements(
     "FR-1012-AC-12",
@@ -219,8 +230,15 @@ pub(super) fn run(
             })?,
         };
         let mut output_owner = super::package_run::output_owner();
-        let value =
-            effective_limits(RunRoute::PlanSynthesis, RequestLimits::default(), overrides)?.value;
+        let value = effective_limits(
+            RunRoute::PlanSynthesis,
+            RequestLimits {
+                value_limits: overrides.value_limits_over(plan_value_limits(&request)),
+                observation: None,
+            },
+            overrides,
+        )?
+        .value;
         return run_hybrid_plan(
             HybridPlanContext {
                 package_name,
@@ -279,7 +297,14 @@ pub(super) fn run(
             file: initial.to_owned(),
             record: Box::new(ambiguity.admission_record()),
         })?;
-    let effective = effective_limits(RunRoute::PlanSynthesis, RequestLimits::default(), overrides)?;
+    let effective = effective_limits(
+        RunRoute::PlanSynthesis,
+        RequestLimits {
+            value_limits: overrides.value_limits_over(plan_value_limits(&request)),
+            observation: None,
+        },
+        overrides,
+    )?;
     let limits = effective.value;
     let emit_output_bytes = match stated_emit(overrides) {
         Some(bound) => bound,
@@ -525,7 +550,10 @@ pub(super) fn run_package(
     };
     let effective = effective_limits(
         RunRoute::PackagePlanSynthesis,
-        RequestLimits::default(),
+        RequestLimits {
+            value_limits: overrides.value_limits_over(plan_value_limits(&request)),
+            observation: None,
+        },
         overrides,
     )?;
     let limits = effective.value;
@@ -565,7 +593,8 @@ pub(super) fn run_package(
         })?
         .with_reference_budget(
             std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-                ctx.bounds(), ctx.builder(),
+                ctx.bounds(),
+                ctx.builder(),
             )),
             identity,
         );
