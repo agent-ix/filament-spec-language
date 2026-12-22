@@ -570,9 +570,19 @@ impl NormalizationSteps {
                 }
             }
         };
-        let work_total = self
+        let work_total = match self
             .consumed(NormalizationLimitKind::Steps)
-            .saturating_add(visit.steps);
+            .checked_add(visit.steps)
+        {
+            Some(total) if total <= self.counters.limits.steps => total,
+            _ => {
+                return Err(self.limit_stop(
+                    NormalizationLimitKind::Steps,
+                    visit.steps,
+                    stage,
+                ))
+            }
+        };
         if let Some((kind, value)) = sized {
             if let Some(index) = kind.index() {
                 self.counters.consumed[index] = value;

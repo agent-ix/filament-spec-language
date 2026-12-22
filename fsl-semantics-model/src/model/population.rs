@@ -468,9 +468,19 @@ impl AdmissionSteps {
                 return Err(self.limit_stop(kind, amount, stage));
             }
         }
-        let work_total = self
+        let work_total = match self
             .consumed(AdmissionLimitKind::Steps)
-            .saturating_add(visit.steps);
+            .checked_add(visit.steps)
+        {
+            Some(total) if total <= self.limits.steps => total,
+            _ => {
+                return Err(self.limit_stop(
+                    AdmissionLimitKind::Steps,
+                    visit.steps,
+                    stage,
+                ))
+            }
+        };
         if let Some(amount) = visit.size {
             let slot = &mut self.consumed[AdmissionLimitKind::PopulationMembers.index()];
             *slot = (*slot).max(amount);
