@@ -305,23 +305,13 @@ fn a_refused_holds_atom_and_an_unobservable_state_settle_failed_with_their_own_c
     let exhausted = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
     assert_eq!(
         failed(ModelCheckRefusal::StateUnobservable(
-            fsl_eval::simulation::ExpansionFailure {
-                allocation_requested: None,
-                cause: exhausted,
-                limit: None,
-                kernel: None,
-            }
+            fsl_eval::simulation::ExpansionFailure::Fault(exhausted)
         )),
         exhausted
     );
     assert_eq!(
         failed(ModelCheckRefusal::StateUnobservable(
-            fsl_eval::simulation::ExpansionFailure {
-                allocation_requested: None,
-                cause: BROKEN,
-                limit: None,
-                kernel: None,
-            }
+            fsl_eval::simulation::ExpansionFailure::Fault(BROKEN)
         )),
         BROKEN
     );
@@ -460,11 +450,12 @@ fn model_refusals_are_unsupported_only_for_unsupported_codes() {
 fn statistical_refusals_follow_the_table() {
     let route_root = crate::test_context::TestRoot::new();
     let exec = route_root.exec();
-    let settled = |source: &dyn Fn() -> StatisticalRefusal| {
-        match statistical_refusal(source(), exec.route()) {
+    let settled =
+        |source: &dyn Fn() -> StatisticalRefusal| match statistical_refusal(source(), exec.route())
+        {
             EngineReport::Statistical(record, _) => {
-                let expected = settle_statistical_refusal(source(), exec.route())
-                    .expect("a terminal record");
+                let expected =
+                    settle_statistical_refusal(source(), exec.route()).expect("a terminal record");
                 assert_eq!(record.diagnostic(), expected.diagnostic());
                 match (record.value(), expected.value()) {
                     (TerminalValue::Failed, TerminalValue::Failed) => {}
@@ -474,8 +465,7 @@ fn statistical_refusals_follow_the_table() {
                 *record
             }
             _ => panic!("expected the map's record"),
-        }
-    };
+        };
     let outside = CatalogCode::new("integer_out_of_domain", "outside-domain");
     let family =
         settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::FamilyRefused(outside)));
@@ -519,8 +509,9 @@ fn statistical_refusals_follow_the_table() {
     assert_eq!(broken.diagnostic(), Some(BROKEN));
 
     let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal, exec.route()) {
-        EngineReport::Refused(refusal) => code(refusal)
-            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        EngineReport::Refused(refusal) => {
+            code(refusal).unwrap_or_else(|stop| std::panic::panic_any(stop))
+        }
         _ => None,
     };
     assert_eq!(

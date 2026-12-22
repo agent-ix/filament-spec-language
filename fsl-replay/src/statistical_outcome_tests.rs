@@ -3,7 +3,7 @@
 
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::ClauseOutcome;
-use fsl_eval::simulation::{ExpansionLimit, ExpansionFailure};
+use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit};
 use fsl_replay_base::statistical::vocabulary::{
     StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
 };
@@ -197,8 +197,7 @@ fn wire(record: StatisticalRecord) -> serde_json::Value {
 }
 
 fn assert_limit(actual: &TerminalValue, limit: ModelCheckLimit, value: u64) {
-    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = actual.native_value()
-    else {
+    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = actual.native_value() else {
         panic!("expected a limit-reached terminal, got {actual:?}");
     };
     assert_eq!(stop.setting, Some(limit.setting()));
@@ -312,12 +311,18 @@ fn each_outcome_row_settles_as_the_map_states() {
     assert!(json.get("basis").is_none());
 
     let expansion = |limit, cause| {
-        settle(stopped(StatisticalStop::Expansion(ExpansionFailure {
-            allocation_requested: None,
-            cause,
-            limit,
-            kernel: None,
-        })))
+        let failure = match limit {
+            Some(ExpansionLimit::MaxCandidates) => {
+                ExpansionFailure::Stopped(ModelCheckLimit::MaxCandidates.stop_record(2, None))
+            }
+            Some(ExpansionLimit::ValueLimit(_)) => {
+                ExpansionFailure::Stopped(fsl_foundation::stop_record::StopRecord::bare(
+                    fsl_foundation::stop_record::StopCause::ValueLimit,
+                ))
+            }
+            None => ExpansionFailure::fault(cause),
+        };
+        settle(stopped(StatisticalStop::Expansion(failure)))
     };
     let exhausted = CatalogCode::new("resource_exhausted", "insufficient-next-charge");
     // An expansion stopped by a kernel value limit keeps that stop, naming the
@@ -389,13 +394,7 @@ fn each_outcome_row_settles_as_the_map_states() {
     assert_eq!(internal.diagnostic(), Some(BROKEN));
     assert_eq!(internal.category(), Category::InternalFailure);
     let refused = CatalogCode::new("unsupported_construct", "not-yet-implemented");
-    assert!(!ExpansionFailure {
-        allocation_requested: None,
-        cause: refused,
-        limit: None,
-        kernel: None,
-    }
-    .is_internal_failure());
+    assert!(!ExpansionFailure::fault(refused).is_internal_failure());
     let own = expansion(None, refused);
     assert!(matches!(own.value(), TerminalValue::Failed));
     assert_eq!(own.diagnostic(), Some(refused));
@@ -737,12 +736,7 @@ fn allocation_accessor_borrows_owned_native_metadata_and_refuses_other_stops() {
     assert!(location.is_none());
     for refusal in [
         UnsettledRefusal::Workers,
-        UnsettledRefusal::NativeConstruction(ExpansionFailure {
-            allocation_requested: None,
-            cause: BROKEN,
-            limit: None,
-            kernel: None,
-        }),
+        UnsettledRefusal::NativeConstruction(ExpansionFailure::fault(BROKEN)),
         UnsettledRefusal::PredicateRefused(ClauseOutcome::NotBoolean),
         UnsettledRefusal::PredicateShared(std::sync::Arc::new(ClauseOutcome::NotBoolean)),
     ] {

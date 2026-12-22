@@ -269,8 +269,8 @@ impl ModelSystem<'_> {
                         undefined.get_or_insert(cause);
                         continue;
                     }
-                    if let ClauseOutcome::KernelStopped(kernel) = outcome {
-                        return Err(stopped(kernel));
+                    if let ClauseOutcome::KernelStopped(record) = outcome {
+                        return Err(ExpansionFailure::Stopped(record));
                     }
                     return Ok(Reading::Refused);
                 }

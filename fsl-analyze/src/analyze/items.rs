@@ -2493,13 +2493,18 @@ fn model_refusal_borrowed(
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(ref stop)) => {
             native_construction(stop.clone())
         }
-        ModelCheckRefusal::StateUnobservable(fsl_eval::simulation::ExpansionFailure {
-            allocation_requested: Some(ref requested),
-            ..
-        }) => Refusal::Allocation {
-            requested: *requested,
+        ModelCheckRefusal::StateUnobservable(
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes },
+        ) => Refusal::Allocation {
+            requested: requested_bytes,
             location: None,
         },
+        ModelCheckRefusal::StateUnobservable(fsl_eval::simulation::ExpansionFailure::Stopped(
+            record,
+        )) => Refusal::Incomplete(crate::analyze::stop_cause(&record)),
+        ModelCheckRefusal::StateUnobservable(fsl_eval::simulation::ExpansionFailure::Fault(
+            code,
+        )) => Refusal::Failed(code),
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Encoding(ref error))
         | ModelCheckRefusal::Encoding(ref error)
         | ModelCheckRefusal::Key(fsl_eval::automaton::KeyRefusal::Canonical(ref error))
@@ -2832,7 +2837,9 @@ pub(super) fn preparation_refusal(
     use fsl_package::input_preparation::InputPreparationStop as Stop;
     if let Some(Stop::Cancelled { cause }) = failure.stop() {
         return if *cause == filament_exact::CancelCause::Deadline {
-            Refusal::Incomplete(crate::analyze::interrupted_cause(filament_exact::CancelCause::Deadline))
+            Refusal::Incomplete(crate::analyze::interrupted_cause(
+                filament_exact::CancelCause::Deadline,
+            ))
         } else {
             Refusal::Incomplete(crate::analyze::interrupted_cause(*cause))
         };
@@ -2940,15 +2947,17 @@ mod tests;
 /// [`kernel_stop_refusal`] settles it.
 #[implements("FR-262-AC-14")]
 pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionFailure) -> Refusal {
-    match stop.allocation_requested {
-        Some(requested) => Refusal::Allocation {
-            requested,
-            location: None,
-        },
-        None => match stop.kernel {
-            Some(kernel) => kernel_stop_refusal(*kernel),
-            None => Refusal::Failed(stop.cause),
-        },
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+            Refusal::Allocation {
+                requested: requested_bytes,
+                location: None,
+            }
+        }
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            Refusal::Incomplete(crate::analyze::stop_cause(&record))
+        }
+        fsl_eval::simulation::ExpansionFailure::Fault(code) => Refusal::Failed(code),
     }
 }
 

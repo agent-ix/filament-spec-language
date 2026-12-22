@@ -643,7 +643,9 @@ pub(crate) enum RelationBindHalt {
     /// A checked invariant the transitions break.
     Fault(InternalFault),
     /// The kernel stop a decode met.
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
+    /// A native allocator failed while binding the transition relation.
+    Allocation(usize),
 }
 
 impl From<InternalFault> for RelationBindHalt {
@@ -654,7 +656,20 @@ impl From<InternalFault> for RelationBindHalt {
 
 impl From<Stop> for RelationBindHalt {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        match crate::simulation::expansion::ExpansionFailure::from_stop(stop) {
+            crate::simulation::expansion::ExpansionFailure::Stopped(record) => {
+                Self::Stopped(record)
+            }
+            crate::simulation::expansion::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation(requested_bytes)
+            }
+            crate::simulation::expansion::ExpansionFailure::Fault(code) => {
+                Self::Fault(filament_semantic_value::catalog::InternalFault::new(
+                    "model-relation",
+                    code.cause(),
+                ))
+            }
+        }
     }
 }
 
@@ -666,6 +681,12 @@ impl RelationBindHalt {
             Self::Fault(fault) => Err(fault),
             Self::Stopped(stop) => Ok(ModelRelationEvaluation::Undetermined(
                 crate::simulation::model::ClauseOutcome::KernelStopped(stop),
+            )),
+            Self::Allocation(requested) => Ok(ModelRelationEvaluation::Undetermined(
+                crate::simulation::model::ClauseOutcome::Allocation {
+                    requested,
+                    location: None,
+                },
             )),
         }
     }
@@ -2470,7 +2491,7 @@ pub fn admit_arguments(
     // route, whether or not any argument is admitted.
     run.bounds().poll().map_err(|stop| match stop {
         Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
-        stop => CallFailure::Storage { parameter: 0, stop },
+        stop => bare::call_stop(0, stop),
     })?;
     admit_argument_values(parameters, arguments, objects, types, run)?;
     // FR-049-AC-2: the object environment is caller input too, admitted

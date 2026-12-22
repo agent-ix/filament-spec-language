@@ -1123,12 +1123,11 @@ impl<'a> AnalyzeReadContext<'a> {
         // Every RFC6901 escaped source byte takes at most two bytes. The
         // original outer entry attribution has at most usize decimal digits
         // plus its fixed /items/ prefix; 2*usize::BITS bounds those digits.
-        let capacity = recording_read_detail_capacity(bytes)
-            .ok_or_else(|| {
-                AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
-                    fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-                ))
-            })?;
+        let capacity = recording_read_detail_capacity(bytes).ok_or_else(|| {
+            AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            ))
+        })?;
         let mut storage = owner
             .failure_storage
             .try_borrow_mut()

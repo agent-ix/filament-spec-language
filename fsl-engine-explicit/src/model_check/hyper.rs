@@ -143,6 +143,7 @@ use fsl_eval::temporal::{
     TemporalPosition, TupleLetters,
 };
 use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Setting;
 use fsl_replay_base::instance_records::vocabulary::{Combined, InstanceVerdict};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -157,7 +158,6 @@ use fsl_replay_base::model_check::outcome::{
     AppliedReduction, ProductStateKey, ReductionCause, RunStats, UndecidedCause,
 };
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
-use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 
 use ix_trace_rs::implements;
@@ -316,28 +316,25 @@ pub(super) fn settle_hyper_stop(
     use fsl_replay_base::model_check::item::ItemRefusal;
     use fsl_semantics::model::observation::AdmissionFailure;
     let carried = match &refusal {
-        ModelCheckRefusal::StateUnobservable(stop)
-        | ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => stop.kernel_stop(),
+        ModelCheckRefusal::StateUnobservable(stop) => stop.stop_record().cloned(),
+        ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => Some(stop.clone()),
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Stopped(stop))
         | ModelCheckRefusal::Footprint(FootprintError::Stopped(stop))
         | ModelCheckRefusal::Item(
             ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
-        ) => Some(stop),
+        ) => exec::record(ctx, stop.clone()).ok().map(|record| *record),
         ModelCheckRefusal::Admission(failure) => match failure.as_ref() {
-            AdmissionFailure::Stopped(stop) => Some(stop),
+            AdmissionFailure::Stopped(stop) => {
+                exec::record(ctx, stop.clone()).ok().map(|record| *record)
+            }
             _ => None,
         },
         _ => None,
     };
-    let Some(stop) = carried.cloned() else {
+    let Some(stop) = carried else {
         return Err(refusal);
     };
-    match exec::record(ctx, stop) {
-        Ok(record) => {
-            Ok(stopped(*record, None, &Totals::default()))
-        }
-        Err(_) => Err(refusal),
-    }
+    Ok(stopped(stop, None, &Totals::default()))
 }
 
 /// The analyzer's accounting-aware producer entry, requiring the same faithful
@@ -475,9 +472,9 @@ fn check_hyper_inner(
         request: &request,
         systems,
         group: copy_symmetry(copy, ctx.bounds()).map_err(|stop| {
-            ModelCheckRefusal::KeyConstruction(
-                fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
-            )
+            ModelCheckRefusal::KeyConstruction(fsl_eval::simulation::model::ModelKeyError::Stopped(
+                stop,
+            ))
         })?,
         keys,
         admitted,
@@ -711,11 +708,7 @@ impl Totals {
     }
 }
 
-fn stopped(
-    stop: StopRecord,
-    count: Option<u64>,
-    totals: &Totals,
-) -> HyperOutcome {
+fn stopped(stop: StopRecord, count: Option<u64>, totals: &Totals) -> HyperOutcome {
     HyperOutcome::Stopped {
         stop,
         count,
@@ -860,9 +853,7 @@ fn stop_ending(
     ctx: &EvalContext<'_>,
 ) -> Result<Ending, ModelCheckRefusal> {
     match exec::record(ctx, stop) {
-        Ok(record) => {
-            Ok(Ending::Stopped(*record, None))
-        }
+        Ok(record) => Ok(Ending::Stopped(*record, None)),
         Err(other) => Err(super::check::stopped_refusal(other)),
     }
 }
@@ -1860,9 +1851,7 @@ impl<'a> Run<'_, 'a> {
                     .stop_record(self.request.limits.max_witness_set, None),
                 Some(count),
             ),
-            HyperProductHalt::Cancelled(source) => {
-                Ending::Stopped(cancelled_stop(source), None)
-            }
+            HyperProductHalt::Cancelled(source) => Ending::Stopped(cancelled_stop(source), None),
             HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
                 Ending::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause))
             }
@@ -2048,19 +2037,14 @@ impl<'a> Run<'_, 'a> {
         let ending = match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => return Ok(()),
             Err(BudgetStop::Limit(limit)) => Ending::Stopped(
-                ModelCheckLimit::AnalysisRetainedBytes
-                    .stop_record(limit.configured_bound(), None),
+                ModelCheckLimit::AnalysisRetainedBytes.stop_record(limit.configured_bound(), None),
                 None,
             ),
-            Err(BudgetStop::Cancelled(source)) => {
-                Ending::Stopped(cancelled_stop(source), None)
-            }
+            Err(BudgetStop::Cancelled(source)) => Ending::Stopped(cancelled_stop(source), None),
             // The admission hook has no route context: the kernel stop is
             // kept as it is and recorded when the run's ending is settled.
             Err(BudgetStop::Kernel(stop)) => Ending::Halted(stop),
-            Err(BudgetStop::NotHeld(_)) => {
-                Ending::Incomplete(IncompleteCause::ResourceExhausted)
-            }
+            Err(BudgetStop::NotHeld(_)) => Ending::Incomplete(IncompleteCause::ResourceExhausted),
         };
         let mut slot = self.retain_stop.borrow_mut();
         if slot.is_none() {
@@ -2198,7 +2182,10 @@ impl<'a> Run<'_, 'a> {
         match ending.settle(ctx)? {
             Ending::Stopped(stop, count) => return Ok(Err(stopped(stop, count, totals))),
             Ending::Incomplete(cause) => {
-                return Ok(Err(HyperOutcome::Incomplete { cause, stats: totals.stats() }))
+                return Ok(Err(HyperOutcome::Incomplete {
+                    cause,
+                    stats: totals.stats(),
+                }))
             }
             Ending::Complete | Ending::Halted(_) => {}
         }
@@ -3116,12 +3103,10 @@ impl<'a> Run<'_, 'a> {
         Ok(match outcome {
             TemporalOutcome::Violated { at } => Ok(at.index()),
             TemporalOutcome::Incomplete(record) => Err(Self::record_stop(record, totals)),
-            TemporalOutcome::WindowLimitReached(_) => {
-                Err(HyperOutcome::Incomplete {
-                    cause: IncompleteCause::ResourceExhausted,
-                    stats: totals.stats(),
-                })
-            }
+            TemporalOutcome::WindowLimitReached(_) => Err(HyperOutcome::Incomplete {
+                cause: IncompleteCause::ResourceExhausted,
+                stats: totals.stats(),
+            }),
             TemporalOutcome::FamilyIncomplete(cause) => Err(HyperOutcome::Incomplete {
                 cause: IncompleteCause::FamilySemanticIncomplete(cause),
                 stats: totals.stats(),

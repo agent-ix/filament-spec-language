@@ -2,8 +2,9 @@
 //! Recover a rejected observation without offering it to exploration.
 
 use super::{
-    default_expansion_stop, Cursor, Cut, ExpansionFailure, Gathered, MemoryModel, ObservedIdentities,
-    ProtocolState, ProtocolSystem, ProtocolThreadDisposition, ProtocolTransition, Rest, ThreadStep,
+    default_expansion_stop, Cursor, Cut, ExpansionFailure, Gathered, MemoryModel,
+    ObservedIdentities, ProtocolState, ProtocolSystem, ProtocolThreadDisposition,
+    ProtocolTransition, Rest, ThreadStep,
 };
 use crate::context::EvalContext;
 use ix_trace_rs::implements;

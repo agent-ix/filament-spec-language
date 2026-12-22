@@ -160,10 +160,5 @@ pub(super) fn produce(
 }
 
 fn unwind() -> ExpansionFailure {
-    ExpansionFailure {
-        cause: crate::simulation::model::EXHAUSTED,
-        limit: None,
-        allocation_requested: None,
-        kernel: None,
-    }
+    ExpansionFailure::fault(crate::simulation::model::EXHAUSTED)
 }

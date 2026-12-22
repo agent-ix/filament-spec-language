@@ -302,12 +302,10 @@ impl RetainedModelState {
         state: ModelSimState,
         ctx: &EvalContext<'_>,
     ) -> Result<Self, ExpansionFailure> {
-        Ok(
-            match TransitionSystem::packed_state(system, &state, ctx)? {
-                Some(packed) => Self::Packed(packed),
-                None => Self::Original(Box::new(state)),
-            },
-        )
+        Ok(match TransitionSystem::packed_state(system, &state, ctx)? {
+            Some(packed) => Self::Packed(packed),
+            None => Self::Original(Box::new(state)),
+        })
     }
 
     #[implements("FR-101-AC-21")]
@@ -319,15 +317,10 @@ impl RetainedModelState {
         match self {
             Self::Packed(payload) => TransitionSystem::restore_packed_state(system, &payload, ctx)
                 .unwrap_or_else(|| {
-                    Err(ExpansionFailure {
-                        allocation_requested: None,
-                        cause: CatalogCode::new(
-                            "runtime_invariant",
-                            "established-invariant-broken",
-                        ),
-                        limit: None,
-                        kernel: None,
-                    })
+                    Err(ExpansionFailure::fault(CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    )))
                 }),
             Self::Original(state) => Ok(*state),
         }
@@ -419,9 +412,10 @@ impl StateReplay {
 /// The refusal of a replay step that stopped: a kernel stop is carried
 /// unchanged, any other stop breaks the replay's `invariant`.
 fn replay_refusal(stop: ExpansionFailure, invariant: &'static str) -> ModelCheckRefusal {
-    match stop.into_kernel_stop() {
-        Ok(stop) => stopped_refusal(stop),
-        Err(_) => fault(invariant),
+    if stop.stop_record().is_some() || stop.allocation_requested().is_some() {
+        ModelCheckRefusal::StateUnobservable(stop)
+    } else {
+        fault(invariant)
     }
 }
 
@@ -612,14 +606,7 @@ impl Exploration<'_, '_, '_> {
                         }
                     };
                     let node = walk
-                        .insert(
-                            retained,
-                            key.clone(),
-                            digest.clone(),
-                            0,
-                            None,
-                            index,
-                        )
+                        .insert(retained, key.clone(), digest.clone(), 0, None, index)
                         .map_err(ModelCheckRefusal::SpillStorage)?;
                     known
                         .insert(

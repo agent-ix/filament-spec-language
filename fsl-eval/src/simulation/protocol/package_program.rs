@@ -13,10 +13,10 @@ use crate::context::EvalContext;
 use filament_checked::model::protocol::{EdgeKind, Port, ProtocolNodeId};
 use filament_eval::CallFailure;
 use filament_exact::{NodeKey, StorageBox};
-use fsl_foundation::stop_record::StopRecord;
-use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_package_read::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
     ProtocolExecutionView, ProtocolRoleModel, QueueCapacity,
@@ -294,15 +294,17 @@ fn literal_value<'t>(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Option<filament_contract_model::CheckedLiteralValue<'t>>, PackageProgramRefusal> {
-    let literal = term.literal_read(bounds, storage).map_err(|stop| {
-        match StopRecord::from_kernel(stop, fsl_foundation::Setting::StorageBuilderBytes.name()) {
-            Ok(stop) => PackageProgramRefusal::Stopped(stop),
-            Err(_) => PackageProgramRefusal::Fault(InternalFault::new(
-                "package-protocol",
-                "literal-read-refusal-is-a-stop-or-typed-package-error",
-            )),
-        }
-    })?;
+    let literal =
+        term.literal_read(bounds, storage).map_err(|stop| {
+            match StopRecord::from_kernel(stop, fsl_foundation::Setting::StorageBuilderBytes.name())
+            {
+                Ok(stop) => PackageProgramRefusal::Stopped(stop),
+                Err(_) => PackageProgramRefusal::Fault(InternalFault::new(
+                    "package-protocol",
+                    "literal-read-refusal-is-a-stop-or-typed-package-error",
+                )),
+            }
+        })?;
     Ok(literal.map(|literal| literal.value))
 }
 
@@ -1422,12 +1424,14 @@ impl<'a> PackageProtocolProgram<'a> {
                         let Some(term) = member(replication, name) else {
                             return Ok(None);
                         };
-                        Ok::<_, PackageProgramRefusal>(match literal_value(term, bounds, storage)? {
-                            Some(filament_contract_model::CheckedLiteralValue::Text(text)) => {
-                                Some(text)
-                            }
-                            _ => None,
-                        })
+                        Ok::<_, PackageProgramRefusal>(
+                            match literal_value(term, bounds, storage)? {
+                                Some(filament_contract_model::CheckedLiteralValue::Text(text)) => {
+                                    Some(text)
+                                }
+                                _ => None,
+                            },
+                        )
                     };
                     lifetime = match text("lifetime")? {
                         Some("workflow") => PackageLifetime::Workflow,

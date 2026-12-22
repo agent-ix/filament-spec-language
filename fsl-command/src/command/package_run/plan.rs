@@ -35,10 +35,8 @@ pub(super) fn prepare(
         overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
         cancel,
     );
-    let route_ctx = fsl_replay_spine::route::route_ctx(
-        &route_bounds,
-        filament_eval::StorageLimits::default(),
-    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
     let selected = read(
         request.verification_plan.as_ref().expect("selected plan"),
         Route::Package,
@@ -175,7 +173,8 @@ pub(super) fn execute(
     })?
     .with_reference_budget(
         std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-            route_ctx.bounds(), route_ctx.builder(),
+            route_ctx.bounds(),
+            route_ctx.builder(),
         )),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: limits

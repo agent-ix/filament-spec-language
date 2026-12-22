@@ -5910,11 +5910,7 @@ impl ModelEvaluator for BarePackage<'_> {
                 "native-footprint-world-is-owned-by-admitted-package",
             ));
         }
-        let allocation = |requested_bytes: usize| {
-            FootprintDerivationError::Stopped(filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::Allocation { requested_bytes },
-            ))
-        };
+        let allocation = |requested_bytes| FootprintDerivationError::Allocation { requested_bytes };
         let prepare = || -> Result<_, FootprintDerivationError> {
             let sources = slot.sources();
             // One parameter and at most one receiver per source, reserved

@@ -153,7 +153,7 @@ impl ModelSystem<'_> {
                         });
                     }
                     return Err(match outcome {
-                        ClauseOutcome::KernelStopped(kernel) => stopped(kernel),
+                        ClauseOutcome::KernelStopped(record) => ExpansionFailure::Stopped(record),
                         ClauseOutcome::FamilyIncomplete(cause) => {
                             return Ok(ConstraintValue::FamilyIncomplete(Box::new(*cause)));
                         }

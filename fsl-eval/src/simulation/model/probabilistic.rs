@@ -958,7 +958,9 @@ impl ModelSystem<'_> {
         self.reward_read(reward, arguments, ctx)
             .map_err(|failure| match failure {
                 super::ProbabilityAdmissionFailure::NativeConstruction(stop) => stop,
-                super::ProbabilityAdmissionFailure::Evaluation(stop) => stopped(stop),
+                super::ProbabilityAdmissionFailure::Evaluation(stop) => {
+                    ExpansionFailure::Stopped(stop)
+                }
                 super::ProbabilityAdmissionFailure::Admission(AdmissionFailure::Stopped(stop)) => {
                     stopped(stop)
                 }
@@ -1117,18 +1119,22 @@ impl ModelSystem<'_> {
     pub(super) fn check_rewards(&self, ctx: &mut EvalContext<'_>) -> Result<(), AdmissionFailure> {
         self.check_rewards_stopping(ctx)
             .map_err(|failure| match failure {
-                super::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
-                    match stop {
-                        ExpansionFailure::Stopped(record) => AdmissionFailure::Stopped(record),
-                        ExpansionFailure::Allocation { requested_bytes } => AdmissionFailure::Incomplete(Box::new(
-                            fsl_semantics::model::observation::allocation_failed_record(requested_bytes),
-                        )),
-                        ExpansionFailure::Fault(_) => super::fault("ordinary-native-construction-fault"),
+                super::ProbabilityAdmissionFailure::NativeConstruction(stop) => match stop {
+                    ExpansionFailure::Stopped(record) => AdmissionFailure::Stopped(record),
+                    ExpansionFailure::Allocation { requested_bytes } => {
+                        AdmissionFailure::Incomplete(Box::new(
+                            fsl_semantics::model::observation::allocation_failed_record(
+                                requested_bytes,
+                            ),
+                        ))
                     }
-                }
+                    ExpansionFailure::Fault(_) => {
+                        super::fault("ordinary-native-construction-fault")
+                    }
+                },
                 super::ProbabilityAdmissionFailure::Admission(failure) => failure,
                 super::ProbabilityAdmissionFailure::Evaluation(stop) => {
-                    stop_admission_failure(&stop)
+                    AdmissionFailure::Stopped(stop)
                 }
             })
     }
@@ -1175,9 +1181,9 @@ impl ModelSystem<'_> {
                     break;
                 };
                 domains.try_reserve(1).map_err(|_| {
-                    super::ProbabilityAdmissionFailure::Evaluation(allocation::<Domain>(
-                        domains.len() + 1,
-                    ))
+                    super::ProbabilityAdmissionFailure::NativeConstruction(
+                        ExpansionFailure::allocation(domains.len() + 1),
+                    )
                 })?;
                 domains.push(domain);
             }
@@ -1186,7 +1192,9 @@ impl ModelSystem<'_> {
             }
             let mut radices = Vec::new();
             radices.try_reserve_exact(domains.len()).map_err(|_| {
-                super::ProbabilityAdmissionFailure::Evaluation(allocation::<u128>(domains.len()))
+                super::ProbabilityAdmissionFailure::NativeConstruction(
+                    ExpansionFailure::allocation(domains.len()),
+                )
             })?;
             for domain in &domains {
                 radices.push(domain.len(ctx).map_err(construction)?);
@@ -1204,9 +1212,9 @@ impl ModelSystem<'_> {
                 }
                 let mut arguments = Vec::new();
                 arguments.try_reserve_exact(domains.len()).map_err(|_| {
-                    super::ProbabilityAdmissionFailure::Evaluation(allocation::<Value>(
-                        domains.len(),
-                    ))
+                    super::ProbabilityAdmissionFailure::NativeConstruction(
+                        ExpansionFailure::allocation(domains.len()),
+                    )
                 })?;
                 for (domain, digit) in domains.iter().zip(&digits) {
                     arguments.push(
@@ -1899,13 +1907,6 @@ impl ModelSystem<'_> {
             .checked_copy(ctx.bounds(), ctx.builder())
             .map_err(stopped)
     }
-}
-
-/// The admission failure of a kernel stop that interrupted a reward
-/// evaluation. Preserve the complete kernel Stop so callers can retain its
-/// exact setting, bound and physical or semantic cause.
-fn stop_admission_failure(stop: &filament_exact::Stop) -> AdmissionFailure {
-    AdmissionFailure::Stopped(stop.clone())
 }
 
 /// The catalog code and cause of a negative reward (FR-187): a model whose

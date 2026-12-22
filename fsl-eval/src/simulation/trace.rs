@@ -246,21 +246,15 @@ where
                 successors,
                 findings,
             } => (successors, findings),
-            Expanded::Stopped(ExpansionFailure {
-                allocation_requested: Some(requested),
-                ..
-            }) => {
+            Expanded::Stopped(ExpansionFailure::Allocation { requested_bytes: requested }) => {
                 return Err(
                     ReplayError::KeyEncoding(EncodingRefusal::Allocation { requested }).into(),
                 );
             }
-            Expanded::Stopped(stop) if recorded == Some(stop.cause) => {
+            Expanded::Stopped(stop) if recorded == Some(stop.catalog_code()) => {
                 let findings = match system.findings_at_stop(&current, ctx) {
                     Ok(findings) => findings,
-                    Err(ExpansionFailure {
-                        allocation_requested: Some(requested),
-                        ..
-                    }) => {
+                    Err(ExpansionFailure::Allocation { requested_bytes: requested }) => {
                         return Err(ReplayError::KeyEncoding(EncodingRefusal::Allocation {
                             requested,
                         })
@@ -271,7 +265,7 @@ where
                         return Err(ReplayError::Stopped {
                             step: index,
                             recorded,
-                            replayed: Some(later.cause),
+                            replayed: Some(later.catalog_code()),
                         }
                         .into());
                     }
@@ -283,7 +277,7 @@ where
                 return Err(ReplayError::Stopped {
                     step: index,
                     recorded,
-                    replayed: Some(stop.cause),
+                    replayed: Some(stop.catalog_code()),
                 }
                 .into());
             }

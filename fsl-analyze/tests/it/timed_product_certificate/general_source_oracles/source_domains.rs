@@ -157,14 +157,16 @@ fn general_new_live_clock_distinguishes_bounded_source_from_divergence() {
             .unwrap_or_else(|error| std::panic::panic_any(error));
         let origin = initial(&timed, &mut exec);
         assert_eq!(
-            timed.live_clocks(origin.discrete(), &exec)
+            timed
+                .live_clocks(origin.discrete(), &exec)
                 .unwrap_or_else(|error| std::panic::panic_any(error)),
             1
         );
         let before = wait(&timed, &origin, &ratio(1, 4), &mut exec);
         let after = take(&timed, &before, "setup", &mut exec);
         assert_eq!(
-            timed.live_clocks(after.discrete(), &exec)
+            timed
+                .live_clocks(after.discrete(), &exec)
                 .unwrap_or_else(|error| std::panic::panic_any(error)),
             2
         );
@@ -247,11 +249,8 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
                 .actions(origin.discrete(), &mut exec)
                 .expect_err("the bare model cannot authenticate the timed post-presence frame");
             assert!(
-                matches!(
-                    refusal.kernel.as_deref(),
-                    Some(filament_exact::Stop::Semantic(_))
-                ),
-                "the bare-model refusal retains its semantic stop: {refusal:?}"
+                matches!(refusal, fsl_eval::simulation::ExpansionFailure::Fault(_)),
+                "the bare-model semantic refusal remains a typed expansion fault: {refusal:?}"
             );
             let actions = timed
                 .actions(origin.discrete(), &mut exec)
@@ -262,7 +261,8 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
             let before = wait(&timed, &origin, &ratio(1, 2), &mut exec);
             let after = take(&timed, &before, "setup", &mut exec);
             assert_eq!(
-                timed.live_clocks(after.discrete(), &exec)
+                timed
+                    .live_clocks(after.discrete(), &exec)
                     .unwrap_or_else(|error| std::panic::panic_any(error)),
                 2
             );

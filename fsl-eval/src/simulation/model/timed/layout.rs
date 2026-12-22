@@ -38,7 +38,7 @@ impl ClockPlace {
             Ok(())
         })
         .map_err(|stop| {
-            if stop.allocation_requested.is_some() {
+            if stop.allocation_requested().is_some() {
                 return crate::simulation::NotSimulated::native_construction(stop).into();
             }
             if let Err(filament_exact::Stop::Cancelled { cause }) = ctx.bounds().poll() {

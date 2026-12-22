@@ -95,11 +95,7 @@ mod threshold_tests {
                 panic!("{name} must retain a typed certificate rejection");
             };
             let (terminal, evidence, counterexample) = (*report)
-                .settle(
-                    RequestIndex::new(0),
-                    BackendId::new("en-5"),
-                    &exec.ctx(),
-                )
+                .settle(RequestIndex::new(0), BackendId::new("en-5"), &exec.ctx())
                 .expect("the declared request owner admits the original terminal");
             let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
                 terminal.value()
@@ -133,11 +129,7 @@ mod threshold_tests {
             rule: CertificateRule::ThresholdMissed,
             at: CertificateLocus::ProbabilityProductState(key.clone()),
         }
-        .settle(
-            RequestIndex::new(0),
-            BackendId::new("en-5"),
-            &exec,
-        )
+        .settle(RequestIndex::new(0), BackendId::new("en-5"), &exec)
         .expect("the declared request owner admits the original terminal");
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
             terminal.value()
@@ -176,11 +168,7 @@ mod threshold_tests {
             rule: CertificateRule::ThresholdMissed,
             at: CertificateLocus::ProbabilityProductState(key),
         }
-        .settle(
-            RequestIndex::new(0),
-            BackendId::new("en-5"),
-            &exec,
-        );
+        .settle(RequestIndex::new(0), BackendId::new("en-5"), &exec);
         let Err(super::super::AnalyzeRefusal::CertificateRetention { rejection, failure }) = result
         else {
             panic!("zero builder storage must retain the original rejected source");
@@ -211,11 +199,7 @@ mod threshold_tests {
             binding: None,
             evidence: None,
         }
-        .settle(
-            RequestIndex::new(0),
-            BackendId::new("en-5"),
-            &exec,
-        )
+        .settle(RequestIndex::new(0), BackendId::new("en-5"), &exec)
         .expect("the declared request owner admits the original terminal");
         assert!(matches!(terminal.value(), TerminalValue::Failed));
         assert!(
@@ -270,15 +254,18 @@ mod threshold_tests {
             meter: exec.bounds().limits(),
         };
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
-        let stop = fsl_eval::simulation::ExpansionFailure {
-            allocation_requested: None,
-            cause: filament_semantic_value::catalog::CatalogCode::new(
-                "resource_exhausted",
-                "insufficient-next-charge",
-            ),
-            limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
-            kernel: None,
-        };
+        let stop = fsl_eval::simulation::ExpansionFailure::Stopped(
+            fsl_foundation::stop_record::StopRecord {
+                cause: fsl_foundation::stop_record::StopCause::SearchLimit,
+                setting: Some(ModelCheckLimit::MaxCandidates.setting()),
+                bound: Some(1),
+                needed: None,
+                location: None,
+                call_stack: Vec::new(),
+                position: None,
+                steps: None,
+            },
+        );
         let stopped = document_failure(
             schedule_failure(fsl_replay::ProductActionError::Stopped(stop)),
             subject,
@@ -290,12 +277,16 @@ mod threshold_tests {
         let ExactReport::Settled(record) = *report else {
             panic!("a stopped expansion settles as an exact incomplete result");
         };
-        assert!(matches!(
-            record.value(),
-            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-                if stop.setting == Some(ModelCheckLimit::MaxCandidates.setting())
-                    && stop.bound == Some(1)
-        ), "the stopped expansion keeps its candidate bound: {:?}", record.value());
+        assert!(
+            matches!(
+                record.value(),
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(ModelCheckLimit::MaxCandidates.setting())
+                        && stop.bound == Some(1)
+            ),
+            "the stopped expansion keeps its candidate bound: {:?}",
+            record.value()
+        );
         for unwritable in [
             fsl_replay::ProductActionError::Schedule,
             fsl_replay::ProductActionError::Canonical,
@@ -359,11 +350,7 @@ mod threshold_tests {
             rule: CertificateRule::InequalityFails,
             at: CertificateLocus::ProbabilityProductState(key.clone()),
         }
-        .settle(
-            RequestIndex::new(0),
-            BackendId::new("en-5"),
-            &exec,
-        )
+        .settle(RequestIndex::new(0), BackendId::new("en-5"), &exec)
         .expect("the declared request owner admits the original terminal");
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
             terminal.value()

@@ -216,20 +216,12 @@ fn with_subject_package_input<R>(
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => *package,
         other => panic!("the emitted recording package admits: {other:?}"),
     };
-    let identities = fsl_package::identity_rows(
-        &emitted,
-        &admitted,
-        original.bounds(),
-        original.storage(),
-    )
-    .unwrap();
-    let equality = fsl_package::equality_witness(
-        &emitted,
-        &admitted,
-        original.bounds(),
-        original.storage(),
-    )
-    .unwrap();
+    let identities =
+        fsl_package::identity_rows(&emitted, &admitted, original.bounds(), original.storage())
+            .unwrap();
+    let equality =
+        fsl_package::equality_witness(&emitted, &admitted, original.bounds(), original.storage())
+            .unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {

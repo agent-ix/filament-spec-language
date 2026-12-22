@@ -131,12 +131,7 @@ fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, unknown: bool, cancell
 }
 
 fn unwind() -> ExpansionFailure {
-    ExpansionFailure {
-        cause: crate::simulation::model::EXHAUSTED,
-        limit: None,
-        allocation_requested: None,
-        kernel: None,
-    }
+    ExpansionFailure::fault(crate::simulation::model::EXHAUSTED)
 }
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]

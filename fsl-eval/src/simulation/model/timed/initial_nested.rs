@@ -25,7 +25,7 @@ pub(in crate::simulation::model) fn funded<T>(
             requested,
         })) => ExpansionFailure::allocation(requested),
         ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
-            super::super::walk::stopped(stop)
+            ExpansionFailure::from_stop(stop)
         }
         ModelKeyExpansionError::Key(_) => stop(BROKEN),
     })
@@ -137,7 +137,7 @@ fn materialize(
             }
             match filament_exact::form(sequence, lengths, ctx.bounds(), ctx.builder()) {
                 Outcome::Completed(value) => value,
-                Outcome::Stopped(stop) => return Err(super::super::walk::stopped(stop)),
+                Outcome::Stopped(stop) => return Err(ExpansionFailure::from_stop(stop)),
             }
         } else {
             let n = Integer::from(count);
@@ -327,7 +327,7 @@ impl TimedSystem<'_, '_> {
             for state in self.initial(ctx)? {
                 ctx.bounds()
                     .poll()
-                    .map_err(|stop| TimedStop::Expansion(super::super::walk::stopped(stop)))?;
+                    .map_err(|stop| TimedStop::Expansion(ExpansionFailure::from_stop(stop)))?;
                 if let Err(done) = accept(state) {
                     return Ok(Err(done));
                 }

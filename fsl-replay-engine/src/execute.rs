@@ -2181,6 +2181,9 @@ fn call_failure_to_replay_refusal(failure: CallFailure, ctx: &EvalContext<'_>) -
         // failures are surfaced unchanged by the checked application facade.
         CallFailure::Body(_) => unreachable!("request replay registers no host bodies"),
         CallFailure::Storage { stop, .. } => stop_refusal(ctx, stop),
+        CallFailure::Stopped(stop) => ReplayRefusal::NativeExpansion(
+            fsl_eval::simulation::ExpansionFailure::Stopped(*stop),
+        ),
         CallFailure::Supplied(stop) => ReplayRefusal::Supplied(stop),
         CallFailure::UnsupportedHelper(stop) => ReplayRefusal::UnsupportedHelper(stop),
         CallFailure::Cancelled(cause) => {

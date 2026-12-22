@@ -157,10 +157,7 @@ fn build_with_limits(
 fn product_or_stop(result: Result<ProbBuild, ProductRefusal>, context: &str) -> ProbProduct {
     match result {
         Ok(ProbBuild::Built(product)) => product,
-        Err(ProductRefusal::Expansion(expansion)) => match expansion.kernel {
-            Some(stop) => std::panic::panic_any(*stop),
-            None => panic!("{context}: expansion stopped without a kernel stop"),
-        },
+        Err(ProductRefusal::Expansion(expansion)) => std::panic::panic_any(expansion),
         Err(ProductRefusal::NotMarkov(cause)) => panic!(
             "{context}: NotMarkov at {:?} draw {:?} random {:?} yielded {} post states",
             cause.transition, cause.drawn_transition, cause.random, cause.post_states,
@@ -174,10 +171,7 @@ fn assert_construction_limit(result: Result<ProbBuild, ProductRefusal>, setting:
     let (limit, value) = match result {
         Err(ProductRefusal::Stopped(ProductStop::Limit { limit, value })) => (limit, value),
         Err(ProductRefusal::Stopped(stop)) => std::panic::panic_any(stop),
-        Err(ProductRefusal::Expansion(expansion)) => match expansion.kernel {
-            Some(stop) => std::panic::panic_any(*stop),
-            None => panic!("expected {setting}={bound}, got a non-kernel expansion stop"),
-        },
+        Err(ProductRefusal::Expansion(expansion)) => std::panic::panic_any(expansion),
         Err(error) => std::panic::panic_any(error),
         Ok(other) => panic!("expected {setting}={bound}, got {other:?}"),
     };
@@ -501,19 +495,22 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
         assert_eq!(claims.len(), 1);
         let claim = claims[0];
         let exec = item_exec(&ExactProbLimits::default());
-        let built = product_or_stop(build_product(
-            ProductRequest {
-                subject: ModelSubject {
-                    simulation: world.request(),
-                    proof_bounds: Vec::new(),
+        let built = product_or_stop(
+            build_product(
+                ProductRequest {
+                    subject: ModelSubject {
+                        simulation: world.request(),
+                        proof_bounds: Vec::new(),
+                    },
+                    claim,
+                    limits: ExactProbLimits::default(),
                 },
-                claim,
-                limits: ExactProbLimits::default(),
-            },
-            &exec,
-            exec.cancel(),
-            crate::prob_world::native_operations::NativeProbabilityOperations,
-        ), "the timed form builds a product");
+                &exec,
+                exec.cancel(),
+                crate::prob_world::native_operations::NativeProbabilityOperations,
+            ),
+            "the timed form builds a product",
+        );
         let identity = claim
             .claim()
             .occurrence()
@@ -871,14 +868,14 @@ fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
     assert!(!exact.requirements().timed() && !sampled.requirements().timed());
     let records = RequirementMap::from_records(
         [
-        (
-            OccurrenceKey::new(node(1), fixture_origin("claim", 0)),
-            exact,
-        ),
-        (
-            OccurrenceKey::new(node(2), fixture_origin("claim", 0)),
-            sampled,
-        ),
+            (
+                OccurrenceKey::new(node(1), fixture_origin("claim", 0)),
+                exact,
+            ),
+            (
+                OccurrenceKey::new(node(2), fixture_origin("claim", 0)),
+                sampled,
+            ),
         ],
         context.bounds(),
         context.storage(),
@@ -1692,7 +1689,7 @@ fn free_delay_refusal_names_product_key_and_transition() {
             fsl_replay_base::test_support::fixture_storage(),
         ),
     )
-        .expect("the unsupported outcome serializes");
+    .expect("the unsupported outcome serializes");
     assert_eq!(outcome["result"], "unsupported");
     assert_eq!(outcome["cause"]["kind"], "not-stochastic");
     assert!(outcome["cause"]["identity"].is_object());
@@ -1758,7 +1755,7 @@ fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
             fsl_replay_base::test_support::fixture_storage(),
         ),
     )
-        .expect("the unsupported outcome serializes");
+    .expect("the unsupported outcome serializes");
     assert_eq!(outcome["result"], "unsupported");
     assert!(outcome.get("measured").is_none(), "{outcome}");
     assert!(outcome.get("value").is_none(), "{outcome}");

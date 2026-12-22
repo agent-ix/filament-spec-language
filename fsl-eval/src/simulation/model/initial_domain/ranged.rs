@@ -75,7 +75,10 @@ fn holds(
 
 /// A copy of `state`, its retained storage admitted first.
 #[implements("FR-230-AC-78")]
-fn copied(state: &ModelSimState, policy: &dyn KeyPolicy) -> Result<ModelSimState, ExpansionFailure> {
+fn copied(
+    state: &ModelSimState,
+    policy: &dyn KeyPolicy,
+) -> Result<ModelSimState, ExpansionFailure> {
     key_budget::admit_state_clone(state, Some(policy))?;
     Ok(state.clone())
 }

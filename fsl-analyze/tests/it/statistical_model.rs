@@ -29,6 +29,7 @@ use fsl_eval::simulation::model::{ExpansionLimits, TimedSystem};
 use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledDisagreement};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::statistical::{
@@ -46,7 +47,6 @@ use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*}
 use fsl_route::reductions::SymmetryDeclaration;
 use ix_trace_rs::trace;
 use serde_json::json;
-use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 
 use crate::analyze_cli_support::{analyze as analyze_source, request_over, Workspace};
 use crate::prob_world::{self, World};
@@ -57,6 +57,19 @@ fn cancellation_record() -> StopRecord {
         cause: StopCause::Cancelled,
         setting: None,
         bound: None,
+        needed: None,
+        location: None,
+        call_stack: Vec::new(),
+        position: None,
+        steps: None,
+    }
+}
+
+fn candidate_limit_record(bound: u64) -> StopRecord {
+    StopRecord {
+        cause: StopCause::SearchLimit,
+        setting: Some(ModelCheckLimit::MaxCandidates.setting()),
+        bound: Some(bound),
         needed: None,
         location: None,
         call_stack: Vec::new(),
@@ -257,15 +270,9 @@ impl BehaviourSampler for CandidateStopSampler {
         _seed: u64,
         _trace: u64,
     ) -> Result<Drawn, SampleHalt> {
-        Err(SampleHalt::Expansion(fsl_eval::simulation::ExpansionFailure {
-            allocation_requested: None,
-            kernel: None,
-            cause: filament_semantic_value::catalog::CatalogCode::new(
-                "resource_exhausted",
-                "insufficient-next-charge",
-            ),
-            limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
-        }))
+        Err(SampleHalt::Expansion(
+            fsl_eval::simulation::ExpansionFailure::Stopped(candidate_limit_record(1)),
+        ))
     }
 
     fn sample_batch(
@@ -528,13 +535,11 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
     assert!(matches!(
         &local_candidate,
         StatisticalOutcome::Stopped {
-            stop: StatisticalStop::Expansion(fsl_eval::simulation::ExpansionFailure {
-                allocation_requested: None,
-                limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
-                ..
-            }),
+            stop: StatisticalStop::Expansion(
+                fsl_eval::simulation::ExpansionFailure::Stopped(record)
+            ),
             ..
-        }
+        } if record.setting == Some(ModelCheckLimit::MaxCandidates.setting())
     ));
     let local_limits = SubjectLimits {
         expansion: ExpansionLimits {
@@ -554,9 +559,7 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
             stop: ModelCheckLimit::MaxCandidates.stop_record(local_candidate_bound, None),
         })),
     );
-    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) =
-        local_record.value()
-    else {
+    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = local_record.value() else {
         panic!(
             "the candidate stop remains incomplete: {:?}",
             local_record.value()
@@ -665,7 +668,10 @@ fn sampled_seven_reproduces_a_stopped_prefix_and_seed_eight_changes_it() {
     else {
         panic!("stopped at max_samples 100: {stopped:?}");
     };
-    assert_eq!(stop.setting, Some(ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples).setting()));
+    assert_eq!(
+        stop.setting,
+        Some(ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples).setting())
+    );
     assert_eq!(stop.bound, Some(100));
     assert_eq!((partial.samples, partial.draws), (100, 100));
     assert_eq!(provenance.seed, 7);
@@ -852,7 +858,10 @@ fn worker_counts_preserve_model_results_and_cumulative_order() {
     else {
         panic!("the parallel run stops at max_samples 100: {concurrent:?}");
     };
-    assert_eq!(stop.setting, Some(ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples).setting()));
+    assert_eq!(
+        stop.setting,
+        Some(ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples).setting())
+    );
     assert_eq!(stop.bound, Some(100));
     assert_eq!((partial.samples, partial.draws), (100, 100));
     assert_eq!(concurrent_sampler.draws.len(), 100);
@@ -1068,7 +1077,10 @@ fn warm_model_sample_finishes_while_earlier_result_is_held() {
     else {
         panic!("the two-sample fixture stops at its sample cap: {outcome:?}");
     };
-    assert_eq!(stop.setting, Some(ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples).setting()));
+    assert_eq!(
+        stop.setting,
+        Some(ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples).setting())
+    );
     assert_eq!(stop.bound, Some(2));
     assert_eq!((partial.samples, partial.draws), (2, 2));
     assert_eq!(provenance.tests[0].traces.count, 2);
@@ -2842,7 +2854,10 @@ fn a_quantile_with_no_activation_stops_on_max_draws() {
     };
     match stop {
         StatisticalStop::Stopped(stop) => {
-            assert_eq!(stop.setting, Some(ModelCheckLimit::Statistical(StatisticalLimit::MaxDraws).setting()));
+            assert_eq!(
+                stop.setting,
+                Some(ModelCheckLimit::Statistical(StatisticalLimit::MaxDraws).setting())
+            );
             assert_eq!(stop.bound, Some(30_000));
         }
         actual => panic!("expected max draws stop, got {actual:?}"),
@@ -6782,10 +6797,7 @@ mod time_window_exact {
             .expect("a terminal outcome item")
             .expect("the outcome item spells");
         let wire = serde_json::to_value(item).expect("the outcome serializes");
-        assert_eq!(
-            wire["cause"]["kind"], "stopped",
-            "{wire:#?}"
-        );
+        assert_eq!(wire["cause"]["kind"], "stopped", "{wire:#?}");
         assert_eq!(
             wire["cause"]["stop"],
             serde_json::to_value(ModelCheckLimit::ExactProbMaxStates.stop_record(64, None))

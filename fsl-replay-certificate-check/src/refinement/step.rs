@@ -1709,19 +1709,10 @@ impl Soft {
 /// candidate bound is a [`StepVerdict::Stopped`] naming the limit and its
 /// value; a broken invariant is a fault.
 pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionFailure) -> StepVerdict {
-    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
-        return StepVerdict::NativeConstruction(stop);
-    }
-    if stop.is_internal_failure() {
-        return refinement_step("system-invariant");
-    }
-    match stop.limit {
-        Some(ExpansionLimit::MaxCandidates) | None => StepVerdict::Stopped(
-            ModelCheckLimit::MaxCandidates.stop_record(system.max_candidates(), None),
-        ),
-        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
-            StepVerdict::NativeConstruction(stop)
-        }
+    match stop {
+        ExpansionFailure::Stopped(record) => StepVerdict::Stopped(record),
+        ExpansionFailure::Allocation { .. } => StepVerdict::NativeConstruction(stop),
+        ExpansionFailure::Fault(_) => refinement_step("system-invariant"),
     }
 }
 
@@ -1744,10 +1735,11 @@ fn evaluation_verdict(
     stop: ExpansionFailure,
     invariant: &'static str,
 ) -> StepVerdict {
-    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
-        stop_verdict(system, stop)
-    } else {
-        refinement_step(invariant)
+    match stop {
+        ExpansionFailure::Stopped(_) | ExpansionFailure::Allocation { .. } => {
+            stop_verdict(system, stop)
+        }
+        ExpansionFailure::Fault(_) => refinement_step(invariant),
     }
 }
 
@@ -3080,7 +3072,7 @@ pub fn abstract_step_arguments(
         // A domain refused by its semantics has no first value.
         let first = match abstract_system.domain_values(declared, objects, ctx) {
             Ok(domain) => domain.into_iter().next(),
-            Err(stop) if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() => {
+            Err(stop @ (ExpansionFailure::Stopped(_) | ExpansionFailure::Allocation { .. })) => {
                 return Err(stop);
             }
             Err(_) => None,

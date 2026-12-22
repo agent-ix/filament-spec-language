@@ -68,9 +68,9 @@ mod tests {
             "family refusal remains a distinct outcome"
         );
         assert!(
-            ClauseOutcome::KernelStopped(Stop::Cancelled {
-                cause: filament_exact::CancelCause::Requested,
-            })
+            ClauseOutcome::KernelStopped(fsl_foundation::stop_record::StopRecord::interruption(
+                filament_exact::CancelCause::Requested,
+            ))
             .into_family_incomplete(|cause| cause)
             .is_none(),
             "a kernel stop remains a distinct outcome"

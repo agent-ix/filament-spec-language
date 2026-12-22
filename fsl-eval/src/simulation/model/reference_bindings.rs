@@ -209,11 +209,7 @@ impl ReferenceBindings {
             .collect();
         let mut extended = self.merged();
         extended.extend(resolve_literals(
-            literals,
-            &barred,
-            context,
-            bounds,
-            storage,
+            literals, &barred, context, bounds, storage,
         )?);
         Ok(Self::of_map(extended))
     }
@@ -543,7 +539,13 @@ impl ReferenceBindings {
         })?;
         self.with_policy_literals(
             literals,
-            ReferenceLiteralContext { model, types, populations, universes, initial },
+            ReferenceLiteralContext {
+                model,
+                types,
+                populations,
+                universes,
+                initial,
+            },
             budget,
         )
     }
@@ -780,12 +782,15 @@ fn literal_admission_failure(
         super::letters::LettersPreparationError::Admission(
             super::letters::LettersRefusal::ReferenceBindingsAdmission(error),
         ) => error,
+        super::letters::LettersPreparationError::Admission(
+            super::letters::LettersRefusal::Stopped(stop),
+        ) => AdmissionFailure::Stopped(stop),
         super::letters::LettersPreparationError::Policy(PolicyStateError::Stopped(stop))
         | super::letters::LettersPreparationError::Policy(PolicyStateError::NativeKey(
             super::ModelKeyError::Stopped(stop),
         )) => AdmissionFailure::Stopped(stop),
         super::letters::LettersPreparationError::Policy(PolicyStateError::Cancelled(cause)) => {
-            AdmissionFailure::Stopped(filament_exact::Stop::Cancelled { cause })
+            AdmissionFailure::Stopped(fsl_foundation::stop_record::StopRecord::interruption(cause))
         }
         super::letters::LettersPreparationError::Admission(_)
         | super::letters::LettersPreparationError::Policy(_) => {
@@ -973,9 +978,7 @@ fn resolve_literal(
                 continue;
             };
             let Some(actual_type) = model
-                .type_identity_with_work(&object.type_identity, &mut |units| {
-                    prep.steps(units)
-                })?
+                .type_identity_with_work(&object.type_identity, &mut |units| prep.steps(units))?
             else {
                 return Err(super::letters::LettersRefusal::ReferenceBindingsAdmission(
                     super::fault("reference-literal-member-type-is-selected"),

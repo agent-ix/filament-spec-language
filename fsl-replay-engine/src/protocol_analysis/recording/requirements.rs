@@ -24,7 +24,7 @@ pub(super) fn stopped(stop: filament_exact::Stop) -> RecordingRefusal {
     })
 }
 
-fn recorded_stop(record: Box<StopRecord>) -> RecordingRefusal {
+pub(super) fn recorded_stop(record: Box<StopRecord>) -> RecordingRefusal {
     RecordingRefusal::native_prefix_failure(super::NativeProtocolPrefixRefusal::RecordedStop(record))
 }
 

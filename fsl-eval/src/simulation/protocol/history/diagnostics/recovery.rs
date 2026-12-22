@@ -226,12 +226,7 @@ fn constructing<T>(
             if held.is_none() {
                 *held = Some(original);
             }
-            Err(ExpansionFailure {
-                cause: crate::simulation::model::EXHAUSTED,
-                limit: None,
-                allocation_requested: None,
-                kernel: None,
-            })
+            Err(ExpansionFailure::fault(crate::simulation::model::EXHAUSTED))
         }
         Err(ValueConstructionStop::Expansion(original)) => Err(original),
     });

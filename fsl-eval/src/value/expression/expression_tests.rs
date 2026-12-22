@@ -31,12 +31,18 @@ mod tests {
     #[test]
     fn storage_failure_is_incomplete_not_a_refused_argument() {
         use filament_exact::{Needed, PhysicalStop, Stop, StorageClass};
+        let stop = Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 8,
+            requested: Needed::Exact(16),
+        });
+        let record = filament_exact::StopRecord::from_kernel(stop, "storage.builder_bytes")
+            .expect("a workspace limit has a canonical stop record");
+        let stopped = CallFailure::Stopped(Box::new(record));
+        assert_eq!(stopped.category(), Category::Incomplete);
+        assert_eq!(stopped.category().exit_code(), 22);
+
         for stop in [
-            Stop::Physical(PhysicalStop::WorkspaceLimit {
-                class: StorageClass::Builder,
-                bound: 8,
-                requested: Needed::Exact(16),
-            }),
             Stop::Physical(PhysicalStop::Allocation { requested_bytes: 8 }),
             Stop::Physical(PhysicalStop::Capacity {
                 requested: Needed::Exact(8),

@@ -21,8 +21,8 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::source::Source;
 use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::spine::{
-    read_cover, read_lower_boundary, read_progress_assertion, read_sample_text,
-    OverObject, ProgressLowerBoundary, TimestampedMissingValuation, TimestampedOrderKey,
+    read_cover, read_lower_boundary, read_progress_assertion, read_sample_text, OverObject,
+    ProgressLowerBoundary, TimestampedMissingValuation, TimestampedOrderKey,
 };
 use fsl_replay_spine::spine::{read_ledger, read_trace_binding, write_ledger};
 use ix_trace_rs::implements;
@@ -221,10 +221,7 @@ fn report_value(
     output: &mut fsl_foundation::budget::OutputAdmission,
     context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(Value, Value, Value)> {
-    let wire = fsl_foundation::identity_text::WireLimits::new(
-        context.bounds(),
-        context.builder(),
-    );
+    let wire = fsl_foundation::identity_text::WireLimits::new(context.bounds(), context.builder());
     let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
         status.record().report(),
         None,
@@ -1175,10 +1172,8 @@ fn stream(
     // rendered. Give serialization a fresh bounded context so writing that
     // prefix does not turn the recorded cancellation back into a route error.
     let render_cancel = Cancel::new();
-    let render_bounds = fsl_replay_spine::route::route_bounds(
-        *context.bounds().limits(),
-        &render_cancel,
-    );
+    let render_bounds =
+        fsl_replay_spine::route::route_bounds(*context.bounds().limits(), &render_cancel);
     let render_context =
         fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
     let mut observed = session.observations_seen();

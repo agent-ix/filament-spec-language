@@ -31,6 +31,7 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Outcome, Stop, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_semantics::model::footprint::{
     FootprintDerivationError, FootprintRefusal, SymbolicLocation,
 };
@@ -105,12 +106,24 @@ pub enum LettersRefusal {
     /// Cancellation, a value limit or a storage limit stopped the
     /// preparation; the stop is carried unchanged and is no verdict.
     #[error("letter preparation stopped: {0:?}")]
-    Stopped(Stop),
+    Stopped(StopRecord),
+    /// A native allocator refused the requested bytes.
+    #[error("letter preparation allocation failed for {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
+    /// A kernel refusal was not a caller stop.
+    #[error("letter preparation fault: {0:?}")]
+    Fault(filament_semantic_value::catalog::CatalogCode),
 }
 
 impl From<Stop> for LettersRefusal {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        match crate::simulation::ExpansionFailure::from_stop(stop) {
+            crate::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code),
+        }
     }
 }
 
@@ -128,6 +141,10 @@ impl From<FootprintDerivationError> for LettersRefusal {
         match error {
             FootprintDerivationError::Refused(refusal) => Self::PackageCaptureReads(refusal),
             FootprintDerivationError::Stopped(stop) => Self::Stopped(stop),
+            FootprintDerivationError::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            FootprintDerivationError::Fault(_) => Self::Fault(BROKEN),
         }
     }
 }
@@ -480,7 +497,7 @@ impl<'a> ModelSystem<'a> {
         }
         let step_reads = self
             .source_step_reads(source, ctx)
-            .map_err(LettersRefusal::Stopped)?;
+            .map_err(LettersRefusal::from)?;
         Ok(PreparedClauseLetters {
             identity: self.identity_limits(),
             system: self,
@@ -703,8 +720,8 @@ impl<'a> ModelSystem<'a> {
             }
         }
         let step_reads = self.source_step_reads(node, ctx)?;
-        Ok(ClauseLetters::from_preparation(Preparation::Owned(Box::new(
-            PreparedClauseLetters {
+        Ok(ClauseLetters::from_preparation(Preparation::Owned(
+            Box::new(PreparedClauseLetters {
                 identity,
                 system: self,
                 node,
@@ -715,8 +732,8 @@ impl<'a> ModelSystem<'a> {
                 type_key,
                 overlapping,
                 step_reads,
-            },
-        ))))
+            }),
+        )))
     }
 }
 
@@ -988,23 +1005,22 @@ impl ClauseLetters<'_, '_> {
         let mut values: Vec<Value> = Vec::new();
         for (index, (name, _)) in clause.captures().iter().enumerate() {
             let evaluation = match self.preparation.node {
-                ClauseSource::Package { key, use_claim, .. } => {
-                    self.preparation
-                        .system
-                        .evaluator()
-                        .evaluate_model_capture(
-                            key,
-                            index,
-                            Value::Reference(object.clone()),
-                            absent_population.as_ref(),
-                            &values,
-                            &observed.observation.environment,
-                            &self.preparation.reference_bindings,
-                            ctx,
-                            use_claim,
-                        )
-                        .map_err(|failure| self.use_stop(failure))?
-                }
+                ClauseSource::Package { key, use_claim, .. } => self
+                    .preparation
+                    .system
+                    .evaluator()
+                    .evaluate_model_capture(
+                        key,
+                        index,
+                        Value::Reference(object.clone()),
+                        absent_population.as_ref(),
+                        &values,
+                        &observed.observation.environment,
+                        &self.preparation.reference_bindings,
+                        ctx,
+                        use_claim,
+                    )
+                    .map_err(|failure| self.use_stop(failure))?,
                 ClauseSource::Source(node) => {
                     let (body, slots) = node
                         .captures()
@@ -1213,7 +1229,7 @@ impl ClauseLetters<'_, '_> {
                 ctx.builder(),
             )
             .map_err(|failure| match failure {
-                AdmissionFailure::Stopped(stop) => AtomStop::Stopped(stop),
+                AdmissionFailure::Stopped(stop) => AtomStop::from(stop),
                 _ => fault("instance-key-names-a-reference"),
             })
     }
@@ -1302,7 +1318,7 @@ impl ClauseLetters<'_, '_> {
                     .model
                     .observation(state.state(), state_document(), ctx.bounds(), ctx.builder())
                     .map_err(|failure| match failure {
-                        AdmissionFailure::Stopped(original) => AtomStop::Stopped(original),
+                        AdmissionFailure::Stopped(original) => AtomStop::from(original),
                         _ => AtomStop::Unobservable(stop(BROKEN)),
                     })?;
                 if let Some(position) = &step {
@@ -1332,7 +1348,7 @@ fn fault(invariant: &'static str) -> AtomStop {
 /// already admitted is never refused.
 fn predicate_failure(failure: AdmissionFailure) -> AtomStop {
     match failure {
-        AdmissionFailure::Stopped(original) => AtomStop::Stopped(original),
+        AdmissionFailure::Stopped(original) => AtomStop::from(original),
         AdmissionFailure::Fault(original) => AtomStop::Fault(original),
         AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => {
             fault("state-predicate-returns-no-admission-record")
@@ -1399,7 +1415,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                 ctx.builder(),
             )
             .map_err(|failure| match failure {
-                AdmissionFailure::Stopped(original) => AtomStop::Stopped(original),
+                AdmissionFailure::Stopped(original) => AtomStop::from(original),
                 AdmissionFailure::Fault(original) => AtomStop::Fault(original),
                 AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => {
                     fault("population-check-returns-no-admission-record")
@@ -1824,9 +1840,8 @@ mod family_incomplete_atom_tests {
         }));
         assert!(matches!(
             reading(stopped, None),
-            Err(AtomStop::Stopped(Stop::Cancelled {
-                cause: CancelCause::Deadline
-            }))
+            Err(AtomStop::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
 
         let refused = FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(RefusedCause)));

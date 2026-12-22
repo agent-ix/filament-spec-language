@@ -69,11 +69,14 @@ impl From<StateKeyError> for crate::simulation::model::ModelKeyError {
 }
 
 impl From<StateKeyError> for crate::simulation::model::ModelBasedTestError {
-    /// An encoding refusal stays one; a kernel stop stays the run's stop.
+    /// An encoding refusal stays one; a kernel stop uses the canonical
+    /// expansion outcome, including its allocation and fault arms.
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::Key(refusal),
-            StateKeyError::Stopped(stop) => Self::Stopped(Box::new(stop)),
+            StateKeyError::Stopped(stop) => {
+                Self::Expansion(crate::simulation::ExpansionFailure::from_stop(stop))
+            }
         }
     }
 }
@@ -94,8 +97,8 @@ impl From<StateKeyError> for crate::hyper::ClosedStop {
 
 #[cfg(test)]
 mod model_tests {
-    use fsl_foundation::diagnostic::EncodingRefusal;
     use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_foundation::diagnostic::EncodingRefusal;
 
     #[test]
     fn a_failed_reservation_is_allocation_failed_not_no_encoding() {

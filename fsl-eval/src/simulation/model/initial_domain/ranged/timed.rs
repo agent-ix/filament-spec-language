@@ -68,7 +68,10 @@ pub(super) fn presence(
 /// How many presence values a boolean or boolean-sequence domain holds,
 /// saturating at `u128::MAX`.
 #[implements("FR-230-AC-78")]
-pub(super) fn cardinality(domain: &Domain, policy: &dyn KeyPolicy) -> Result<u128, ExpansionFailure> {
+pub(super) fn cardinality(
+    domain: &Domain,
+    policy: &dyn KeyPolicy,
+) -> Result<u128, ExpansionFailure> {
     match domain {
         Domain::Boolean => Ok(2),
         Domain::Sequence {

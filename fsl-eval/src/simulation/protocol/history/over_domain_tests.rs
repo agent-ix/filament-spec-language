@@ -550,10 +550,5 @@ fn stored_over_candidate_and_owner_denials_keep_original_prefixes_on_both_routes
 }
 
 fn unwind() -> ExpansionFailure {
-    ExpansionFailure {
-        cause: crate::simulation::model::EXHAUSTED,
-        limit: None,
-        allocation_requested: None,
-        kernel: None,
-    }
+    ExpansionFailure::fault(crate::simulation::model::EXHAUSTED)
 }

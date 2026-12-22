@@ -868,7 +868,9 @@ impl From<Stop> for TimedSubjectRefusal {
 /// allocation stop, and a checked key with no text is a broken invariant.
 fn subject_key_stop(error: super::ModelKeyError) -> TimedSubjectRefusal {
     match error {
-        super::ModelKeyError::Stopped(stopped) => TimedSubjectRefusal::Construction(ExpansionFailure::Stopped(stopped)),
+        super::ModelKeyError::Stopped(stopped) => {
+            TimedSubjectRefusal::Construction(ExpansionFailure::Stopped(stopped))
+        }
         super::ModelKeyError::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         ) => TimedSubjectRefusal::Construction(ExpansionFailure::allocation(requested)),
@@ -4873,7 +4875,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         // a kernel stop keeps its cause.
         let (layout, live) = read.map_err(|stop: ExpansionFailure| match stop {
             ExpansionFailure::Stopped(stop) => super::ModelKeyError::Stopped(stop),
-            ExpansionFailure::Allocation { requested_bytes } => fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: requested_bytes }.into(),
+            ExpansionFailure::Allocation { requested_bytes } => {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                }
+                .into()
+            }
             ExpansionFailure::Fault(_) => fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
                 "nested clock layout".to_owned(),
             )

@@ -19,6 +19,7 @@ use super::{
 use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionFailure;
 use crate::value::{ClauseEvaluation, ClauseHost, ClauseSetOutcome, OperationClause};
+use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::QualifiedName;
 
 mod imported;
@@ -57,7 +58,7 @@ pub fn verdict(
                 ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelRefused(refusal))
             }
             Outcome::Stopped(stop) => {
-                ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stop))
+                ClauseEvaluationVerdict::Undecided(ClauseOutcome::from_kernel_stop(stop, None))
             }
         },
         FamilyOutcome::FamilyEvaluated(family) => {
@@ -120,7 +121,9 @@ pub(super) fn invariants(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFinding>, E
 /// "Invariant findings"): a clause evaluation that breaks reports that
 /// invariant undetermined for that object, with the broken evaluation's
 /// cause, and the other clauses and objects are still evaluated.
-pub(super) fn invariants_alone(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFinding>, ExpansionFailure> {
+pub(super) fn invariants_alone(
+    walk: &Walk<'_, '_, '_>,
+) -> Result<Vec<ModelFinding>, ExpansionFailure> {
     evaluate_invariants(walk, true, None)
 }
 
@@ -687,7 +690,12 @@ fn carried_stop(walk: &Walk<'_, '_, '_>, outcome: &ClauseOutcome) -> Option<Expa
         return Some(stop);
     }
     match outcome {
-        ClauseOutcome::KernelStopped(stopped @ (Stop::Cancelled { .. } | Stop::Physical(_))) => {
+        ClauseOutcome::KernelStopped(stopped)
+            if matches!(
+                stopped.cause,
+                StopCause::Cancelled | StopCause::Deadline | StopCause::StorageLimit
+            ) =>
+        {
             Some(contract_stop(walk, stopped.clone()))
         }
         _ => None,
@@ -695,12 +703,20 @@ fn carried_stop(walk: &Walk<'_, '_, '_>, outcome: &ClauseOutcome) -> Option<Expa
 }
 
 #[implements("FR-941-AC-16", "FR-1012-AC-19")]
-fn contract_stop(walk: &Walk<'_, '_, '_>, original: Stop) -> ExpansionFailure {
-    let expansion = ExpansionFailure::from_stop(original.clone());
+fn contract_stop(
+    walk: &Walk<'_, '_, '_>,
+    original: fsl_foundation::stop_record::StopRecord,
+) -> ExpansionFailure {
+    let expansion = ExpansionFailure::Stopped(original.clone());
     if walk.candidate_visitor.is_some() {
-        let failure = match original {
-            Stop::Cancelled { cause } => NativeCandidateError::Cancelled(cause),
-            other => NativeCandidateError::ContractStopped(other),
+        let failure = match original.cause {
+            StopCause::Cancelled => {
+                NativeCandidateError::Cancelled(filament_exact::CancelCause::Requested)
+            }
+            StopCause::Deadline => {
+                NativeCandidateError::Cancelled(filament_exact::CancelCause::Deadline)
+            }
+            _ => NativeCandidateError::ContractStopped(original),
         };
         walk.plan_candidate_failure
             .borrow_mut()

@@ -1123,6 +1123,9 @@ fn value_invariant_items(
             filament_eval::CallFailure::Storage { stop, .. },
         )) => Err(super::ctx_stop(route_ctx, stop)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
+            filament_eval::CallFailure::Stopped(stop),
+        )) => Err(super::ctx_stop_record(*stop)),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Cancelled(cause),
         )) => Err(cancelled_cause(cause)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(failure)) => {

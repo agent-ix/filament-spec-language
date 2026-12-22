@@ -18,9 +18,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::PredicateRole;
-use filament_exact::{
-    ObjectReference, Stop, StorageBudget,
-};
+use filament_exact::{ObjectReference, Stop, StorageBudget};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::context::EvalContext;
@@ -589,12 +587,10 @@ mod tests {
         ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
         {
             if *state == 1 {
-                return Err(ExpansionFailure {
-                    allocation_requested: None,
-                    cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                    limit: None,
-                    kernel: None,
-                });
+                return Err(ExpansionFailure::fault(CatalogCode::new(
+                    "resource_exhausted",
+                    "insufficient-next-charge",
+                )));
             }
             Ok(Expansion {
                 successors: vec![(17, 1)],

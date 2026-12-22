@@ -2130,16 +2130,8 @@ fn contract_target_judge(
             return Ok(());
         }
         StepVerdict::NativeConstruction(stop) => return Err(ContractCheckError::Expansion(stop)),
-        StepVerdict::Stopped(_) => {
-            return Err(ContractCheckError::Expansion(ExpansionFailure {
-                allocation_requested: None,
-                cause: filament_semantic_value::catalog::CatalogCode::new(
-                    "resource_exhausted",
-                    "insufficient-next-charge",
-                ),
-                limit: None,
-                kernel: None,
-            }));
+        StepVerdict::Stopped(stop) => {
+            return Err(ContractCheckError::Expansion(ExpansionFailure::Stopped(stop)));
         }
         StepVerdict::Fault(fault) => return Err(ContractCheckError::Fault(fault)),
     };
@@ -2209,7 +2201,7 @@ impl From<ExpansionFailure> for ContractCheckError {
 fn unreproduced(error: ContractCheckError) -> Result<(), ContractCheckError> {
     match error {
         ContractCheckError::Expansion(stop)
-            if stop.allocation_requested.is_none() && stop.kernel_stop().is_none() =>
+            if stop.allocation_requested().is_none() && stop.stop_record().is_none() =>
         {
             Ok(())
         }

@@ -214,12 +214,10 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
                 Control::Continue
             }
             Err(ActionDerivationError::Malformed) => {
-                denied = Some(ExpansionFailure {
-                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                    limit: None,
-                    allocation_requested: None,
-                    kernel: None,
-                });
+                denied = Some(ExpansionFailure::fault(CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                )));
                 Control::Stop
             }
             Err(ActionDerivationError::Stopped(stop)) => {

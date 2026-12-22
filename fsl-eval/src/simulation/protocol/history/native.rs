@@ -174,12 +174,7 @@ pub(super) fn prepare_precheck_observation(
                     if failed.borrow().is_none() {
                         *failed.borrow_mut() = Some(original);
                     }
-                    Err(ExpansionFailure {
-                        cause: crate::simulation::model::EXHAUSTED,
-                        limit: None,
-                        allocation_requested: None,
-                        kernel: None,
-                    })
+                    Err(ExpansionFailure::fault(crate::simulation::model::EXHAUSTED))
                 }
             };
         let first = model.prepare_precheck_state_with_constructor(&construct);
@@ -320,12 +315,7 @@ impl Native<'_, '_, '_> {
                     if failed.borrow().is_none() {
                         *failed.borrow_mut() = Some(original);
                     }
-                    Err(ExpansionFailure {
-                        cause: crate::simulation::model::EXHAUSTED,
-                        limit: None,
-                        allocation_requested: None,
-                        kernel: None,
-                    })
+                    Err(ExpansionFailure::fault(crate::simulation::model::EXHAUSTED))
                 }
             };
         let result = call(&construct);
@@ -814,12 +804,7 @@ impl Native<'_, '_, '_> {
                         if failed.borrow().is_none() {
                             *failed.borrow_mut() = Some(stop);
                         }
-                        Err(ExpansionFailure {
-                            cause: crate::simulation::model::EXHAUSTED,
-                            limit: None,
-                            allocation_requested: None,
-                            kernel: None,
-                        })
+                        Err(ExpansionFailure::fault(crate::simulation::model::EXHAUSTED))
                     }
                 };
             let cell = self

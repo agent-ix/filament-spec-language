@@ -267,12 +267,7 @@ pub(crate) fn total_weight(weights: &[Rational], numbers: &Numbers<'_>) -> Resul
 /// `runtime_invariant`/`established-invariant-broken`: the sampler read a
 /// structure FR-187 built that broke its own invariant.
 fn broken() -> SampleStop {
-    SampleStop::Expansion(ExpansionFailure {
-        allocation_requested: None,
-        cause: BROKEN,
-        limit: None,
-        kernel: None,
-    })
+    SampleStop::Expansion(ExpansionFailure::fault(BROKEN))
 }
 
 /// The draws of one step: its seed, trace and step, the next choice index,

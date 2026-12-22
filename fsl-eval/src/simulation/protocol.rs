@@ -67,12 +67,12 @@ use filament_exact::{
     Bounds, Integer, NodeKey, ObjectReference, Outcome, SemanticStop, Stop, StorageBox,
     StorageBudget, Value, ValueType,
 };
-use fsl_foundation::stop_record::{StopCause, StopRecord};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_semantics::family::{ClaimExtent, ClassifyFailure};
 
 use crate::fairness::{Constraint, Identity};
@@ -303,16 +303,14 @@ impl ProtocolRefusal {
             Self::Unsupported(_) | Self::NodeFootprint { .. } | Self::WeakAccessShape(_) => {
                 Code::UnsupportedConstruct
             }
-            Self::Stopped(stop) => {
-                match stop.cause {
-                    StopCause::Deadline | StopCause::Cancelled => Code::Cancelled,
-                    StopCause::ValueLimit
-                    | StopCause::StorageLimit
-                    | StopCause::SearchLimit
-                    | StopCause::LiveFrames
-                    | StopCause::InputLimit => Code::ResourceExhausted,
-                }
-            }
+            Self::Stopped(stop) => match stop.cause {
+                StopCause::Deadline | StopCause::Cancelled => Code::Cancelled,
+                StopCause::ValueLimit
+                | StopCause::StorageLimit
+                | StopCause::SearchLimit
+                | StopCause::LiveFrames
+                | StopCause::InputLimit => Code::ResourceExhausted,
+            },
             Self::Fault(_) => Code::RuntimeInvariant,
         }
     }
@@ -528,7 +526,6 @@ impl Bound {
             enc,
         })
     }
-
 }
 
 /// A FIFO key's value: its encoding, ordered by its JCS bytes.
@@ -1002,8 +999,13 @@ fn bound_retained_bytes(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<usize, Stop> {
-    Ok(std::mem::size_of::<Bound>()
-        .saturating_add(value_retained_bytes(bound.value.as_deref(), bounds, storage)?))
+    Ok(
+        std::mem::size_of::<Bound>().saturating_add(value_retained_bytes(
+            bound.value.as_deref(),
+            bounds,
+            storage,
+        )?),
+    )
 }
 
 impl Thread {
@@ -1016,7 +1018,11 @@ impl Thread {
         if let Some(pending) = &self.pending_access {
             for read in pending.reads.values() {
                 read_bytes = read_bytes
-                    .saturating_add(value_retained_bytes(read.value.as_deref(), bounds, storage)?)
+                    .saturating_add(value_retained_bytes(
+                        read.value.as_deref(),
+                        bounds,
+                        storage,
+                    )?)
                     .saturating_add(read.key.as_ref().map_or(0, String::capacity));
             }
         }
@@ -1508,7 +1514,10 @@ pub fn protocol_domains(
             continue;
         };
         let value_type = binder.value_type().checked_copy(bounds, storage)?;
-        domains.push((key.node().clone(), super::model::root_classification_type(value_type)));
+        domains.push((
+            key.node().clone(),
+            super::model::root_classification_type(value_type),
+        ));
     }
     // A `cattempt` takes one record of its template's attempt type (ST-11).
     for (index, template) in protocol.obligations().compensations().iter().enumerate() {
@@ -1516,7 +1525,10 @@ pub fn protocol_domains(
             continue;
         };
         let attempt = template.attempt_type().checked_copy(bounds, storage)?;
-        domains.push((node.clone(), super::model::root_classification_type(attempt)));
+        domains.push((
+            node.clone(),
+            super::model::root_classification_type(attempt),
+        ));
     }
     Ok(domains)
 }
@@ -2449,9 +2461,11 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         identity: IdentityLimits,
         ctx: &EvalContext<'_>,
     ) -> Result<ProtocolState<M>, crate::simulation::model::ModelRestoreError> {
-        let model = self
-            .model
-            .restore_state_key_for_reconstruction(&reconstruction.model_key, identity, ctx)?;
+        let model = self.model.restore_state_key_for_reconstruction(
+            &reconstruction.model_key,
+            identity,
+            ctx,
+        )?;
         Ok(ProtocolState {
             model,
             instances: reconstruction.instances.clone(),
@@ -4178,7 +4192,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             }
         }
         .ok_or_else(broken)?;
-        self.model.package_protocol_observation(selection, state, ctx)
+        self.model
+            .package_protocol_observation(selection, state, ctx)
     }
 
     fn package_binder_values(
@@ -4391,7 +4406,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                                 cause,
                             }
                         } else if let ClauseOutcome::KernelStopped(stop) = outcome {
-                            return Err(ExpansionFailure::from_stop(stop));
+                            return Err(ExpansionFailure::Stopped(stop));
                         } else {
                             TerminalClass::Undecided {
                                 model: super::model::TerminalModel::named(
@@ -4456,7 +4471,9 @@ fn value_outcome(
             filament_exact::Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(cause))) => {
                 Err(ClauseOutcome::KernelRefused(cause))
             }
-            filament_exact::Outcome::Stopped(stop) => Err(ClauseOutcome::KernelStopped(stop)),
+            filament_exact::Outcome::Stopped(stop) => {
+                Err(ClauseOutcome::from_kernel_stop(stop, location.clone()))
+            }
         },
         filament_eval::FamilyOutcome::FamilyEvaluated(family) => Err(match family {
             filament_eval::FamilyResult::Refused(cause) => {
@@ -4513,12 +4530,7 @@ fn evaluation_verdict(
 }
 
 fn broken() -> ExpansionFailure {
-    ExpansionFailure {
-        allocation_requested: None,
-        cause: BROKEN,
-        limit: None,
-        kernel: None,
-    }
+    ExpansionFailure::fault(BROKEN)
 }
 
 /// The refusal of reading the footprint of the package node `node` of
@@ -4651,12 +4663,7 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
                     ProtocolFootprintError::Model(_)
                     | ProtocolFootprintError::PackageExpression(_)
                     | ProtocolFootprintError::Refused(_)
-                    | ProtocolFootprintError::UnknownStep => ExpansionFailure {
-                        cause: BROKEN,
-                        limit: None,
-                        allocation_requested: None,
-                        kernel: None,
-                    },
+                    | ProtocolFootprintError::UnknownStep => ExpansionFailure::fault(BROKEN),
                 }),
         )
     }
@@ -4806,8 +4813,9 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         ctx: &EvalContext<'_>,
     ) -> Result<crate::simulation::StateKey, key::StateKeyError> {
         match (&self.message_reads, &self.delivery_reads) {
-            (Some(messages), Some(deliveries)) => Ok(self
-                .cycle_key_with_reads_and_identity(state, messages, deliveries, identity)?),
+            (Some(messages), Some(deliveries)) => {
+                Ok(self.cycle_key_with_reads_and_identity(state, messages, deliveries, identity)?)
+            }
             _ => self.encoded_state_key(state, identity, ctx),
         }
     }

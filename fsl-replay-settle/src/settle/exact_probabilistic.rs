@@ -108,10 +108,9 @@ pub fn settle_exact_prob_build_issue(
         backend_transition: None,
     };
     Ok(match issue {
-        issue @ ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionFailure {
-            allocation_requested: Some(_),
-            ..
-        }) => return Err(issue),
+        issue @ ExactProbBuildIssue::Expansion(
+            fsl_eval::simulation::ExpansionFailure::Allocation { .. },
+        ) => return Err(issue),
         ExactProbBuildIssue::Limit { limit, value } => incomplete(limit, value),
         ExactProbBuildIssue::ResourceExhausted => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),

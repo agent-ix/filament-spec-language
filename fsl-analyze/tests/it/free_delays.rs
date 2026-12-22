@@ -32,7 +32,10 @@ use fsl_replay::{
     FreeDelayActionRow, FreeDelaysRace, FreeRacer, GivenRacer, ProbabilisticSchedulerChoice,
     ProductAction as ReplayProductAction, ProductActionRefusal, Schedule,
 };
-use fsl_replay_base::test_support::{fixture_add, fixture_bounds, fixture_less, fixture_mul, fixture_rational, fixture_storage, FixtureCheckedCopy};
+use fsl_replay_base::test_support::{
+    fixture_add, fixture_bounds, fixture_less, fixture_mul, fixture_rational, fixture_storage,
+    FixtureCheckedCopy,
+};
 use ix_trace_rs::trace;
 
 use crate::timed_world::{self, World};
@@ -61,8 +64,16 @@ fn copy_identity(identity: &ScheduledIdentity) -> ScheduledIdentity {
 
 fn copy_row(row: &FreeDelayRow) -> FreeDelayRow {
     FreeDelayRow {
-        given: row.given.iter().map(|(identity, delay)| (copy_identity(identity), *delay)).collect(),
-        free: row.free.iter().map(|(identity, delay)| (copy_identity(identity), *delay)).collect(),
+        given: row
+            .given
+            .iter()
+            .map(|(identity, delay)| (copy_identity(identity), *delay))
+            .collect(),
+        free: row
+            .free
+            .iter()
+            .map(|(identity, delay)| (copy_identity(identity), *delay))
+            .collect(),
     }
 }
 
@@ -132,8 +143,8 @@ fn product_or_stop<T>(
     match result {
         Ok(value) => value,
         Err(fsl_analyze::exact_probabilistic::ProductRefusal::Expansion(expansion)) => {
-            if let Some(stop) = expansion.kernel {
-                std::panic::panic_any(*stop);
+            if let fsl_eval::simulation::ExpansionFailure::Stopped(record) = expansion {
+                std::panic::panic_any(record);
             }
             panic!("{context}: expansion stopped");
         }
@@ -214,19 +225,22 @@ fn extrema_claims(deadline: u32, max: &str, min: &str) -> String {
 fn build(world: &World, name: &str) -> ProbProduct {
     let claim = crate::claims::claim_ref(world.package.checker_record(), name);
     let item = item_exec(&ExactProbLimits::default());
-    match product_or_stop(build_product(
-        ProductRequest {
-            subject: ModelSubject {
-                simulation: world.request(),
-                proof_bounds: Vec::new(),
+    match product_or_stop(
+        build_product(
+            ProductRequest {
+                subject: ModelSubject {
+                    simulation: world.request(),
+                    proof_bounds: Vec::new(),
+                },
+                claim,
+                limits: ExactProbLimits::default(),
             },
-            claim,
-            limits: ExactProbLimits::default(),
-        },
-        &item,
-        item.cancel(),
-        crate::prob_world::native_operations::NativeProbabilityOperations,
-    ), name) {
+            &item,
+            item.cancel(),
+            crate::prob_world::native_operations::NativeProbabilityOperations,
+        ),
+        name,
+    ) {
         ProbBuild::Built(product) => product,
         other => panic!("{name}: expected a product, got {other:?}"),
     }
@@ -286,19 +300,22 @@ fn the_region_race_builds_25_class_actions_with_the_hand_extrema() {
     ] {
         let claim = crate::claims::claim_ref(world.package.checker_record(), name);
         let item = item_exec(&ExactProbLimits::default());
-        let result = product_or_stop(fsl_analyze::exact_probabilistic::build_product_with_region_route(
-            ProductRequest {
-                subject: ModelSubject {
-                    simulation: world.request(),
-                    proof_bounds: Vec::new(),
+        let result = product_or_stop(
+            fsl_analyze::exact_probabilistic::build_product_with_region_route(
+                ProductRequest {
+                    subject: ModelSubject {
+                        simulation: world.request(),
+                        proof_bounds: Vec::new(),
+                    },
+                    claim,
+                    limits: ExactProbLimits::default(),
                 },
-                claim,
-                limits: ExactProbLimits::default(),
-            },
-            &item,
-            item.cancel(),
-            crate::prob_world::native_operations::NativeProbabilityOperations,
-        ), "a region build");
+                &item,
+                item.cancel(),
+                crate::prob_world::native_operations::NativeProbabilityOperations,
+            ),
+            "a region build",
+        );
         let ProbBuild::Built(product) = result else {
             panic!("a built product: {result:?}")
         };
@@ -324,12 +341,15 @@ fn the_region_race_builds_25_class_actions_with_the_hand_extrema() {
         }
         assert_eq!(rows.iter().map(Vec::len).collect::<Vec<_>>(), [5, 5]);
         assert_eq!(rows.iter().map(Vec::len).product::<usize>(), 25);
-        let FhResult::Exact { values, .. } = fh_or_stop(decide_bounded_event(
-            &product,
-            &bound,
-            &ExactProbLimits::default(),
-            &item_exec(&ExactProbLimits::default()),
-        ), "bounded values") else {
+        let FhResult::Exact { values, .. } = fh_or_stop(
+            decide_bounded_event(
+                &product,
+                &bound,
+                &ExactProbLimits::default(),
+                &item_exec(&ExactProbLimits::default()),
+            ),
+            "bounded values",
+        ) else {
             panic!("exact values")
         };
         assert_eq!(&*values[product.initial[0].2.index()], &expected, "{name}");
@@ -461,12 +481,15 @@ fn ordinary_root_choices_and_the_row_dispatch_keep_their_own_policies() {
         });
     product.edges.sort_by_key(|edge| edge.from);
     let solve = |bound| {
-        let FhResult::Exact { values, policy } = fh_or_stop(decide_bounded_event(
-            &product,
-            &bound,
-            &ExactProbLimits::default(),
-            &item_exec(&ExactProbLimits::default()),
-        ), "a bounded row graph") else {
+        let FhResult::Exact { values, policy } = fh_or_stop(
+            decide_bounded_event(
+                &product,
+                &bound,
+                &ExactProbLimits::default(),
+                &item_exec(&ExactProbLimits::default()),
+            ),
+            "a bounded row graph",
+        ) else {
             panic!("exact values")
         };
         (values[start.index()].fixture_copy(), policy)
@@ -474,10 +497,27 @@ fn ordinary_root_choices_and_the_row_dispatch_keep_their_own_policies() {
     let (min, min_policy) = solve(Bound::AtLeast(ratio(1, 2)));
     assert_eq!(min, ratio(0, 1));
     assert_eq!(
-        witness_or_stop(fsl_analyze::exact_probabilistic::policy_action(&product, start, &min_policy, &item_exec(&ExactProbLimits::default())), "minimum policy action"),
+        witness_or_stop(
+            fsl_analyze::exact_probabilistic::policy_action(
+                &product,
+                start,
+                &min_policy,
+                &item_exec(&ExactProbLimits::default())
+            ),
+            "minimum policy action"
+        ),
         Some(ProductAction::TerminalStutter)
     );
-    assert!(item_or_stop(free_delays_choice(&product, start, &min_policy, &item_exec(&ExactProbLimits::default())), "minimum free-delay choice").is_none());
+    assert!(item_or_stop(
+        free_delays_choice(
+            &product,
+            start,
+            &min_policy,
+            &item_exec(&ExactProbLimits::default())
+        ),
+        "minimum free-delay choice"
+    )
+    .is_none());
     let (max, max_policy) = solve(Bound::AtMost(ratio(1, 2)));
     assert_eq!(max, ratio(3, 4));
     assert!(
@@ -491,13 +531,16 @@ fn ordinary_root_choices_and_the_row_dispatch_keep_their_own_policies() {
         (ActionChoice(0), boxed(ratio(1, 2))),
         (ActionChoice(1), boxed(ratio(1, 2))),
     ]));
-    let entry = witness_or_stop(fsl_analyze::exact_probabilistic::entry_choice(
-        &product,
-        start,
-        &randomized,
-        &ExactProbLimits::default(),
-        &item_exec(&ExactProbLimits::default()),
-    ), "root and row randomizations compose");
+    let entry = witness_or_stop(
+        fsl_analyze::exact_probabilistic::entry_choice(
+            &product,
+            start,
+            &randomized,
+            &ExactProbLimits::default(),
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "root and row randomizations compose",
+    );
     let EntryChoice::Randomized(alternatives) = entry else {
         panic!("two root alternatives")
     };
@@ -552,7 +595,15 @@ fn actions(rows: &[Vec<Named>]) -> usize {
 /// The initial value of a deadline claim and the whole `FreeDelays` action
 /// its policy takes at the initial state.
 fn decide(world: &World, product: &ProbProduct, bound: Bound) -> (Rational, Vec<Named>) {
-    let result = fh_or_stop(decide_bounded_event(product, &bound, &ExactProbLimits::default(), &item_exec(&ExactProbLimits::default())), "the digital product is acyclic");
+    let result = fh_or_stop(
+        decide_bounded_event(
+            product,
+            &bound,
+            &ExactProbLimits::default(),
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "the digital product is acyclic",
+    );
     let FhResult::Exact { values, policy } = result else {
         panic!("exact values: {result:?}");
     };
@@ -569,7 +620,15 @@ fn witness(
     state: fsl_analyze::exact_probabilistic::ProbStateId,
     policy: &[Option<usize>],
 ) -> Vec<Named> {
-    let Some(ProductAction::FreeDelays(rows)) = item_or_stop(free_delays_choice(product, state, policy, &item_exec(&ExactProbLimits::default())), "free-delay witness choice") else {
+    let Some(ProductAction::FreeDelays(rows)) = item_or_stop(
+        free_delays_choice(
+            product,
+            state,
+            policy,
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "free-delay witness choice",
+    ) else {
         panic!("the policy takes a FreeDelays action at the initial state");
     };
     rows.iter().map(|row| named(world, row)).collect()
@@ -632,7 +691,10 @@ fn a_later_guard_leaves_the_tie_as_the_maximum() {
     assert_eq!(actions(&row_choices(&world, &built)), 2);
     let (maximum, max_witness) = decide(&world, &built, Bound::AtMost(ratio(2, 5)));
     assert_eq!(maximum, ratio(1, 2));
-    assert!(fixture_less(&ratio(2, 5), &maximum), "`<= 0.4` is refuted on the maximum");
+    assert!(
+        fixture_less(&ratio(2, 5), &maximum),
+        "`<= 0.4` is refuted on the maximum"
+    );
     assert!(!fixture_less(&ratio(1, 2), &maximum), "`<= 0.5` is proved");
     assert_eq!(max_witness, [row(&[("A", 2)], &[("B", 2)])]);
     let (minimum, _) = decide(&world, &build(&world, "Min"), Bound::AtLeast(ratio(1, 2)));
@@ -697,7 +759,10 @@ fn two_rows_take_the_least_attaining_delay_of_each() {
 
     let (maximum, max_witness) = decide(&world, &built, Bound::AtMost(ratio(7, 10)));
     assert_eq!(maximum, ratio(3, 4));
-    assert!(fixture_less(&ratio(7, 10), &maximum), "`<= 0.7` is refuted on the maximum");
+    assert!(
+        fixture_less(&ratio(7, 10), &maximum),
+        "`<= 0.7` is refuted on the maximum"
+    );
     assert_eq!(
         max_witness,
         [row(&[("A", 1)], &[("B", 1)]), row(&[("A", 3)], &[("B", 1)])]
@@ -705,7 +770,10 @@ fn two_rows_take_the_least_attaining_delay_of_each() {
     let (minimum, min_witness) =
         decide(&world, &build(&world, "Min"), Bound::AtLeast(ratio(3, 10)));
     assert_eq!(minimum, ratio(1, 4));
-    assert!(fixture_less(&minimum, &ratio(3, 10)), "`>= 0.3` is refuted on the minimum");
+    assert!(
+        fixture_less(&minimum, &ratio(3, 10)),
+        "`>= 0.3` is refuted on the minimum"
+    );
     assert_eq!(
         min_witness,
         [row(&[("A", 1)], &[("B", 2)]), row(&[("A", 3)], &[("B", 3)])]
@@ -825,19 +893,25 @@ fn detour_separates_the_post_draw_choice_from_the_pre_draw_one() {
     let rows = row_choices(&world, &built);
     assert_eq!(actions(&rows), 9);
 
-    let result = fh_or_stop(decide_bounded_event(
-        &built,
-        &Bound::AtMost(ratio(7, 10)),
-        &ExactProbLimits::default(),
-        &item_exec(&ExactProbLimits::default()),
-    ), "the digital product is acyclic");
+    let result = fh_or_stop(
+        decide_bounded_event(
+            &built,
+            &Bound::AtMost(ratio(7, 10)),
+            &ExactProbLimits::default(),
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "the digital product is acyclic",
+    );
     let FhResult::Exact { values, policy } = result else {
         panic!("exact values: {result:?}");
     };
     let start = built.initial[0].2;
     let maximum = values[start.index()].fixture_copy();
     assert_eq!(maximum, ratio(3, 4));
-    assert!(fixture_less(&ratio(7, 10), &maximum), "`<= 0.7` is refuted on the maximum");
+    assert!(
+        fixture_less(&ratio(7, 10), &maximum),
+        "`<= 0.7` is refuted on the maximum"
+    );
     assert_eq!(
         witness(&world, &built, start, &policy),
         [row(&[("A", 1)], &[("B", 2)]), row(&[("A", 3)], &[("B", 1)])]
@@ -857,7 +931,10 @@ fn detour_separates_the_post_draw_choice_from_the_pre_draw_one() {
                         if rows[0].free[0].1 == FreeDelay::Tick(delay))
             })
             .fold(ratio(0, 1), |sum, edge| {
-                fixture_add(&sum, &fixture_mul(&edge.probability, &values[edge.to.index()]))
+                fixture_add(
+                    &sum,
+                    &fixture_mul(&edge.probability, &values[edge.to.index()]),
+                )
             })
     };
     assert_eq!(
@@ -963,14 +1040,17 @@ fn fair_reachability_takes_the_row_factored_exit() {
     let built = build(&world, "Reach");
     let start = built.initial[0].2;
     let target: Vec<bool> = built.labels.iter().map(|labels| labels[0]).collect();
-    let result = fair_or_stop(decide_fair_reachability(
-        &built,
-        None,
-        &target,
-        UnboundedObjective::Max,
-        &ExactProbLimits::default(),
-        &item_exec(&ExactProbLimits::default()),
-    ), "the fair maximum is decided");
+    let result = fair_or_stop(
+        decide_fair_reachability(
+            &built,
+            None,
+            &target,
+            UnboundedObjective::Max,
+            &ExactProbLimits::default(),
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "the fair maximum is decided",
+    );
     assert_eq!(result.values.len(), built.states.len());
     assert_eq!(
         result.values[start.index()],
@@ -997,14 +1077,17 @@ fn fair_decisions_read_two_rows_through_the_row_factored_operator() {
     assert_eq!(actions(&row_choices(&world, &built)), 4);
     let target: Vec<bool> = built.labels.iter().map(|labels| labels[0]).collect();
     let limits = ExactProbLimits::default();
-    let reach = fair_or_stop(decide_fair_reachability(
-        &built,
-        None,
-        &target,
-        UnboundedObjective::Max,
-        &limits,
-        &item_exec(&limits),
-    ), "the fair maximum is decided");
+    let reach = fair_or_stop(
+        decide_fair_reachability(
+            &built,
+            None,
+            &target,
+            UnboundedObjective::Max,
+            &limits,
+            &item_exec(&limits),
+        ),
+        "the fair maximum is decided",
+    );
     assert_eq!(
         reach.values[start.index()],
         ExtRational::Finite(boxed(ratio(1, 1)))
@@ -1013,14 +1096,17 @@ fn fair_decisions_read_two_rows_through_the_row_factored_operator() {
     let built = build(&world, "Cost");
     let start = built.initial[0].2;
     let target: Vec<bool> = built.labels.iter().map(|labels| labels[0]).collect();
-    let minimum = fair_or_stop(decide_fair_expected_reward(
-        &built,
-        &target,
-        "steps",
-        UnboundedObjective::Min,
-        &limits,
-        &item_exec(&limits),
-    ), "the fair minimum is decided");
+    let minimum = fair_or_stop(
+        decide_fair_expected_reward(
+            &built,
+            &target,
+            "steps",
+            UnboundedObjective::Min,
+            &limits,
+            &item_exec(&limits),
+        ),
+        "the fair minimum is decided",
+    );
     assert_eq!(minimum.values.len(), built.states.len());
     assert_eq!(
         minimum.values[start.index()],
@@ -1031,14 +1117,17 @@ fn fair_decisions_read_two_rows_through_the_row_factored_operator() {
         witness(&world, &built, start, &policy),
         [row(&[("A", 1)], &[("B", 2)]), row(&[("A", 2)], &[("B", 2)])]
     );
-    let maximum = fair_or_stop(decide_fair_expected_reward(
-        &built,
-        &target,
-        "steps",
-        UnboundedObjective::Max,
-        &limits,
-        &item_exec(&limits),
-    ), "the fair maximum is decided");
+    let maximum = fair_or_stop(
+        decide_fair_expected_reward(
+            &built,
+            &target,
+            "steps",
+            UnboundedObjective::Max,
+            &limits,
+            &item_exec(&limits),
+        ),
+        "the fair maximum is decided",
+    );
     assert_eq!(
         maximum.values[start.index()],
         ExtRational::Finite(boxed(ratio(3, 2)))
@@ -1085,13 +1174,16 @@ fn loop_witness_takes_the_end_component_exit() {
     assert!(tie.iter().all(|edge| target[edge.to.index()]));
 
     let limits = ExactProbLimits::default();
-    let maximum = unbounded_or_stop(decide_reachability(
-        &built,
-        &target,
-        UnboundedObjective::Max,
-        &limits,
-        &item_exec(&limits),
-    ), "the labelled product is solved");
+    let maximum = unbounded_or_stop(
+        decide_reachability(
+            &built,
+            &target,
+            UnboundedObjective::Max,
+            &limits,
+            &item_exec(&limits),
+        ),
+        "the labelled product is solved",
+    );
     assert_eq!(
         maximum.values[start.index()],
         ExtRational::Finite(boxed(ratio(1, 1)))
@@ -1104,13 +1196,16 @@ fn loop_witness_takes_the_end_component_exit() {
         witness(&world, &built, start, &maximum.policy),
         [row(&[("A", 2)], &[("B", 2)])]
     );
-    let minimum = unbounded_or_stop(decide_reachability(
-        &built,
-        &target,
-        UnboundedObjective::Min,
-        &limits,
-        &item_exec(&limits),
-    ), "the labelled product is solved");
+    let minimum = unbounded_or_stop(
+        decide_reachability(
+            &built,
+            &target,
+            UnboundedObjective::Min,
+            &limits,
+            &item_exec(&limits),
+        ),
+        "the labelled product is solved",
+    );
     assert_eq!(
         minimum.values[start.index()],
         ExtRational::Finite(boxed(ratio(0, 1)))
@@ -1292,7 +1387,9 @@ fn row_mass(product: &ProbProduct, row: &FreeDelayRow, to: ProbStateId) -> Ratio
                 && matches!(&edge.choice, ProductAction::FreeDelays(body)
                     if body.as_slice() == std::slice::from_ref(row))
         })
-        .fold(ratio(0, 1), |sum, edge| fixture_add(&sum, &edge.probability))
+        .fold(ratio(0, 1), |sum, edge| {
+            fixture_add(&sum, &edge.probability)
+        })
 }
 
 /// FR-204-AC-10 (TC-637, TC-642 step 6): `Detour`'s maximum
@@ -1312,12 +1409,15 @@ fn detour_maximum_witness_is_a_two_path_set_of_merged_steps() {
         "eventually[0 ms, 2 ms] holds(c.late)",
     ));
     let built = build(&world, "Max");
-    let FhResult::Exact { policy, .. } = fh_or_stop(decide_bounded_event(
-        &built,
-        &Bound::AtMost(ratio(7, 10)),
-        &ExactProbLimits::default(),
-        &item_exec(&ExactProbLimits::default()),
-    ), "the digital product is acyclic") else {
+    let FhResult::Exact { policy, .. } = fh_or_stop(
+        decide_bounded_event(
+            &built,
+            &Bound::AtMost(ratio(7, 10)),
+            &ExactProbLimits::default(),
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "the digital product is acyclic",
+    ) else {
         panic!("exact values");
     };
     let start = built.initial[0].2;
@@ -1363,7 +1463,9 @@ fn detour_maximum_witness_is_a_two_path_set_of_merged_steps() {
         .map(|path| path.probability.fixture_copy())
         .collect();
     assert_eq!(probabilities, [ratio(1, 2), ratio(1, 4)]);
-    let sum = probabilities.iter().fold(ratio(0, 1), |sum, p| fixture_add(&sum, p));
+    let sum = probabilities
+        .iter()
+        .fold(ratio(0, 1), |sum, p| fixture_add(&sum, p));
     assert_eq!(sum, ratio(3, 4));
     assert!(fixture_less(&ratio(7, 10), &sum));
 
@@ -1546,12 +1648,15 @@ fn timed_detour_refutation_replays_its_free_delay_scheduler() {
         "eventually[0 ms, 2 ms] holds(c.late)",
     ));
     let minimum_product = build(&minimum_world, "Min");
-    let FhResult::Exact { values, policy } = fh_or_stop(decide_bounded_event(
-        &minimum_product,
-        &Bound::AtLeast(ratio(9, 20)),
-        &ExactProbLimits::default(),
-        &item_exec(&ExactProbLimits::default()),
-    ), "the digital product is acyclic") else {
+    let FhResult::Exact { values, policy } = fh_or_stop(
+        decide_bounded_event(
+            &minimum_product,
+            &Bound::AtLeast(ratio(9, 20)),
+            &ExactProbLimits::default(),
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "the digital product is acyclic",
+    ) else {
         panic!("exact minimum value");
     };
     let initial = minimum_product.initial[0].2;
@@ -1696,16 +1801,27 @@ fn detour_witness_body_admits_and_its_variants_refuse() {
         "eventually[0 ms, 2 ms] holds(c.late)",
     ));
     let built = build(&world, "Max");
-    let FhResult::Exact { policy, .. } = fh_or_stop(decide_bounded_event(
-        &built,
-        &Bound::AtMost(ratio(7, 10)),
-        &ExactProbLimits::default(),
-        &item_exec(&ExactProbLimits::default()),
-    ), "the digital product is acyclic") else {
+    let FhResult::Exact { policy, .. } = fh_or_stop(
+        decide_bounded_event(
+            &built,
+            &Bound::AtMost(ratio(7, 10)),
+            &ExactProbLimits::default(),
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "the digital product is acyclic",
+    ) else {
         panic!("exact values");
     };
     let start = built.initial[0].2;
-    let Some(ProductAction::FreeDelays(rows)) = item_or_stop(free_delays_choice(&built, start, &policy, &item_exec(&ExactProbLimits::default())), "free-delay witness choice") else {
+    let Some(ProductAction::FreeDelays(rows)) = item_or_stop(
+        free_delays_choice(
+            &built,
+            start,
+            &policy,
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "free-delay witness choice",
+    ) else {
         panic!("a FreeDelays witness");
     };
     let race = stated_race(&world, &built, &[("A", &[1, 3])], &[("B", &[1, 2, 3])]);
@@ -1757,17 +1873,26 @@ fn a_witness_row_naming_b_alone_refuses() {
         &extrema_claims(5, "0.5", "0.5"),
     );
     let built = build(&world, "Max");
-    let FhResult::Exact { policy, .. } = fh_or_stop(decide_bounded_event(
-        &built,
-        &Bound::AtMost(ratio(1, 2)),
-        &ExactProbLimits::default(),
-        &item_exec(&ExactProbLimits::default()),
-    ), "the digital product is acyclic") else {
+    let FhResult::Exact { policy, .. } = fh_or_stop(
+        decide_bounded_event(
+            &built,
+            &Bound::AtMost(ratio(1, 2)),
+            &ExactProbLimits::default(),
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "the digital product is acyclic",
+    ) else {
         panic!("exact values");
     };
-    let Some(ProductAction::FreeDelays(rows)) =
-        item_or_stop(free_delays_choice(&built, built.initial[0].2, &policy, &item_exec(&ExactProbLimits::default())), "free-delay witness choice")
-    else {
+    let Some(ProductAction::FreeDelays(rows)) = item_or_stop(
+        free_delays_choice(
+            &built,
+            built.initial[0].2,
+            &policy,
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "free-delay witness choice",
+    ) else {
         panic!("a FreeDelays witness");
     };
     let race = stated_race(
@@ -1835,7 +1960,11 @@ fn a_witness_row_naming_b_alone_refuses() {
     let region_rows = rows
         .iter()
         .map(|row| FreeDelayRow {
-            given: row.given.iter().map(|(identity, delay)| (copy_identity(identity), *delay)).collect(),
+            given: row
+                .given
+                .iter()
+                .map(|(identity, delay)| (copy_identity(identity), *delay))
+                .collect(),
             free: row
                 .free
                 .iter()
@@ -1930,7 +2059,10 @@ fn loop_witness_reaches_b_through_the_exit() {
     let target: Vec<bool> = built.labels.iter().map(|labels| labels[0]).collect();
     let limits = ExactProbLimits::default();
     let produce = |objective| {
-        let solved = unbounded_or_stop(decide_reachability(&built, &target, objective, &limits, &item_exec(&limits)), "the labelled product is solved");
+        let solved = unbounded_or_stop(
+            decide_reachability(&built, &target, objective, &limits, &item_exec(&limits)),
+            "the labelled product is solved",
+        );
         produce_witness(
             &built,
             &solved.policy,
@@ -1950,10 +2082,9 @@ fn loop_witness_reaches_b_through_the_exit() {
     };
     assert_eq!(*entry_state, start);
     assert_eq!(action_rows(&world, entry), exit);
-    let sum = witness
-        .paths
-        .iter()
-        .fold(ratio(0, 1), |sum, path| fixture_add(&sum, &path.probability));
+    let sum = witness.paths.iter().fold(ratio(0, 1), |sum, path| {
+        fixture_add(&sum, &path.probability)
+    });
     assert_eq!(sum, ratio(1, 1));
     assert!(witness
         .paths
@@ -1971,10 +2102,10 @@ fn loop_witness_reaches_b_through_the_exit() {
     };
     let race = stated_race(&world, &built, &[("A", &[2])], &[("B", &[1, 2])]);
     let admitted = admit(
-            &race,
-            ReplayProductAction::FreeDelays(body_of(&world, rows))
-        )
-        .expect("the exit admits");
+        &race,
+        ReplayProductAction::FreeDelays(body_of(&world, rows)),
+    )
+    .expect("the exit admits");
     assert_eq!(admitted.as_slice(), rows.as_slice());
     assert_eq!(rows[0].given[0].1, 2, "the end-component exit uses A at 2");
     assert_eq!(
@@ -2067,7 +2198,16 @@ fn free_delays_bodies_are_in_numeric_row_order_and_malformed_ones_refuse() {
             .expect("B at delay 1")
     };
     let both = ProductAction::FreeDelays(boxed(vec![b_first(&nine), b_first(&ten)]));
-    let steps = witness_or_stop(action_steps(&built, built.initial[0].2, &both, &item_exec(&ExactProbLimits::default())), "an offered action").expect("an offered action");
+    let steps = witness_or_stop(
+        action_steps(
+            &built,
+            built.initial[0].2,
+            &both,
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "an offered action",
+    )
+    .expect("an offered action");
     let [merged] = steps.as_slice() else {
         panic!("one merged step: {steps:?}");
     };
@@ -2114,12 +2254,15 @@ fn free_delays_bodies_are_in_numeric_row_order_and_malformed_ones_refuse() {
 /// `Detour`'s maximum policy over the `Max` claim.
 fn detour_maximum(world: &World) -> (ProbProduct, Vec<Option<usize>>) {
     let built = build(world, "Max");
-    let FhResult::Exact { policy, .. } = fh_or_stop(decide_bounded_event(
-        &built,
-        &Bound::AtMost(ratio(7, 10)),
-        &ExactProbLimits::default(),
-        &item_exec(&ExactProbLimits::default()),
-    ), "the digital product is acyclic") else {
+    let FhResult::Exact { policy, .. } = fh_or_stop(
+        decide_bounded_event(
+            &built,
+            &Bound::AtMost(ratio(7, 10)),
+            &ExactProbLimits::default(),
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "the digital product is acyclic",
+    ) else {
         panic!("exact values");
     };
     (built, policy)
@@ -2146,16 +2289,19 @@ fn witness_entries_cover_continuation_states_beside_the_paths() {
     let world = detour_max_claim();
     let (built, policy) = detour_maximum(&world);
     let start = built.initial[0].2;
-    let witness = witness_or_stop(produce_witness(
-        &built,
-        &policy,
-        WitnessScope::Workload,
-        start,
-        &accepted(&built),
-        &ratio(7, 10),
-        &ExactProbLimits::default(),
-        &item_exec(&ExactProbLimits::default()),
-    ), "the policy induces a chain")
+    let witness = witness_or_stop(
+        produce_witness(
+            &built,
+            &policy,
+            WitnessScope::Workload,
+            start,
+            &accepted(&built),
+            &ratio(7, 10),
+            &ExactProbLimits::default(),
+            &item_exec(&ExactProbLimits::default()),
+        ),
+        "the policy induces a chain",
+    )
     .expect("two paths pass the bound");
     let mut left: Vec<ProbStateId> = Vec::new();
     for path in &witness.paths {
@@ -2175,7 +2321,16 @@ fn witness_entries_cover_continuation_states_beside_the_paths() {
             continue;
         };
         let action = if matches!(first.choice, ProductAction::FreeDelays(_)) {
-            item_or_stop(free_delays_choice(&built, state, &policy, &item_exec(&ExactProbLimits::default())), "the policy selects each row").expect("the policy selects each row")
+            item_or_stop(
+                free_delays_choice(
+                    &built,
+                    state,
+                    &policy,
+                    &item_exec(&ExactProbLimits::default()),
+                ),
+                "the policy selects each row",
+            )
+            .expect("the policy selects each row")
         } else {
             first.choice.clone()
         };
@@ -2190,7 +2345,17 @@ fn witness_entries_cover_continuation_states_beside_the_paths() {
         ) {
             expected.insert(state);
         }
-        for step in witness_or_stop(action_steps(&built, state, &action, &item_exec(&ExactProbLimits::default())), "the action is enabled").expect("the action is enabled") {
+        for step in witness_or_stop(
+            action_steps(
+                &built,
+                state,
+                &action,
+                &item_exec(&ExactProbLimits::default()),
+            ),
+            "the action is enabled",
+        )
+        .expect("the action is enabled")
+        {
             queue.push_back(step.to);
         }
     }
@@ -2309,7 +2474,10 @@ fn two_randomized_rows_give_the_product_measure() {
     let entries = entries_of(&built, &policy, &ExactProbLimits::default())
         .expect("two randomized rows give an entry");
     let alternatives = race_entry(&entries);
-    let masses: Vec<Rational> = alternatives.iter().map(|(_, mass)| mass.fixture_copy()).collect();
+    let masses: Vec<Rational> = alternatives
+        .iter()
+        .map(|(_, mass)| mass.fixture_copy())
+        .collect();
     assert_eq!(masses, [ratio(1, 8), ratio(3, 8), ratio(1, 8), ratio(3, 8)]);
     let rows: Vec<Vec<Named>> = alternatives
         .iter()
@@ -2417,7 +2585,9 @@ fn randomized_entries_respect_alternative_and_expansion_bounds() {
         .outgoing(start)
         .iter()
         .filter_map(|edge| match &edge.choice {
-            ProductAction::FreeDelays(rows) => rows.first().map(|row| (edge.clone(), copy_row(row))),
+            ProductAction::FreeDelays(rows) => {
+                rows.first().map(|row| (edge.clone(), copy_row(row)))
+            }
             _ => None,
         })
         .collect();
@@ -2460,11 +2630,29 @@ fn randomized_entries_respect_alternative_and_expansion_bounds() {
             Some(weights(&[(0, ratio(1, 2)), (1, ratio(1, 2))]));
     }
     assert!(
-        item_or_stop(free_delays_choice(&large, start, &vec![Some(0); large_policy.len()], &item_exec(&ExactProbLimits::default())), "synthetic first free-delay rows").is_some(),
+        item_or_stop(
+            free_delays_choice(
+                &large,
+                start,
+                &vec![Some(0); large_policy.len()],
+                &item_exec(&ExactProbLimits::default())
+            ),
+            "synthetic first free-delay rows"
+        )
+        .is_some(),
         "synthetic rows are well formed"
     );
     assert!(
-        item_or_stop(free_delays_choice(&large, start, &vec![Some(1); large_policy.len()], &item_exec(&ExactProbLimits::default())), "synthetic second free-delay rows").is_some(),
+        item_or_stop(
+            free_delays_choice(
+                &large,
+                start,
+                &vec![Some(1); large_policy.len()],
+                &item_exec(&ExactProbLimits::default())
+            ),
+            "synthetic second free-delay rows"
+        )
+        .is_some(),
         "each synthetic row has its second choice"
     );
     let mut generous = ExactProbLimits::default();

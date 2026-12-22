@@ -901,12 +901,9 @@ fn canonical<S: TransitionSystem>(
     }
     match system.canonical_with_identity(&state, group, identity, ctx) {
         Some(result) => result,
-        None => Err(ModelKeyExpansionError::Expansion(ExpansionFailure {
-            allocation_requested: None,
-            cause: NOT_OFFERED,
-            limit: None,
-            kernel: None,
-        })),
+        None => Err(ModelKeyExpansionError::Expansion(ExpansionFailure::fault(
+            NOT_OFFERED,
+        ))),
     }
 }
 
@@ -991,9 +988,7 @@ where
         |state: &S::State| encode(&system.key(state), identity),
         admit,
     );
-    retain_reduced_with_key_with_accounting(
-        system, reduction, config, 1, hooks, accounting, ctx,
-    )
+    retain_reduced_with_key_with_accounting(system, reduction, config, 1, hooks, accounting, ctx)
 }
 
 /// `retain_reduced` with an internal canonical-key provider. The bytes it
@@ -1022,9 +1017,7 @@ where
     Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
     Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
 {
-    retain_reduced_with_key_with_accounting(
-        system, reduction, config, workers, hooks, None, ctx,
-    )
+    retain_reduced_with_key_with_accounting(system, reduction, config, workers, hooks, None, ctx)
 }
 
 /// Retain a product while preserving its actual fingerprint input events across errors.
@@ -1469,7 +1462,8 @@ mod worker_capacity_tests {
 
         fn initial_iter(
             &self,
-        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_
+        {
             Plain(std::iter::once(Ok(0)))
         }
 
@@ -1764,7 +1758,8 @@ mod frontier_payload_tests {
 
         fn initial_iter(
             &self,
-        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_
+        {
             Plain(std::iter::once(Ok(TrackedState {
                 terminal: false,
                 drops: Arc::clone(&self.0),

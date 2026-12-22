@@ -88,6 +88,7 @@ use filament_checked::model::temporal::CaptureSite;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId as SourceFormulaNodeId;
 use fsl_engine_kernel::exact_probabilistic::digital_grid;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::certificate::zone_certificate::vocabulary::NonZeno;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, ModelStep, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
@@ -95,7 +96,6 @@ use fsl_replay_base::model_check::counterexample::{
 };
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use crate::model_check::exec;
@@ -225,23 +225,28 @@ impl From<DigitalRefusal> for Halt {
 /// which has no route record, refuses the run carrying the stop unchanged.
 fn stop_halt(stop: Stop, stats: RunStats, ctx: &EvalContext<'_>) -> Halt {
     match exec::record(ctx, stop) {
-        Ok(record) => {
-            Halt::Outcome(Box::new(ModelCheckOutcome::Stopped {
-                stop: *record,
-                stats,
-            }))
-        }
+        Ok(record) => Halt::Outcome(Box::new(ModelCheckOutcome::Stopped {
+            stop: *record,
+            stats,
+        })),
         Err(stop) => DigitalRefusal::Instances(NotSimulated::Stopped(stop)).into(),
     }
+}
+
+fn record_halt(stop: fsl_foundation::stop_record::StopRecord, stats: RunStats) -> Halt {
+    Halt::Outcome(Box::new(ModelCheckOutcome::Stopped { stop, stats }))
 }
 
 /// An expansion stop as the run's end: a carried kernel stop stays the
 /// stop ([`stop_halt`]); any other is the instance set's construction
 /// refusal.
 fn expansion_halt(stop: ExpansionFailure, stats: RunStats, ctx: &EvalContext<'_>) -> Halt {
-    match stop.into_kernel_stop() {
-        Ok(stop) => stop_halt(stop, stats, ctx),
-        Err(stop) => DigitalRefusal::Instances(NotSimulated::native_construction(stop)).into(),
+    let _ = ctx;
+    match stop {
+        ExpansionFailure::Stopped(record) => record_halt(*record, stats),
+        stop @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+            DigitalRefusal::Instances(NotSimulated::native_construction(stop)).into()
+        }
     }
 }
 
@@ -773,7 +778,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     /// other refuses the run naming it.
     fn atom_halt(&self, stop: AtomStop, ctx: &EvalContext<'_>) -> Halt {
         match stop {
-            AtomStop::Stopped(stop) => self.kernel_stop(stop, ctx),
+            AtomStop::Stopped(stop) => record_halt(stop, self.stats),
             AtomStop::Unobservable(stop) => self.expansion(stop, ctx),
             other => DigitalRefusal::Atom(format!("{other:?}")).into(),
         }
@@ -820,10 +825,8 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 self.limit(ModelCheckLimit::MaxClocks, max_clocks)
             }
             TimedStop::PredicateStopped(stop) => self.kernel_stop(stop, ctx),
-            TimedStop::Expansion(stop) => match stop.into_kernel_stop() {
-                Ok(stop) => self.kernel_stop(stop, ctx),
-                Err(_) => self.undecided(),
-            },
+            TimedStop::Expansion(ExpansionFailure::Stopped(stop)) => record_halt(*stop, self.stats),
+            TimedStop::Expansion(_) => self.undecided(),
             _ => self.undecided(),
         })
     }

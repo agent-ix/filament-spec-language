@@ -26,12 +26,7 @@ struct Attempt {
 }
 
 fn unwind() -> ExpansionFailure {
-    ExpansionFailure {
-        cause: crate::simulation::model::BROKEN,
-        limit: None,
-        allocation_requested: None,
-        kernel: None,
-    }
+    ExpansionFailure::fault(crate::simulation::model::BROKEN)
 }
 
 fn attempt(package_route: bool, retained: u64, cancelled: bool, late_cancel: bool) -> Attempt {

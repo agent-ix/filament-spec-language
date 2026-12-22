@@ -515,10 +515,16 @@ impl Restore<'_, '_, '_> {
             .clock_reference_candidates(None, self.ctx)
             .map_err(|failure| match failure {
                 super::ClockDomainRefusal::Stopped(expansion) => match expansion {
-                    super::ExpansionFailure::Stopped(stop) => ModelRestoreError::Key(ModelKeyError::Stopped(stop)),
-                    super::ExpansionFailure::Allocation { requested_bytes } => ModelRestoreError::Key(ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: requested_bytes },
-                    )),
+                    super::ExpansionFailure::Stopped(stop) => {
+                        ModelRestoreError::Key(ModelKeyError::Stopped(stop))
+                    }
+                    super::ExpansionFailure::Allocation { requested_bytes } => {
+                        ModelRestoreError::Key(ModelKeyError::Encoding(
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                requested: requested_bytes,
+                            },
+                        ))
+                    }
                     super::ExpansionFailure::Fault(_) => bad(),
                 },
                 _ => bad(),
@@ -1502,7 +1508,10 @@ mod semantic_stop_tests {
     #[test]
     fn a_semantic_stop_is_malformed_only_from_a_key_text_parser() {
         let stop = Stop::Semantic(SemanticStop::IntegerSpelling);
-        assert!(matches!(stopped(stop.clone()), ModelRestoreError::Key(ModelKeyError::Unsupported(_))));
+        assert!(matches!(
+            stopped(stop.clone()),
+            ModelRestoreError::Key(ModelKeyError::Unsupported(_))
+        ));
         assert_eq!(unreadable(stop), bad());
     }
 }

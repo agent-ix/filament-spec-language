@@ -562,12 +562,12 @@ fn reserve<T>(values: &mut Vec<T>, extra: usize) -> Result<(), SmtEncodingRefusa
 /// stays the stop and a physical allocation failure keeps its bytes; any
 /// other expansion stop is a broken invariant of a well-formed request.
 fn construction(stop: ExpansionFailure) -> SmtEncodingRefusal {
-    match stop.into_kernel_stop() {
-        Ok(stop) => SmtEncodingRefusal::Stopped(stop),
-        Err(stop) => match stop.allocation_requested {
-            Some(requested) => SmtEncodingRefusal::Allocation { requested },
-            None => SmtEncodingRefusal::fault("model-construction"),
+    match stop {
+        ExpansionFailure::Stopped(record) => SmtEncodingRefusal::Stopped(record),
+        ExpansionFailure::Allocation { requested_bytes } => SmtEncodingRefusal::Allocation {
+            requested: requested_bytes,
         },
+        ExpansionFailure::Fault(_) => SmtEncodingRefusal::fault("model-construction"),
     }
 }
 

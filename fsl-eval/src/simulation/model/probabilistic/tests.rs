@@ -801,7 +801,7 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
 #[test]
 fn not_markov_complete_key_fallback_keeps_the_later_minimum() {
     use super::super::key_budget::{KeyPolicy, ModelKeyError};
-    use crate::simulation::{ExpansionLimit, ExpansionFailure, StateKey};
+    use crate::simulation::{ExpansionFailure, ExpansionLimit, StateKey};
     use filament_exact::{StorageBudget, StorageClass};
     use std::cell::Cell;
 
@@ -816,7 +816,11 @@ fn not_markov_complete_key_fallback_keeps_the_later_minimum() {
         storage: StorageBudget,
     }
     impl KeyPolicy for Keys {
-        fn row_key(&self, _: &super::ModelSystem<'_>, _: &Value) -> Result<Vec<u8>, ExpansionFailure> {
+        fn row_key(
+            &self,
+            _: &super::ModelSystem<'_>,
+            _: &Value,
+        ) -> Result<Vec<u8>, ExpansionFailure> {
             Ok(Vec::new())
         }
 
@@ -1974,10 +1978,11 @@ fn the_package_route_rebuilds_the_probabilistic_model_of_the_emitted_package() {
     )
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
-    let (supply_bounds, supply_storage) = fsl_package::V2ReadLimits::fixture()
-        .execution_resources(&filament_exact::Cancel::new());
-    let rows = fsl_package::identity_rows(read.emission(), admitted, &supply_bounds, &supply_storage)
-        .expect("the identity rows join the package");
+    let (supply_bounds, supply_storage) =
+        fsl_package::V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
+    let rows =
+        fsl_package::identity_rows(read.emission(), admitted, &supply_bounds, &supply_storage)
+            .expect("the identity rows join the package");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -2080,10 +2085,11 @@ fn with_bare_witnesses<T>(
     )
     .expect("the package emits and its bytes are admitted");
     let admitted = read.admitted();
-    let (supply_bounds, supply_storage) = fsl_package::V2ReadLimits::fixture()
-        .execution_resources(&filament_exact::Cancel::new());
-    let rows = fsl_package::identity_rows(read.emission(), admitted, &supply_bounds, &supply_storage)
-        .expect("the identity rows join the package");
+    let (supply_bounds, supply_storage) =
+        fsl_package::V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
+    let rows =
+        fsl_package::identity_rows(read.emission(), admitted, &supply_bounds, &supply_storage)
+            .expect("the identity rows join the package");
     let equality = matches!(equality_supply, EqualitySupply::Emitted).then(|| {
         fsl_package::equality_witness(read.emission(), admitted, &supply_bounds, &supply_storage)
             .expect("the emitted equality witness joins the package")

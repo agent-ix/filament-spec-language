@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::fairness::PropertyForm;
-use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::context::EvalContext;
+use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
     ExpansionFailure, InitialStateRefusal, InitialStream, OfferedReductions, Permutation,
@@ -289,7 +289,11 @@ pub fn closure(
             let state = initial.next_with(ctx)?;
             let at = index;
             index = index.saturating_add(1);
-            Some(state.map(|state| (at, state)).map_err(ClosureRefusal::Stopped))
+            Some(
+                state
+                    .map(|state| (at, state))
+                    .map_err(ClosureRefusal::Stopped),
+            )
         },
         ctx,
     )
@@ -387,7 +391,7 @@ fn closure_of<S: Borrow<ModelSimState>>(
             let image = system
                 .permute(state, generator, ctx.bounds(), ctx.builder())
                 .map_err(|stop| {
-                    if stop.kernel_stop().is_some() || stop.allocation_requested.is_some() {
+                    if stop.stop_record().is_some() || stop.allocation_requested().is_some() {
                         ClosureRefusal::Stopped(stop)
                     } else {
                         ClosureRefusal::Unordered

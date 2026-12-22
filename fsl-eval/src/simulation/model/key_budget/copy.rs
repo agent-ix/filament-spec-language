@@ -651,18 +651,11 @@ fn own_refusal(
 /// stop is plain data.
 #[implements("FR-895-AC-55")]
 pub(crate) fn own_stop(
-    value: &filament_exact::Stop,
+    _value: &fsl_foundation::stop_record::StopRecord,
     scope: &OwnershipScope<'_>,
 ) -> Result<(), ModelKeyError> {
-    use filament_exact::{SemanticStop, Stop};
     scope.visit()?;
-    match value {
-        Stop::Semantic(SemanticStop::Refused(refusal)) => own_refusal(refusal, scope),
-        Stop::Semantic(_)
-        | Stop::ValueLimit { .. }
-        | Stop::Cancelled { .. }
-        | Stop::Physical(_) => Ok(()),
-    }
+    Ok(())
 }
 
 #[implements("FR-895-AC-54", "FR-895-AC-55")]

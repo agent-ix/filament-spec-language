@@ -208,9 +208,8 @@ impl Run<'_, '_> {
                                     .ok_or_else(|| fault("a-partner-execution-is-listed"))?,
                             );
                         }
-                        ended = Some(self.undefined_outcome(
-                            instance, &tuple, *found, &totals, ctx,
-                        )?);
+                        ended =
+                            Some(self.undefined_outcome(instance, &tuple, *found, &totals, ctx)?);
                         break;
                     }
                     Reading::Refuted(position) => {
@@ -277,19 +276,14 @@ impl Run<'_, '_> {
                 letters: self.request.letters,
                 matcher: self.request.matcher,
             };
-            let scope = match self.enumerate_closed_joint(
-                &inputs,
-                depth,
-                &mut totals,
-                &mut matched,
-                ctx,
-            ) {
-                Ok(scope) => scope,
-                Err(stop) => {
-                    let outcome = self.closed_graph_stop(stop, &totals, ctx)?;
-                    return Ok(Some(instance_verdict(Some(outcome))));
-                }
-            };
+            let scope =
+                match self.enumerate_closed_joint(&inputs, depth, &mut totals, &mut matched, ctx) {
+                    Ok(scope) => scope,
+                    Err(stop) => {
+                        let outcome = self.closed_graph_stop(stop, &totals, ctx)?;
+                        return Ok(Some(instance_verdict(Some(outcome))));
+                    }
+                };
             for (canonical, representative) in &scope.boundaries {
                 if representative.actual != *canonical {
                     return Err(fault("a-canonical-cut-predecessor-was-actually-traversed"));
@@ -506,11 +500,9 @@ impl Run<'_, '_> {
                 totals,
             )),
             PartnerSearch::Stopped(verdict) => self.stopped_reading(verdict, totals, ctx)?,
-            PartnerSearch::Cancelled(stop) => Reading::Ended(stop_ending(stop, ctx)?.stopped_outcome(
-                totals,
-                ctx,
-                "a-cancelled-search-stops",
-            )?),
+            PartnerSearch::Cancelled(stop) => Reading::Ended(
+                stop_ending(stop, ctx)?.stopped_outcome(totals, ctx, "a-cancelled-search-stops")?,
+            ),
         })
     }
 
@@ -530,7 +522,9 @@ impl Run<'_, '_> {
             }
             // The callers that hold the tuple build the refutation.
             ClosedVerdict::Undefined(_) => Err(fault("an-undefined-reading-is-a-refutation")),
-            ClosedVerdict::Incomplete(record) => Ok(Reading::Ended(Self::record_stop(record, totals))),
+            ClosedVerdict::Incomplete(record) => {
+                Ok(Reading::Ended(Self::record_stop(record, totals)))
+            }
             ClosedVerdict::Stopped { stop, .. } => Ok(Reading::Ended(
                 stop_ending(stop, ctx)?.stopped_outcome(totals, ctx, "a-kernel-stop-stops")?,
             )),
@@ -605,7 +599,7 @@ impl Run<'_, '_> {
                     let Some(initial) = system
                         .try_initial(ctx)
                         .map_err(|stop| {
-                            if stop.kernel_stop().is_some() {
+                            if stop.stop_record().is_some() {
                                 ModelCheckRefusal::StateUnobservable(stop)
                             } else {
                                 crate::model_check::check::not_simulated(
@@ -636,11 +630,8 @@ impl Run<'_, '_> {
             }),
             ClosedStop::Expansion(stop) => {
                 let component = self.slots.iter().position(|slot| *slot == index);
-                self.expansion_ending(component, stop, ctx)?.stopped_outcome(
-                    totals,
-                    ctx,
-                    "a-stopped-expansion-stops",
-                )
+                self.expansion_ending(component, stop, ctx)?
+                    .stopped_outcome(totals, ctx, "a-stopped-expansion-stops")
             }
         }
     }

@@ -699,17 +699,25 @@ pub(super) fn expansion_stop(
     max_candidates: u64,
     ctx: &EvalContext<'_>,
 ) -> ClauseDisposition {
-    if let Some(ExpansionLimit::MaxCandidates) = stop.limit {
+    if let Some(ExpansionLimit::MaxCandidates) = stop.limit() {
         return ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(
             ModelCheckLimit::MaxCandidates.stop_record(max_candidates, None),
         ));
     }
-    match stop.kernel {
-        Some(kernel) => super::temporal::carried_stop(ctx, *kernel),
-        None => {
+    match stop {
+        ExpansionFailure::Stopped(record) => {
+            ClauseDisposition::Temporal(TemporalVerdict::Incomplete(record))
+        }
+        ExpansionFailure::Allocation { requested_bytes } => ClauseDisposition::TemporalRefusal(
+            super::TemporalTraceRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
+                requested: requested_bytes,
+                location: None,
+            }),
+        ),
+        ExpansionFailure::Fault(code) => {
             ClauseDisposition::EvaluateFault(filament_semantic_value::catalog::InternalFault::new(
-                "temporal",
-                "model-expansion-stops-at-a-named-limit",
+                code.code(),
+                code.cause(),
             ))
         }
     }
@@ -875,12 +883,9 @@ mod tests {
     /// `expansion.max_candidates`, with the value the run ran under.
     #[test]
     fn a_stop_at_the_candidate_bound_names_max_candidates() {
-        let stop = ExpansionFailure {
-            allocation_requested: None,
-            cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-            limit: Some(ExpansionLimit::MaxCandidates),
-            kernel: None,
-        };
+        let stop = ExpansionFailure::Stopped(
+            ModelCheckLimit::MaxCandidates.stop_record(7, None),
+        );
         let fixture = FixtureContext::new();
         let ctx = fsl_replay_spine::route::route_ctx(
             fixture.bounds(),
@@ -899,12 +904,10 @@ mod tests {
     /// A stop that names no bound is a fault, never a completed run.
     #[test]
     fn a_stop_with_no_named_limit_is_a_fault() {
-        let stop = ExpansionFailure {
-            allocation_requested: None,
-            cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-            limit: None,
-            kernel: None,
-        };
+        let stop = ExpansionFailure::Fault(CatalogCode::new(
+            "resource_exhausted",
+            "insufficient-next-charge",
+        ));
         let fixture = FixtureContext::new();
         let ctx = fsl_replay_spine::route::route_ctx(
             fixture.bounds(),

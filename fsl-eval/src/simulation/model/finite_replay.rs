@@ -22,7 +22,7 @@ impl ModelSystem<'_> {
     /// Route-local stop, recorded before the simulation lowers a kernel
     /// denial to an expansion stop or a protocol finding.
     #[implements("FR-941-AC-16")]
-    pub fn finite_replay_stop(&self) -> Option<&filament_exact::Stop> {
+    pub fn finite_replay_stop(&self) -> Option<&fsl_foundation::stop_record::StopRecord> {
         self.replay_denial.as_ref()?.get()
     }
 
@@ -41,7 +41,9 @@ impl ModelSystem<'_> {
         {
             if !matches!(stop, filament_exact::Stop::Semantic(_)) {
                 let original = first.get_or_init(|| stop.clone());
-                return Err(super::walk::stopped(original.clone()));
+                return Err(crate::simulation::ExpansionFailure::from_stop(
+                    original.clone(),
+                ));
             }
         }
         Ok(())

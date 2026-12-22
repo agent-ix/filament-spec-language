@@ -367,12 +367,13 @@ impl Eq for PackedPayload {}
 
 /// The stop a cancelled evaluation of a state's findings carries:
 /// `cancelled`/`caller-cancelled`, the cause of a cancelled run (FR-101).
-pub const CANCELLED_STOP: ExpansionFailure = ExpansionFailure {
-    allocation_requested: None,
-    cause: CANCELLED_CAUSE,
-    limit: None,
-    kernel: None,
-};
+pub fn cancelled_stop() -> ExpansionFailure {
+    ExpansionFailure::Stopped(
+        fsl_foundation::stop_record::StopRecord::interruption(
+            filament_exact::CancelCause::Requested,
+        ),
+    )
+}
 
 /// What [`TransitionSystem::successors`] returns: an [`Expansion`] or an
 /// [`ExpansionFailure`].
@@ -577,12 +578,10 @@ impl<S> QueuedState<S> {
     {
         match self {
             Self::Packed(payload) => system.restore_packed_state(&payload, ctx).unwrap_or_else(|| {
-                Err(ExpansionFailure {
-                    allocation_requested: None,
-                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                    limit: None,
-                    kernel: None,
-                })
+                Err(ExpansionFailure::fault(CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                )))
             }),
             Self::Original(state) => Ok(state),
         }
@@ -666,7 +665,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                             depth: 0,
                         },
                         frontier,
-                        cause: stop.cause,
+                        cause: stop.catalog_code(),
                     },
                     findings,
                 });
@@ -721,7 +720,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                         depth: depth_reached,
                     },
                     frontier: frontier_of(key.clone(), &queue),
-                    cause: stop.cause,
+                    cause: stop.catalog_code(),
                 };
             }
         };
@@ -731,7 +730,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                 findings,
             } => (successors, findings),
             Expanded::Stopped(stop) => {
-                if let Some(requested) = stop.allocation_requested {
+                if let Some(requested) = stop.allocation_requested() {
                     return Err(EncodingRefusal::Allocation { requested }.into());
                 }
                 break Outcome::Stopped {
@@ -741,7 +740,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                         depth: depth_reached,
                     },
                     frontier: frontier_of(key.clone(), &queue),
-                    cause: stop.cause,
+                    cause: stop.catalog_code(),
                 };
             }
         };
@@ -790,7 +789,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                             depth: depth_reached,
                         },
                         frontier,
-                        cause: stop.cause,
+                        cause: stop.catalog_code(),
                     };
                 }
             };

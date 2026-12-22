@@ -56,7 +56,10 @@ fn capture(
         record_fingerprint_collision(&mut accounting, terminal)?;
         let bytes = u64::try_from(terminal.warning_copy_bytes())
             .map_err(|_| AccountingError::WarningStorageOverflow)?;
-        let _copied = ctx.builder().reserve(bytes).map_err(AccountingError::Stopped)?;
+        let _copied = ctx
+            .builder()
+            .reserve(bytes)
+            .map_err(AccountingError::Stopped)?;
         for warning in terminal.warnings() {
             accounting.push_warning_once(warning, output_owner, ctx.bounds(), ctx.builder())?;
         }
@@ -202,9 +205,9 @@ pub(crate) fn graph_parameters(
 mod tests {
     use std::sync::Arc;
 
+    use crate::test_context::TestRoot;
     use fsl_replay::outcome::accounting::AccountingMethod;
     use fsl_replay::{AppliedReduction, Certification, ProofBasis, Proviso, TerminalValue};
-    use crate::test_context::TestRoot;
     use ix_trace_rs::trace;
 
     use super::exploration_method;

@@ -541,11 +541,13 @@ pub(in crate::simulation::model) fn conjunction<O: std::borrow::Borrow<Observati
             values.required(list)
         })?;
     for (clause, observations) in clauses.iter().zip(&observations) {
-        let name =
-            match <Host<'_, '_, '_, '_, O> as ClauseSetPolicy>::clone_name(&host, &clause.qualified) {
-                Ok(name) => name,
-                Err(original) => return stop_call(walk, &host, original),
-            };
+        let name = match <Host<'_, '_, '_, '_, O> as ClauseSetPolicy>::clone_name(
+            &host,
+            &clause.qualified,
+        ) {
+            Ok(name) => name,
+            Err(original) => return stop_call(walk, &host, original),
+        };
         let mut ready = Some((name, observations));
         walk.prepare_native_values(&mut |values| {
             let ready = ready

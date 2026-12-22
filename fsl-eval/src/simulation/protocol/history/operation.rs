@@ -351,10 +351,5 @@ pub(super) fn remember(slot: &RefCell<Option<Stop>>, original: Stop) {
 }
 
 fn unwind() -> ExpansionFailure {
-    ExpansionFailure {
-        cause: crate::simulation::model::EXHAUSTED,
-        limit: None,
-        allocation_requested: None,
-        kernel: None,
-    }
+    ExpansionFailure::fault(crate::simulation::model::EXHAUSTED)
 }

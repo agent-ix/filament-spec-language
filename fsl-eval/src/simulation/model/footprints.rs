@@ -19,8 +19,10 @@ use filament_checked::CheckedNode;
 use filament_exact::{
     Bounds, EffectiveId, NodeKey, ObjectReference, Stop, StorageBudget, Value, ValueType,
 };
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_semantics::model::footprint::{
     derive_attempt_footprint_fallback_with_reference_literals,
     derive_selected_footprint_with_reference_literals, reference_literals_of,
@@ -58,10 +60,16 @@ pub enum FootprintError {
     /// The package declares no state clause of the name.
     #[error("the package declares no state constraint of that name")]
     UnknownConstraint,
+    /// The native allocator refused the requested bytes.
+    #[error("native footprint allocation failed for {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
+    /// The kernel refused for a reason outside a portable stop record.
+    #[error("footprint kernel fault: {0:?}")]
+    Fault(CatalogCode),
     /// Cancellation, a value limit or a storage limit stopped the derivation;
     /// the stop is carried unchanged and is no verdict about the transition.
     #[error("footprint derivation stopped: {0:?}")]
-    Stopped(Stop),
+    Stopped(StopRecord),
 }
 
 impl From<FootprintDerivationError> for FootprintError {
@@ -69,13 +77,23 @@ impl From<FootprintDerivationError> for FootprintError {
         match error {
             FootprintDerivationError::Refused(refusal) => Self::Refused(refusal),
             FootprintDerivationError::Stopped(stop) => Self::Stopped(stop),
+            FootprintDerivationError::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            FootprintDerivationError::Fault(_) => Self::Fault(BROKEN),
         }
     }
 }
 
 impl From<Stop> for FootprintError {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        match ExpansionFailure::from_stop(stop) {
+            ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            ExpansionFailure::Fault(code) => Self::Fault(code),
+        }
     }
 }
 
@@ -179,8 +197,12 @@ impl Enforcement<'_> {
                 Err(stop(BROKEN))
             }
             Err(FootprintDerivationError::Stopped(original)) => {
-                Err(ExpansionFailure::from_stop(original))
+                Err(ExpansionFailure::Stopped(original))
             }
+            Err(FootprintDerivationError::Allocation { requested_bytes }) => {
+                Err(ExpansionFailure::Allocation { requested_bytes })
+            }
+            Err(FootprintDerivationError::Fault(_)) => Err(ExpansionFailure::Fault(BROKEN)),
         }
     }
 
@@ -724,7 +746,15 @@ impl<'a> ModelSystem<'a> {
         let derived = match derived {
             Ok(symbolic) => Ok(symbolic),
             Err(FootprintDerivationError::Refused(refusal)) => Err(refusal),
-            Err(FootprintDerivationError::Stopped(stop)) => return Err(stop.into()),
+            Err(FootprintDerivationError::Stopped(stop)) => {
+                return Err(FootprintDerivationError::Stopped(stop))
+            }
+            Err(FootprintDerivationError::Allocation { requested_bytes }) => {
+                return Err(FootprintDerivationError::Allocation { requested_bytes })
+            }
+            Err(FootprintDerivationError::Fault(invariant)) => {
+                return Err(FootprintDerivationError::Fault(invariant))
+            }
         };
         let footprint = derived
             .as_ref()
@@ -1391,13 +1421,18 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<ModelTransition, ModelSimState, super::ModelFinding>, ExpansionFailure> {
+    ) -> Result<Expansion<ModelTransition, ModelSimState, super::ModelFinding>, ExpansionFailure>
+    {
         self.successors_within(state, &|_| BTreeSet::new(), ctx)
             .map_err(|stopped| match stopped {
                 WithinStop::Expansion(stop) => stop,
                 WithinStop::Footprint(FootprintError::Stopped(original)) => {
-                    ExpansionFailure::from_stop(original)
+                    ExpansionFailure::Stopped(original)
                 }
+                WithinStop::Footprint(FootprintError::Allocation { requested_bytes }) => {
+                    ExpansionFailure::Allocation { requested_bytes }
+                }
+                WithinStop::Footprint(FootprintError::Fault(code)) => ExpansionFailure::Fault(code),
                 WithinStop::Footprint(_) | WithinStop::Violation(_) => stop(BROKEN),
             })
     }

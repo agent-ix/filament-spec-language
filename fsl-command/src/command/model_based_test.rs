@@ -121,13 +121,14 @@ pub(super) fn decode(
     let clause = match clause_value {
         Value::String(name) if !name.is_empty() => ClauseSelector::Name(name.clone()),
         Value::Object(_) => ClauseSelector::Identity(
-            fsl_foundation::node_wire::node_key_from_json(clause_value, bounds, storage)
-                .map_err(|stop| match stop {
+            fsl_foundation::node_wire::node_key_from_json(clause_value, bounds, storage).map_err(
+                |stop| match stop {
                     filament_exact::Stop::Semantic(filament_exact::SemanticStop::NodeWire(_)) => {
                         DecodeError::Request(refuse("clause", "invalid-value"))
                     }
                     stop => DecodeError::Stop(stop),
-                })?,
+                },
+            )?,
         ),
         _ => return Err(DecodeError::Request(refuse("clause", "invalid-value"))),
     };
@@ -1551,8 +1552,8 @@ mod tests {
         .expect("a bounded node");
         let node_wire = fsl_foundation::node_wire::node_key_to_json(&node, bounds, storage)
             .expect("a bounded node id");
-        let role = Role::construct("expression".to_owned(), bounds, storage)
-            .expect("a bounded role");
+        let role =
+            Role::construct("expression".to_owned(), bounds, storage).expect("a bounded role");
         let origin = Origin::construct(role, 2, bounds, storage).expect("a bounded origin");
         let written = serde_json::to_value(
             undefined_cause_record(

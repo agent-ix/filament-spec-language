@@ -465,7 +465,10 @@ mod charged_build_tests {
             system.precondition_cases(&state, clause.identity, ctx)
         });
         assert_eq!(
-            stopped.err().and_then(|stop| stop.stop_record().cloned()).map(|stop| stop.setting),
+            stopped
+                .err()
+                .and_then(|stop| stop.stop_record().cloned())
+                .map(|stop| stop.setting),
             Some(Some("expansion.max_candidates"))
         );
         assert_eq!(
@@ -851,7 +854,10 @@ fn charged_build<T>(
 }
 
 /// The radices of `domains`, counted under the walk's bounds.
-fn domain_radices(walk: &Walk<'_, '_, '_>, domains: &[Domain]) -> Result<Vec<u128>, ExpansionFailure> {
+fn domain_radices(
+    walk: &Walk<'_, '_, '_>,
+    domains: &[Domain],
+) -> Result<Vec<u128>, ExpansionFailure> {
     let mut radices = Vec::new();
     radices
         .try_reserve_exact(domains.len())
@@ -888,7 +894,10 @@ fn boxed(
 }
 
 /// `values` in order, copied under the walk's bounds.
-fn copied_values(walk: &Walk<'_, '_, '_>, values: &[Value]) -> Result<Vec<Value>, ExpansionFailure> {
+fn copied_values(
+    walk: &Walk<'_, '_, '_>,
+    values: &[Value],
+) -> Result<Vec<Value>, ExpansionFailure> {
     let mut copies = Vec::new();
     copies
         .try_reserve_exact(values.len())
@@ -2228,7 +2237,9 @@ fn narrowing_expansion_stop(error: super::ModelKeyExpansionError) -> ExpansionFa
 /// The expansion stop of an admission that did not complete: a kernel stop
 /// keeps its cause; a refusal of an admitted model's own object is a broken
 /// invariant.
-fn admission_stop(failure: fsl_semantics::model::observation::AdmissionFailure) -> ExpansionFailure {
+fn admission_stop(
+    failure: fsl_semantics::model::observation::AdmissionFailure,
+) -> ExpansionFailure {
     match failure {
         fsl_semantics::model::observation::AdmissionFailure::Stopped(stopped) => {
             ExpansionFailure::from_stop(stopped)
@@ -2242,7 +2253,9 @@ fn admission_stop(failure: fsl_semantics::model::observation::AdmissionFailure) 
 /// refusal or fault, which the caller decides itself.
 fn call_failure_stop(failure: filament_eval::CallFailure) -> Option<ExpansionFailure> {
     match failure {
-        filament_eval::CallFailure::Cancelled(_) => Some(crate::simulation::CANCELLED_STOP),
+        filament_eval::CallFailure::Cancelled(cause) => Some(ExpansionFailure::from_stop(
+            filament_exact::Stop::Cancelled { cause },
+        )),
         filament_eval::CallFailure::Storage { stop, .. } => Some(ExpansionFailure::from_stop(stop)),
         filament_eval::CallFailure::Body(body) => match *body {
             filament_eval::BodyFailure::Allocation { requested_bytes } => {
@@ -2270,7 +2283,9 @@ fn preparation_stop(
             ExpansionFailure::from_stop(stopped)
         }
         ObservationPreparationError::Origins(origins) => match origins {
-            ReferenceOriginProjectionError::Stopped(stopped) => ExpansionFailure::from_stop(stopped),
+            ReferenceOriginProjectionError::Stopped(stopped) => {
+                ExpansionFailure::from_stop(stopped)
+            }
             ReferenceOriginProjectionError::Allocation { requested } => {
                 ExpansionFailure::allocation(requested)
             }
@@ -3228,7 +3243,10 @@ impl Run<'_, '_, '_, '_> {
 
     /// The frame decision for `candidate` against the state, per population
     /// in ascending order (FR-120 "Frame and observation seam").
-    fn decide(&self, candidate: &ModelState) -> Result<Result<Delta, FrameRefused>, ExpansionFailure> {
+    fn decide(
+        &self,
+        candidate: &ModelState,
+    ) -> Result<Result<Delta, FrameRefused>, ExpansionFailure> {
         self.decide_touched(candidate, None)
     }
 
@@ -4062,7 +4080,10 @@ impl Run<'_, '_, '_, '_> {
     }
 
     /// The observation of `candidate` under the walk's bounds.
-    fn candidate_observation(&self, candidate: &ModelState) -> Result<Observation, ExpansionFailure> {
+    fn candidate_observation(
+        &self,
+        candidate: &ModelState,
+    ) -> Result<Observation, ExpansionFailure> {
         let ctx = self.walk.ctx();
         self.walk
             .system
@@ -4535,14 +4556,16 @@ fn retain_outcome(walk: &Walk<'_, '_, '_>, next: &Applied) -> Result<(), Expansi
     let ctx = walk.ctx();
     let bound = ctx.bounds().limits().value_occurrences;
     if size.to_u64().is_none_or(|size| size > bound) {
-        return Err(ExpansionFailure::from_stop(filament_exact::Stop::ValueLimit {
-            limit: filament_exact::LimitKind::ValueOccurrences,
-            bound,
-            needed: size.to_u64().map_or(
-                filament_exact::Needed::Unrepresentable,
-                filament_exact::Needed::Exact,
-            ),
-        }));
+        return Err(ExpansionFailure::from_stop(
+            filament_exact::Stop::ValueLimit {
+                limit: filament_exact::LimitKind::ValueOccurrences,
+                bound,
+                needed: size.to_u64().map_or(
+                    filament_exact::Needed::Unrepresentable,
+                    filament_exact::Needed::Exact,
+                ),
+            },
+        ));
     }
     drop(ctx);
     walk.retained_occurrences.replace(size);

@@ -4,8 +4,11 @@
 //! no form for with its locus (each variant is one code of FR-315's table,
 //! and [`Refusal::code`] spells it), and an internal fault (FR-096).
 
+use filament_exact::{
+    LimitKind, Needed, NotAStop, PhysicalStop, Stop, StopCause, StopNeeded, StopRecord, StopUnit,
+    StorageClass,
+};
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::stop_record::StopRecord;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
@@ -380,6 +383,52 @@ pub enum SmtEncodingRefusal {
 impl From<StopRecord> for SmtEncodingRefusal {
     fn from(stop: StopRecord) -> Self {
         Self::Stopped(stop)
+    }
+}
+
+impl From<Stop> for SmtEncodingRefusal {
+    fn from(stop: Stop) -> Self {
+        let storage_setting = match &stop {
+            Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => match class {
+                StorageClass::Builder => "storage.builder_bytes",
+                StorageClass::Pending => "storage.pending_bytes",
+                StorageClass::Workspace => "storage.workspace_bytes",
+                StorageClass::Retained => "storage.retained_bytes",
+                StorageClass::Cache => "storage.cache_bytes",
+            },
+            _ => "smt.encoding",
+        };
+        match StopRecord::from_kernel(stop, storage_setting) {
+            Ok(record) => Self::Stopped(record),
+            Err(NotAStop(Stop::ValueLimit {
+                limit,
+                bound,
+                needed,
+            })) => Self::Stopped(StopRecord::limit(
+                match limit {
+                    LimitKind::LiveOccurrences => StopCause::LiveFrames,
+                    _ => StopCause::ValueLimit,
+                },
+                filament_exact::limit_setting(limit),
+                bound,
+                StopNeeded {
+                    amount: needed,
+                    unit: StopUnit::of_limit(limit),
+                },
+            )),
+            Err(NotAStop(Stop::Cancelled { cause })) => {
+                Self::Stopped(StopRecord::interruption(cause))
+            }
+            Err(NotAStop(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))) => {
+                Self::Allocation {
+                    requested: requested_bytes,
+                }
+            }
+            Err(NotAStop(Stop::Physical(PhysicalStop::Capacity { .. }))) => Self::Allocation {
+                requested: usize::MAX,
+            },
+            Err(NotAStop(Stop::Semantic(_))) => Self::fault("encoding-kernel-stop-is-semantic"),
+        }
     }
 }
 

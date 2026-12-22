@@ -1152,7 +1152,11 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 live[clocks.service] = true;
             }
             if job.phase == JobPhase::Running {
-                invariant.push(ClockAtom::upper(clocks.service, false, self.work(job, &numbers)?));
+                invariant.push(ClockAtom::upper(
+                    clocks.service,
+                    false,
+                    self.work(job, &numbers)?,
+                ));
             }
         }
         if location.control.missed {
@@ -1164,17 +1168,17 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 live,
             });
         }
-        let urgent = self.scheduler_edges(location, ctx)?.iter().fold(
-            Guard::falsity(),
-            |union, edge| match &edge.kind {
-                EdgeKind::Scheduler(template)
-                    if template.action != TaskTransitionAction::Release =>
-                {
-                    union.or(&edge.guard)
-                }
-                _ => union,
-            },
-        );
+        let urgent =
+            self.scheduler_edges(location, ctx)?
+                .iter()
+                .fold(Guard::falsity(), |union, edge| match &edge.kind {
+                    EdgeKind::Scheduler(template)
+                        if template.action != TaskTransitionAction::Release =>
+                    {
+                        union.or(&edge.guard)
+                    }
+                    _ => union,
+                });
         Ok(LocationInfo {
             invariant,
             time_stopped,
@@ -1656,9 +1660,18 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         for job in &control.jobs {
             let clocks = self.job_clocks(job)?;
             let task = &self.product.plan().task_set.tasks()[job.task_index];
-            let mut atoms = vec![ClockAtom::lower(clocks.deadline, false, task.deadline(), ctx)?];
+            let mut atoms = vec![ClockAtom::lower(
+                clocks.deadline,
+                false,
+                task.deadline(),
+                ctx,
+            )?];
             if job.phase == JobPhase::Running {
-                atoms.push(ClockAtom::upper(clocks.service, true, self.work(job, &numbers)?));
+                atoms.push(ClockAtom::upper(
+                    clocks.service,
+                    true,
+                    self.work(job, &numbers)?,
+                ));
             }
             miss_raw.push(Guard::conjunction(atoms));
         }
@@ -1827,11 +1840,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
 }
 
 /// Holds every dead clock of `info` at `zero`.
-fn normalise(
-    info: &LocationInfo,
-    v: &mut [StorageBox<Rational>],
-    zero: &StorageBox<Rational>,
-) {
+fn normalise(info: &LocationInfo, v: &mut [StorageBox<Rational>], zero: &StorageBox<Rational>) {
     for (index, value) in v.iter_mut().enumerate() {
         if !info.live[index] {
             *value = zero.clone();
@@ -1847,7 +1856,11 @@ fn place_atoms(
     let clock = constraint.place() + 1;
     let bound = constraint.bound();
     let upper = |strict| -> Result<ClockAtom, Stop> {
-        Ok(ClockAtom::upper(clock, strict, held_copy(bound, &Numbers::of(ctx))?))
+        Ok(ClockAtom::upper(
+            clock,
+            strict,
+            held_copy(bound, &Numbers::of(ctx))?,
+        ))
     };
     Ok(match constraint.op() {
         ClockOp::Less => vec![upper(true)?],
@@ -1866,8 +1879,11 @@ fn spacing_guard(task: &Task, arrival: usize, ctx: &EvalContext<'_>) -> Result<G
             ClockAtom::upper(arrival, false, held_copy(period, &Numbers::of(ctx))?),
             ClockAtom::lower(arrival, false, period, ctx)?,
         ]),
-        Arrival::Sporadic { min_interarrival } => {
-            Guard::conjunction(vec![ClockAtom::lower(arrival, false, min_interarrival, ctx)?])
-        }
+        Arrival::Sporadic { min_interarrival } => Guard::conjunction(vec![ClockAtom::lower(
+            arrival,
+            false,
+            min_interarrival,
+            ctx,
+        )?]),
     })
 }

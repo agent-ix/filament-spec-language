@@ -904,12 +904,7 @@ fn native_candidates<R: PlanRules>(
                 }
                 ClauseOutcome::KernelStopped(stop) => kernel_cause(stop.clone()),
                 ClauseOutcome::Stopped(cause) => {
-                    match expansion_stop(fsl_eval::simulation::ExpansionFailure {
-                        cause: *cause,
-                        limit: None,
-                        allocation_requested: None,
-                        kernel: None,
-                    }) {
+                    match expansion_stop(fsl_eval::simulation::ExpansionFailure::Fault(*cause)) {
                         Stop::Cause(cause) => cause,
                         Stop::Error(original) => native_failure(original),
                     }

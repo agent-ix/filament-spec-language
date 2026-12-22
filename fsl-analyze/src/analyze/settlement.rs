@@ -3,9 +3,9 @@
 
 pub(crate) mod accounting;
 
+use crate::exact_probabilistic::ItemExec;
 use crate::exact_probabilistic::{ProductRefusal, ProductStop};
 use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
-use crate::exact_probabilistic::ItemExec;
 use crate::value_check::{ValueCounterexample, ValueOutcome, ValueReport};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use fsl_eval::simulation::NotSimulated;
@@ -262,12 +262,18 @@ mod tests {
         ));
 
         let expansion = settle_product_refusal(
-            ProductRefusal::Expansion(fsl_eval::simulation::ExpansionFailure {
-                allocation_requested: None,
-                cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
-                kernel: None,
-            }),
+            ProductRefusal::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(
+                fsl_foundation::stop_record::StopRecord {
+                    cause: fsl_foundation::stop_record::StopCause::SearchLimit,
+                    setting: Some(ModelCheckLimit::MaxCandidates.setting()),
+                    bound: Some(2),
+                    needed: None,
+                    location: None,
+                    call_stack: Vec::new(),
+                    position: None,
+                    steps: None,
+                },
+            )),
             subject,
             &item,
         )
@@ -427,10 +433,8 @@ mod zone_document_tests {
     #[trace("FR-128-AC-20")]
     fn replay_materialization_denial_keeps_the_analyzer_document() {
         let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            crate::test_context::value_limits(),
-            &cancel,
-        );
+        let bounds =
+            fsl_replay_spine::route::route_bounds(crate::test_context::value_limits(), &cancel);
         let exec = fsl_replay_spine::route::route_ctx(
             &bounds,
             filament_eval::StorageLimits {

@@ -361,7 +361,7 @@ fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading,
             return Err(stop);
         }
         match outcome {
-            ClauseOutcome::KernelStopped(kernel) => Err(stopped(kernel)),
+            ClauseOutcome::KernelStopped(record) => Err(ExpansionFailure::Stopped(record)),
             original => Ok(PredicateReading::Refused(std::sync::Arc::new(original))),
         }
     })
@@ -371,7 +371,9 @@ fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading,
 fn timed_reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, TimedStop> {
     predicate_verdict(evaluation, |original| {
         Err(match original {
-            ClauseOutcome::KernelStopped(kernel) => TimedStop::PredicateStopped(kernel),
+            ClauseOutcome::KernelStopped(record) => {
+                TimedStop::Expansion(ExpansionFailure::Stopped(record))
+            }
             ClauseOutcome::Allocation {
                 requested,
                 location,

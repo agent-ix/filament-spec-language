@@ -145,12 +145,10 @@ pub(crate) fn expand<S: TransitionSystem>(
                 {
                     continue;
                 }
-                return Ok(Expanded::Stopped(ExpansionFailure {
-                    allocation_requested: None,
-                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                    limit: None,
-                    kernel: None,
-                }));
+                return Ok(Expanded::Stopped(ExpansionFailure::fault(CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                ))));
             }
         }
         distinct.push((bytes, item));

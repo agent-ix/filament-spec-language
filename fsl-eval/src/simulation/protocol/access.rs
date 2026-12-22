@@ -1076,14 +1076,7 @@ pub(crate) fn classify_enabled_state(
         .iter()
         .map(|access| (access.node(), access.ordering()))
         .collect();
-    classify_enabled_with_orderings(
-        model,
-        program,
-        weak_ancestors,
-        enabled,
-        &ordering_of,
-        ctx,
-    )
+    classify_enabled_with_orderings(model, program, weak_ancestors, enabled, &ordering_of, ctx)
 }
 
 /// FR-940 package form of the state-local EN-1 classification.
@@ -1095,14 +1088,7 @@ pub(crate) fn classify_enabled_package_state(
     orderings: &BTreeMap<ProtocolNodeId, Option<AccessOrdering>>,
     ctx: &EvalContext<'_>,
 ) -> Result<StateWeakAccesses, ProtocolRefusal> {
-    classify_enabled_with_orderings(
-        model,
-        program,
-        weak_ancestors,
-        enabled,
-        orderings,
-        ctx,
-    )
+    classify_enabled_with_orderings(model, program, weak_ancestors, enabled, orderings, ctx)
 }
 
 fn classify_enabled_with_orderings(
@@ -1758,11 +1744,33 @@ mod tests {
             ExpansionLimit::ValueLimit(LimitKind::ValueOccurrences),
             ExpansionLimit::Storage(filament_exact::StorageClass::Workspace),
         ] {
-            let stop = || ExpansionFailure {
-                allocation_requested: None,
-                cause: EXHAUSTED,
-                limit: Some(limit),
-                kernel: None,
+            let stop = || {
+                let (cause, setting, unit) = match limit {
+                    ExpansionLimit::MaxCandidates => (
+                        fsl_foundation::stop_record::StopCause::SearchLimit,
+                        "expansion.max_candidates",
+                        fsl_foundation::stop_record::StopUnit::Count,
+                    ),
+                    ExpansionLimit::ValueLimit(kind) => (
+                        fsl_foundation::stop_record::StopCause::ValueLimit,
+                        fsl_foundation::stop_record::limit_setting(kind),
+                        fsl_foundation::stop_record::StopUnit::of_limit(kind),
+                    ),
+                    ExpansionLimit::Storage(class) => (
+                        fsl_foundation::stop_record::StopCause::StorageLimit,
+                        match class {
+                            filament_exact::StorageClass::Workspace => "storage.workspace_bytes",
+                            filament_exact::StorageClass::Builder => "storage.builder_bytes",
+                            filament_exact::StorageClass::Pending => "storage.pending_bytes",
+                            filament_exact::StorageClass::Retained => "storage.retained_bytes",
+                            filament_exact::StorageClass::Cache => "storage.cache_bytes",
+                        },
+                        fsl_foundation::stop_record::StopUnit::Bytes,
+                    ),
+                };
+                ExpansionFailure::Stopped(fsl_foundation::stop_record::StopRecord::named_limit(
+                    cause, setting, 0, 1, unit,
+                ))
             };
             let refusal = classification_stop(stop());
             assert!(
@@ -1774,12 +1782,7 @@ mod tests {
                 ("resource_exhausted", "insufficient-next-charge")
             );
         }
-        let refusal = classification_stop(ExpansionFailure {
-            allocation_requested: None,
-            cause: BROKEN,
-            limit: None,
-            kernel: None,
-        });
+        let refusal = classification_stop(ExpansionFailure::fault(BROKEN));
         let ProtocolRefusal::Fault(fault) = &refusal else {
             panic!("{refusal:?}");
         };

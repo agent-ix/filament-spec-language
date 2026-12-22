@@ -427,13 +427,14 @@ impl GeneratePackageInputs {
             .requires_hybrid_read(row_index)?;
         if needs_hybrid_read && self.hybrid_read.is_none() {
             self.hybrid_read = Some(
-                fsl_package::read_hybrids(&self.package, bounds, storage)
-                    .map_err(|error| match error {
+                fsl_package::read_hybrids(&self.package, bounds, storage).map_err(|error| {
+                    match error {
                         fsl_package::HybridReadError::Stopped(stop) => {
                             GeneratePackageItemError::Stopped(stop)
                         }
                         other => GeneratePackageItemError::HybridRead(other),
-                    })?,
+                    }
+                })?,
             );
         }
         let needs_model_input = self
@@ -502,13 +503,9 @@ impl GeneratePackageInputs {
         GeneratePackageItemError,
     > {
         match route {
-            ClaimRoute::Row(row_index) => self.route_context(
-                *row_index,
-                request_index,
-                subject,
-                bounds,
-                storage,
-            ),
+            ClaimRoute::Row(row_index) => {
+                self.route_context(*row_index, request_index, subject, bounds, storage)
+            }
             ClaimRoute::FunctionClause(claim) => GeneratePackageRequirementRows::with_supply(
                 &self.package,
                 &self.identity_rows,
@@ -516,11 +513,7 @@ impl GeneratePackageInputs {
                 bounds,
                 storage,
             )
-            .function_clause_context(
-                claim,
-                request_index,
-                subject,
-            ),
+            .function_clause_context(claim, request_index, subject),
         }
     }
     /// Whether the selected strict package row needs model admission for its
@@ -1656,12 +1649,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             row.occurrence.role.as_wire(),
             row.occurrence.ordinal,
         )?;
-        let route = self.candidate_context(
-            row_index,
-            subject,
-            model_input,
-            hybrid_read,
-        )?;
+        let route = self.candidate_context(row_index, subject, model_input, hybrid_read)?;
         let requirements = route.requirements().clone();
         let kind = requirements.kind();
         let (extent, unbounded) = match &row.extent {
@@ -1885,11 +1873,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         self.storage,
                     )
                     .map_err(|failure| {
-                        Self::native_join_error(
-                            row_index,
-                            "hyper claim identity supply",
-                            failure,
-                        )
+                        Self::native_join_error(row_index, "hyper claim identity supply", failure)
                     })?;
                 let claim = self.claim_context_for_row(row_index)?;
                 let reason = bare
@@ -1929,12 +1913,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 | filament_checked::model::capability::Capability::Composition
         ) || refinement_form
         {
-            self.add_model_candidate_context(
-                row_index,
-                kind,
-                model_input,
-                &mut requirements,
-            )?;
+            self.add_model_candidate_context(row_index, kind, model_input, &mut requirements)?;
         }
         Ok(GeneratePackageCandidateContext {
             requirements,
@@ -2018,11 +1997,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 let composition = package
                     .composition(&row.claim, self.bounds, self.storage)
                     .map_err(|failure| {
-                        Self::composition_error(
-                            row_index,
-                            "composition declaration",
-                            failure,
-                        )
+                        Self::composition_error(row_index, "composition declaration", failure)
                     })?;
                 let failure = composition
                     .members(self.bounds, self.storage)
@@ -2062,11 +2037,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         self.storage,
                     )
                     .map_err(|failure| {
-                        Self::native_join_error(
-                            row_index,
-                            "refinement identity supply",
-                            failure,
-                        )
+                        Self::native_join_error(row_index, "refinement identity supply", failure)
                     })?;
                 let view = package.refinement_with_fairness(&row.claim).map_err(|_| {
                     GeneratePackageItemError::RouteContextRefused {
@@ -2206,11 +2177,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 self.storage,
             )
             .map_err(|failure| {
-                Self::native_join_error(
-                    row_index,
-                    "temporal fairness identity supply",
-                    failure,
-                )
+                Self::native_join_error(row_index, "temporal fairness identity supply", failure)
             })?;
         let subject = fsl_package::AnalysisView::temporal_subject(
             &view,
@@ -2233,11 +2200,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let fairness = view
             .temporal_clause_fairness_bounded(&row.claim, self.bounds, self.storage)
             .map_err(|failure| {
-                Self::fairness_error(
-                    row_index,
-                    "temporal fairness clause projection",
-                    failure,
-                )
+                Self::fairness_error(row_index, "temporal fairness clause projection", failure)
             })?;
         let claim = self.claim_context_for_row(row_index)?;
         let hybrid = hybrid_read.is_some_and(|hybrid_read| {
@@ -3390,8 +3353,7 @@ fn generate_admitted<E: GenerateExecutor>(
         (Ok(prepared), Ok(())) => prepared,
         (preparation, Err(failure)) => {
             if let Some(cause) = failure.cancel_cause() {
-                let registry =
-                    preparation.map_or_else(|_| Vec::new(), |(_, _, registry)| registry);
+                let registry = preparation.map_or_else(|_| Vec::new(), |(_, _, registry)| registry);
                 return cancelled_result(&request, Vec::new(), registry, cause, false);
             }
             return Err(failure);
@@ -4066,11 +4028,13 @@ fn cancellation_settlement(cause: CancelCause) -> GenerateSettlement {
     )
     .with_details(Some(serde_json::Map::from_iter([(
         "cause".to_owned(),
-        Value::String(match cause {
-            CancelCause::Requested => "requested",
-            CancelCause::Deadline => "deadline",
-        }
-        .to_owned()),
+        Value::String(
+            match cause {
+                CancelCause::Requested => "requested",
+                CancelCause::Deadline => "deadline",
+            }
+            .to_owned(),
+        ),
     )])));
     GenerateSettlement::from_diagnostic(GenerateTerminal::Incomplete, diagnostic)
 }
@@ -4264,10 +4228,8 @@ mod tests {
             let world = fixture::World::with(variant, &text);
             let request = fsl_package::EmitRequest::fixture().through_original_operation();
             let cancel = filament_exact::Cancel::new();
-            let mut owner = fsl_package::UseEmissionBudget::new(
-                fsl_package::EmitLimits::fixture(),
-                &cancel,
-            );
+            let mut owner =
+                fsl_package::UseEmissionBudget::new(fsl_package::EmitLimits::fixture(), &cancel);
             let emitted = fsl_package::source_emission_operation(world.package(), &mut owner)
                 .unwrap()
                 .emit(&request)
@@ -4283,8 +4245,10 @@ mod tests {
             )
             .unwrap();
             let admitted = read.admitted();
-            let identities = fsl_package::identity_rows(&emitted, admitted, bounds, storage).unwrap();
-            let equality = fsl_package::equality_witness(&emitted, admitted, bounds, storage).unwrap();
+            let identities =
+                fsl_package::identity_rows(&emitted, admitted, bounds, storage).unwrap();
+            let equality =
+                fsl_package::equality_witness(&emitted, admitted, bounds, storage).unwrap();
             let bare = fsl_package::BarePackage::new(admitted)
                 .with_supply(
                     fsl_package::BareSupply {
@@ -4326,12 +4290,7 @@ mod tests {
                 Err(GeneratePackageItemError::RouteContextUnavailable { row_index: at,
                     field: "admitted package model input for refinement selection" }) if at == row_index)
             );
-            let result = rows.candidate_context(
-                row_index,
-                &subject,
-                Some(&input),
-                None,
-            );
+            let result = rows.candidate_context(row_index, &subject, Some(&input), None);
             if open {
                 assert!(
                     matches!(result, Err(GeneratePackageItemError::RouteContextRefused { row_index: at,
@@ -4378,14 +4337,14 @@ mod tests {
                 // reservation of the identity supply.
                 let empty = StorageBudget::new(StorageClass::Workspace, 0);
                 let denied = GeneratePackageRequirementRows::with_supply(
-                    admitted, &identities, Some(&equality), bounds, &empty,
+                    admitted,
+                    &identities,
+                    Some(&equality),
+                    bounds,
+                    &empty,
                 );
-                let Err(error) = denied.candidate_context(
-                    row_index,
-                    &subject,
-                    Some(&input),
-                    None,
-                ) else {
+                let Err(error) = denied.candidate_context(row_index, &subject, Some(&input), None)
+                else {
                     panic!("the route's storage owner must stop the join");
                 };
                 assert!(
@@ -5894,8 +5853,7 @@ mod tests {
             let _reserved = storage
                 .reserve(storage.bound() - storage.live())
                 .expect("the test can reserve the remaining projection storage");
-            let Err(error) = package.route_context(row, 0, &subject, &bounds, &storage)
-            else {
+            let Err(error) = package.route_context(row, 0, &subject, &bounds, &storage) else {
                 panic!("exhausted live storage must stop the projection");
             };
             let original = error

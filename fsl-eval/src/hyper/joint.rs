@@ -124,7 +124,10 @@ impl<'r, 's> Joint<'r, 's> {
             return ExpansionFailure::allocation(*requested);
         }
         if let Some(HyperProductHalt::Atom(AtomStop::Unobservable(stop))) = slot.as_ref() {
-            if stop.allocation_requested.is_some() || stop.kernel.is_some() {
+            if matches!(
+                stop,
+                ExpansionFailure::Allocation { .. } | ExpansionFailure::Stopped(_)
+            ) {
                 return stop.clone();
             }
         }
@@ -134,16 +137,14 @@ impl<'r, 's> Joint<'r, 's> {
             }
         }
         if let Some(HyperProductHalt::Expansion { stop, .. }) = slot.as_ref() {
-            if stop.allocation_requested.is_some() || stop.kernel.is_some() {
+            if matches!(
+                stop,
+                ExpansionFailure::Allocation { .. } | ExpansionFailure::Stopped(_)
+            ) {
                 return stop.clone();
             }
         }
-        ExpansionFailure {
-            allocation_requested: None,
-            cause: STOPPED,
-            limit: None,
-            kernel: None,
-        }
+        ExpansionFailure::Fault(STOPPED)
     }
 
     /// Whether `ctx`'s bounds still admit work; a stop is recorded and
@@ -298,7 +299,10 @@ impl<'r, 's> Joint<'r, 's> {
     }
 
     /// The labels `μ` reads for `step`, which moves every component.
-    fn labels<'a>(&self, step: &'a HyperTransition) -> Result<Vec<StepLabel<'a>>, ExpansionFailure> {
+    fn labels<'a>(
+        &self,
+        step: &'a HyperTransition,
+    ) -> Result<Vec<StepLabel<'a>>, ExpansionFailure> {
         step.labels().ok_or_else(|| {
             self.record(HyperProductHalt::Fault(InternalFault::new(
                 "hyper-product",

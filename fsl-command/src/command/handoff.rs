@@ -495,7 +495,11 @@ pub(super) fn admit(
         let identity_bytes = read_file(intake, directory, &identity_file, true)?;
         let equality_bytes = read_file(intake, directory, &equality_file, true)?;
         let identities = identities(
-            &identity_bytes, read.package(), budget.bounds(), budget.storage(), &identity_file,
+            &identity_bytes,
+            read.package(),
+            budget.bounds(),
+            budget.storage(),
+            &identity_file,
         )?;
         let equality = fsl_package::ReadEqualityRows::read(
             &equality_bytes,
@@ -582,7 +586,11 @@ pub(super) fn admit(
     }
     let identity_bytes = read_file(intake, directory, "identities.json", false)?;
     let identities = identities(
-        &identity_bytes, &package, budget.bounds(), budget.storage(), "identities.json",
+        &identity_bytes,
+        &package,
+        budget.bounds(),
+        budget.storage(),
+        "identities.json",
     )?;
     let equality_bytes = if std::fs::symlink_metadata(
         intake.directory.join(directory).join("equality.json"),

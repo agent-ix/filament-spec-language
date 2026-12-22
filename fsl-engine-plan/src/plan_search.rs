@@ -165,9 +165,7 @@ pub enum PlanStopCause<E: std::fmt::Debug, T> {
     /// A family-specific semantic result stopped an evaluation.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original family cause retained in its native shared storage.
-    SharedFamilySemanticIncomplete(
-        fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
-    ),
+    SharedFamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// The original semantic cause retained in its native conjunction table.
     RetainedFamilySemanticIncomplete(T),
 }
@@ -330,7 +328,7 @@ pub enum PlanSearchError<E: std::fmt::Debug> {
     #[error("a transition key could not be encoded")]
     TransitionKey,
     /// Native expansion broke an invariant of the model system.
-    #[error("native model expansion failed: {}/{}", .0.cause.code(), .0.cause.cause())]
+    #[error("native model expansion failed: {}/{}", .0.catalog_code().code(), .0.catalog_code().cause())]
     Expansion(Box<ExpansionFailure>),
     /// The independent checker could not read the checked-package request.
     #[error("plan certificate checker input failed: {0}")]
@@ -519,7 +517,7 @@ pub(crate) fn admission(
                 if let fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) =
                     evaluation.as_ref()
                 {
-                    return Err(ExpansionFailure::from(stop.clone()));
+                    return Err(ExpansionFailure::Stopped(stop.clone()));
                 }
                 undetermined.get_or_insert(clause);
             }
@@ -1478,7 +1476,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 }
                 Ok(())
             }
-            ClauseOutcome::KernelStopped(stop) => Err(kernel_stop(self.ctx, stop.clone())),
+            ClauseOutcome::KernelStopped(stop) => Err(expansion_stop(
+                ExpansionFailure::Stopped(stop.clone()),
+                self.ctx,
+            )),
             ClauseOutcome::FamilyIncomplete(_) => Err(Stop::Cause(
                 self.ops
                     .retain_semantic_incomplete(outcome)
@@ -1627,7 +1628,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             NativeCandidateError::Identity(original) => {
                 Stop::Cause(self.ops.stop_cause(original.into(), self.ctx))
             }
-            NativeCandidateError::ContractStopped(stop) => kernel_stop(self.ctx, stop),
+            NativeCandidateError::ContractStopped(stop) => {
+                expansion_stop(ExpansionFailure::Stopped(stop), self.ctx)
+            }
             NativeCandidateError::Cancelled(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
             NativeCandidateError::Expansion(stop) => match self.request.cancel.cause() {
                 Some(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
@@ -3025,10 +3028,28 @@ pub(crate) fn limit_reached<E: std::fmt::Debug, T>(
 
 /// An expansion stop: a kernel stop keeps its own cause; any other stop is a
 /// failure of the model system.
-fn expansion_stop<E: std::fmt::Debug, T>(stop: ExpansionFailure, ctx: &EvalContext<'_>) -> Stop<E, T> {
-    match stop.into_kernel_stop() {
-        Ok(kernel) => kernel_stop(ctx, kernel),
-        Err(stop) => Stop::Error(PlanSearchError::expansion(stop)),
+fn expansion_stop<E: std::fmt::Debug, T>(
+    stop: ExpansionFailure,
+    ctx: &EvalContext<'_>,
+) -> Stop<E, T> {
+    let _ = ctx;
+    match stop {
+        ExpansionFailure::Stopped(record) => match record.cause {
+            fsl_foundation::stop_record::StopCause::Cancelled => Stop::Cause(
+                PlanStopCause::Cancelled(filament_exact::CancelCause::Requested),
+            ),
+            fsl_foundation::stop_record::StopCause::Deadline => Stop::Cause(
+                PlanStopCause::Cancelled(filament_exact::CancelCause::Deadline),
+            ),
+            _ => Stop::Cause(PlanStopCause::LimitReached {
+                limit: record.setting.unwrap_or(record.cause.as_str()),
+                value: record.bound.unwrap_or_default(),
+                setting: record.setting.unwrap_or_default().to_owned(),
+            }),
+        },
+        stop @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+            Stop::Error(PlanSearchError::expansion(stop))
+        }
     }
 }
 

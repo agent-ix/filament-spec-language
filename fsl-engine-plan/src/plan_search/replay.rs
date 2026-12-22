@@ -805,7 +805,7 @@ fn selected_outcome<R, O: PlanOperations<R>>(
                 ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {}
                 ClauseOutcome::KernelStopped(stop) => {
                     return Err(PlanSearchError::rule_stopped(
-                        PolicyStateError::from(stop.clone()).into(),
+                        PolicyStateError::Stopped(stop.clone()).into(),
                     ));
                 }
                 ClauseOutcome::FamilyIncomplete(_) => {
@@ -852,10 +852,8 @@ fn native_failure<R, O: PlanOperations<R>>(
     stop: fsl_eval::simulation::ExpansionFailure,
     ctx: &EvalContext<'_>,
 ) -> PlanSearchError<O::Stop> {
-    match stop.into_kernel_stop() {
-        Ok(kernel) => kernel_failure::<R, O>(ops, kernel, ctx),
-        Err(stop) => PlanSearchError::expansion(stop),
-    }
+    let _ = (ops, ctx);
+    PlanSearchError::expansion(stop)
 }
 
 /// A kernel stop as the replay's stop: cancellation and each bound keep their

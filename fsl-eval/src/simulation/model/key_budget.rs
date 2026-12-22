@@ -10,7 +10,9 @@ use std::cell::RefCell;
 
 use ix_trace_rs::implements;
 
-use filament_exact::{Bounds, Cancel, Stop, StorageBudget, StorageClass, StorageLease, ValueLimits};
+use filament_exact::{
+    Bounds, Cancel, Stop, StorageBudget, StorageClass, StorageLease, ValueLimits,
+};
 use fsl_foundation::stop_record::StopRecord;
 
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -60,7 +62,9 @@ impl From<Stop> for ModelKeyError {
         match crate::simulation::ExpansionFailure::from_stop(stop) {
             crate::simulation::ExpansionFailure::Stopped(stop) => Self::Stopped(stop),
             crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
-                Self::Encoding(EncodingRefusal::Allocation { requested: requested_bytes })
+                Self::Encoding(EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                })
             }
             crate::simulation::ExpansionFailure::Fault(_) => Self::Unsupported("kernel fault"),
         }
@@ -411,8 +415,14 @@ impl<'a> KeyScope<'a> {
         self.admission.poll()?;
         result.map_err(|failure| match failure {
             crate::simulation::ExpansionFailure::Stopped(stop) => ModelKeyError::Stopped(stop),
-            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => ModelKeyError::Encoding(EncodingRefusal::Allocation { requested: requested_bytes }),
-            crate::simulation::ExpansionFailure::Fault(_) => ModelKeyError::Unsupported("model copy admission"),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                ModelKeyError::Encoding(EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                })
+            }
+            crate::simulation::ExpansionFailure::Fault(_) => {
+                ModelKeyError::Unsupported("model copy admission")
+            }
         })
     }
 
@@ -459,8 +469,14 @@ impl KeyPolicy for KeyScope<'_> {
     }
     fn fail(&self, error: ModelKeyError) -> crate::simulation::ExpansionFailure {
         let marker = match &error {
-            ModelKeyError::Stopped(stop) => crate::simulation::ExpansionFailure::Stopped(stop.clone()),
-            ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }) => crate::simulation::ExpansionFailure::Allocation { requested_bytes: *requested },
+            ModelKeyError::Stopped(stop) => {
+                crate::simulation::ExpansionFailure::Stopped(stop.clone())
+            }
+            ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }) => {
+                crate::simulation::ExpansionFailure::Allocation {
+                    requested_bytes: *requested,
+                }
+            }
             _ => super::walk::stop(super::BROKEN),
         };
         self.refused.borrow_mut().get_or_insert(error);

@@ -356,7 +356,7 @@ impl ModelSystem<'_> {
         }
         ctx.bounds()
             .poll()
-            .map_err(|stop| ClockDomainRefusal::Stopped(super::walk::stopped(stop)))?;
+            .map_err(|stop| ClockDomainRefusal::Stopped(ExpansionFailure::from_stop(stop)))?;
         let mut cache = self
             .clock_candidates
             .lock()
@@ -549,7 +549,7 @@ impl ModelSystem<'_> {
             PlaceIdentity::population_with(reference.text(), bounds, storage).map_err(|error| {
                 match error {
                     PopulationProjectionError::Stopped(stop) => {
-                        ClockChoiceFailure::Stopped(super::walk::stopped(stop))
+                        ClockChoiceFailure::Stopped(ExpansionFailure::from_stop(stop))
                     }
                     PopulationProjectionError::Identity(_) => {
                         ClockChoiceFailure::Native(ClockDomainRefusal::InvalidAdmittedSeed)
@@ -660,7 +660,7 @@ impl ModelSystem<'_> {
                     ) {
                         Ok(node) => Some(node),
                         Err(filament_exact::Stop::Semantic(_)) => None,
-                        Err(stop) => return Err(super::walk::stopped(stop).into()),
+                        Err(stop) => return Err(ExpansionFailure::from_stop(stop).into()),
                     }
                 }
             };
@@ -980,10 +980,10 @@ mod tests {
         );
         assert!(
             matches!(&refused, Err(ClockDomainRefusal::Stopped(stop))
-                if matches!(
-                    stop.kernel.as_deref(),
-                    Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
-                )),
+            if matches!(
+                stop.kernel.as_deref(),
+                Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+            )),
             "an unfunded construction is the storage stop: {refused:?}"
         );
 
@@ -996,10 +996,10 @@ mod tests {
         );
         assert!(
             matches!(&cancelled, Err(ClockDomainRefusal::Stopped(stop))
-                if matches!(
-                    stop.kernel.as_deref(),
-                    Some(Stop::Cancelled { cause: CancelCause::Deadline })
-                )),
+            if matches!(
+                stop.kernel.as_deref(),
+                Some(Stop::Cancelled { cause: CancelCause::Deadline })
+            )),
             "a cancelled route keeps its cause: {cancelled:?}"
         );
         assert!(system.clock_candidates.lock().expect("cache").is_empty());

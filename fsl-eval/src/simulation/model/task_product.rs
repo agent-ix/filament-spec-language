@@ -10,14 +10,14 @@ use filament_checked::model::task::{
     CheckedTaskSet as TaskSet, Criticality, SchedulingPolicy, Task, Wcet,
 };
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{Rational, Stop, StorageBox};
+use filament_exact::{Rational, Stop, StopRecord, StorageBox};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::try_sort_by;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
 
-use super::{GuardedStep, ModelKeyError, TimedState, TimedStop, TimedSystem};
+use super::{ExpansionFailure, GuardedStep, ModelKeyError, TimedState, TimedStop, TimedSystem};
 use crate::context::EvalContext;
 use crate::temporal::Numbers;
 
@@ -130,9 +130,7 @@ pub struct TaskProductPlan<'a> {
 /// fixed-work premises hold. This is a projection over the provider record.
 pub(crate) fn fixed_work(task: &Task) -> Option<&Rational> {
     match (task.wcet(), task.criticality()) {
-        (Wcet::Single(wcet), Criticality::Lo)
-            if task.bcet() == wcet && positive(wcet) =>
-        {
+        (Wcet::Single(wcet), Criticality::Lo) if task.bcet() == wcet && positive(wcet) => {
             Some(wcet)
         }
         (Wcet::Dual { lo, hi }, Criticality::Hi)
@@ -384,13 +382,7 @@ pub enum TaskProductStateKeyRefusal {
     TransitionIdentity,
     /// A bounded comparison or rendering stopped under the caller's bounds.
     #[error("keying the task-product state stopped")]
-    Stopped(Stop),
-}
-
-impl From<Stop> for TaskProductStateKeyRefusal {
-    fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
-    }
+    Stopped(StopRecord),
 }
 
 /// Why a concrete task-product move could not be expanded exactly.
@@ -785,13 +777,17 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             let live = self
                 .source
                 .live(place, state.source.discrete(), ctx)
-                .map_err(|stop| match stop.into_kernel_stop() {
-                    Ok(stop) => TaskProductStateKeyRefusal::Stopped(stop),
-                    Err(_) => TaskProductStateKeyRefusal::Source(
-                        fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
-                            "timed source clock place".to_owned(),
-                        ),
-                    ),
+                .map_err(|stop| match stop {
+                    ExpansionFailure::Stopped(record) => {
+                        TaskProductStateKeyRefusal::Stopped(record)
+                    }
+                    ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
+                        TaskProductStateKeyRefusal::Source(
+                            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
+                                "timed source clock place".to_owned(),
+                            ),
+                        )
+                    }
                 })?;
             if !live {
                 key.push('-');
@@ -1041,8 +1037,8 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 let occurrence = state.occurrences[bound.task_index];
                 let deadline = numbers.add(&state.now, task.deadline()).map_err(stopped)?;
                 let deadline = held(deadline, ctx).map_err(stopped)?;
-                let jitter = held(numbers.copy(task.jitter()).map_err(stopped)?, ctx)
-                    .map_err(stopped)?;
+                let jitter =
+                    held(numbers.copy(task.jitter()).map_err(stopped)?, ctx).map_err(stopped)?;
                 let identity = TaskTransitionIdentity {
                     action: TaskTransitionAction::Activate,
                     task_set: self.plan.task_set.name().to_owned(),
@@ -1380,7 +1376,11 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         ctx: &mut EvalContext<'_>,
         mut observe: impl FnMut(usize, &TaskProductState) -> Result<(), TaskProductReplayRefusal>,
     ) -> Result<Vec<TaskProductState>, TaskProductReplayRefusal> {
-        let stopped = |stop: Stop| TaskProductReplayRefusal::TimedSource(TimedStop::from(stop));
+        let stopped = |stop: StopRecord| {
+            TaskProductReplayRefusal::TimedSource(TimedStop::Expansion(ExpansionFailure::Stopped(
+                stop,
+            )))
+        };
         let moved = |refusal: TaskProductMoveRefusal| match refusal {
             TaskProductMoveRefusal::TimedSource(stop) => {
                 TaskProductReplayRefusal::TimedSource(stop)

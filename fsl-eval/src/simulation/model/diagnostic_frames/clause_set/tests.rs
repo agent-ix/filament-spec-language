@@ -28,12 +28,14 @@ fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
         EmitLimits::fixture(),
     )
     .expect("strict package with two claims on one structural node");
-    let (bounds, storage) = V2ReadLimits::fixture()
-        .execution_resources(&filament_exact::Cancel::new());
-    let identities = fsl_package::identity_rows(read.emission(), read.admitted(), &bounds, &storage)
-        .expect("original identity rows");
-    let equality = fsl_package::equality_witness(read.emission(), read.admitted(), &bounds, &storage)
-        .expect("original equality witness");
+    let (bounds, storage) =
+        V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
+    let identities =
+        fsl_package::identity_rows(read.emission(), read.admitted(), &bounds, &storage)
+            .expect("original identity rows");
+    let equality =
+        fsl_package::equality_witness(read.emission(), read.admitted(), &bounds, &storage)
+            .expect("original equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -50,12 +52,7 @@ fn projected(names: [&str; 2]) -> Vec<ProjectedClause> {
         .into_iter()
         .map(|declaration| {
             let clause = bare
-                .project_state_clause(
-                    &declaration.identity,
-                    &declaration.name,
-                    &bounds,
-                    &storage,
-                )
+                .project_state_clause(&declaration.identity, &declaration.name, &bounds, &storage)
                 .expect("original projection");
             ProjectedClause {
                 declaration,

@@ -144,7 +144,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         if self.program.activation_slot.is_none() {
             return Ok(None);
         }
-        let value = instance.trigger.as_ref().and_then(|bound| bound.value.as_ref());
+        let value = instance
+            .trigger
+            .as_ref()
+            .and_then(|bound| bound.value.as_ref());
         super::frame_value(value, ctx).map(Some)
     }
 
@@ -203,7 +206,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ) -> Result<Decided, ExpansionFailure> {
         let evaluation = self.evaluate_expression(body, frame, model, ctx)?;
         let outcome = match evaluation.outcome {
-            FamilyOutcome::Evaluated(Outcome::Completed(value)) => return Ok(Decided::Value(value)),
+            FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
+                return Ok(Decided::Value(value))
+            }
             outcome => outcome,
         };
         match verdict(outcome, evaluation.location.as_ref()) {
@@ -382,10 +387,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let count = template.registration.len();
         let (protocol, instance_over) = {
             let instance = Self::instance(next, ordinal)?;
-            (
-                Self::protocol_values(instance, ctx)?,
-                instance.over.clone(),
-            )
+            (Self::protocol_values(instance, ctx)?, instance.over.clone())
         };
         for (key, mut registration) in waiting {
             // `[trigger, protocol captures, registration captures, over]`.
@@ -410,7 +412,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 match self.decide_template(template, initializer, frame, next, ctx)? {
                     Decided::Value(value) => {
                         let enc = value_enc(&value, self.model.typing());
-                        registration.captures.push(Bound::retained(value, enc, ctx)?);
+                        registration
+                            .captures
+                            .push(Bound::retained(value, enc, ctx)?);
                     }
                     Decided::Undecided(finding) => {
                         findings.push(*finding);
@@ -528,7 +532,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             expired,
         ));
         if retry {
-            self.cend(state, ordinal, path, (template, registration), gathered, ctx)?;
+            self.cend(
+                state,
+                ordinal,
+                path,
+                (template, registration),
+                gathered,
+                ctx,
+            )?;
         }
         if compensating.count >= template.attempts || Self::closed(instance, template) {
             return Ok(());
@@ -666,7 +677,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         } = of;
         let values = self
             .model
-            .values_of(&template.attempt_type, &state.model, &mut gathered.budget, ctx)?
+            .values_of(
+                &template.attempt_type,
+                &state.model,
+                &mut gathered.budget,
+                ctx,
+            )?
             .ok_or_else(|| ProtocolRefusal::fault("an-attempt-type-is-bounded"))?;
         let earlier = if retry && template.keeps_attempt {
             let held = compensating
@@ -720,7 +736,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ) -> Result<(), ExpansionFailure> {
         let records = if template.reads_recovery {
             self.model
-                .values_of(&template.recovery_type, &state.model, &mut gathered.budget, ctx)?
+                .values_of(
+                    &template.recovery_type,
+                    &state.model,
+                    &mut gathered.budget,
+                    ctx,
+                )?
                 .ok_or_else(|| ProtocolRefusal::fault("a-recovery-type-is-bounded"))?
                 .into_iter()
                 .map(Some)

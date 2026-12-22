@@ -28,7 +28,7 @@ use super::{
     ModelSimState, ModelSystem, BROKEN,
 };
 use crate::context::EvalContext;
-use crate::simulation::expansion::{ExpansionLimit, ExpansionFailure};
+use crate::simulation::expansion::{ExpansionFailure, ExpansionLimit};
 use crate::simulation::key;
 use crate::simulation::subject::InitialStateRefusal;
 use crate::temporal::UndefinedCause;
@@ -71,7 +71,10 @@ enum InitialSource<'s, 'a> {
 impl GeneratedInitial<'_, '_> {
     /// The next initial state under the bounds of `ctx`; a stop ends them.
     #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-752-AC-12")]
-    pub fn pull(&mut self, ctx: &EvalContext<'_>) -> Option<Result<ModelSimState, ExpansionFailure>> {
+    pub fn pull(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, ExpansionFailure>> {
         match &mut self.source {
             InitialSource::Domain(states) => {
                 let state = states.next_with(ctx)?;
@@ -552,7 +555,10 @@ impl<'a> ModelSystem<'a> {
 
     /// The initial states, in the order the system was given them, built
     /// under the bounds of `ctx` on the first call.
-    pub fn initial_states(&self, ctx: &EvalContext<'_>) -> Result<&[ModelSimState], ExpansionFailure> {
+    pub fn initial_states(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<&[ModelSimState], ExpansionFailure> {
         if let Some(initial) = self.initial_all.get() {
             return Ok(initial);
         }
@@ -747,7 +753,7 @@ impl<'a> ModelSystem<'a> {
                     let value =
                         filament_exact::StorageBox::admitted(value, ctx.bounds(), ctx.builder())
                             .map_err(|stop| {
-                                InitialStateRefusal::Expansion(super::walk::stopped(stop))
+                                InitialStateRefusal::Expansion(ExpansionFailure::from_stop(stop))
                             })?;
                     generated.write_field(
                         &factor.population,
@@ -768,9 +774,9 @@ impl<'a> ModelSystem<'a> {
                         ctx,
                     ) {
                         Ok(bytes) => Ok(Some(bytes)),
-                        Err(super::ModelKeyError::Stopped(stopped)) => {
-                            Err(InitialStateRefusal::Expansion(ExpansionFailure::from(stopped)))
-                        }
+                        Err(super::ModelKeyError::Stopped(stopped)) => Err(
+                            InitialStateRefusal::Expansion(ExpansionFailure::from(stopped)),
+                        ),
                         Err(_) => Ok(None),
                     };
                     let comparison = match admitted.symmetry.filter(|group| !group.is_trivial()) {
@@ -914,7 +920,6 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
     ) -> Result<Option<(Vec<u8>, InitialRecipe<'s>)>, InitialStateRefusal> {
         let expansion = |error| InitialStateRefusal::Expansion(construction_stop(error));
-        let stopped = |stop| InitialStateRefusal::Expansion(super::walk::stopped(stop));
         let exhausted = current
             .as_ref()
             .is_some_and(|(plan, next)| *next >= plan.combinations);
@@ -1436,9 +1441,11 @@ fn reading(
             // A cancellation is never a reading: it ends the walk with the
             // cause observed.
             Outcome::Stopped(stop @ Stop::Cancelled { .. }) => {
-                return Err(super::walk::stopped(stop))
+                return Err(ExpansionFailure::from_stop(stop))
             }
-            Outcome::Stopped(stop) => RowReading::Undetermined(ClauseOutcome::KernelStopped(stop)),
+            Outcome::Stopped(stop) => {
+                RowReading::Undetermined(ClauseOutcome::from_kernel_stop(stop, location.cloned()))
+            }
         }),
         FamilyOutcome::FamilyEvaluated(family) => Ok(match family {
             FamilyResult::Refused(cause) => {

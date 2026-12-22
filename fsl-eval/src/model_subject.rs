@@ -26,6 +26,7 @@ use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
 use crate::simulation::protocol::{ResolvedMemory, StepReads};
 use crate::simulation::ExpansionFailure;
@@ -108,7 +109,7 @@ pub enum AtomStop {
     /// The kernel stopped the state's observation or the evaluation: a value
     /// limit, a storage limit or a cancellation, carried unchanged (ADR-014
     /// TR-5).
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// The clause produced a semantic incomplete result rather than a kernel
     /// stop (FR-090-AC-27).
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
@@ -125,7 +126,18 @@ pub enum AtomStop {
 
 impl From<Stop> for AtomStop {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        match ExpansionFailure::from_stop(stop) {
+            ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                })
+            }
+            ExpansionFailure::Fault(_) => Self::Fault(InternalFault::new(
+                "model-letters",
+                "stopped-outcome-is-a-stop",
+            )),
+        }
     }
 }
 
@@ -173,13 +185,12 @@ impl From<AtomStop> for LetterStop {
                 "model-letters",
                 refused_invariant(&outcome),
             )),
-            AtomStop::Unobservable(ExpansionFailure {
-                allocation_requested: Some(requested),
-                ..
-            }) => Self::NativeConstruction(Box::new(ClauseOutcome::Allocation {
-                requested,
-                location: None,
-            })),
+            AtomStop::Unobservable(ExpansionFailure::Allocation { requested_bytes }) => {
+                Self::NativeConstruction(Box::new(ClauseOutcome::Allocation {
+                    requested: requested_bytes,
+                    location: None,
+                }))
+            }
             AtomStop::Unobservable(stop) => Self::Fault(InternalFault::new(
                 "model-letters",
                 if stop.is_internal_failure() {

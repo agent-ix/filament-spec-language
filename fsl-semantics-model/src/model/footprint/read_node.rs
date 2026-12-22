@@ -454,6 +454,7 @@ pub fn reference_literals_of<'a, N: ReadNode<'a>>(root: N) -> Vec<(EffectiveId, 
         Err(
             FootprintDerivationError::Refused(_)
             | FootprintDerivationError::Stopped(_)
+            | FootprintDerivationError::Allocation { .. }
             | FootprintDerivationError::Fault(_),
         ) => {
             unreachable!("the unbounded literal collection neither refuses nor stops")

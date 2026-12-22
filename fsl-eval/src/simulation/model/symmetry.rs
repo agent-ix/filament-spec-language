@@ -111,7 +111,9 @@ impl ModelSystem<'_> {
 fn default_symmetry_stop(error: ModelKeyExpansionError) -> ExpansionFailure {
     match error {
         ModelKeyExpansionError::Expansion(stop) => stop,
-        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => ExpansionFailure::Stopped(stop),
+        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
+            ExpansionFailure::Stopped(stop)
+        }
         ModelKeyExpansionError::Key(_) => stop(BROKEN),
     }
 }
@@ -229,9 +231,9 @@ fn completed(outcome: Outcome<Value>) -> Result<Value, ExpansionFailure> {
 /// A native buffer for `count` values, refused as an allocation stop.
 fn buffer<T>(count: usize) -> Result<Vec<T>, ExpansionFailure> {
     let mut buffer = Vec::new();
-    buffer
-        .try_reserve_exact(count)
-        .map_err(|_| ExpansionFailure::allocation(count.saturating_mul(std::mem::size_of::<T>())))?;
+    buffer.try_reserve_exact(count).map_err(|_| {
+        ExpansionFailure::allocation(count.saturating_mul(std::mem::size_of::<T>()))
+    })?;
     Ok(buffer)
 }
 

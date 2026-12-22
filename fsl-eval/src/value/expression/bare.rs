@@ -449,7 +449,7 @@ pub(super) fn refusal(package: &BarePackage<'_>, failure: BareSelectionFailure) 
     // A stopped read (cancellation, a value limit, storage) is the caller's
     // stop, never a selection view or a fault.
     if let Some(stop) = selection_stop(&failure) {
-        return package_stop(stop);
+        return CallFailure::Stopped(Box::new(stop));
     }
     match failure.into_view(package.package().name()) {
         Ok(view) => unsupported_projection(&view),
@@ -480,7 +480,7 @@ fn clock_declarations(
                     locus: CallAdmissionLocus::Package,
                 }),
             )),
-            AdmissionFailure::Stopped(stop) => package_stop(stop),
+            AdmissionFailure::Stopped(stop) => CallFailure::Stopped(Box::new(stop)),
         })
 }
 
@@ -1799,9 +1799,33 @@ pub(super) fn copy_frame(
 /// `parameter`: a cancellation keeps its cause, every other stop names the
 /// argument whose admission it interrupted.
 pub(super) fn call_stop(parameter: usize, stop: Stop) -> CallFailure {
-    match stop {
-        Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
-        stop => CallFailure::Storage { parameter, stop },
+    let setting = match &stop {
+        Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { class, .. }) => match class {
+            filament_exact::StorageClass::Workspace => "storage.workspace_bytes",
+            filament_exact::StorageClass::Builder => "storage.builder_bytes",
+            filament_exact::StorageClass::Pending => "storage.pending_bytes",
+            filament_exact::StorageClass::Retained => "storage.retained_bytes",
+            filament_exact::StorageClass::Cache => "storage.cache_bytes",
+        },
+        _ => "storage.session_bytes",
+    };
+    match StopRecord::from_kernel(stop, setting) {
+        Ok(record) => CallFailure::Stopped(Box::new(record)),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+            CallFailure::Storage { parameter, stop }
+        }
+    }
+}
+
+/// Record a kernel stop that ended a package join before its body ran.
+pub(crate) fn stopped_evaluation(stop: Stop, ctx: &EvalContext<'_>) -> Evaluation {
+    let record = ctx.stop_record(stop.clone(), None).map(Box::new);
+    Evaluation {
+        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
+        location: None,
+        losses: Vec::new(),
+        stop: record,
+        peak_live_occurrences: 0,
     }
 }
 
@@ -2226,7 +2250,9 @@ fn evaluate_projected_state_predicate(
         .enumerate()
         .any(|(position, (_, slot))| position != *slot)
     {
-        return Err(fault("state-graph-parameters-take-their-slots-in-order"));
+        return Err(CallFailure::Fault(fault(
+            "state-graph-parameters-take-their-slots-in-order",
+        )));
     }
     // The source route evaluates a state-graph predicate as a state-clause
     // body (`Machine::with_pre`, no observations of its own), so its field
@@ -3279,7 +3305,7 @@ pub(crate) fn evaluate_terminal_predicate(
     };
     let bindings = if predicate.reads_self() {
         vec![Value::Reference(self_object.ok_or_else(|| {
-            InternalFault::new("FR-124", "terminal-self-object")
+            CallFailure::Fault(InternalFault::new("FR-124", "terminal-self-object"))
         })?)]
     } else {
         Vec::new()
@@ -3294,6 +3320,22 @@ pub(crate) fn evaluate_terminal_predicate(
 /// The caller's stop a selection failure carries when its read stopped, so
 /// the stop is reported as a stop and never as a fault.
 pub(crate) fn selection_stop(failure: &BareSelectionFailure) -> Option<StopRecord> {
+    let stop = selection_kernel_stop(failure)?;
+    let setting = match &stop {
+        Stop::ValueLimit { limit, .. } => fsl_foundation::stop_record::limit_setting(*limit),
+        Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { class, .. }) => match class {
+            filament_exact::StorageClass::Workspace => "storage.workspace_bytes",
+            filament_exact::StorageClass::Builder => "storage.builder_bytes",
+            filament_exact::StorageClass::Pending => "storage.pending_bytes",
+            filament_exact::StorageClass::Retained => "storage.retained_bytes",
+            filament_exact::StorageClass::Cache => "storage.cache_bytes",
+        },
+        _ => "storage.session_bytes",
+    };
+    StopRecord::from_kernel(stop, setting).ok()
+}
+
+pub(crate) fn selection_kernel_stop(failure: &BareSelectionFailure) -> Option<Stop> {
     match failure {
         BareSelectionFailure::Slot(fsl_package_read::SlotSelectionFailure::Stopped(stop)) => {
             Some(stop.clone())
@@ -3354,7 +3396,7 @@ pub(crate) fn evaluate_model_relation_tuple(
     let body = match package.project_model_relation(&form, ctx.bounds(), ctx.builder()) {
         Ok(body) => body,
         Err(failure) => {
-            return match selection_stop(&failure) {
+            return match selection_kernel_stop(&failure) {
                 Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
                 None => Err(fault()),
             };
@@ -3381,7 +3423,7 @@ pub(crate) fn evaluate_model_relation_tuple(
     let world = match package.world(ctx.bounds(), ctx.builder()) {
         Ok(world) => world,
         Err(failure) => {
-            return match selection_stop(&failure) {
+            return match selection_kernel_stop(&failure) {
                 Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
                 None => Err(fault()),
             };

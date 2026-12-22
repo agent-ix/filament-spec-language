@@ -668,7 +668,7 @@ pub enum HyperProductHalt {
     },
     /// The kernel stopped an atom's evaluation: a value limit, a storage
     /// limit or a physical failure. A cancellation is [`Self::Cancelled`].
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// The selected state constraint has no value at a component state.
     ConstraintUndefined(UndefinedCause),
     /// A constraint evaluation returned a semantic incomplete cause.
@@ -694,11 +694,32 @@ pub enum HyperProductHalt {
 }
 
 impl From<Stop> for HyperProductHalt {
-    /// A cancellation keeps its cause; any other stop is carried unchanged.
+    /// A cancellation keeps its cause; any other stop is carried canonically.
     fn from(stop: Stop) -> Self {
-        match stop {
-            Stop::Cancelled { cause } => Self::Cancelled(cause),
-            other => Self::Stopped(other),
+        match crate::simulation::expansion::ExpansionFailure::from_stop(stop) {
+            crate::simulation::expansion::ExpansionFailure::Stopped(record) => Self::from(record),
+            crate::simulation::expansion::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Encoding(EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                })
+            }
+            crate::simulation::expansion::ExpansionFailure::Fault(_) => {
+                Self::Fault(InternalFault::new("hyper-product", "kernel-stop-is-a-stop"))
+            }
+        }
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for HyperProductHalt {
+    fn from(record: fsl_foundation::stop_record::StopRecord) -> Self {
+        match record.cause {
+            fsl_foundation::stop_record::StopCause::Cancelled => {
+                Self::Cancelled(CancelCause::Requested)
+            }
+            fsl_foundation::stop_record::StopCause::Deadline => {
+                Self::Cancelled(CancelCause::Deadline)
+            }
+            _ => Self::Stopped(record),
         }
     }
 }

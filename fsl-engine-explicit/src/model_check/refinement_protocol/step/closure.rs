@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The protocol closure's discovery index is separate from exact replay witnesses.
 use super::{
-    charge_closure_path, fault, protocol_class, protocol_key_verdict,
-    AbstractProtocolSystem, Budget, EvalContext, ModelCheckLimit, ModelFinding, ProtocolCandidate,
-    ProtocolTrace, RefinementRead, StepVerdict,
+    charge_closure_path, fault, protocol_class, protocol_key_verdict, AbstractProtocolSystem,
+    Budget, EvalContext, ModelCheckLimit, ModelFinding, ProtocolCandidate, ProtocolTrace,
+    RefinementRead, StepVerdict,
 };
 use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
 use fsl_replay_base::model_check::spill::{Resident, Scratch, SeenSet, SpillStorageError};

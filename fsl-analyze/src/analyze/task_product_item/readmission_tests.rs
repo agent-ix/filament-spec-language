@@ -98,11 +98,8 @@ fn candidate(
     .unwrap_or_else(|error| std::panic::panic_any(error));
     let check_root = TestRoot::new();
     let mut check_exec = check_root.exec();
-    let outcome = crate::zone_check::check_task_product(
-        &product,
-        &mut check_exec,
-    )
-    .unwrap_or_else(|error| std::panic::panic_any(error));
+    let outcome = crate::zone_check::check_task_product(&product, &mut check_exec)
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) = outcome else {
         panic!("the one-shot overload has a real miss");
     };
@@ -272,11 +269,8 @@ fn a_readmission_stop_keeps_the_index_native_limit_and_entered_stage() {
         let (_, candidate) = candidate(&world);
         let check_root = TestRoot::new();
         let mut check_exec = check_root.exec();
-        let outcome = crate::zone_check::check_task_product(
-            &product,
-            &mut check_exec,
-        )
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+        let outcome = crate::zone_check::check_task_product(&product, &mut check_exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let root = TestRoot::new();
         let mut exec = root.exec();
         readmitted_report(
@@ -359,10 +353,8 @@ fn a_readmission_stop_keeps_the_index_native_limit_and_entered_stage() {
             stop_address
         );
         let cancel = filament_exact::Cancel::new();
-        let route_root = analysis::AnalyzeLimits::published(
-            analysis::DeadlineSupply::Unbounded,
-        )
-        .route_root(&cancel);
+        let route_root = analysis::AnalyzeLimits::published(analysis::DeadlineSupply::Unbounded)
+            .route_root(&cancel);
         let exec = route_root.exec();
         let (records, counterexamples, recording_settlements) =
             analysis::split_records_over_retaining(records, Some(&world.package), &exec);

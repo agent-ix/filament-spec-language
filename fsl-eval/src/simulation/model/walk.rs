@@ -24,7 +24,7 @@ use super::{
     EXHAUSTED,
 };
 use crate::context::EvalContext;
-use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionFailure};
+use crate::simulation::expansion::{Expansion, ExpansionFailure, ExpansionLimit};
 use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
 
 /// Retain original chooser paths/population metadata through the same actual
@@ -70,40 +70,33 @@ pub(super) const fn stop(cause: filament_semantic_value::catalog::CatalogCode) -
 /// that ran out.
 pub(super) fn exhausted(limit: ExpansionLimit, bound: u64, needed: u64) -> ExpansionFailure {
     let (cause, setting, unit) = match limit {
-        ExpansionLimit::ValueLimit(kind) => (StopCause::ValueLimit, fsl_foundation::stop_record::limit_setting(kind), StopUnit::of_limit(kind)),
-        ExpansionLimit::Storage(class) => {
-            (StopCause::StorageLimit, storage_limit_name(class), StopUnit::Bytes)
-        }
-        ExpansionLimit::MaxCandidates => (StopCause::SearchLimit, "expansion.max_candidates", StopUnit::Count),
+        ExpansionLimit::ValueLimit(kind) => (
+            StopCause::ValueLimit,
+            fsl_foundation::stop_record::limit_setting(kind),
+            StopUnit::of_limit(kind),
+        ),
+        ExpansionLimit::Storage(class) => (
+            StopCause::StorageLimit,
+            storage_limit_name(class),
+            StopUnit::Bytes,
+        ),
+        ExpansionLimit::MaxCandidates => (
+            StopCause::SearchLimit,
+            "expansion.max_candidates",
+            StopUnit::Count,
+        ),
     };
     let mut record = StopRecord::named_limit(cause, setting, bound, u128::from(needed), unit);
     record.needed = Some(fsl_foundation::stop_record::StopNeeded {
-        amount: filament_exact::Needed::Exact(needed), unit,
+        amount: filament_exact::Needed::Exact(needed),
+        unit,
     });
     ExpansionFailure::Stopped(record)
 }
 
-/// The expansion's stop for a kernel `stop`: cancellation keeps the cause the
-/// handle observed, and a value or storage bound keeps its limit, bound and
-/// needed amount.
-pub(super) trait IntoExpansionFailure {
-    fn into_expansion_failure(self) -> ExpansionFailure;
-}
-
-impl IntoExpansionFailure for StopRecord {
-    fn into_expansion_failure(self) -> ExpansionFailure {
-        ExpansionFailure::Stopped(self)
-    }
-}
-
-impl IntoExpansionFailure for filament_exact::Stop {
-    fn into_expansion_failure(self) -> ExpansionFailure {
-        ExpansionFailure::from_stop(self)
-    }
-}
-
-pub(super) fn stopped(stop: impl IntoExpansionFailure) -> ExpansionFailure {
-    stop.into_expansion_failure()
+/// Keep a caller-owned canonical record as the expansion's exact stop.
+pub(super) fn stopped(record: StopRecord) -> ExpansionFailure {
+    ExpansionFailure::Stopped(record)
 }
 
 /// Poll the route's cancellation.
@@ -112,7 +105,9 @@ pub(super) fn stopped(stop: impl IntoExpansionFailure) -> ExpansionFailure {
 ///
 /// The expansion stop carrying the observed cancel or deadline cause.
 pub(super) fn poll(ctx: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
-    ctx.bounds().poll().map_err(stopped)
+    ctx.bounds()
+        .poll()
+        .map_err(|record| ExpansionFailure::Stopped(record))
 }
 
 /// The candidates one expansion has generated, against its bound
@@ -211,10 +206,14 @@ impl CandidateCount {
     }
 
     #[implements("FR-226-AC-13")]
-    fn charge_count(&mut self, count: u64, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionFailure> {
+    fn charge_count(
+        &mut self,
+        count: u64,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
         if let Err(stop) = ctx.begin_dispatch() {
             self.remember_diagnostic_stop(fsl_foundation::budget::BudgetStop::from(stop.clone()));
-            return Err(stopped(stop));
+            return Err(ExpansionFailure::from_stop(stop));
         }
         if let Some(max) = self.max.filter(|max| count > max.saturating_sub(self.used)) {
             if self.diagnostic_stop.is_some() {
@@ -453,7 +452,8 @@ pub(super) enum ResultPolicy {
 /// The presence of each guarded clock place a timed model's post-state
 /// holds, which the timed subject derives from it (FR-230 "Presence is
 /// derived").
-pub(super) type PostPresence<'s> = &'s dyn Fn(&ModelState) -> Result<PlacePresences, ExpansionFailure>;
+pub(super) type PostPresence<'s> =
+    &'s dyn Fn(&ModelState) -> Result<PlacePresences, ExpansionFailure>;
 
 impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     /// Move the point row associated with the actual first undecided native
@@ -750,7 +750,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     #[implements("FR-226-AC-13")]
     pub(super) fn origin_failure(error: ReferenceOriginProjectionError) -> ExpansionFailure {
         match error {
-            ReferenceOriginProjectionError::Stopped(cause) => stopped(cause),
+            ReferenceOriginProjectionError::Stopped(cause) => ExpansionFailure::from_stop(cause),
             ReferenceOriginProjectionError::Allocation { .. }
             | ReferenceOriginProjectionError::SizeOverflow => stop(EXHAUSTED),
             ReferenceOriginProjectionError::Unavailable { .. }
@@ -2452,7 +2452,7 @@ pub(super) fn population_choice(
                 None,
                 fsl_foundation::budget::BudgetStop::from(failure.clone()).into(),
             );
-            stopped(failure)
+            ExpansionFailure::from_stop(failure)
         })
 }
 

@@ -176,12 +176,7 @@ impl TransitionSystem for EdgeGraph {
             self.reached.set(true);
         }
         if let Some((_, cause)) = self.stops.iter().find(|(at, _)| at == state) {
-            return Err(ExpansionFailure {
-                allocation_requested: None,
-                cause: *cause,
-                limit: None,
-                kernel: None,
-            });
+            return Err(ExpansionFailure::fault(*cause));
         }
         Ok(Expansion {
             successors: self

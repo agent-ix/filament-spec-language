@@ -270,10 +270,7 @@ fn admit_slot_supply_with(
                     .types()
                     .admits(source.value_type, value, host.bounds(), host.storage())
                     .map_err(|error| match error {
-                        EnvironmentError::Stopped(stop) => CallFailure::Storage {
-                            parameter: index,
-                            stop,
-                        },
+                        EnvironmentError::Stopped(stop) => super::bare::call_stop(index, stop),
                         EnvironmentError::Failure(failure) => CallFailure::Body(Box::new(
                             filament_eval::BodyFailure::FsvEnvironment { failure },
                         )),
@@ -364,10 +361,7 @@ fn admit_slot_supply_with(
                                     )
                                 })?;
                             let (bounds, storage) = (host.bounds(), host.storage());
-                            let stopped = |stop| CallFailure::Storage {
-                                parameter: index,
-                                stop,
-                            };
+                            let stopped = |stop| super::bare::call_stop(index, stop);
                             let object = filament_exact::ObjectId::construct(
                                 reference.text().to_owned(),
                                 bounds,

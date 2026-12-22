@@ -555,12 +555,14 @@ fn native_join_cause(failure: fsl_package_base::NativeJoinFailure) -> RunCause {
     if let Some(stop) = failure.stop().cloned() {
         return RunCause::NativeStop(stop);
     }
-    let setting = failure
-        .setting()
-        .map_or_else(
-            || fsl_foundation::Setting::I2NativeJoinStorage.name().to_owned(),
-            |setting| setting.to_string(),
-        );
+    let setting = failure.setting().map_or_else(
+        || {
+            fsl_foundation::Setting::I2NativeJoinStorage
+                .name()
+                .to_owned()
+        },
+        |setting| setting.to_string(),
+    );
     let detail = failure
         .limit()
         .map(ToString::to_string)
@@ -735,8 +737,10 @@ fn run_package_with<R>(
                         package_run_cause(failure, package.package().name(), &route_ctx)
                     })
                     .and_then(|settled| {
-                        normalize_then_bind(settled, operation, &items, &documents, &request, &route_ctx)
-                            .map_err(document_cause)
+                        normalize_then_bind(
+                            settled, operation, &items, &documents, &request, &route_ctx,
+                        )
+                        .map_err(document_cause)
                     })
             }),
             sources: crate::Sources::default(),
@@ -1053,9 +1057,7 @@ mod package_intake_tests {
             temporal_intervals: Vec::new(),
         };
         let types = filament_semantic_value::declaration::TypeEnvironment::default();
-        assert!(
-            fsl_semantics::check::package_clause(form(), &types, 1, &bounds, &storage).is_ok()
-        );
+        assert!(fsl_semantics::check::package_clause(form(), &types, 1, &bounds, &storage).is_ok());
         let refusal = fsl_semantics::check::package_clause(form(), &types, 0, &bounds, &storage)
             .expect_err("a real domain traversal exceeds its configured bound");
         let PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(limit)) =
@@ -1205,14 +1207,8 @@ fn read<'d>(
     let engine_set = read_engine_set(request.engine_set.take())?;
     let certification = read_certification_override(request.require_certified.take())?;
     if let Some(package) = &request.package {
-        let (admitted, mut intake) = admit_package(
-            directory,
-            dependent_bytes,
-            &request,
-            package,
-            caller,
-            exec,
-        )?;
+        let (admitted, mut intake) =
+            admit_package(directory, dependent_bytes, &request, package, caller, exec)?;
         let memory = read_memory(&request.memory)?;
         let members = Box::new(read_run_members(&request, &mut intake, caller)?);
         return Ok(Readout::Package(Box::new(PackageSelection {

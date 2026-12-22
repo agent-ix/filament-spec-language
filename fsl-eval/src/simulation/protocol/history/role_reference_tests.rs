@@ -120,12 +120,7 @@ struct Attempt {
     usage: DiagnosticUsage,
 }
 fn unwind() -> ExpansionFailure {
-    crate::simulation::ExpansionFailure {
-        cause: crate::simulation::model::EXHAUSTED,
-        limit: None,
-        allocation_requested: None,
-        kernel: None,
-    }
+    crate::simulation::ExpansionFailure::fault(crate::simulation::model::EXHAUSTED)
 }
 fn attempt(system: ProtocolSystem<'_, Sc>, retained: u64, cancelled: bool) -> Attempt {
     // All authentic original inputs and independent ordinary oracles are

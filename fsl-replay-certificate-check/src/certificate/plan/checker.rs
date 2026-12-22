@@ -166,12 +166,7 @@ pub(super) fn admission(
                         return Err(ExpansionFailure::from_stop(stop.clone()));
                     }
                     ClauseOutcome::Stopped(cause) => {
-                        return Err(ExpansionFailure {
-                            cause: *cause,
-                            limit: None,
-                            allocation_requested: None,
-                            kernel: None,
-                        });
+                        return Err(ExpansionFailure::Fault(*cause));
                     }
                     _ => {}
                 }

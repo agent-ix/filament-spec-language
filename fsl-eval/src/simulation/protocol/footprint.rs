@@ -312,7 +312,10 @@ impl From<Stop> for ProtocolFootprintError {
 impl From<FootprintError> for ProtocolFootprintError {
     fn from(error: FootprintError) -> Self {
         match error {
-            FootprintError::Stopped(stop) => stop.into(),
+            FootprintError::Stopped(stop) => Self::Expansion(ExpansionFailure::Stopped(stop)),
+            FootprintError::Allocation { requested_bytes } => {
+                Self::Expansion(ExpansionFailure::Allocation { requested_bytes })
+            }
             other => Self::Model(other),
         }
     }
@@ -326,12 +329,21 @@ impl From<crate::simulation::model::ProtocolNodeReadError> for ProtocolFootprint
                 super::package_program::selection_stop(failure)
             }
             ProtocolNodeReadError::Footprint(FootprintDerivationError::Stopped(stop)) => {
-                Some(stop.clone())
+                return Self::Expansion(ExpansionFailure::Stopped(stop.clone()));
             }
-            ProtocolNodeReadError::Footprint(FootprintDerivationError::Refused(_)) => None,
+            ProtocolNodeReadError::Footprint(FootprintDerivationError::Allocation {
+                requested_bytes,
+            }) => {
+                return Self::Expansion(ExpansionFailure::Allocation {
+                    requested_bytes: *requested_bytes,
+                });
+            }
+            ProtocolNodeReadError::Footprint(
+                FootprintDerivationError::Refused(_) | FootprintDerivationError::Fault(_),
+            ) => None,
         };
         match stop {
-            Some(stop) => stop.into(),
+            Some(stop) => Self::Expansion(ExpansionFailure::Stopped(stop)),
             None => Self::PackageExpression(error),
         }
     }
@@ -340,7 +352,7 @@ impl From<crate::simulation::model::ProtocolNodeReadError> for ProtocolFootprint
 impl From<ProtocolRefusal> for ProtocolFootprintError {
     fn from(refusal: ProtocolRefusal) -> Self {
         match refusal {
-            ProtocolRefusal::InitialStop(stop) => Self::Expansion(stop),
+            ProtocolRefusal::Stopped(stop) => Self::Expansion(ExpansionFailure::Stopped(stop)),
             other => Self::Refused(other),
         }
     }

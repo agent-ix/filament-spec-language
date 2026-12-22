@@ -700,10 +700,5 @@ pub(super) fn context_unavailable() -> Completion {
 }
 #[implements("FR-226-AC-13")]
 fn unwind() -> ExpansionFailure {
-    ExpansionFailure {
-        cause: crate::simulation::model::EXHAUSTED,
-        limit: None,
-        allocation_requested: None,
-        kernel: None,
-    }
+    ExpansionFailure::fault(crate::simulation::model::EXHAUSTED)
 }

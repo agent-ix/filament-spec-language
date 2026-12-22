@@ -180,7 +180,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
         let key = system
             .canonical_state_key(state, ctx)
             .map_err(|error| match error {
-                crate::simulation::StateKeyError::Stopped(stopped) => AtomStop::Stopped(stopped),
+                crate::simulation::StateKeyError::Stopped(stopped) => AtomStop::from(stopped),
                 crate::simulation::StateKeyError::Encoding(_) => {
                     AtomStop::Unobservable(stop(BROKEN))
                 }
@@ -197,7 +197,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
             .model
             .observation(state.state(), state_document(), ctx.bounds(), ctx.builder())
             .map_err(|failure| match failure {
-                AdmissionFailure::Stopped(stopped) => AtomStop::Stopped(stopped),
+                AdmissionFailure::Stopped(stopped) => AtomStop::from(stopped),
                 _ => AtomStop::Unobservable(stop(BROKEN)),
             })?;
         let rows = rows_of(system, state.state(), ctx).map_err(AtomStop::Unobservable)?;
@@ -242,7 +242,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
                         ctx.bounds(),
                         ctx.builder(),
                     )
-                    .map_err(AtomStop::Stopped)?
+                    .map_err(AtomStop::from)?
             {
                 bound = Some(row.reference.clone());
                 break;
@@ -258,7 +258,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
                     .model
                     .object_reference(type_key, &instance.key, ctx.bounds(), ctx.builder())
                     .map_err(|failure| match failure {
-                        AdmissionFailure::Stopped(stopped) => AtomStop::Stopped(stopped),
+                        AdmissionFailure::Stopped(stopped) => AtomStop::from(stopped),
                         _ => crate::model_subject::atom_stop(
                             "hyper-letters",
                             "instance-key-names-a-reference",

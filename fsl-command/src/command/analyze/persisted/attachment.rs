@@ -13,7 +13,9 @@ use fsl_eval::simulation::model::ModelKeyError;
 use fsl_foundation::RequestIndex;
 use fsl_replay_base::{
     reference_budget::ReferenceResources,
-    reference_codec::{materialize_recording_document_with_ordinary_items, RecordingJsonBuildError},
+    reference_codec::{
+        materialize_recording_document_with_ordinary_items, RecordingJsonBuildError,
+    },
 };
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -115,7 +117,10 @@ impl AnalyzeReadContext<'_> {
             replay_cases: 0,
         };
         {
-            let ordinary_item = |position| self.selection.is_ordinary_recording_item(document, position);
+            let ordinary_item = |position| {
+                self.selection
+                    .is_ordinary_recording_item(document, position)
+            };
             let (admitted, _read_storage) = funding.read_back(&bytes, document, &ordinary_item)?;
             self.validate_bound_recording_document(&admitted, limits, || funding.poll())?;
         }
@@ -282,7 +287,11 @@ impl<'a> ProjectionFunding<'a> {
         let bytes = u64::try_from(bytes).map_err(|_| capacity())?;
         let mut held = self.held.borrow_mut();
         let Some(lease) = held.as_mut() else {
-            *held = Some(self.storage.reserve(bytes).map_err(|stop| self.stopped(stop))?);
+            *held = Some(
+                self.storage
+                    .reserve(bytes)
+                    .map_err(|stop| self.stopped(stop))?,
+            );
             return Ok(());
         };
         let total = lease.bytes().checked_add(bytes).ok_or_else(capacity)?;
@@ -354,13 +363,20 @@ impl<'a> ProjectionFunding<'a> {
         })
     }
 
-    fn check_limit(&self, limit: LimitKind, bound: u64, amount: u128) -> Result<(), AnalyzeReadError> {
+    fn check_limit(
+        &self,
+        limit: LimitKind,
+        bound: u64,
+        amount: u128,
+    ) -> Result<(), AnalyzeReadError> {
         if amount > u128::from(bound) {
-            return Err(self.stopped(Stop::ValueLimit {
-                limit,
-                bound,
-                needed: Needed::from_size(amount),
-            }).into());
+            return Err(self
+                .stopped(Stop::ValueLimit {
+                    limit,
+                    bound,
+                    needed: Needed::from_size(amount),
+                })
+                .into());
         }
         Ok(())
     }
@@ -520,10 +536,15 @@ impl<'a> ProjectionFunding<'a> {
         .try_fold(0_u64, |total, name| {
             total.checked_add(filament_exact::length_amount(name.capacity()))
         })
-        .ok_or_else(|| self.stopped(Stop::Physical(PhysicalStop::Capacity {
-            requested: Needed::Unrepresentable,
-        })))?;
-        let mut lease = self.held.borrow_mut().take()
+        .ok_or_else(|| {
+            self.stopped(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))
+        })?;
+        let mut lease = self
+            .held
+            .borrow_mut()
+            .take()
             .ok_or(AnalyzeReadError::Context("/attachment/storage"))?;
         lease.resize(bytes).map_err(|stop| self.stopped(stop))?;
         Ok(lease)
@@ -557,7 +578,10 @@ impl Sink for ProjectionSink<'_, '_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         let denied = |requested| move |_| Error::ReservationDenied { requested };
         let Some(required) = self.bytes.len().checked_add(bytes.len()) else {
-            return self.owner.canonical(Err(self.owner.capacity())).map_err(denied(usize::MAX));
+            return self
+                .owner
+                .canonical(Err(self.owner.capacity()))
+                .map_err(denied(usize::MAX));
         };
         self.owner
             .canonical(self.owner.admit())
@@ -577,7 +601,8 @@ impl Sink for ProjectionSink<'_, '_> {
                         .hold(capacity.saturating_sub(self.bytes.capacity())),
                 )
                 .map_err(denied(capacity))?;
-            let allocation = self.bytes
+            let allocation = self
+                .bytes
                 .try_reserve_exact(capacity - self.bytes.len())
                 .map_err(|_| self.owner.allocation(capacity));
             self.owner.canonical(allocation).map_err(denied(capacity))?;
@@ -601,7 +626,10 @@ mod tests {
         let directory = fixture("source");
         let caller = caller_limits();
         let cancel = Cancel::new();
-        let bounds = Bounds::new(fsl_replay_base::limits::default_value_limits(), cancel.clone());
+        let bounds = Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            cancel.clone(),
+        );
         with_analyze_execution(
             &directory.path().join("analyze.json"),
             RunLimits::default(),
@@ -612,7 +640,9 @@ mod tests {
             &cancel,
             |execution| {
                 let (context, operation) = execution.into_parts();
-                let result = operation.execute().expect("the original recording completes");
+                let result = operation
+                    .execute()
+                    .expect("the original recording completes");
                 assert_eq!(
                     result.value.as_value()["items"][0]["instance_recovery"][0]["outcome"],
                     "recovered",
@@ -636,13 +666,8 @@ mod tests {
                 };
                 let can_preflight = |capacity| {
                     let storage = StorageBudget::new(StorageClass::Builder, capacity);
-                    let funding = ProjectionFunding::new(
-                        &bounds,
-                        &storage,
-                        item,
-                        ceiling,
-                        encode_locus,
-                    );
+                    let funding =
+                        ProjectionFunding::new(&bounds, &storage, item, ceiling, encode_locus);
                     funding.preflight(result.value.as_value()).is_ok()
                 };
                 // Leave just enough attachment storage for preflight so that
@@ -677,7 +702,8 @@ mod tests {
 
                 let can_encode = |capacity| {
                     let storage = StorageBudget::new(StorageClass::Builder, capacity);
-                    let funding = ProjectionFunding::new(&bounds, &storage, item, ceiling, encode_locus);
+                    let funding =
+                        ProjectionFunding::new(&bounds, &storage, item, ceiling, encode_locus);
                     let document = result.value.as_value();
                     funding
                         .preflight(document)

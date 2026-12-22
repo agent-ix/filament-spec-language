@@ -9,7 +9,6 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::category_of;
 use fsl_foundation::NonEmptyVec;
-use ix_trace_rs::implements;
 
 /// One expanded state's successors and findings, as a `TransitionSystem`
 /// returns them. The engine orders `successors` itself (FR-101-AC-1) and
@@ -41,6 +40,11 @@ impl From<Stop> for ExpansionFailure {
 }
 
 impl ExpansionFailure {
+    /// A semantic or physical invariant fault.
+    pub const fn fault(code: CatalogCode) -> Self {
+        Self::Fault(code)
+    }
+
     /// Preserve a native allocation failure and its measured request.
     pub const fn allocation(requested_bytes: usize) -> Self {
         Self::Allocation { requested_bytes }
@@ -54,6 +58,59 @@ impl ExpansionFailure {
         }
     }
 
+    /// The native allocation request, only for the allocation outcome.
+    #[must_use]
+    pub const fn allocation_requested(&self) -> Option<usize> {
+        match self {
+            Self::Allocation { requested_bytes } => Some(*requested_bytes),
+            Self::Stopped(_) | Self::Fault(_) => None,
+        }
+    }
+
+    /// The named search or value/storage bound, derived from the canonical
+    /// FR-286 record.
+    #[must_use]
+    pub fn limit(&self) -> Option<ExpansionLimit> {
+        let Self::Stopped(record) = self else {
+            return None;
+        };
+        let setting = record.setting?;
+        if setting == "expansion.max_candidates" {
+            return Some(ExpansionLimit::MaxCandidates);
+        }
+        if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit {
+            let kinds = [
+                LimitKind::IntegerBits,
+                LimitKind::DecimalDigits,
+                LimitKind::ScaleExpansion,
+                LimitKind::TextInputBytes,
+                LimitKind::TextScalars,
+                LimitKind::NormalizedScalars,
+                LimitKind::UnitEdges,
+                LimitKind::ValueOccurrences,
+                LimitKind::LiveOccurrences,
+            ];
+            return kinds
+                .into_iter()
+                .find(|kind| fsl_foundation::stop_record::limit_setting(*kind) == setting)
+                .map(ExpansionLimit::ValueLimit);
+        }
+        if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit {
+            let classes = [
+                StorageClass::Workspace,
+                StorageClass::Builder,
+                StorageClass::Pending,
+                StorageClass::Retained,
+                StorageClass::Cache,
+            ];
+            return classes
+                .into_iter()
+                .find(|class| storage_limit_name(*class) == setting)
+                .map(ExpansionLimit::Storage);
+        }
+        None
+    }
+
     /// Classify a kernel stop without duplicating its public diagnostics.
     #[must_use]
     pub fn from_stop(stop: Stop) -> Self {
@@ -61,6 +118,7 @@ impl ExpansionFailure {
             return Self::Allocation { requested_bytes: usize::MAX };
         }
         let setting = match &stop {
+            Stop::ValueLimit { limit, .. } => fsl_foundation::stop_record::limit_setting(*limit),
             Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => storage_limit_name(*class),
             _ => fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
         };
@@ -77,7 +135,10 @@ impl ExpansionFailure {
     }
 
     pub fn stop_record(&self) -> Option<&StopRecord> {
-        match self { Self::Stopped(record) => Some(record), _ => None }
+        match self {
+            Self::Stopped(record) => Some(record),
+            Self::Allocation { .. } | Self::Fault(_) => None,
+        }
     }
 
     pub fn catalog_code(&self) -> CatalogCode {

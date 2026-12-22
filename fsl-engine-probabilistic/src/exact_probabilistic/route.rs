@@ -703,9 +703,10 @@ fn holds_at_every_initial(
                     if !readings
                         .iter()
                         .any(|reading| matches!(reading, PredicateReading::False)) => {}
-                Err(stop) if stop.allocation_requested.is_some() || stop.kernel.is_some() => {
-                    return Err(stop)
-                }
+                Err(
+                    stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                    | fsl_eval::simulation::ExpansionFailure::Stopped(_)),
+                ) => return Err(stop),
                 _ => return Ok(false),
             }
         }

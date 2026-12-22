@@ -63,6 +63,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
 use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::certificate::product::vocabulary::ProductEvidence;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::{
@@ -80,7 +81,6 @@ use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay_base::proof_result::state_graph_record::RunEnd;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_foundation::stop_record::StopRecord;
 
 use ix_trace_rs::implements;
 
@@ -413,7 +413,7 @@ impl<'a> Run<'_, 'a, '_> {
                 Explored::Product(product, end) => {
                     let mut initials = Vec::new();
                     for state in self.system.try_initial(ctx).map_err(|stop| {
-                        if stop.kernel_stop().is_some() {
+                        if stop.stop_record().is_some() {
                             ModelCheckRefusal::StateUnobservable(stop)
                         } else {
                             not_simulated(fsl_eval::simulation::NotSimulated::native_construction(
@@ -875,8 +875,7 @@ impl<'a> Run<'_, 'a, '_> {
             Ok(product) => product,
             Err(fsl_eval::automaton::AutomatonError::StateLimit { limit }) => {
                 return Ok(Explored::Halted(
-                    stopped(ModelCheckLimit::MaxAutomatonStates, limit)
-                        .into_end(ctx)?,
+                    stopped(ModelCheckLimit::MaxAutomatonStates, limit).into_end(ctx)?,
                 ))
             }
             Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
@@ -897,8 +896,7 @@ impl<'a> Run<'_, 'a, '_> {
             Ok(spill) => spill,
             Err(bytes) => {
                 return Ok(Explored::Halted(
-                    stopped(ModelCheckLimit::SpillMemoryBytes, bytes)
-                        .into_end(ctx)?,
+                    stopped(ModelCheckLimit::SpillMemoryBytes, bytes).into_end(ctx)?,
                 ))
             }
         };
@@ -954,22 +952,19 @@ impl<'a> Run<'_, 'a, '_> {
                         widen(spent.max_transitions),
                     ),
                 };
-                (
-                    RunEnd::Stopped(limit.stop_record(value, None)),
-                    false,
-                )
+                (RunEnd::Stopped(limit.stop_record(value, None)), false)
             }
             Outcome::Cancelled { .. } => (self.cancelled_end(None, ctx)?, false),
             Outcome::Stopped { .. } => (self.halt_end(&product, ctx)?, false),
         };
-        let end = end
-            .try_into_shared(ctx.bounds(), ctx.builder())
-            .map_err(
-                |(original, failure)| ModelCheckRefusal::GraphStopRetention {
-                    original: Box::new(original),
-                    failure,
-                },
-            )?;
+        let end =
+            end.try_into_shared(ctx.bounds(), ctx.builder())
+                .map_err(
+                    |(original, failure)| ModelCheckRefusal::GraphStopRetention {
+                        original: Box::new(original),
+                        failure,
+                    },
+                )?;
         Ok(Explored::Product(
             Box::new(Product {
                 product,
@@ -1447,7 +1442,9 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
         }
         match analyze(&fair.graph, &within, &fair.constraints, self.run.cancel) {
             Ok(analyses) => Ok(Ok(analyses)),
-            Err(FairnessError::Cancelled) => Ok(Err(self.run.cancelled_end(Some(self.end), ctx)?)),
+            Err(FairnessError::Cancelled) => {
+                Ok(Err(self.run.cancelled_end(Some(self.end), ctx)?))
+            }
             Err(FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop) => {
                 Err(fault("the-fairness-graph-is-built-from-retained-states"))
             }
@@ -1798,14 +1795,12 @@ fn decide_closed(
                     BTreeSet::new(),
                 ),
             };
-            let end = end
-                .try_into_shared(ctx.bounds(), ctx.builder())
-                .map_err(
-                    |(original, failure)| ModelCheckRefusal::GraphStopRetention {
-                        original: Box::new(original),
-                        failure,
-                    },
-                )?;
+            let end = end.try_into_shared(ctx.bounds(), ctx.builder()).map_err(
+                |(original, failure)| ModelCheckRefusal::GraphStopRetention {
+                    original: Box::new(original),
+                    failure,
+                },
+            )?;
             return Ok(SingleExistentialRun {
                 phase0_started: false,
                 instances: bindings
@@ -1833,7 +1828,7 @@ fn decide_closed(
     let initials = system
         .try_initial(ctx)
         .map_err(|stop| {
-            if stop.kernel_stop().is_some() {
+            if stop.stop_record().is_some() {
                 ModelCheckRefusal::StateUnobservable(stop)
             } else {
                 not_simulated(fsl_eval::simulation::NotSimulated::native_construction(

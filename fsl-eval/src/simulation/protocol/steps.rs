@@ -1706,7 +1706,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 ClauseEvaluationVerdict::True => Ok(true),
                 ClauseEvaluationVerdict::False => Ok(false),
                 ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stop)) => {
-                    Err(ExpansionFailure::from_stop(stop))
+                    Err(ExpansionFailure::Stopped(stop))
                 }
                 ClauseEvaluationVerdict::Undecided(outcome) => {
                     findings.push(undetermined(self.program.text(node)?, outcome));

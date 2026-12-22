@@ -9,8 +9,8 @@ use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    enumerate_request, EnumerationBounds, EnumerationEnd, EnumerationRequest, Expansion,
-    ExpansionFailure, InitialStream, Plain, TransitionSystem, CANCELLED_STOP,
+    cancelled_stop, enumerate_request, EnumerationBounds, EnumerationEnd, EnumerationRequest,
+    Expansion, ExpansionFailure, InitialStream, Plain, TransitionSystem,
 };
 use ix_trace_rs::trace;
 use serde::Serialize;
@@ -175,15 +175,10 @@ fn the_state_at_the_horizon_is_evaluated_without_expanding_it() {
 #[test]
 fn a_stopped_or_cancelled_horizon_evaluation_is_reported_undetermined() {
     fn broken() -> ExpansionFailure {
-        ExpansionFailure {
-            allocation_requested: None,
-            cause: filament_semantic_value::catalog::CatalogCode::new(
-                "runtime_invariant",
-                "established-invariant-broken",
-            ),
-            limit: None,
-            kernel: None,
-        }
+        ExpansionFailure::fault(filament_semantic_value::catalog::CatalogCode::new(
+            "runtime_invariant",
+            "established-invariant-broken",
+        ))
     }
     let run = walk(
         &Chain {
@@ -211,5 +206,5 @@ fn a_stopped_or_cancelled_horizon_evaluation_is_reported_undetermined() {
     assert_eq!(run.end, EnumerationEnd::MaxSteps);
     assert_eq!(run.states[0].findings, ["expanded 0"]);
     assert_eq!(run.states[1].findings, ["undetermined 1: cancelled"]);
-    assert_eq!(CANCELLED_STOP.cause.code(), "cancelled");
+    assert_eq!(cancelled_stop().catalog_code().code(), "cancelled");
 }

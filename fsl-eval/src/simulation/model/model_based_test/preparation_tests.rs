@@ -230,10 +230,7 @@ fn imported_late_callable_reuses_authenticated_owner_after_validation() {
 }
 
 fn with_callable<T>(
-    run: impl FnOnce(
-        super::super::super::PackageModelInput<'_>,
-        ModelBasedTestRequest<'_>,
-    ) -> T,
+    run: impl FnOnce(super::super::super::PackageModelInput<'_>, ModelBasedTestRequest<'_>) -> T,
 ) -> T {
     with_callable_source(
         "function Target using v(x: Int[0,2]): Boolean pure { x >= 0 }\n",
@@ -243,10 +240,7 @@ fn with_callable<T>(
 
 fn with_callable_source<T>(
     declarations: &str,
-    run: impl FnOnce(
-        super::super::super::PackageModelInput<'_>,
-        ModelBasedTestRequest<'_>,
-    ) -> T,
+    run: impl FnOnce(super::super::super::PackageModelInput<'_>, ModelBasedTestRequest<'_>) -> T,
 ) -> T {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{declarations}"
@@ -288,10 +282,7 @@ fn with_callable_source<T>(
 fn with_package_callable<T>(
     package: &fsl_package_base::CheckedPackage,
     identity: NodeKey,
-    run: impl FnOnce(
-        super::super::super::PackageModelInput<'_>,
-        ModelBasedTestRequest<'_>,
-    ) -> T,
+    run: impl FnOnce(super::super::super::PackageModelInput<'_>, ModelBasedTestRequest<'_>) -> T,
 ) -> T {
     let emit = fsl_package_base::EmitLimits::fixture();
     let emission = fsl_package::emit(package, &fsl_package::EmitRequest::original(emit)).unwrap();
@@ -322,7 +313,9 @@ fn with_package_callable<T>(
     )
     .unwrap();
     let input = input.with_reference_budget(
-        std::sync::Arc::new(crate::simulation::model::ReferenceExecution::new(&bounds, &storage)),
+        std::sync::Arc::new(crate::simulation::model::ReferenceExecution::new(
+            &bounds, &storage,
+        )),
         IdentityLimits::default(),
     );
     let request = ModelBasedTestRequest {

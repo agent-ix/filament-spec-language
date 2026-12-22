@@ -380,7 +380,10 @@ impl Run<'_, '_> {
                     let transition = system
                         .permute_transition(&step.transition, renaming, ctx.bounds(), ctx.builder())
                         .map_err(|stop| {
-                            permute_refusal(stop, "a-closed-key-permutation-preserves-step-encoding")
+                            permute_refusal(
+                                stop,
+                                "a-closed-key-permutation-preserves-step-encoding",
+                            )
                         })?;
                     Ok((
                         system

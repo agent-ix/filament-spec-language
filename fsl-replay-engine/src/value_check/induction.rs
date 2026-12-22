@@ -733,6 +733,9 @@ impl Replay<'_, '_, '_> {
             Err(CallFailure::Cancelled(cause)) => {
                 return Err(Halt::Stop(label::Stop::Cancelled(cause)))
             }
+            Err(CallFailure::Stopped(stop)) => {
+                return Err(Halt::Stop(label::Stop::Stopped(stop)))
+            }
             Err(CallFailure::Storage { stop, .. }) => {
                 return Err(Halt::Stop(carried(self.ctx, stop, None)?))
             }

@@ -233,15 +233,10 @@ pub(crate) fn actions_at_with_guards(
             match grouped {
                 Ok(true) => Control::Continue,
                 Ok(false) => {
-                    failure = Some(AdvanceError::Expansion(ExpansionFailure {
-                        cause: CatalogCode::new(
+                    failure = Some(AdvanceError::Expansion(ExpansionFailure::Fault(CatalogCode::new(
                             "runtime_invariant",
                             "established-invariant-broken",
-                        ),
-                        limit: None,
-                        allocation_requested: None,
-                        kernel: None,
-                    }));
+                        ))));
                     Control::Stop
                 }
                 Err(error) => {
@@ -261,12 +256,7 @@ pub(crate) fn actions_at_with_guards(
                     None
                 }
                 ClauseOutcome::KernelStopped(stop) => Some(stop.clone().into()),
-                ClauseOutcome::Stopped(cause) => Some(AdvanceError::Expansion(ExpansionFailure {
-                    cause: *cause,
-                    limit: None,
-                    allocation_requested: None,
-                    kernel: None,
-                })),
+                ClauseOutcome::Stopped(cause) => Some(AdvanceError::Expansion(ExpansionFailure::Fault(*cause))),
                 ClauseOutcome::FamilyIncomplete(_) => {
                     Some(match RetainedPlanSemanticIncomplete::new(outcome) {
                         Ok(retained) => AdvanceError::RetainedFamilyIncomplete(retained),

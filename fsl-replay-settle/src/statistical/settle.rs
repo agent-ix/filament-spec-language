@@ -134,27 +134,19 @@ fn expansion_stop(
     subject: SubjectLimits<'_>,
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
-    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
-        return native_construction(stop, exec);
+    let _ = (subject, exec);
+    match stop {
+        ExpansionFailure::Stopped(record) => Ok(statistical_record_of(
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(record),
+            }),
+        )),
+        ExpansionFailure::Allocation { .. } => Err(UnsettledRefusal::NativeConstruction(stop)),
+        ExpansionFailure::Fault(code) if stop.is_internal_failure() => {
+            Ok(statistical_record_failed(BROKEN))
+        }
+        ExpansionFailure::Fault(code) => Ok(statistical_record_failed(code)),
     }
-    let reached = |limit, value| {
-        statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Stopped {
-            stop: Box::new(limit.stop_record(value, None)),
-        }))
-    };
-    Ok(match stop.limit {
-        // A value or storage limit with no kernel stop beside it names no
-        // configured budget.
-        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => statistical_record_of(
-            TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
-        ),
-        Some(ExpansionLimit::MaxCandidates) => reached(
-            ModelCheckLimit::MaxCandidates,
-            subject.expansion.max_candidates,
-        ),
-        None if stop.is_internal_failure() => statistical_record_failed(BROKEN),
-        None => statistical_record_failed(stop.cause),
-    })
 }
 
 /// Settle a portable stop while retaining its native payload on refusal.
@@ -176,10 +168,15 @@ fn native_construction(
     stop: ExpansionFailure,
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
-    match stop.kernel_stop() {
-        Some(kernel) => kernel_stopped(exec, kernel.clone())
-            .map_err(|_| UnsettledRefusal::NativeConstruction(stop)),
-        None => Err(UnsettledRefusal::NativeConstruction(stop)),
+    match &stop {
+        ExpansionFailure::Stopped(record) => Ok(statistical_record_of(
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(record.clone()),
+            }),
+        )),
+        ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
+            Err(UnsettledRefusal::NativeConstruction(stop))
+        }
     }
 }
 

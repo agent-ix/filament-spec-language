@@ -198,10 +198,9 @@ pub(super) fn expansion_refusal(
 ) -> ProbabilityDocumentError {
     match error {
         ModelKeyExpansionError::Key(error) => key_refusal(exec, error),
-        ModelKeyExpansionError::Expansion(stop) => match stop.kernel {
-            Some(kernel) => stop_error(exec, *kernel),
-            None => ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop))),
-        },
+        ModelKeyExpansionError::Expansion(stop) => {
+            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
+        }
     }
 }
 

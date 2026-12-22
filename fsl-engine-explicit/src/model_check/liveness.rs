@@ -145,6 +145,7 @@ use fsl_eval::simulation::{
 use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep, InstanceVerdict,
@@ -162,7 +163,6 @@ use fsl_replay_base::model_check::outcome::{
 };
 use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
 use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
-use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 
 use ix_trace_rs::implements;
@@ -1373,14 +1373,8 @@ fn model_findings_retained_bytes(findings: &[ModelFinding]) -> usize {
     })
 }
 
-fn stopped<T: SubjectTransition>(
-    stop: StopRecord,
-    stats: RunStats,
-) -> ModelCheckOutcome<T> {
-    ModelCheckOutcome::Stopped {
-        stop,
-        stats,
-    }
+fn stopped<T: SubjectTransition>(stop: StopRecord, stats: RunStats) -> ModelCheckOutcome<T> {
+    ModelCheckOutcome::Stopped { stop, stats }
 }
 
 fn cancelled_stop(source: filament_exact::CancelCause) -> StopRecord {
@@ -1406,9 +1400,7 @@ type Verdict<T> = InstanceVerdict<Option<ModelCheckOutcome<T>>>;
 /// The verdict of a stop: a run-level end ends the run, any other stop only
 /// the binding (FR-126 "TP-4 items").
 #[implements("FR-126-AC-30", "FR-126-AC-31")]
-fn stop_verdict<T: SubjectTransition>(
-    stop: StopRecord,
-) -> Verdict<T> {
+fn stop_verdict<T: SubjectTransition>(stop: StopRecord) -> Verdict<T> {
     let end = instance_end(&stop);
     let outcome = Some(stopped(stop, RunStats::default()));
     match end {
@@ -1431,12 +1423,12 @@ fn hit_verdict<T: SubjectTransition>(hit: FirstHit<T>) -> Verdict<T> {
             stats: RunStats::default(),
         })),
         FirstHit::Stopped(stop) => stop_verdict(stop),
-        FirstHit::Incomplete(cause) => InstanceVerdict::NotProved(Some(
-            ModelCheckOutcome::Incomplete {
+        FirstHit::Incomplete(cause) => {
+            InstanceVerdict::NotProved(Some(ModelCheckOutcome::Incomplete {
                 cause,
                 stats: RunStats::default(),
-            },
-        )),
+            }))
+        }
         FirstHit::ConcretisationStopped(stop) => stop_verdict(stop),
     }
 }
@@ -1988,17 +1980,15 @@ mod successor_retained_bytes_tests {
         }
     }
 
-    fn state(
-        text: &str,
-        ctx: &fsl_eval::context::EvalContext<'_>,
-    ) -> (ModelState, Value) {
+    fn state(text: &str, ctx: &fsl_eval::context::EvalContext<'_>) -> (ModelState, Value) {
         let stored = filament_exact::StorageBox::admitted(
             Value::string(text, ctx.bounds(), ctx.builder()).expect("state value admits"),
             ctx.bounds(),
             ctx.builder(),
         )
         .expect("state field admits");
-        let value = Value::string(text, ctx.bounds(), ctx.builder()).expect("comparison value admits");
+        let value =
+            Value::string(text, ctx.bounds(), ctx.builder()).expect("comparison value admits");
         let state = ModelState {
             populations: BTreeMap::from([(
                 declaration("population"),
@@ -2019,14 +2009,16 @@ mod successor_retained_bytes_tests {
     #[trace("FR-255-AC-42")]
     fn deep_model_successor_fields_contribute_to_retained_bytes() {
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        let (small_state, _) = state("", ctx);
-        let (deep_state, _) = state(&"owned-state-payload".repeat(512), ctx);
-        let small_bytes = model_state_retained_bytes(&small_state, ctx).expect("small state measures");
-        let deep_bytes = model_state_retained_bytes(&deep_state, ctx).expect("deep state measures");
-        let value_growth = "owned-state-payload".repeat(512).len();
+            let (small_state, _) = state("", ctx);
+            let (deep_state, _) = state(&"owned-state-payload".repeat(512), ctx);
+            let small_bytes =
+                model_state_retained_bytes(&small_state, ctx).expect("small state measures");
+            let deep_bytes =
+                model_state_retained_bytes(&deep_state, ctx).expect("deep state measures");
+            let value_growth = "owned-state-payload".repeat(512).len();
 
-        assert!(deep_bytes > small_bytes);
-        assert!(deep_bytes - small_bytes >= value_growth);
+            assert!(deep_bytes > small_bytes);
+            assert!(deep_bytes - small_bytes >= value_growth);
         });
     }
 }
@@ -2207,12 +2199,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         if slot.is_none() {
             *slot = Some(halt);
         }
-        ExpansionFailure {
-            allocation_requested: None,
-            cause: STOPPED,
-            limit: None,
-            kernel: None,
-        }
+        ExpansionFailure::fault(STOPPED)
     }
 
     /// Note a first-phase finding at `depth`.
@@ -2909,24 +2896,21 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
         let canonical = self
             .system
             .canonical_with_identity(&state.model, group, identity, ctx)?;
-        Some(
-            canonical
-                .and_then(|(model, permutation)| {
-                    let model_key = self
-                        .system
-                        .encoded_state_key(&model, identity, ctx)
-                        .map_err(key_expansion_error)?;
-                    Ok((
-                        LState {
-                            model,
-                            model_key,
-                            property: state.property.clone(),
-                            depth: state.depth,
-                        },
-                        permutation,
-                    ))
-                }),
-        )
+        Some(canonical.and_then(|(model, permutation)| {
+            let model_key = self
+                .system
+                .encoded_state_key(&model, identity, ctx)
+                .map_err(key_expansion_error)?;
+            Ok((
+                LState {
+                    model,
+                    model_key,
+                    property: state.property.clone(),
+                    depth: state.depth,
+                },
+                permutation,
+            ))
+        }))
     }
 }
 
@@ -3068,7 +3052,10 @@ where
         if enabled.len() <= 1 || successors.is_empty() || self.has_fairness {
             return Ok(Choice::All);
         }
-        let all = self.product.system.transition_identities(&state.model, ctx)?;
+        let all = self
+            .product
+            .system
+            .transition_identities(&state.model, ctx)?;
         let shared: &EvalContext<'_> = ctx;
         let footprints = all
             .iter()
@@ -3084,15 +3071,9 @@ where
                         ProtocolFootprintError::Model(_)
                         | ProtocolFootprintError::PackageExpression(_)
                         | ProtocolFootprintError::Refused(_)
-                        | ProtocolFootprintError::UnknownStep => ExpansionFailure {
-                            allocation_requested: None,
-                            cause: CatalogCode::new(
-                                "runtime_invariant",
-                                "established-invariant-broken",
-                            ),
-                            limit: None,
-                            kernel: None,
-                        },
+                        | ProtocolFootprintError::UnknownStep => ExpansionFailure::fault(
+                            CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                        ),
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -3512,14 +3493,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 }
                 None => Ok(transition.clone()),
             };
-            let analyzed = Analyzer::new(
-                &quotient,
-                &constraints,
-                &renamed,
-                &quotient_exec,
-                u64::MAX,
-            )
-            .and_then(|mut analyzer| analyzer.analyze(&all));
+            let analyzed =
+                Analyzer::new(&quotient, &constraints, &renamed, &quotient_exec, u64::MAX)
+                    .and_then(|mut analyzer| analyzer.analyze(&all));
             match analyzed {
                 Ok(analyses) => analyses,
                 Err(stop) => return self.quotient_stop(stop, shared),
@@ -3569,15 +3545,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     }
                     None => Ok(transition.clone()),
                 };
-                Analyzer::new(
-                    &quotient,
-                    &constraints,
-                    &renamed,
-                    &quotient_exec,
-                    u64::MAX,
-                )
-                .and_then(|mut analyzer| analyzer.fair_loop(fair, sigma))
-                .map_err(LoopStop::Quotient)
+                Analyzer::new(&quotient, &constraints, &renamed, &quotient_exec, u64::MAX)
+                    .and_then(|mut analyzer| analyzer.fair_loop(fair, sigma))
+                    .map_err(LoopStop::Quotient)
             },
             ctx,
         )
@@ -3881,10 +3851,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             }
             Second::Stopped(stop) => return Ok(stop_verdict(stop)),
             Second::Incomplete(cause) => {
-                return Ok(InstanceVerdict::NotProved(Some(ModelCheckOutcome::Incomplete {
-                    cause,
-                    stats: RunStats::default(),
-                })));
+                return Ok(InstanceVerdict::NotProved(Some(
+                    ModelCheckOutcome::Incomplete {
+                        cause,
+                        stats: RunStats::default(),
+                    },
+                )));
             }
             Second::ConcretisationStopped(stop) => {
                 *concretisation_stopped = true;
@@ -4272,9 +4244,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         ctx: &EvalContext<'_>,
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
         match self.halt_ending(product, ctx)? {
-            Some(Ending::Stopped(stop)) => {
-                Ok(stopped(stop, totals.stats(self.system)))
-            }
+            Some(Ending::Stopped(stop)) => Ok(stopped(stop, totals.stats(self.system))),
             Some(Ending::Incomplete(cause)) => Ok(ModelCheckOutcome::Incomplete {
                 cause,
                 stats: totals.stats(self.system),
@@ -4298,11 +4268,10 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// The ending `halt` settles; a carried kernel stop is recorded at the
     /// route.
     fn ending(&self, halt: Halt, ctx: &EvalContext<'_>) -> Result<Ending, ModelCheckRefusal> {
-        let reached = |limit: ModelCheckLimit, value| Ending::Stopped(limit.stop_record(value, None));
+        let reached =
+            |limit: ModelCheckLimit, value| Ending::Stopped(limit.stop_record(value, None));
         Ok(match halt {
-            Halt::Stopped(record) => {
-                Ending::Stopped(*record)
-            }
+            Halt::Stopped(record) => Ending::Stopped(*record),
             Halt::Cancelled(source) => Ending::Stopped(cancelled_stop(source)),
             Halt::FamilyIncomplete(cause) => {
                 Ending::Incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(cause)))
@@ -4315,15 +4284,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             ),
             Halt::Refusal(refusal) => return Err(refusal),
             Halt::Expansion(stop) => {
-                let carried = stop.kernel_stop().cloned();
                 match expansion_stopped(stop, ctx, self.request.max_candidates)? {
                     Some(stop) => Ending::Stopped(*stop),
-                    // A semantic kernel refusal is no bound: it stays the
-                    // stop it is, settled at the entry.
-                    None => match carried {
-                        Some(kernel) => return Err(stopped_refusal(kernel)),
-                        None => return Err(fault("model-expansion-invariant")),
-                    },
+                    None => return Err(fault("model-expansion-invariant")),
                 }
             }
         })
@@ -4496,9 +4459,8 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             return Ok(phase);
         }
         let limits = self.request.limits.limits;
-        let out_of = |limit, value: usize| {
-            Some(Ending::Stopped(limit.stop_record(widen(value), None)))
-        };
+        let out_of =
+            |limit, value: usize| Some(Ending::Stopped(limit.stop_record(widen(value), None)));
         let mut examined = Depths::default();
         let mut live = LiveProductIndex::new();
         for (index, state) in run.graph.states().iter().enumerate() {
@@ -4945,8 +4907,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         }
         let model = build_fair_model(self.system, self.fairness, run)?;
         let all: BTreeSet<Vertex> = model.vertices().collect();
-        let analyses = match analyze(&model.graph, &all, &model.constraints, ctx.bounds().cancel())
-        {
+        let analyses = match analyze(
+            &model.graph,
+            &all,
+            &model.constraints,
+            ctx.bounds().cancel(),
+        ) {
             Ok(analyses) => analyses,
             Err(FairnessError::Cancelled) => return self.cancelled(ctx),
             Err(FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop) => {
@@ -5014,9 +4980,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             Ending::Complete => Err(fault("an-expansion-stop-is-a-stop")),
         };
         match stop {
-            QuotientStop::Stopped(record) => {
-                Ok(Second::Stopped(*record))
-            }
+            QuotientStop::Stopped(record) => Ok(Second::Stopped(*record)),
             QuotientStop::Cancelled => self.cancelled(ctx),
             QuotientStop::Rename(ModelKeyExpansionError::Expansion(stop)) => expansion(stop),
             QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))) => {
@@ -5173,14 +5137,9 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                     shared.builder(),
                 )
             };
-            let analyzed = Analyzer::new(
-                &quotient,
-                &constraints,
-                &rename,
-                &quotient_exec,
-                u64::MAX,
-            )
-            .and_then(|mut analyzer| analyzer.analyze(&all));
+            let analyzed =
+                Analyzer::new(&quotient, &constraints, &rename, &quotient_exec, u64::MAX)
+                    .and_then(|mut analyzer| analyzer.analyze(&all));
             match analyzed {
                 Ok(analyses) => analyses,
                 Err(stop) => return self.quotient_stop(stop, shared),
@@ -5216,8 +5175,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                         .map(vertex)
                         .collect::<Result<BTreeSet<Vertex>, _>>()?;
                     // The quotient's own filter removes no edge.
-                    let walk =
-                        model.greedy_loop(&component, &BTreeSet::new(), vertex(&entry)?)?;
+                    let walk = model.greedy_loop(&component, &BTreeSet::new(), vertex(&entry)?)?;
                     return Ok(model.loop_edges(&walk)?);
                 }
                 let shared: &EvalContext<'_> = ctx;
@@ -5234,15 +5192,9 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                         shared.builder(),
                     )
                 };
-                Analyzer::new(
-                    &quotient,
-                    &constraints,
-                    &rename,
-                    &quotient_exec,
-                    u64::MAX,
-                )
-                .and_then(|mut analyzer| analyzer.fair_loop(fair, sigma))
-                .map_err(LoopStop::Quotient)
+                Analyzer::new(&quotient, &constraints, &rename, &quotient_exec, u64::MAX)
+                    .and_then(|mut analyzer| analyzer.fair_loop(fair, sigma))
+                    .map_err(LoopStop::Quotient)
             },
             ctx,
         )

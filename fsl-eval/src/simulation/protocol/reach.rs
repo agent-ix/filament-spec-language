@@ -841,11 +841,12 @@ mod tests {
     #[trace("TC-668")]
     #[test]
     fn the_first_refusal_in_breadth_first_order_is_the_result() {
-        let stop = || ExpansionFailure {
-            allocation_requested: None,
-            cause: EXHAUSTED,
-            limit: Some(ExpansionLimit::MaxCandidates),
-            kernel: None,
+        let stop = || {
+            ExpansionFailure::Stopped(fsl_foundation::stop_record::StopRecord::search_limit(
+                "expansion.max_candidates",
+                0,
+                1,
+            ))
         };
         let refusing = |state: &u64| match *state {
             4 => {

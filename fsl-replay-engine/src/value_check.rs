@@ -766,6 +766,9 @@ impl<'p> ValueTarget<'p> {
                 return Ok((ValueCheckVerdict::CallNotEvaluable, function_evaluations));
             }
             Err(CallFailure::Cancelled(cause)) => return stopped(label::Stop::Cancelled(cause)),
+            Err(CallFailure::Stopped(stop)) => {
+                return stopped(label::Stop::Stopped(stop));
+            }
             Err(CallFailure::Storage { stop, .. }) => return stopped(carried(ctx, stop, None)?),
             Err(CallFailure::Input(
                 filament_semantic_value::call::InputRefusal::UnknownFunction(_),

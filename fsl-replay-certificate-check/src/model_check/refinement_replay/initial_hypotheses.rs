@@ -217,19 +217,10 @@ mod tests {
                 && native.cause == fsl_foundation::diagnostic::ALLOCATION_FAILED)
         );
         let cause = CatalogCode::new("runtime_invariant", "established-invariant-broken");
-        let refused = stopped(
-            19,
-            ExpansionFailure {
-                cause,
-                limit: None,
-                allocation_requested: None,
-                kernel: None,
-            },
-            &ctx,
-        );
+        let refused = stopped(19, ExpansionFailure::Fault(cause), &ctx);
         assert!(
             matches!(refused, Err(ReplayRefusal::NativeExpansion(native))
-            if native.cause == cause && native.limit.is_none() && native.allocation_requested.is_none())
+            if native.catalog_code() == cause && native.limit().is_none() && native.allocation_requested().is_none())
         );
     }
 
@@ -240,12 +231,10 @@ mod tests {
         let ctx = root.ctx();
         let reading = stopped(
             19,
-            ExpansionFailure {
-                cause: CatalogCode::new("resource_exhausted", "max-candidates"),
-                limit: Some(ExpansionLimit::MaxCandidates),
-                allocation_requested: None,
-                kernel: None,
-            },
+            ExpansionFailure::Stopped(
+                fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates
+                    .stop_record(7, None),
+            ),
             &ctx,
         )
         .unwrap();

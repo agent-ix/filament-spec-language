@@ -509,7 +509,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let ordinal = Self::free_instance_ordinal(state)?;
         let records = self
             .model
-            .values_of(&activation.record_type, &state.model, &mut gathered.budget, ctx)?
+            .values_of(
+                &activation.record_type,
+                &state.model,
+                &mut gathered.budget,
+                ctx,
+            )?
             .ok_or_else(|| ProtocolRefusal::fault("an-activation-type-is-bounded"))?;
         let mut enabled = false;
         for record in records {

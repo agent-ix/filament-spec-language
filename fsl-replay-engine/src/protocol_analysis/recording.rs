@@ -6321,14 +6321,15 @@ fn read_under_route<T>(
     read.map_err(recording_stop)
 }
 
-/// A package slot call that did not evaluate: its cancellation or storage stop
-/// is carried; any other failure leaves the member without a value, as before.
+/// A package slot call that did not evaluate: its cancellation, storage stop,
+/// or canonical stop record is carried; other failures leave it without a value.
 fn call_failure<T>(failure: filament_eval::CallFailure) -> Result<Option<T>, RecordingRefusal> {
     match failure {
         filament_eval::CallFailure::Cancelled(cause) => {
             Err(recording_stop(filament_exact::Stop::Cancelled { cause }))
         }
         filament_eval::CallFailure::Storage { stop, .. } => Err(recording_stop(stop)),
+        filament_eval::CallFailure::Stopped(stop) => Err(requirements::recorded_stop(stop)),
         _ => Ok(None),
     }
 }

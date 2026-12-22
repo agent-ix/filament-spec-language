@@ -322,7 +322,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                 successors
             }
             Expanded::Stopped(stop) => {
-                if stop.allocation_requested.is_some() {
+                if stop.allocation_requested().is_some() {
                     return Err(NotSimulated::native_construction(stop.clone()));
                 }
                 // When reading the state's findings stops too, that stop is
@@ -340,7 +340,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                         }
                         stop.clone()
                     }
-                    Err(later) if later.allocation_requested.is_some() => {
+                    Err(later) if later.allocation_requested().is_some() => {
                         return Err(NotSimulated::native_construction(later));
                     }
                     Err(later) => later,
@@ -355,7 +355,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                 if observer(&observation, ctx) == ObserverDecision::Stop {
                     break SampleOutcome::ObserverStopped;
                 }
-                break SampleOutcome::Completed(StopReason::Stopped(stop.cause));
+                break SampleOutcome::Completed(StopReason::Stopped(stop.catalog_code()));
             }
         };
         if steps.len() >= max_steps {

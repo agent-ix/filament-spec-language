@@ -29,7 +29,11 @@ impl TransitionSystem for Repeated {
         state.0
     }
 
-    fn successors(&self, _: &Root, _: &mut EvalContext<'_>) -> Result<Expansion<u8, Root, ()>, ExpansionFailure> {
+    fn successors(
+        &self,
+        _: &Root,
+        _: &mut EvalContext<'_>,
+    ) -> Result<Expansion<u8, Root, ()>, ExpansionFailure> {
         Ok(Expansion {
             successors: Vec::new(),
             findings: Vec::new(),
@@ -40,11 +44,19 @@ impl TransitionSystem for Repeated {
 impl RetainedTransitionSystem for Repeated {
     type Reconstruction = Root;
 
-    fn reconstruction(&self, state: &Root, _: &EvalContext<'_>) -> Result<Root, ReconstructionError> {
+    fn reconstruction(
+        &self,
+        state: &Root,
+        _: &EvalContext<'_>,
+    ) -> Result<Root, ReconstructionError> {
         Ok(*state)
     }
 
-    fn restore(&self, reconstruction: &Root, _: &EvalContext<'_>) -> Result<Root, StateRebuildError> {
+    fn restore(
+        &self,
+        reconstruction: &Root,
+        _: &EvalContext<'_>,
+    ) -> Result<Root, StateRebuildError> {
         Ok(*reconstruction)
     }
 }
@@ -276,7 +288,11 @@ impl TransitionSystem for Distinct {
         *state
     }
 
-    fn successors(&self, _: &u32, _: &mut EvalContext<'_>) -> Result<Expansion<u8, u32, ()>, ExpansionFailure> {
+    fn successors(
+        &self,
+        _: &u32,
+        _: &mut EvalContext<'_>,
+    ) -> Result<Expansion<u8, u32, ()>, ExpansionFailure> {
         Ok(Expansion {
             successors: Vec::new(),
             findings: Vec::new(),

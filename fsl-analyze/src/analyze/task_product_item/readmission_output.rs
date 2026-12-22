@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Projection borrows the request's existing output owner after replay stopped.
 
-use fsl_foundation::stop_record::StopRecord;
 use fsl_eval::context::EvalContext;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay::{CauseCodecError, OutcomeDiagnostic, OutcomeItemError};
 use fsl_replay_base::proof_result::RetainedOutput;
 use ix_trace_rs::implements;
@@ -25,7 +25,9 @@ pub(in super::super) fn readmission_diagnostic(
         + STAGE.len()
         + setting.len();
     ctx.bounds().poll().map_err(CauseCodecError::Stopped)?;
-    let storage = ctx.builder().reserve(filament_exact::length_amount(bytes))
+    let storage = ctx
+        .builder()
+        .reserve(filament_exact::length_amount(bytes))
         .map_err(CauseCodecError::Stopped)?;
     let mut details = serde_json::Map::from_iter([
         (

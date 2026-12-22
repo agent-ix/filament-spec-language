@@ -249,15 +249,16 @@ pub fn closed_executions(
             let successors = if execution.visible_steps() >= depth {
                 Vec::new()
             } else {
-                let expansion = system.successors(last, ctx).map_err(ClosedStop::Expansion)?;
+                let expansion = system
+                    .successors(last, ctx)
+                    .map_err(ClosedStop::Expansion)?;
                 match guard_stop(&expansion.findings) {
                     Some(GuardStop::Undefined(GuardSite::Contract(contract))) => {
                         // The shortest prefix with such a state is the first refuting
                         // evidence (ADR-018 UE-4), not the first the depth-first walk meets.
-                        let (prefix, contract) = shortest_undefined_impl(
-                            system, depth, limit, skips, ctx, &execution,
-                        )?
-                        .unwrap_or((execution, contract));
+                        let (prefix, contract) =
+                            shortest_undefined_impl(system, depth, limit, skips, ctx, &execution)?
+                                .unwrap_or((execution, contract));
                         return Err(ClosedStop::Undefined {
                             prefix: Box::new(prefix),
                             contract: Box::new(contract),
@@ -874,12 +875,7 @@ fn judge_closed_body(
             } else {
                 match *outcome {
                     crate::simulation::model::ClauseOutcome::KernelStopped(stop) => {
-                        match ctx.portable_stop(stop.clone(), None) {
-                            Ok(record) => ClosedVerdict::Incomplete(record),
-                            Err(_) => ClosedVerdict::NativeConstruction(Box::new(
-                                crate::simulation::model::ClauseOutcome::KernelStopped(stop),
-                            )),
-                        }
+                        ClosedVerdict::Incomplete(stop)
                     }
                     outcome => ClosedVerdict::NativeConstruction(Box::new(outcome)),
                 }
@@ -1120,13 +1116,10 @@ pub fn closed_state_key(
 /// is built only by the protocol system), so an undefined one here is a
 /// broken internal invariant, never a silent drop.
 fn model_has_no_protocol_finding() -> ClosedStop {
-    ClosedStop::Expansion(ExpansionFailure {
-        allocation_requested: None,
-        cause: filament_semantic_value::catalog::CatalogCode::new(
+    ClosedStop::Expansion(ExpansionFailure::Fault(
+        filament_semantic_value::catalog::CatalogCode::new(
             "runtime_invariant",
             "established-invariant-broken",
         ),
-        limit: None,
-        kernel: None,
-    })
+    ))
 }

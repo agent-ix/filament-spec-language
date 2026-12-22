@@ -118,13 +118,11 @@ fn package_input_refusal_inner(
                 Plan::Input(original) => preparation_cause(original),
                 Plan::Shape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(
                     original,
-                )) => {
-                    package_input_refusal_inner(
-                        PendingPackageForm::Model(original),
-                        package,
-                        stop_cause,
-                    )
-                }
+                )) => package_input_refusal_inner(
+                    PendingPackageForm::Model(original),
+                    package,
+                    stop_cause,
+                ),
                 Plan::Shape(_) => RunCause::AnalyzePackage {
                     code: fsl_foundation::Code::InvalidModelBinding,
                     cause: Some("malformed-declaration".to_owned()),
@@ -139,13 +137,11 @@ fn package_input_refusal_inner(
                     package,
                     stop_cause,
                 ),
-                Plan::Projection(Projection::ForeignWorld) => {
-                    package_input_refusal_inner(
-                        PendingPackageForm::InvalidBinding,
-                        package,
-                        stop_cause,
-                    )
-                }
+                Plan::Projection(Projection::ForeignWorld) => package_input_refusal_inner(
+                    PendingPackageForm::InvalidBinding,
+                    package,
+                    stop_cause,
+                ),
                 Plan::Projection(Projection::Native(original)) => match *original {
                     fsl_foundation::budget::DiagnosticStop::Allocation { requested, .. } => {
                         RunCause::NativeConstruction {
@@ -205,9 +201,9 @@ fn package_input_refusal_inner(
                 message: failure.to_string(),
             },
         },
-        PendingPackageForm::Model(fsl_semantics::model::observation::AdmissionFailure::Stopped(
-            stop,
-        )) => stop_cause(stop),
+        PendingPackageForm::Model(
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+        ) => stop_cause(stop),
         PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),
@@ -424,7 +420,9 @@ pub(in crate::command) fn input_stop_cause(
             }
         }
         other @ (Stop::ValueLimit { .. }
-        | Stop::Physical(PhysicalStop::WorkspaceLimit { .. } | PhysicalStop::Capacity { .. })
+        | Stop::Physical(
+            PhysicalStop::WorkspaceLimit { .. } | PhysicalStop::Capacity { .. },
+        )
         | Stop::Semantic(_)) => RunCause::NativeStop(other),
     }
 }

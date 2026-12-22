@@ -7,11 +7,11 @@
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{
     closed_state_key, horizon, judge_closed_tuple, ClosedExecution, ClosedInputs, ClosedLocus,
     ClosedUndefined, ClosedVerdict,
 };
-use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{ExpansionFailure, StateKey, StateKeyError, TransitionSystem};
 use ix_trace_rs::implements;

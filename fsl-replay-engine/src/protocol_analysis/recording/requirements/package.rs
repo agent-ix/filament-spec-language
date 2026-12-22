@@ -53,6 +53,7 @@ fn call_failure_text(
     match failure {
         CallFailure::Admission(failure) => Ok(format!("PackageAdmission({failure:?})")),
         CallFailure::Storage { stop, .. } => Err(super::stopped(stop)),
+        CallFailure::Stopped(stop) => Err(super::recorded_stop(stop)),
         CallFailure::Cancelled(cause) => Err(super::cancelled(cause)),
         other => super::carry_call_stop(*convert_call_failure(other, exec)).map(refusal_text),
     }

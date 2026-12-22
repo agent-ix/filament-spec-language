@@ -177,12 +177,7 @@ impl<'r, 'a> Por<'r, 'a> {
     /// The stop of a broken invariant: a hook the system offers answered
     /// nothing, or a transition names no identity of the state (FR-162).
     fn broken(&self) -> ExpansionFailure {
-        ExpansionFailure {
-            allocation_requested: None,
-            cause: BROKEN,
-            limit: None,
-            kernel: None,
-        }
+        ExpansionFailure::fault(BROKEN)
     }
 
     /// FR-156 "Visibility" and FR-157 "Fairness visibility" at `state`:
