@@ -532,9 +532,9 @@ fn items_check_refusal_message_carries_no_debug_structure() {
     }});
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .err()
     .expect("a program that fails checking refuses the items request");
@@ -857,7 +857,7 @@ fn direct_report(directory: &Path) -> (i32, Option<bool>) {
         limits: fsl_command::command::RunLimits::default(),
         ..fsl_command::command::RunRequest::new(
             &directory.join("request.json"),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         )
     })
     .unwrap();
@@ -1390,7 +1390,7 @@ fn canonical_function_selection_retains_the_prepared_cancellation_handle() {
         limits: fsl_command::command::RunLimits::default(),
         ..fsl_command::command::RunRequest::new(
             &directory.path().join("request.json"),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         )
     })
     .unwrap();

@@ -116,7 +116,7 @@ fn kept_contracts_exclude_precondition_range_transfer_through_public_commands() 
                     let result = if operation == "compile" {
                         command::compile(&CompileRequest::new(&path)).map(|_| (0, Value::Null))
                     } else {
-                        command::run(&RunRequest::new(&path, &crate::negotiation::Fr290))
+                        command::run(&mut RunRequest::new(&path, &mut crate::negotiation::Fr290))
                             .map(|result| (result.exit_code, result.value.as_value().clone()))
                     };
                     let (exit, outcome) = match result {
@@ -201,7 +201,7 @@ function one using P(): Int[1, 1] pure { 1 }
         }
     })).unwrap()).unwrap();
     // The scalar call forces product checking of the shared model and binding, without invoking pay.
-    let result = command::run(&RunRequest::new(&path, &crate::negotiation::Fr290))
+    let result = command::run(&mut RunRequest::new(&path, &mut crate::negotiation::Fr290))
         .expect("the guarded abstraction fixture reaches public scalar execution");
     assert_eq!(result.exit_code, 0, "{}", result.value);
     assert_eq!(

@@ -174,7 +174,7 @@ fn run_with_negotiation(
     package: bool,
     member: Value,
     limits: &BTreeMap<Setting, u64>,
-    negotiation: &dyn fsl_analyze::analyze::document::Negotiate,
+    negotiation: &mut dyn fsl_analyze::analyze::document::Negotiate,
 ) -> (u8, Value) {
     let mut body = member;
     body["models"] = models();
@@ -196,7 +196,7 @@ fn run_with_negotiation(
         },
         ..RunRequest::new(&path, negotiation)
     };
-    match command::run(&request) {
+    match command::run(&mut request) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     }
@@ -330,10 +330,12 @@ fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
     struct Count(std::cell::Cell<u64>);
     impl fsl_analyze::analyze::document::Negotiate for Count {
         fn negotiate(
-            &self,
+            &mut self,
             _: &ClaimItem,
             _: &CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+            _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
         ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
             self.0.set(self.0.get() + 1);
             (RouteDisposition::Unsupported, None)

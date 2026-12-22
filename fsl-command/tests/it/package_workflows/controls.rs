@@ -389,10 +389,12 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
     struct Count(std::cell::Cell<u64>);
     impl Negotiate for Count {
         fn negotiate(
-            &self,
+            &mut self,
             _: &ClaimItem,
             _: &CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+            _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
         ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
             self.0.set(self.0.get() + 1);
             (RouteDisposition::Unsupported, None)
@@ -574,10 +576,12 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
     struct Recording(std::cell::RefCell<Vec<(usize, filament_semantic_value::provenance::OccurrenceKey)>>);
     impl Negotiate for Recording {
         fn negotiate(
-            &self,
+            &mut self,
             item: &ClaimItem,
             candidates: &CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+            _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
         ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
             self.0.borrow_mut().push((item.request_index.get(), item.claim.clone()));
             assert_eq!(item.backend.as_ref().unwrap().as_str(), fsl_route::tie::EN1);

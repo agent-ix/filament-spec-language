@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-struct GeneratedClaimContext<'a, 'i> {
+struct GeneratedClaimContext<'a, 'i, 'n> {
     ctx: &'a fsl_eval::context::EvalContext<'i>,
     directory: &'a Path,
     original: &'a crate::formal_source::FormalSource,
@@ -23,14 +23,14 @@ struct GeneratedClaimContext<'a, 'i> {
     compiled_original: &'a crate::package_inputs::EmittedPackageInputs,
     libraries: &'a [crate::formal_source::FormalSource],
     spine: fsl_replay::spine::SpineLimits,
-    settle: &'a super::settle::Settle<'i>,
+    settle: &'a super::settle::Settle<'n, 'i>,
     deadline_ms: Option<u64>,
     started: Instant,
 }
 
 /// The inputs the native synthesis route already checked before selecting
 /// this hybrid-only lowering path.
-pub(super) struct HybridPlanRun<'a, 'i> {
+pub(super) struct HybridPlanRun<'a, 'i, 'n> {
     pub directory: &'a Path,
     pub source: &'a crate::formal_source::FormalSource,
     pub synthesis: &'a CheckedHybridSynthesis,
@@ -40,7 +40,7 @@ pub(super) struct HybridPlanRun<'a, 'i> {
     pub compiled: &'a crate::package_inputs::EmittedPackageInputs,
     pub libraries: &'a [crate::formal_source::FormalSource],
     pub spine: fsl_replay::spine::SpineLimits,
-    pub settle: &'a super::settle::Settle<'i>,
+    pub settle: &'a super::settle::Settle<'n, 'i>,
     pub started: Instant,
     pub deadline_ms: u64,
 }
@@ -85,7 +85,7 @@ fn refused(pointer: &str, cause: &'static str) -> super::RunCause {
 }
 
 #[implements("FSpec-FR-819-AC-3")]
-fn has_hybrid_provider(settle: &super::settle::Settle<'_>) -> bool {
+fn has_hybrid_provider(settle: &super::settle::Settle<'_, '_>) -> bool {
     settle.engines.registrations().any(|descriptor| {
         descriptor.advertises().any(|(kind, mode)| {
             kind == Capability::TemporalSatisfaction && mode == fsl_route::Mode::Bounded
@@ -98,7 +98,7 @@ fn has_hybrid_provider(settle: &super::settle::Settle<'_>) -> bool {
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2")]
 #[implements("FR-1010-AC-3")]
 fn settle_generated_claim(
-    context: GeneratedClaimContext<'_, '_>,
+    context: GeneratedClaimContext<'_, '_ , '_>,
     generated: &str,
     claim: &str,
 ) -> super::Result<Option<SettledRun>> {
@@ -400,7 +400,7 @@ fn proved_result(input: PlanResultInput<'_>) -> super::Result<super::RunResult> 
 
 #[implements("FR-1021-AC-1")]
 fn provider_validates_final_mode_candidate(
-    context: GeneratedClaimContext<'_, '_>,
+    context: GeneratedClaimContext<'_, '_ , '_>,
     generated: &str,
     claim: &str,
     synthesis: &CheckedHybridSynthesis,
@@ -596,7 +596,7 @@ fn hybrid_plan_states(
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FSpec-FR-819-AC-3")]
 #[implements("FR-1010-AC-3", "FR-1011-AC-1", "FR-1021-AC-1")]
 #[implements("FR-1037-AC-4")]
-pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunResult> {
+pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::RunResult> {
     let HybridPlanRun {
         directory,
         source,
@@ -878,7 +878,7 @@ pub(super) fn run_unsupported_if_missing_provider(
     package: &str,
     declaration: &str,
     member: &Value,
-    settle: &super::settle::Settle<'_>,
+    settle: &super::settle::Settle<'_, '_>,
 ) -> super::Result<super::RunResult> {
     let bounds = fsl_replay_spine::route::route_bounds(
         fsl_replay_base::limits::default_value_limits(),

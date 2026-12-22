@@ -23,9 +23,9 @@ fn refused_bytes(bytes: Vec<u8>) -> (Value, Value) {
     let directory = tempfile::tempdir().expect("temporary request directory");
     let path = directory.path().join("request.json");
     std::fs::write(&path, bytes).expect("request file");
-    let error = command::run(&fsl_command::command::RunRequest {
+    let error = command::run(&mut fsl_command::command::RunRequest {
         limits: RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect_err("malformed relationship selection refuses");
     let document = fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())

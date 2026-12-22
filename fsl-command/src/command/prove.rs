@@ -35,7 +35,7 @@ pub struct ProveRunControls<'a> {
 /// Read and settle a `native-prove/1` request with the linked FSL engines.
 pub fn prove(
     path: &Path,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<ProveResult, Box<RunError>> {
     prove_with_limits(
@@ -52,7 +52,7 @@ pub fn prove_with_limits(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<ProveResult, Box<RunError>> {
     prove_with_providers_and_limits(
@@ -70,7 +70,7 @@ pub fn prove_with_limits(
 /// configuration.
 pub fn prove_with_providers(
     path: &Path,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -93,7 +93,7 @@ pub fn prove_with_providers_and_limits(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -123,7 +123,7 @@ pub fn prove_with_providers_and_limits_and_certification(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     controls: ProveRunControls<'_>,

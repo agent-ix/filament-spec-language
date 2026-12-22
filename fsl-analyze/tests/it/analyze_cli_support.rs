@@ -22,7 +22,7 @@ use crate::counter::{clause_text, document, unit_text, CONTRACT};
 /// Production settlement paths pass their already-created execution context.
 pub(crate) fn settle_run_for_test(
     run: fsl_analyze::analyze::document::AnalyzeRun<'_>,
-    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
     cancel: &filament_exact::Cancel,
 ) -> Result<
     fsl_analyze::analyze::document::SettledRun,
@@ -35,7 +35,7 @@ pub(crate) fn settle_run_for_test(
 
 pub(crate) fn settle_run_with_checkpoint_for_test(
     run: fsl_analyze::analyze::document::AnalyzeRun<'_>,
-    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
     cancel: &filament_exact::Cancel,
     operation: fsl_replay::Operation,
     checkpoint: fsl_analyze::analyze::ItemCheckpoint<'_>,
@@ -56,7 +56,7 @@ pub(crate) fn settle_run_with_checkpoint_for_test(
 
 pub(crate) fn settle_run_with_temporal_smt_outcomes_for_test(
     run: fsl_analyze::analyze::document::AnalyzeRun<'_>,
-    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
     cancel: &filament_exact::Cancel,
     evidence: Vec<fsl_analyze::analyze::document::TemporalSmtOutcomeEvidence>,
 ) -> Result<
@@ -75,7 +75,7 @@ pub(crate) fn settle_run_with_temporal_smt_outcomes_for_test(
 
 pub(crate) fn analyze_document_for_test(
     run: fsl_analyze::analyze::document::AnalyzeRun<'_>,
-    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
     cancel: &filament_exact::Cancel,
 ) -> Result<(serde_json::Value, u8), fsl_analyze::analyze::document::AnalyzeDocumentError> {
     let root = run.limits.route_root(cancel);
@@ -86,7 +86,7 @@ pub(crate) fn analyze_document_for_test(
 pub(crate) fn with_admitted_analyze_for_test<'a, R>(
     run: fsl_analyze::analyze::document::AnalyzeRun<'a>,
     registry: &'a fsl_route::Registry,
-    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
     cancel: &'a filament_exact::Cancel,
     visit: impl FnOnce(
         fsl_analyze::analyze::document::AdmittedAnalyze<'_, fsl_analyze::analyze::document::AnalyzeDocumentError>,
@@ -288,10 +288,12 @@ pub(crate) struct Fr290;
 
 impl fsl_analyze::analyze::document::Negotiate for Fr290 {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -816,7 +818,7 @@ pub(crate) fn native_with_search_controls_cancel(
     fingerprint: Option<fsl_analyze::model_check::FingerprintOptions>,
     spill: Option<u64>,
     cancel: &filament_exact::Cancel,
-    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
 ) -> Value {
     use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun};
     use fsl_analyze::analyze::Engines;

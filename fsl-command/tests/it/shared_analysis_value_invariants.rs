@@ -274,12 +274,12 @@ fn run_package_items(
         .unwrap(),
     )
     .unwrap();
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         limits: fsl_command::command::RunLimits::default(),
         providers: Vec::new(),
         options: fsl_analyze::provider::ProviderOptions::default(),
         cancel: Some(cancel),
-        ..fsl_command::command::RunRequest::new(&request_path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&request_path, &mut crate::negotiation::Fr290)
     })?;
     Ok((
         i32::from(result.exit_code),
@@ -562,13 +562,13 @@ fn run_program_items_under(
         limits: Some(limits),
         ..Default::default()
     };
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         limits: fsl_command::command::RunLimits::default(),
         overrides,
         providers: Vec::new(),
         options: fsl_analyze::provider::ProviderOptions::default(),
         cancel: Some(&filament_exact::Cancel::new()),
-        ..fsl_command::command::RunRequest::new(&request_path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&request_path, &mut crate::negotiation::Fr290)
     })
     .map_err(|error| error.value().expect("a refusal envelope").clone())?;
     Ok((
@@ -625,12 +625,12 @@ fn run_with_native_limit(
     .unwrap();
     let limits =
         std::collections::BTreeMap::from([(fsl_foundation::Setting::I2NativeJoinStorage, bound)]);
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         overrides: fsl_command::command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        ..fsl_command::command::RunRequest::new(&request_path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&request_path, &mut crate::negotiation::Fr290)
     })
     .map_err(|error| error.value().expect("a refusal envelope").clone())?;
     Ok((

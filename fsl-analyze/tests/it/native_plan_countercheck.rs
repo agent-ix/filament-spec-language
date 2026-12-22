@@ -39,7 +39,7 @@ fn execute_plan(
     document: &VerificationPlan,
     inputs: &PlanInputs<'_>,
     engines: &Engines,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
 ) -> Result<fsl_foundation::diagnostic::Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
@@ -189,10 +189,12 @@ struct SingleCandidate {
 }
 impl Negotiate for SingleCandidate {
     fn negotiate(
-        &self,
+        &mut self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         self.calls.borrow_mut().push(item.request_index.get());
         match candidates {

@@ -173,11 +173,9 @@ pub(crate) fn replay_state_clause(
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
-    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let bounds = ctx.bounds();
     let PreparedStateClause {
         target,
         source,
@@ -191,8 +189,8 @@ pub(crate) fn replay_state_clause(
         packages,
         envelope,
         replay_limits,
-        &bounds,
-        &mut ctx,
+        bounds,
+        ctx,
     )?;
     // A stop the check carried is the replay's refusal, never a verdict,
     // whatever the post snapshot holds.
@@ -330,7 +328,7 @@ pub(crate) fn replay_state_clause(
             &mut check,
             payload.witness.as_ref(),
             &sources,
-            &mut ctx,
+            ctx,
             &mut output_admission,
         )?
     } else {

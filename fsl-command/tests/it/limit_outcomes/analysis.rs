@@ -22,7 +22,7 @@ fn analyze(path: &Path, phase: Phase) -> Outcome {
             path,
             RunLimits::default(),
             &limits,
-            &Fr290,
+            &mut Fr290,
             Vec::new(),
             &ProviderOptions::default(),
             &cancel,
@@ -38,7 +38,7 @@ fn analyze(path: &Path, phase: Phase) -> Outcome {
         path,
         RunLimits::default(),
         &limits,
-        &Fr290,
+        &mut Fr290,
         &phase.cancel(),
     ))
 }
@@ -151,7 +151,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
             }
         };
         let providers = command::MonitorProviders {
-            negotiate: &Fr290,
+            negotiate: &mut Fr290,
             providers: Vec::new(),
             options: &ProviderOptions::default(),
         };
@@ -518,9 +518,9 @@ verify Release using v {
     );
     for phase in [Phase::Control, Phase::Limit(Setting::EmitOutputBytes, 0)] {
         let outcome = phase.with_overrides(|overrides| {
-            Outcome::run(command::run(&command::RunRequest {
+            Outcome::run(command::run(&mut command::RunRequest {
                 overrides,
-                ..command::RunRequest::new(&path, &Fr290)
+                ..command::RunRequest::new(&path, &mut Fr290)
             }))
         });
         assert_eq!(outcome.exit, 22, "{}", outcome.value);

@@ -204,10 +204,12 @@ struct CancelAtNegotiation<'a>(&'a Cancel);
 
 impl fsl_analyze::analyze::document::Negotiate for CancelAtNegotiation<'_> {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -227,11 +229,11 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
         let cancel = phase.cancel();
         phase.with_overrides(|overrides| {
             let trigger = CancelAtNegotiation(&cancel);
-            let negotiation: &dyn fsl_analyze::analyze::document::Negotiate =
+            let negotiation: &mut dyn fsl_analyze::analyze::document::Negotiate =
                 if phase == Phase::During {
                     &trigger
                 } else {
-                    &Fr290
+                    &mut Fr290
                 };
             let request = command::RunRequest {
                 overrides,
@@ -248,12 +250,12 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                     &cancel,
                 )
                 .unwrap();
-                command::run(&command::RunRequest {
+                command::run(&mut command::RunRequest {
                     execution: Some(selected.execution()),
                     ..request
                 })
             } else {
-                command::run(&request)
+                command::run(&mut request)
             };
             if phase == Phase::During {
                 assert_eq!(
@@ -331,13 +333,13 @@ fn assert_injected_deadline_route_stop(path: &Path) {
             _ => false,
         }
     }
-    let control = command::run(&command::RunRequest::new(path, &Fr290)).unwrap();
+    let control = command::run(&mut command::RunRequest::new(path, &mut Fr290)).unwrap();
     assert_eq!(control.exit_code, 0, "{}", control.value);
     let fixture = FixtureContext::new().with_deadline();
     let cancel = fixture.bounds().cancel().clone();
-    let result = command::run(&command::RunRequest {
+    let result = command::run(&mut command::RunRequest {
         cancel: Some(&cancel),
-        ..command::RunRequest::new(path, &Fr290)
+        ..command::RunRequest::new(path, &mut Fr290)
     });
     assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
     let document = match result {
@@ -721,7 +723,7 @@ fn malformed_analyze_bytes_refuse_before_encoding() {
     let dir = tempfile::tempdir().unwrap();
     let body = json!({"format":"native-analyze/1","request":{"models":[],"program":unit(dir.path()),"documents":[],"items":[]}});
     let path = write(dir.path(), "analysis.json", body);
-    let control = command::analyze(&path, &Fr290, &Cancel::new()).unwrap();
+    let control = command::analyze(&path, &mut Fr290, &Cancel::new()).unwrap();
     assert_eq!(control.exit_code, 0);
     let limits = command::AnalyzeReadLimits {
         bytes: 1 << 20,
@@ -732,7 +734,7 @@ fn malformed_analyze_bytes_refuse_before_encoding() {
         &path,
         command::RunLimits::default(),
         &CommandLimits::analyze(),
-        &Fr290,
+        &mut Fr290,
         Vec::new(),
         &fsl_analyze::provider::ProviderOptions::default(),
         &Cancel::new(),
@@ -754,7 +756,7 @@ fn malformed_analyze_bytes_refuse_before_encoding() {
         let target = dir.path().join(file);
         let original = std::fs::read(&target).unwrap();
         std::fs::write(&target, [0xff]).unwrap();
-        let error = command::analyze(&path, &Fr290, &Cancel::new()).unwrap_err();
+        let error = command::analyze(&path, &mut Fr290, &Cancel::new()).unwrap_err();
         std::fs::write(target, original).unwrap();
         let outcome = Outcome::error(&error);
         eprintln!(

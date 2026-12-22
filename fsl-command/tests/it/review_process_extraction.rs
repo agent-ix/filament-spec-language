@@ -401,9 +401,9 @@ fn request(
 }
 
 fn run(path: &Path) -> command::RunResult {
-    command::run(&fsl_command::command::RunRequest::new(
+    command::run(&mut fsl_command::command::RunRequest::new(
         path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap_or_else(|error| panic!("{}", error.value().expect("error document")))
 }

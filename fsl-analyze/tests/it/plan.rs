@@ -29,7 +29,7 @@ mod review_controls;
 
 fn execute_plan(
     package: &fsl_package::CheckedPackage, document: &VerificationPlan,
-    inputs: &PlanInputs<'_>, engines: &Engines, negotiate: &dyn Negotiate,
+    inputs: &PlanInputs<'_>, engines: &Engines, negotiate: &mut dyn Negotiate,
     limits: &AnalyzeLimits, cancel: &Cancel,
 ) -> Result<fsl_foundation::diagnostic::Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
     let plan = ResolvedPlan::admit(PlanPackage::Source(package), document, limits, cancel)?;
@@ -54,10 +54,12 @@ struct RecordedItem {
 
 impl Negotiate for Recording {
     fn negotiate(
-        &self,
+        &mut self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         self.calls.borrow_mut().push(item.request_index.get());
         self.items.borrow_mut().push(RecordedItem {

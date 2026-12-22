@@ -217,10 +217,10 @@ pub(crate) fn compile(
 /// `fsl run <request>` through `command::run`: the run's
 /// outcome document when it has one, else its native result document.
 pub(crate) fn run(path: &Path, limits: RunLimits, overrides: &RequestOverrides<'_>) -> Outcome {
-    match command::run(&fsl_command::command::RunRequest {
+    match command::run(&mut fsl_command::command::RunRequest {
         limits,
         overrides: *overrides,
-        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => match &result.outcome {
             Some(document) => Outcome::from_document(document, result.exit_code),
@@ -265,9 +265,9 @@ pub(crate) fn analyze(path: &Path) -> Outcome {
 /// `fsl export <request>` through `command::run` with `--output` and
 /// `--limit` as request overrides: the export's outcome document.
 pub(crate) fn export(path: &Path, overrides: &RequestOverrides<'_>) -> Outcome {
-    match command::run(&fsl_command::command::RunRequest {
+    match command::run(&mut fsl_command::command::RunRequest {
         overrides: *overrides,
-        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => {
             let document = result
@@ -369,7 +369,7 @@ pub(crate) fn monitor_under_limits(
             events.push(event.as_value().clone());
         },
         MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &ProviderOptions::default(),
         },

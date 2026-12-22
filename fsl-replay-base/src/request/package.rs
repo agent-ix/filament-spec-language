@@ -11,6 +11,7 @@ use filament_contract_model::{
 };
 use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 /// A complete raw checked-package document, without an admission claim.
 ///
@@ -22,10 +23,10 @@ use ix_trace_rs::implements;
 #[derive(Clone)]
 pub struct ReplayPackage {
     /// The root members replay reads; the semantic graph is not held.
-    document: Document,
+    document: Arc<Document>,
     /// Every `function` node of the semantic graph, read once.
-    functions: Vec<FunctionRecord>,
-    bytes: Vec<u8>,
+    functions: Arc<Vec<FunctionRecord>>,
+    bytes: Arc<Vec<u8>>,
 }
 
 impl std::fmt::Debug for ReplayPackage {
@@ -61,9 +62,9 @@ impl ReplayPackage {
             })?;
         retained.extend_from_slice(bytes);
         Ok(Self {
-            document,
-            functions,
-            bytes: retained,
+            document: Arc::new(document),
+            functions: Arc::new(functions),
+            bytes: Arc::new(retained),
         })
     }
 
@@ -85,7 +86,8 @@ impl ReplayPackage {
         storage: &StorageBudget,
     ) -> Result<Box<CheckedPackageV2>, ReplayPackageAdmissionRefusal> {
         use CheckedPackageDispatchResult as Read;
-        match read_checked_package_bounded(&self.bytes, limits.for_ir(), evidence, bounds, storage) {
+        match read_checked_package_bounded(&self.bytes, limits.for_ir(), evidence, bounds, storage)
+        {
             Read::AdmittedV2(package) => Ok(package),
             Read::Refused(refusal) => Err(ReplayPackageAdmissionRefusal::from_native(refusal)),
             Read::Incomplete(limit) => Err(ReplayPackageAdmissionRefusal::Incomplete(limit)),
@@ -607,9 +609,7 @@ impl ReplayPackageAdmissionRefusal {
         match self {
             Self::Budget(refusal) => Some(refusal.catalog_cause()),
             Self::Refused { cause, .. } => cause.as_deref(),
-            Self::Catalog { .. }
-            | Self::CatalogUnavailable(_)
-            | Self::Incomplete(_) => None,
+            Self::Catalog { .. } | Self::CatalogUnavailable(_) | Self::Incomplete(_) => None,
         }
     }
 

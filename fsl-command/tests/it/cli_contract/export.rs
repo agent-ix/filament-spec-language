@@ -147,7 +147,7 @@ fn export_publication_samples_the_deadline_and_preserves_a_committed_target() {
                     )
                 });
                 let cancel = Cancel::new();
-                let mut request = RunRequest::new(&path, &crate::negotiation::Fr290);
+                let mut request = RunRequest::new(&path, &mut crate::negotiation::Fr290);
                 request.cancel = Some(&cancel);
                 request.limits.deadline_ms = Some(100);
                 request.export = explicit.then_some(ExportSelection::Ordinary);
@@ -259,7 +259,7 @@ fn an_export_deadline_after_staging_begins_stops_before_the_target_link() {
             Duration::from_millis(now.load(Ordering::Relaxed))
         });
         let cancel = Cancel::new();
-        let mut request = RunRequest::new(&path, &crate::negotiation::Fr290);
+        let mut request = RunRequest::new(&path, &mut crate::negotiation::Fr290);
         request.cancel = Some(&cancel);
         request.limits.deadline_ms = Some(100);
         request.export = Some(ExportSelection::Ordinary);
@@ -388,7 +388,7 @@ fn an_assembled_package_reaches_the_typed_evidence_result() {
         export: Some(ExportSelection::Evidence),
         limits: RunLimits::default(),
         overrides: RequestOverrides::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap();
     assert_eq!(result.exit_code, 21);
@@ -406,9 +406,9 @@ fn an_assembled_package_reaches_the_typed_evidence_result() {
         "{document}"
     );
 
-    let generic = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let generic = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap();
     assert_eq!(generic.exit_code, 21);
@@ -434,7 +434,7 @@ fn explicit_export_selection_preserves_bounds_and_output_overrides() {
             ..RunLimits::default()
         },
         overrides,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap_err();
     assert_eq!(limited.category().exit_code(), 22);
@@ -448,7 +448,7 @@ fn explicit_export_selection_preserves_bounds_and_output_overrides() {
             limits: Some(&spine),
             ..overrides
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap();
     assert_eq!(exhausted.exit_code, 22);
@@ -458,7 +458,7 @@ fn explicit_export_selection_preserves_bounds_and_output_overrides() {
         export: Some(ExportSelection::Ordinary),
         limits: RunLimits::default(),
         overrides,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap();
     assert_eq!(result.exit_code, 0);

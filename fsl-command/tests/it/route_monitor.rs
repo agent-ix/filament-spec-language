@@ -69,7 +69,7 @@ fn monitor(case: &str, expected: &[u8]) -> (u8, Vec<Value>, Value) {
             lines.push(b'\n');
         },
         MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },

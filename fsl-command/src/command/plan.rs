@@ -93,7 +93,7 @@ pub(super) fn run_bytes(
     bytes: &[u8],
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
 ) -> Result<Option<RunResult>> {
     let Some((mut request, plan_request, requirements)) = validated_plan_request(bytes, overrides)?
     else {
@@ -208,7 +208,7 @@ pub(super) fn run_selected(
     inputs: PlanInputs<'_>,
     intake: &mut super::Intake<'_>,
     analyze_limits: &fsl_analyze::analyze::AnalyzeLimits,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<RunResult> {
     let input = plan.model_input();
@@ -372,7 +372,7 @@ pub(super) fn run_selected(
             &plan,
             &inputs,
             settle.engines,
-            settle.negotiate,
+            &mut *settle.negotiator(),
             &analyze_limits,
             settle.cancel,
         )

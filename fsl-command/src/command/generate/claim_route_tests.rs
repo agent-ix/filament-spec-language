@@ -777,10 +777,12 @@ struct NoProvider;
 
 impl fsl_analyze::analyze::document::Negotiate for NoProvider {
     fn negotiate(
-        &self,
+        &mut self,
         _item: &fsl_analyze::analyze::ClaimItem,
         _candidates: &fsl_route::CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -823,7 +825,7 @@ fn analyze_text(directory: &Path, extensions: Option<Value>) -> (Option<u8>, Str
         json!({"format":"native-analyze/1","request":request}).to_string(),
     )
     .unwrap();
-    match crate::command::analyze::analyze(&path, &NoProvider, &Cancel::new()) {
+    match crate::command::analyze::analyze(&path, &mut NoProvider, &Cancel::new()) {
         Err(error) => (None, format!("{error:?}")),
         Ok(result) => (Some(result.exit_code), format!("{:?}", result.value)),
     }

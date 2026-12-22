@@ -12,10 +12,12 @@ pub(super) struct NativeOnly;
 
 impl Negotiate for NativeOnly {
     fn negotiate(
-        &self,
+        &mut self,
         _: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -113,7 +115,7 @@ fn genuine_source_and_package_acquisition_failure_retains_original_rows_in_both_
             &directory.path().join("analyze.json"),
             RunLimits::default(),
             &caller_limits(),
-            &NativeOnly,
+            &mut NativeOnly,
             Vec::new(),
             &ProviderOptions::default(),
             &cancel,

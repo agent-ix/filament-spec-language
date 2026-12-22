@@ -10,7 +10,6 @@ use filament_exact::{
 };
 use ix_trace_rs::implements;
 
-#[cfg(any(test, feature = "test-support"))]
 use crate::SelectedSourceCollectionRow;
 
 /// Stable conditions returned by selected-row materialization.
@@ -84,7 +83,6 @@ impl core::fmt::Debug for NativeRowError {
 /// Returns the caller's original stop if cancellation was observed or any
 /// reservation for this row cannot be admitted.
 #[implements("FR-531-AC-30")]
-#[cfg(any(test, feature = "test-support"))]
 pub fn selected_source_collection_row_to_ir(
     row: &SelectedSourceCollectionRow,
     bounds: &Bounds,

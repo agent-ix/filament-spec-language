@@ -64,6 +64,12 @@ pub struct StorageSettings {
     pub pending: &'static str,
 }
 
+/// The storage-setting labels used by an owner-aware route root.
+pub const ROUTE_STORAGE_SETTINGS: StorageSettings = StorageSettings {
+    builder: "storage.builder_bytes",
+    pending: "storage.pending_bytes",
+};
+
 /// Located nodes carry their own checked location, so the evaluator's stops
 /// never resolve one through the origin tables.
 struct NoOrigins;
@@ -112,6 +118,26 @@ impl<'b> EvalContext<'b> {
             route: RouteExec::route_root(bounds, owner),
             eval,
             settings,
+        }
+    }
+
+    /// Create a route root using the caller's bounds and existing
+    /// builder-storage ledger.
+    ///
+    /// Builder operations, pending-frame accounting, and the route's storage
+    /// owner all clone the same `StorageBudget`, so every charge contributes
+    /// to the one caller-owned ledger. No storage budget is created here.
+    #[must_use]
+    pub fn route_root_with_owner(
+        bounds: &'b Bounds,
+        storage: filament_exact::StorageBudget,
+    ) -> Self {
+        let eval = Exec::new_with_storage(bounds, &NO_ORIGINS, storage.clone());
+        let owner = StorageOwner::new(storage, ROUTE_STORAGE_SETTINGS.builder);
+        Self {
+            route: RouteExec::route_root(bounds, owner),
+            eval,
+            settings: ROUTE_STORAGE_SETTINGS,
         }
     }
 
@@ -297,7 +323,7 @@ mod tests {
     use super::*;
     use core::num::NonZeroU64;
 
-    use filament_exact::{Cancel, CancelCause, ValueLimits};
+    use filament_exact::{Cancel, CancelCause, Stop, ValueLimits};
     use fsl_foundation::stop_record::StopCause;
     use ix_trace_rs::trace;
 
@@ -390,6 +416,32 @@ mod tests {
         let record = ctx.portable_stop(stop, None).expect("a stop");
         assert_eq!(record.setting, Some(SETTINGS.builder));
         assert_eq!(ctx.pending().bound(), 1024);
+    }
+
+    #[test]
+    #[trace("FR-255-AC-8")]
+    fn a_caller_storage_budget_is_shared_by_builder_pending_and_route_owners() {
+        let bounds = bounds(Cancel::new());
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 100);
+        let ctx = EvalContext::route_root_with_owner(&bounds, storage.clone());
+
+        let builder = ctx.builder().reserve(40).expect("builder reserves");
+        let pending = ctx
+            .pending()
+            .reserve(40)
+            .expect("pending shares the ledger");
+        let route_stop = ctx
+            .route()
+            .storage()
+            .budget()
+            .reserve(21)
+            .expect_err("route storage shares the same ledger");
+
+        assert!(matches!(route_stop, Stop::Physical(_)));
+        assert_eq!(storage.live(), 80);
+        drop((builder, pending));
+        assert_eq!(storage.live(), 0);
     }
 
     #[test]

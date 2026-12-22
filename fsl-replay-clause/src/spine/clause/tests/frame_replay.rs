@@ -39,7 +39,16 @@ fn replay_frame(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_frame(wire, &packages, envelope, limits, &Cancel::new())
+    let fixture = FixtureContext::new();
+    crate::replay_frame(
+        wire,
+        &packages,
+        envelope,
+        limits,
+        fixture.bounds(),
+        fixture.storage(),
+        fixture.bounds().cancel(),
+    )
 }
 
 

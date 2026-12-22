@@ -43,10 +43,12 @@ pub(super) struct FslNegotiate;
 
 impl fsl_analyze::analyze::document::Negotiate for FslNegotiate {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -215,7 +217,7 @@ pub(super) fn analyze_with_request_bound(
             ..RunLimits::default()
         },
         &analyze_size_limits(),
-        &FslNegotiate,
+        &mut FslNegotiate,
         Vec::new(),
         &ProviderOptions::default(),
         &Cancel::new(),

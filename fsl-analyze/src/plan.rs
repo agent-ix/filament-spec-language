@@ -319,7 +319,7 @@ pub fn execute_plan(
     plan: &ResolvedPlan<'_>,
     inputs: &PlanInputs<'_>,
     engines: &Engines,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
 ) -> Result<Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
@@ -346,7 +346,7 @@ pub fn execute_plan(
             .register(descriptor.clone())
             .map_err(|_| plan_fault("engine-registration"))?;
     }
-    let execution = Execution {
+    let mut execution = Execution {
         plan,
         inputs,
         consumers: &consumers,
@@ -845,7 +845,7 @@ struct Execution<'a> {
     consumers: &'a PlanConsumers,
     engines: &'a Engines,
     registry: &'a Registry,
-    negotiate: &'a dyn Negotiate,
+    negotiate: &'a mut dyn Negotiate,
     limits: &'a AnalyzeLimits,
     cancel: &'a Cancel,
 }
@@ -855,7 +855,7 @@ impl Execution<'_> {
     #[implements("FR-753-AC-9", "FR-753-AC-10", "FR-753-AC-11")]
     #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     fn run_step(
-        &self,
+        &mut self,
         node: &VerificationPlanNode,
         index: usize,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -864,7 +864,7 @@ impl Execution<'_> {
             self.inputs,
             self.engines,
             self.registry,
-            self.negotiate,
+            &mut *self.negotiate,
             self.limits,
             self.cancel,
         );
@@ -1061,7 +1061,14 @@ impl Execution<'_> {
         if let CandidateOutcome::Candidates(set) = &candidates {
             item.candidates = set.candidates().to_vec();
         }
-        let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates, &exec);
+        let bounds = exec.bounds();
+        let (disposition, diagnostic) = negotiate.negotiate(
+            &item,
+            &candidates,
+            bounds,
+            exec.builder(),
+            bounds.cancel(),
+        );
         let request = AnalyzeRequest {
             binding: binding.clone(),
             provision: inputs.provision.clone(),

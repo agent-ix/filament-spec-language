@@ -141,23 +141,23 @@ fn run_entries_take_the_override_as_the_member() {
     };
 
     let expected = refusal_of(
-        &command::run(&fsl_command::command::RunRequest::new(
+        &command::run(&mut fsl_command::command::RunRequest::new(
             &member,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .unwrap_err(),
     );
     assert_eq!(expected["cause"], "unused-clock-selection", "{expected}");
     for error in [
-        command::run(&fsl_command::command::RunRequest {
+        command::run(&mut fsl_command::command::RunRequest {
             overrides,
-            ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&bare, &mut crate::negotiation::Fr290)
         })
         .unwrap_err(),
-        command::run(&fsl_command::command::RunRequest {
+        command::run(&mut fsl_command::command::RunRequest {
             limits: RunLimits::default(),
             overrides,
-            ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&bare, &mut crate::negotiation::Fr290)
         })
         .unwrap_err(),
     ] {
@@ -168,7 +168,7 @@ fn run_entries_take_the_override_as_the_member() {
     assert!(command::prepare_run(&fsl_command::command::RunRequest {
         limits: RunLimits::default(),
         overrides,
-        ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&bare, &mut crate::negotiation::Fr290)
     })
     .is_ok());
     let malformed = raw(&json!({"spare": {"kind": "wall_clock"}}));
@@ -178,16 +178,16 @@ fn run_entries_take_the_override_as_the_member() {
             clocks: Some(&malformed),
             ..Default::default()
         },
-        ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&bare, &mut crate::negotiation::Fr290)
     })
     .err()
     .unwrap();
     assert_eq!(refusal_of(&refused)["stage"], "request");
     // Without the override the bare request runs.
     assert_eq!(
-        command::run(&fsl_command::command::RunRequest::new(
+        command::run(&mut fsl_command::command::RunRequest::new(
             &bare,
-            &crate::negotiation::Fr290
+            &mut crate::negotiation::Fr290
         ))
         .unwrap()
         .exit_code,
@@ -231,15 +231,15 @@ fn a_member_and_an_override_together_refuse() {
         })
         .err()
         .unwrap(),
-        command::run(&fsl_command::command::RunRequest {
+        command::run(&mut fsl_command::command::RunRequest {
             overrides,
-            ..fsl_command::command::RunRequest::new(&run, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&run, &mut crate::negotiation::Fr290)
         })
         .unwrap_err(),
         command::prepare_run(&fsl_command::command::RunRequest {
             limits: RunLimits::default(),
             overrides,
-            ..fsl_command::command::RunRequest::new(&run, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&run, &mut crate::negotiation::Fr290)
         })
         .err()
         .unwrap(),
@@ -318,15 +318,15 @@ fn a_call_and_a_clause_run_refuse_an_output_override() {
     };
     for (path, route) in [(&call, "call"), (&clause, "clause")] {
         for error in [
-            command::run(&fsl_command::command::RunRequest {
+            command::run(&mut fsl_command::command::RunRequest {
                 overrides,
-                ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+                ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
             })
             .unwrap_err(),
             command::prepare_run(&fsl_command::command::RunRequest {
                 limits: RunLimits::default(),
                 overrides,
-                ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+                ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
             })
             .err()
             .unwrap(),
@@ -355,9 +355,9 @@ fn a_run_refuses_a_setting_it_does_not_hold() {
         limits: Some(&limits),
         ..Default::default()
     };
-    let error = command::run(&fsl_command::command::RunRequest {
+    let error = command::run(&mut fsl_command::command::RunRequest {
         overrides,
-        ..fsl_command::command::RunRequest::new(&call, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&call, &mut crate::negotiation::Fr290)
     })
     .unwrap_err();
     let envelope = refusal_of(&error);

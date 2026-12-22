@@ -332,7 +332,7 @@ fn retained_tick_plan_context_drives_native_join_and_type_closure() {
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            fsl_package::test_support::selected_source_collection_row_to_ir(
+            fsl_package::selected_source_collection_row_to_ir(
                 row,
                 bounds,
                 &storage,

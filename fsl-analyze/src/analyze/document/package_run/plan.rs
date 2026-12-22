@@ -30,7 +30,7 @@ pub(crate) fn settle_plan_step(
     step: PlanStep<'_>,
     engines: &Engines,
     registry: &Registry,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     limits: AnalyzeLimits,
     cancel: &Cancel,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -157,7 +157,14 @@ pub(crate) fn settle_plan_step(
         );
         resolved.item.candidates = candidate_list(&resolved.candidates);
     }
-    let (disposition, diagnostic) = negotiate.negotiate(&resolved.item, &resolved.candidates, &exec);
+    let bounds = exec.bounds();
+    let (disposition, diagnostic) = negotiate.negotiate(
+        &resolved.item,
+        &resolved.candidates,
+        bounds,
+        exec.builder(),
+        bounds.cancel(),
+    );
     let negotiated = NegotiatedItem {
         item: resolved.item,
         disposition,

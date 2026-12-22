@@ -933,7 +933,7 @@ fn drive(
     request_input: DriveRequest<'_>,
     source: Records<'_>,
     sink: &mut dyn FnMut(&MonitorEvent),
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     cancel: &Cancel,
     mut target_preparer: Option<&mut TargetPreparer<'_>>,
 ) -> Result<MonitorSummary> {
@@ -1445,7 +1445,7 @@ fn file_lines(intake: &mut super::Intake<'_>, path: Option<&str>) -> Result<Vec<
 pub struct MonitorProviders<'a> {
     /// The caller's negotiator, the one `analyze_with_providers` and
     /// `command::run` take (FR-961).
-    pub negotiate: &'a dyn Negotiate,
+    pub negotiate: &'a mut dyn Negotiate,
     /// The driver's started process providers, each its `Process`
     /// descriptor and transport.
     pub providers: Vec<Engine>,
@@ -1521,14 +1521,14 @@ impl<'a> MonitorPreparation<'a> {
 /// cause for a request-file defect, a compile refusal, a whole-request item
 /// refusal (FR-624), an `open` or `resume` refusal, before any record is
 /// read.
-pub fn monitor(
-    path: &Path,
+pub fn monitor<'a>(
+    path: &'a Path,
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
-    sink: &mut dyn FnMut(&MonitorEvent),
-    routing: MonitorProviders<'_>,
+    sink: &'a mut dyn FnMut(&MonitorEvent),
+    routing: MonitorProviders<'a>,
     limits: RunLimits,
-    caller: &CommandLimits,
-    cancel: &Cancel,
+    caller: &'a CommandLimits,
+    cancel: &'a Cancel,
 ) -> std::result::Result<MonitorSummary, Box<RunError>> {
     monitor_inner(MonitorExecution {
         path,
@@ -1547,14 +1547,14 @@ pub fn monitor(
 /// limits before any trace records are read; the driver owns deriving and
 /// preparing its timed plan under those limits.
 #[implements("FR-255-AC-24")]
-pub fn monitor_with_target_preparer(
-    path: &Path,
+pub fn monitor_with_target_preparer<'a>(
+    path: &'a Path,
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
-    sink: &mut dyn FnMut(&MonitorEvent),
-    routing: MonitorProviders<'_>,
+    sink: &'a mut dyn FnMut(&MonitorEvent),
+    routing: MonitorProviders<'a>,
     limits: RunLimits,
-    preparation: MonitorPreparation<'_>,
-    cancel: &Cancel,
+    preparation: MonitorPreparation<'a>,
+    cancel: &'a Cancel,
 ) -> std::result::Result<MonitorSummary, Box<RunError>> {
     let MonitorPreparation {
         caller,
@@ -1640,7 +1640,7 @@ where
         ))
     })?;
     let settle = Settle {
-        negotiate,
+        negotiator: std::cell::RefCell::new(negotiate),
         engines: &engines,
         cancel,
         deadline: Some(opening),
@@ -1687,7 +1687,7 @@ pub(super) fn run_bytes(
     bytes: &[u8],
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     deadline: &RouteDeadline<'_>,
 ) -> Result<RunResult> {
     deadline.poll();
@@ -1758,10 +1758,12 @@ mod tests {
         struct NoNegotiation;
         impl Negotiate for NoNegotiation {
             fn negotiate(
-                &self,
+                &mut self,
                 _: &fsl_analyze::analyze::ClaimItem,
                 _: &fsl_route::CandidateOutcome,
-                _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+                _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
             ) -> (
                 fsl_route::routing::RouteDisposition,
                 Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -1801,8 +1803,9 @@ mod tests {
         let cancel = Cancel::new();
         let engines =
             super::super::analyze::engines_with(Vec::new(), &ProviderOptions::default()).unwrap();
+        let mut negotiator = NoNegotiation;
         let settle = Settle {
-            negotiate: &NoNegotiation,
+            negotiator: std::cell::RefCell::new(&mut negotiator),
             engines: &engines,
             cancel: &cancel,
             deadline: None,

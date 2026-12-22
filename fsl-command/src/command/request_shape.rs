@@ -1307,10 +1307,12 @@ mod tests {
 
     impl fsl_analyze::analyze::document::Negotiate for Unconsulted {
         fn negotiate(
-            &self,
+            &mut self,
             _item: &fsl_analyze::analyze::ClaimItem,
             _candidates: &fsl_route::CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+            _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
         ) -> (
             fsl_route::routing::RouteDisposition,
             Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -1377,11 +1379,11 @@ mod tests {
                 .all(|name| std::env::var_os(name).is_none()),
             "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
         );
-        let result = super::super::run(&crate::command::RunRequest {
+        let result = super::super::run(&mut crate::command::RunRequest {
             export: Some(ExportSelection::Evidence),
             limits: RunLimits::default(),
             overrides: RequestOverrides::default(),
-            ..crate::command::RunRequest::new(&path, &Unconsulted)
+            ..crate::command::RunRequest::new(&path, &mut Unconsulted)
         })
         .unwrap();
         // FR-1022 (QSL-4108): after binding, an absent tool settles the typed

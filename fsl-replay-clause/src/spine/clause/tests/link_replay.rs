@@ -26,7 +26,16 @@ fn replay_frame(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<FrameReplayResult, fsl_replay_certificate_check::execute::refusal::ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_frame(wire, &packages, envelope, limits, &Cancel::new())
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    crate::replay_frame(
+        wire,
+        &packages,
+        envelope,
+        limits,
+        fixture.bounds(),
+        fixture.storage(),
+        fixture.bounds().cancel(),
+    )
 }
 
 const PACKAGE: &str = "test/orders";

@@ -71,10 +71,12 @@ pub(crate) struct Supported;
 
 impl Negotiate for Supported {
     fn negotiate(
-        &self,
+        &mut self,
         _item: &fsl_analyze::analyze::ClaimItem,
         candidates: &CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
     ) -> (
         fsl_route::routing::RouteDisposition,
         Option<DispositionDiagnostic>,
@@ -188,11 +190,11 @@ pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Durat
     let start = Instant::now();
     let outcome = match case.command {
         CommandKind::Analyze => {
-            fsl_command::command::analyze(&case.request, &Supported, &Cancel::new())
+            fsl_command::command::analyze(&case.request, &mut Supported, &Cancel::new())
         }
-        CommandKind::Run => fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        CommandKind::Run => fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &case.request,
-            &Supported,
+            &mut Supported,
         )),
     }
     .map_err(|error| format!("{system}/{id} request failed: {error}"))?;
