@@ -785,6 +785,10 @@ impl ClauseOutcome {
     pub fn allocation_stop(&self) -> Option<ExpansionStop> {
         match self {
             Self::Allocation { requested, .. } => Some(ExpansionStop::allocation(*requested)),
+            Self::KernelStopped(stop @ filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { .. }
+                | filament_exact::PhysicalStop::Capacity { .. },
+            )) => Some(ExpansionStop::from_stop(stop.clone())),
             _ => None,
         }
     }
