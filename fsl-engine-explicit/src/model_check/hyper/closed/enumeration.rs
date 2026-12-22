@@ -78,7 +78,7 @@ impl Run<'_, '_> {
                 .into_iter()
                 .enumerate()
             {
-                self.charge(ctx)?;
+                self.poll(ctx)?;
                 paths.push(ClosedExecution {
                     initial: index,
                     states: vec![state],
@@ -109,7 +109,7 @@ impl Run<'_, '_> {
         )?;
         let mut scope = Scope::default();
         while let Some(((order, _, _), work)) = frontier.pop_first() {
-            self.charge(ctx)?;
+            self.poll(ctx)?;
             match work {
                 Work::Choices(choices) => {
                     if let Some(component) = choices.ranges.iter().position(|range| range.len() > 1)
@@ -235,7 +235,7 @@ impl Run<'_, '_> {
                         }
                         let mut options = Vec::with_capacity(expanded.successors.len());
                         for (transition, state) in expanded.successors {
-                            self.charge(ctx)?;
+                            self.poll(ctx)?;
                             let (_, post_state) = system
                                 .state_key(
                                     &state,
@@ -304,7 +304,7 @@ impl Run<'_, '_> {
         serial: &mut usize,
         ctx: &EvalContext<'_>,
     ) -> Result<(), Stop> {
-        self.charge(ctx)?;
+        self.poll(ctx)?;
         let order =
             self.closed_choice_order(&choices.paths, &choices.ranges, members, selected, ctx)?;
         frontier.insert((order, 1, *serial), Work::Choices(choices));

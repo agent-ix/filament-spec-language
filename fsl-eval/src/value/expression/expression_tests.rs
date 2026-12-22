@@ -399,6 +399,7 @@ mod tests {
                             },
                             None,
                         ),
+                        filament_eval::SessionLimits::default(),
                     );
                     evaluate_declaration(
                         kind,

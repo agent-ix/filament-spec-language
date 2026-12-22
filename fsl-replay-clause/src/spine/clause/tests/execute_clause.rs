@@ -318,6 +318,7 @@ impl PreparedEntries for RefusesPrepared {
         &self,
         clause: &QualifiedName,
         _input: &AdmittedObservations,
+        _limits: &CallLimits,
         _context: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<filament_eval::Evaluation, CallFailure> {

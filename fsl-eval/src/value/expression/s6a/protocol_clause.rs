@@ -12,6 +12,7 @@ use crate::context::EvalContext;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::CheckedGraph;
+use filament_eval::SessionLimits;
 use filament_eval::{EvalOutcome, FamilyOutcome, FamilyResult};
 use filament_exact::{NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
@@ -78,6 +79,7 @@ pub(crate) struct ProtocolClauseEnv<'a> {
     pub(crate) trail: Option<Trail>,
     reference_origins: Vec<super::super::evaluate::ReferenceOrigins>,
     checked_population_bounds: Option<CheckedBounds<'a>>,
+    session_limits: SessionLimits,
 }
 
 impl<'a> ProtocolClauseEnv<'a> {
@@ -89,6 +91,7 @@ impl<'a> ProtocolClauseEnv<'a> {
         pre: Option<&'a ObjectEnvironment>,
         bindings: Vec<Value>,
         trail: Trail,
+        session_limits: SessionLimits,
     ) -> Self {
         let mut env = Self::with_input(
             package,
@@ -100,6 +103,7 @@ impl<'a> ProtocolClauseEnv<'a> {
             },
         );
         env.trail = Some(trail);
+        env.session_limits = session_limits;
         env
     }
 
@@ -127,6 +131,7 @@ impl<'a> ProtocolClauseEnv<'a> {
             trail: None,
             reference_origins: Vec::new(),
             checked_population_bounds: None,
+            session_limits: SessionLimits::default(),
         }
     }
 
@@ -257,6 +262,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
             env.graph.dispatch_tables(),
         )
         .with_clock_declarations(env.clocks.clone())
+        .with_session_limits(env.session_limits)
         .with_checked_population_bounds(env.checked_population_bounds.take())
         .with_reference_origins(std::mem::take(&mut env.reference_origins))
         .with_trail(trail);

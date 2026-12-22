@@ -4045,6 +4045,7 @@ pub(crate) fn evaluate_source_clause_with_observation(
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     types: Option<&TypeEnvironment>,
+    session: SessionLimits,
     ctx: &mut EvalContext<'_>,
     limits: Option<ConsequentObservationLimits>,
 ) -> Result<ClauseEvaluation, CallFailure> {
@@ -4074,6 +4075,7 @@ pub(crate) fn evaluate_source_clause_with_observation(
         setup.pre,
         setup.bindings,
         setup.trail,
+        session,
     )
     .with_type_environment(types)
     .with_checked_population_bounds(bounds)
@@ -4884,7 +4886,15 @@ impl CheckedPackageEvaluation for CheckedPackage {
         ctx: &mut EvalContext<'_>,
         limits: Option<ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        evaluate_source_clause_with_observation(self, clause, observations, None, ctx, limits)
+        evaluate_source_clause_with_observation(
+            self,
+            clause,
+            observations,
+            None,
+            SessionLimits::default(),
+            ctx,
+            limits,
+        )
     }
 
     fn evaluate_clause_set(
