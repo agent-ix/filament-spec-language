@@ -13,7 +13,7 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use super::{AttachmentBudget, EvidenceAttachmentError as Fault};
 
 #[derive(Clone, Copy)]
-pub(super) enum Charge {
+pub(super) enum ProvisionKind {
     Traversal,
     Storage,
 }
@@ -58,7 +58,7 @@ impl<'a> Provision<'a> {
         for token in tokens.clone() {
             self.poll()?;
             let token = token.as_ref();
-            self.charge(Charge::Traversal, token.len() as u128 + 1)?;
+            self.admit(ProvisionKind::Traversal, token.len() as u128 + 1)?;
             let mut escaped = 0_usize;
             for byte in token.bytes() {
                 self.poll()?;
@@ -70,8 +70,8 @@ impl<'a> Provision<'a> {
                 .and_then(|size| size.checked_add(1))
                 .ok_or_else(|| self.allocation())?;
         }
-        self.charge(Charge::Traversal, capacity as u128)?;
-        self.charge(Charge::Storage, capacity as u128)?;
+        self.admit(ProvisionKind::Traversal, capacity as u128)?;
+        self.admit(ProvisionKind::Storage, capacity as u128)?;
         let mut pointer = JsonPointer::root();
         pointer
             .try_reserve_exact(capacity)
@@ -94,9 +94,9 @@ impl<'a> Provision<'a> {
         })
     }
 
-    pub(super) fn charge(&self, kind: Charge, amount: u128) -> Result<(), Fault> {
+    pub(super) fn admit(&self, kind: ProvisionKind, amount: u128) -> Result<(), Fault> {
         self.poll()?;
-        if let Charge::Storage = kind {
+        if let ProvisionKind::Storage = kind {
             let bytes = u64::try_from(amount).map_err(|_| Fault::GraphStop {
                 stop: Stop::Physical(PhysicalStop::Capacity {
                     requested: Needed::Unrepresentable,
@@ -155,8 +155,8 @@ impl<'a> Provision<'a> {
             let bytes = target
                 .checked_mul(std::mem::size_of::<T>())
                 .ok_or_else(|| self.allocation())?;
-            self.charge(Charge::Storage, bytes as u128)?;
-            self.charge(Charge::Traversal, list.len() as u128)?;
+            self.admit(ProvisionKind::Storage, bytes as u128)?;
+            self.admit(ProvisionKind::Traversal, list.len() as u128)?;
             list.try_reserve_exact(target - list.len())
                 .map_err(|_| self.allocation())?;
         }
@@ -165,19 +165,19 @@ impl<'a> Provision<'a> {
 
     pub(super) fn push<T>(&self, list: &mut Vec<T>, item: T) -> Result<(), Fault> {
         self.reserve(list, 1)?;
-        self.charge(Charge::Traversal, 1)?;
+        self.admit(ProvisionKind::Traversal, 1)?;
         list.push(item);
         Ok(())
     }
 
     pub(super) fn compare(&self, left: &str, right: &str) -> Result<std::cmp::Ordering, Fault> {
-        self.charge(Charge::Traversal, left.len() as u128 + right.len() as u128)?;
+        self.admit(ProvisionKind::Traversal, left.len() as u128 + right.len() as u128)?;
         Ok(left.cmp(right))
     }
 
     pub(super) fn output_name(&self, name: &str) -> Result<String, Fault> {
-        self.charge(Charge::Traversal, name.len() as u128)?;
-        self.charge(Charge::Storage, name.len() as u128)?;
+        self.admit(ProvisionKind::Traversal, name.len() as u128)?;
+        self.admit(ProvisionKind::Storage, name.len() as u128)?;
         let mut text = String::new();
         text.try_reserve_exact(name.len())
             .map_err(|_| self.allocation())?;
@@ -196,9 +196,9 @@ impl<'a> Provision<'a> {
             .ok_or_else(|| self.allocation())?;
         if capacity > list.capacity() {
             let capacity = capacity.max(list.capacity().saturating_mul(2));
-            self.charge(Charge::Traversal, list.len() as u128)?;
-            self.charge(
-                Charge::Storage,
+            self.admit(ProvisionKind::Traversal, list.len() as u128)?;
+            self.admit(
+                ProvisionKind::Storage,
                 capacity
                     .checked_mul(std::mem::size_of::<T>())
                     .ok_or_else(|| self.allocation())? as u128,
@@ -231,8 +231,8 @@ impl<'a> Provision<'a> {
                 filament_canonical::ReadError::DuplicateName { pointer, .. }
                 | filament_canonical::ReadError::NumberOutOfRange { pointer, .. } => {
                     let pointer = (|| {
-                        self.charge(Charge::Traversal, (pointer.len() as u128) * 2)?;
-                        self.charge(Charge::Storage, pointer.len() as u128)?;
+                        self.admit(ProvisionKind::Traversal, (pointer.len() as u128) * 2)?;
+                        self.admit(ProvisionKind::Storage, pointer.len() as u128)?;
                         let mut copy = String::new();
                         copy.try_reserve_exact(pointer.len())
                             .map_err(|_| self.allocation())?;
@@ -266,7 +266,7 @@ impl<'a> Provision<'a> {
         };
         // Reading already funded input scanning. The canonical encoder also
         // scans string fragments to escape them, so fund that pass separately.
-        self.charge(Charge::Traversal, bytes.len() as u128)?;
+        self.admit(ProvisionKind::Traversal, bytes.len() as u128)?;
         let ceiling = self.budget.borrow().max_input_bytes;
         let encoded = filament_canonical::encode_in_order_with_reservation(
             &mut sink,
@@ -314,8 +314,8 @@ enum Supply<'p, 'a> {
 impl Reservation for Supply<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         match self {
-            Self::Graph(owner) => owner.remember(owner.charge(Charge::Storage, bytes as u128)),
-            Self::Output(owner) => owner.remember(owner.charge(Charge::Storage, bytes as u128)),
+            Self::Graph(owner) => owner.remember(owner.admit(ProvisionKind::Storage, bytes as u128)),
+            Self::Output(owner) => owner.remember(owner.admit(ProvisionKind::Storage, bytes as u128)),
         }
     }
 
@@ -324,8 +324,8 @@ impl Reservation for Supply<'_, '_> {
             ReservationRequest::Capacity { bytes }
             | ReservationRequest::Initialized { bytes, .. } => self.reserve(bytes),
             ReservationRequest::Work { units, .. } => match self {
-                Self::Graph(owner) => owner.remember(owner.charge(Charge::Traversal, units as u128)),
-                Self::Output(owner) => owner.remember(owner.charge(Charge::Traversal, units as u128)),
+                Self::Graph(owner) => owner.remember(owner.admit(ProvisionKind::Traversal, units as u128)),
+                Self::Output(owner) => owner.remember(owner.admit(ProvisionKind::Traversal, units as u128)),
             },
             _ => Err(ReservationDenied),
         }
@@ -341,7 +341,7 @@ struct Compare<'p, 'a> {
 impl Sink for Compare<'_, '_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.owner
-            .remember(self.owner.charge(Charge::Traversal, bytes.len() as u128))
+            .remember(self.owner.admit(ProvisionKind::Traversal, bytes.len() as u128))
             .map_err(|_| Error::ReservationDenied {
                 requested: bytes.len(),
             })?;
