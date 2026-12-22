@@ -976,7 +976,7 @@ pub fn read_settlement_request(
 
 /// Read and admit one settlement request under the caller's fallback planner
 /// budget. Pass the same budget to [`super::settle`] so admission comparisons
-    /// and settlement steps share one `planner.max_steps` cap. A request's explicit
+/// and settlement steps share one `planner.max_steps` cap. A request's explicit
 /// `limits.max_steps` takes precedence over this fallback.
 #[ix_trace_rs::string_edge]
 #[implements("FR-530-AC-13")]
