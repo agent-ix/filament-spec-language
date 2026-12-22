@@ -25,10 +25,12 @@ struct LinkedRecording;
 
 impl Negotiate for LinkedRecording {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
     ) -> (
         RouteDisposition,
         Option<fsl_analyze::analyze::DispositionDiagnostic>,

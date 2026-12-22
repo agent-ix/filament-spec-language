@@ -381,10 +381,12 @@ mod tests {
 
     impl Negotiate for RefuseItems {
         fn negotiate(
-            &self,
+            &mut self,
             _item: &fsl_analyze::analyze::ClaimItem,
             _candidates: &fsl_route::CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+            _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
         ) -> (
             fsl_route::routing::RouteDisposition,
             Option<fsl_analyze::analyze::DispositionDiagnostic>,

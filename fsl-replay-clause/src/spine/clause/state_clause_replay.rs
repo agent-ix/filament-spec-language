@@ -328,7 +328,7 @@ pub(crate) fn replay_state_clause(
             &mut check,
             payload.witness.as_ref(),
             &sources,
-            &mut ctx,
+            ctx,
             &mut output_admission,
         )?
     } else {
