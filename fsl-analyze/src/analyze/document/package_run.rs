@@ -685,23 +685,27 @@ impl<'v> AdmittedProtocolMonitor<'v> {
 /// The strict read-back of `package`'s own analysis emission under
 /// `selections`, the bytes a provider's package request carries: a protocol
 /// monitor stream's package run reads only these (FR-644 "Protocol
-/// obligations"). `None` when the emission or its read-back is refused.
+/// obligations"). Returns `None` when the emission or its read-back is
+/// refused, and preserves a stopped read as its original `Stop`.
 #[implements("FR-644-AC-35")]
 pub fn admitted_analysis_read<'p>(
     package: &'p fsl_package::CheckedPackage,
     selections: &[fsl_package_base::TemporalClockSelection],
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &AnalyzeLimits,
-) -> Option<fsl_package::AdmittedPackageRead<'p>> {
-    let identity =
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).ok()?;
+) -> Result<Option<fsl_package::AdmittedPackageRead<'p>>, Stop> {
+    let identity = match fsl_semantics::library::LibraryName::new(package.checked().package_name())
+    {
+        Ok(identity) => identity,
+        Err(_) => return Ok(None),
+    };
     let fsl_package_base::AnalysisEmission::Complete(emission) =
         crate::provider::emit_selected_for_analysis(package, selections, limits.subject.emit)
     else {
-        return None;
+        return Ok(None);
     };
     let emission = std::sync::Arc::new(emission);
-    fsl_package::read_evaluation_emission(
+    match fsl_package::read_evaluation_emission(
         package,
         &emission,
         identity,
@@ -709,8 +713,14 @@ pub fn admitted_analysis_read<'p>(
         limits.read,
         limits.subject.emit,
         fsl_package::SourceWitnessSupplier::new(&emission),
-    )
-    .ok()
+    ) {
+        Ok(read) => Ok(Some(read)),
+        Err(fsl_package::ImportViewRefusal::Read { refusal, .. }) => match *refusal {
+            fsl_foundation::diagnostic::StageFailure::Stopped(stop) => Err(stop),
+            _ => Ok(None),
+        },
+        Err(_) => Ok(None),
+    }
 }
 
 /// Visit the package run a protocol monitor stream runs over (FR-644

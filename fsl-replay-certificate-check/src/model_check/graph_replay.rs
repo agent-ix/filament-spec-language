@@ -1323,7 +1323,7 @@ fn replay_claim_undefined(
         let Some(locus) = undefined.locus.as_ref() else {
             return Ok(false);
         };
-        let Some(clause) = loci.state_clause_at(locus, false, ctx) else {
+        let Some(clause) = loci.state_clause_at(locus, false, ctx)? else {
             return Err(ReplayRefusal::ModelGraphMismatch {
                 member: "undefined_locus",
             });
@@ -1373,7 +1373,7 @@ fn replay_claim_undefined(
                     }
                 }
             }
-            if let Some(constraint) = loci.state_clause_at(locus, true, ctx) {
+            if let Some(constraint) = loci.state_clause_at(locus, true, ctx)? {
                 locus_resolved = true;
                 match system.constraint_value(state, &constraint, ctx) {
                     Ok(fsl_eval::simulation::ConstraintValue::Undefined { cause, .. })
@@ -2413,9 +2413,9 @@ impl Loci<'_> {
         locus: &filament_semantic_value::location::ExpressionLocation,
         constraint: bool,
         ctx: &EvalContext<'_>,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, ReplayRefusal> {
         match self {
-            Self::Source(package) => package
+            Self::Source(package) => Ok(package
                 .checked()
                 .state_clauses()
                 .iter()
@@ -2425,20 +2425,35 @@ impl Loci<'_> {
                             || clause.kind()
                                 == filament_semantic_value::temporal::StateClauseKind::Constraint)
                 })
-                .map(|clause| clause.name().to_owned()),
-            Self::Package(input) => input.state_clauses().iter().find_map(|entry| {
-                // A constraint is the one clause that is neither an invariant
-                // nor an operation's, as the model system resolves it.
-                if constraint && (entry.invariant || entry.operation.is_some()) {
-                    return None;
+                .map(|clause| clause.name().to_owned())),
+            Self::Package(input) => {
+                for entry in input.state_clauses() {
+                    // A constraint is the one clause that is neither an invariant
+                    // nor an operation's, as the model system resolves it.
+                    if constraint && (entry.invariant || entry.operation.is_some()) {
+                        continue;
+                    }
+                    let body = match input.package().project_state_clause(
+                        &entry.identity,
+                        &entry.name,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    ) {
+                        Ok(body) => body,
+                        Err(refusal) => {
+                            return match refusal.into_stop() {
+                                Ok(stop) => Err(stop_refusal(ctx, stop)),
+                                Err(_) => Ok(None),
+                            };
+                        }
+                    };
+                    let projection = body.projection();
+                    if projection.location(projection.root()) == Some(locus) {
+                        return Ok(Some(entry.name.clone()));
+                    }
                 }
-                let body = input
-                    .package()
-                    .project_state_clause(&entry.identity, &entry.name, ctx.bounds(), ctx.builder())
-                    .ok()?;
-                let projection = body.projection();
-                (projection.location(projection.root()) == Some(locus)).then(|| entry.name.clone())
-            }),
+                Ok(None)
+            }
         }
     }
 

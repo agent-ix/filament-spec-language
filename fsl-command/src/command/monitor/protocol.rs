@@ -305,7 +305,8 @@ pub(super) fn run(
         request: Vec::new(),
     };
     let name = protocol.name.clone();
-    let read = admitted_analysis_read(package, selections, packages, &routed.limits);
+    let read = admitted_analysis_read(package, selections, packages, &routed.limits)
+        .map_err(|stop| crate::command::ctx_stop(&route_ctx, stop))?;
     let attempt = over_admitted_package(
         package,
         packages,

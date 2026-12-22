@@ -1287,6 +1287,19 @@ fn prove<'a>(
                 native_certificate: None,
             });
         }
+        Err(crate::zone_check::ZoneCheckRefusal::NativeConstruction(expansion)) => {
+            if let Some(stop) = expansion.kernel {
+                return Err(*stop);
+            }
+            return Ok(fault());
+        }
+        Err(crate::zone_check::ZoneCheckRefusal::SourceKey {
+            original: fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+            ..
+        })
+        | Err(crate::zone_check::ZoneCheckRefusal::Extent(
+            fsl_semantics::family::ClassifyFailure::Stopped(stop),
+        )) => return Err(stop),
         Err(_) => return Ok(fault()),
     };
     let built = if let Some(certificate) = source {

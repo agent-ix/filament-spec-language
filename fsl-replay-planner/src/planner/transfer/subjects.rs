@@ -4,8 +4,10 @@
 use super::{selected_subject, CheckedPackage, NodeKey, SubjectBinding, TransferSettlementRefusal};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::SubjectRunLimits;
+use fsl_replay_base::proof_result::subject_universes::{
+    check_universes_bounded, BoundedUniverseSelectionError, SubjectDocuments,
+};
 use fsl_semantics::model::observation::AdmissionFailure;
-use fsl_replay_base::proof_result::subject_universes::{check_universes, SubjectDocuments};
 use ix_trace_rs::implements;
 
 /// Selected subjects admitted against this checked refinement's declared models.
@@ -69,11 +71,19 @@ pub fn admit_transfer_subjects<'s, 'd>(
         exec.bounds()
             .poll()
             .map_err(TransferSettlementRefusal::Stopped)?;
-        check_universes(
+        check_universes_bounded(
             binding.universe_selectors.iter().cloned(),
             SubjectDocuments::from_provision(binding.snapshots),
+            exec.bounds(),
         )
-        .map_err(|source| TransferSettlementRefusal::SelectedUniverse { side, source })?;
+        .map_err(|error| match error {
+            BoundedUniverseSelectionError::Stopped(stop) => {
+                TransferSettlementRefusal::Stopped(stop)
+            }
+            BoundedUniverseSelectionError::Refused(source) => {
+                TransferSettlementRefusal::SelectedUniverse { side, source }
+            }
+        })?;
         selected_subject(package, binding, exec.bounds())?;
         for (index, initial) in binding.initial.iter().enumerate() {
             exec.bounds()

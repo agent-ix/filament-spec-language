@@ -358,7 +358,17 @@ pub fn settle_transfer(
         subjects.poll()?;
         fairness.push(super::FairnessKey::of(constraint)?);
     }
-    fairness.sort();
+    for next in 1..fairness.len() {
+        let mut cursor = next;
+        while cursor > 0 {
+            subjects.poll()?;
+            if fairness[cursor] >= fairness[cursor - 1] {
+                break;
+            }
+            fairness.swap(cursor, cursor - 1);
+            cursor -= 1;
+        }
+    }
     if temporal.fairness != fairness {
         return Err(TransferSettlementRefusal::Binding(
             "abstract fairness identity",
