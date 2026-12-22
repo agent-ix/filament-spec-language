@@ -6886,6 +6886,10 @@ fn interval_failure(
             limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
             ..
         } | ProbabilityDocumentError::IntegerText { .. }
+    ) || matches!(
+        &error,
+        ProbabilityDocumentError::Stopped(stop)
+            if stop.setting.as_deref() == Some("exact_prob.max_rational_bits")
     );
     if !scalar_stop {
         return document_failure(error, subject, exec);
@@ -6908,6 +6912,10 @@ fn interval_failure_at_claim(
             limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
             ..
         } | ProbabilityDocumentError::IntegerText { .. }
+    ) || matches!(
+        &error,
+        ProbabilityDocumentError::Stopped(stop)
+            if stop.setting.as_deref() == Some("exact_prob.max_rational_bits")
     ) {
         interval_failure(error, limits, subject, exec)
     } else {

@@ -686,31 +686,21 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
         ),
     ] {
         let actual = run(offered, &Cancel::new());
-        if expected == fsl_replay::ProbabilityDocumentLimit::StorageBytes {
-            assert!(
-                matches!(
-                    actual,
-                    Err(fsl_replay::ProbabilityDocumentError::Limit { limit, bound, actual })
-                        if limit == expected && bound == 0 && actual > bound
-                ),
-                "{expected:?}: {actual:?}"
-            );
-        } else if expected == fsl_replay::ProbabilityDocumentLimit::RationalBits {
-            assert!(
-                matches!(
-                    actual,
-                    Err(fsl_replay::ProbabilityDocumentError::Stopped(ref stop))
-                        if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
-                            && stop.setting.as_deref() == Some("value.integer_bits")
-                ),
-                "{expected:?}: {actual:?}"
-            );
-        } else {
-            assert!(
-                matches!(actual,Err(fsl_replay::ProbabilityDocumentError::Limit { limit,.. }) if limit==expected),
-                "{expected:?}: {actual:?}"
-            );
-        }
+        let cause = match expected {
+            fsl_replay::ProbabilityDocumentLimit::Bytes => fsl_foundation::stop_record::StopCause::InputLimit,
+            fsl_replay::ProbabilityDocumentLimit::StorageBytes => fsl_foundation::stop_record::StopCause::StorageLimit,
+            fsl_replay::ProbabilityDocumentLimit::States | fsl_replay::ProbabilityDocumentLimit::Edges => fsl_foundation::stop_record::StopCause::SearchLimit,
+            fsl_replay::ProbabilityDocumentLimit::RationalBits => fsl_foundation::stop_record::StopCause::ValueLimit,
+            fsl_replay::ProbabilityDocumentLimit::Rank => unreachable!(),
+        };
+        assert!(
+            matches!(
+                actual,
+                Err(fsl_replay::ProbabilityDocumentError::Stopped(ref stop))
+                    if stop.cause == cause && stop.setting == Some(expected.setting())
+            ),
+            "{expected:?}: {actual:?}"
+        );
     }
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);

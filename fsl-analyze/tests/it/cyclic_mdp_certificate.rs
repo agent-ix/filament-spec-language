@@ -170,7 +170,7 @@ fn caller_stops_are_observed_in_actual_mdp_passes_and_limits_do_not_accept() {
             ),
             Err(ProbabilityDocumentError::Stopped(record))
                 if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                    && record.setting == Some("exact_prob.storage_bytes")
+                    && record.setting == Some("certificate_check.max_working_bytes")
                     && record.bound == Some(tiny)
                     && record.needed.is_some_and(|needed|
                         needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
