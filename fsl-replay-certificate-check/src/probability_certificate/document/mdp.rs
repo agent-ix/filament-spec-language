@@ -1636,6 +1636,7 @@ pub(super) fn check(
     checker_admission_error(
         &own_check,
         limits,
+        true,
         check_with_context(
             system,
             claims,
@@ -1653,6 +1654,7 @@ pub(super) fn check(
 pub(super) fn checker_admission_error<T>(
     meter: &ProbabilityCheck<'_>,
     limits: ProbabilityDocumentLimits,
+    document_owns_scalar_bound: bool,
     result: Result<T, ProbabilityDocumentError>,
 ) -> Result<T, ProbabilityDocumentError> {
     match result {
@@ -1735,8 +1737,7 @@ pub(super) fn checker_admission_error<T>(
             },
         }),
         Err(ProbabilityDocumentError::Stopped(mut record))
-            if record.setting == Some("value.integer_bits")
-                && record.bound == Some(limits.scalar_bits) =>
+            if document_owns_scalar_bound && record.setting == Some("value.integer_bits") =>
         {
             record.setting = Some(ProbabilityDocumentLimit::RationalBits.setting());
             Err(ProbabilityDocumentError::Stopped(record))
@@ -1785,6 +1786,7 @@ pub(super) fn check_with_reward_control<'a, 'control>(
         checker_admission_error(
             meter,
             limits,
+            work.is_none(),
             check_with_context(system, claims, item, bytes, offer, cx),
         )
     })
@@ -1807,6 +1809,7 @@ pub(super) fn check_with_value_bound_control<'a, 'control>(
         checker_admission_error(
             meter,
             control.limits,
+            control.work.is_none(),
             check_with_context(system, claims, item, bytes, offer, cx),
         )
     })
@@ -2663,6 +2666,7 @@ pub(crate) fn check_cyclic_mdp_probability_certificate_with_identity(
     checker_admission_error(
         &own_check,
         limits,
+        true,
         check_with_context(system, claims, item, bytes, Offer::exact(), cx),
     )
 }

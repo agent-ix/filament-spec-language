@@ -2409,8 +2409,8 @@ fn check_document_with_control(
         Ok(check)
     })();
     match work {
-        Some(meter) => mdp::checker_admission_error(meter, limits, result),
-        None => mdp::checker_admission_error(&own_check, limits, result),
+        Some(meter) => mdp::checker_admission_error(meter, limits, false, result),
+        None => mdp::checker_admission_error(&own_check, limits, true, result),
     }
 }
 
