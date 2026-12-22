@@ -4,7 +4,6 @@
 //! FR-515 "The temporal subject": the view of one temporal clause of an
 //! admitted checked package.
 
-use filament_contract_model::CheckedPackageReadLimits;
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeId, CheckedNodeKind,
     CheckedOccurrenceRole, CheckedOperationInterval, CheckedOperationMember, CheckedPackageV2,
@@ -22,19 +21,10 @@ use crate::source_read::resolve_clause_root_base as resolve_clause_root;
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, Stop, StorageBudget};
 
-/// The most formula applications one view expands: the pinned Contract IR
-/// reader's own 1,000,000-visit bound, independent of `i2.work_units` and other
-/// caller settings. A formula node shared by several parents is read
-/// once per parent, so the expansion of a package of `n` nodes can exceed `n`
-/// exponentially; the view refuses past this count instead.
-///
-/// The bound is linear, not small: each visit keeps one `OperatorUse` (a
-/// borrowed identity and an interval clone, on the order of 100 bytes) and
-/// each `holds` visit one `CheckedNodeId` clone (a path vector of about seven
-/// segments, a few hundred bytes), so a formula at the limit holds on the
-/// order of a hundred megabytes. The spec's `&[CheckedNodeId]` accessors need
-/// owned ids, so the per-visit cost is not reduced here.
-pub const FORMULA_VISITS: u64 = CheckedPackageReadLimits::bounded().work;
+/// Maximum representable count used by legacy structural walkers. Bounded
+/// temporal reads use the caller's `Bounds` and do not impose a separate work
+/// budget.
+pub const FORMULA_VISITS: u64 = u64::MAX;
 
 /// The temporal operation a checked formula node applies (FR-337). A package
 /// spells it as an operation identity; [`FormulaOperation::of`] is the one
@@ -714,7 +704,12 @@ fn subject_read<'p>(
         .iter()
         .find(|entry| entry.node_id == *declaration && entry.role == CheckedOccurrenceRole::Claim)
         .ok_or(ViewRefusal::UnresolvedClause)?;
-    let (formula_graph, predicate_leaves) = formula_reads(graph, formula_at, visits)?;
+    let (formula_graph, predicate_leaves) = formula_reads_with(
+        graph,
+        formula_at,
+        Some(visits),
+        &mut ExactFormula { bounds, storage },
+    )?;
     let formula = formula_graph
         .iter()
         .map(|node| OperatorUse {
@@ -1387,6 +1382,7 @@ struct ExactFormula<'b> {
 impl FormulaWork for ExactFormula<'_> {
     type Error = SubjectFailure;
     fn visit(&mut self) -> Result<(), Self::Error> {
+        self.bounds.poll()?;
         Ok(())
     }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
