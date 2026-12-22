@@ -124,6 +124,8 @@ pub struct PlanCertificateCheckConfig {
     pub max_length: u64,
     /// Maximum canonical state-key size.
     pub max_state_key_bytes: u64,
+    /// Maximum checker work units.
+    pub max_check_work: u64,
 }
 
 /// The complete data-only certificate handed to the independent checker.
