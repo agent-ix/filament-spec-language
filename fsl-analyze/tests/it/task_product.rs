@@ -807,6 +807,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
         identity: world.system().identity_limits(),
+        storage: fsl_replay::checker_storage(1_073_741_824),
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
     fsl_replay::replay_task_product_trace(
@@ -1720,6 +1721,7 @@ fn a_coincident_miss_refutation_replays_independently() {
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
         identity: world.system().identity_limits(),
+        storage: fsl_replay::checker_storage(1_073_741_824),
     };
     let replayed = fsl_replay::replay_task_product_trace(
         &subject,
@@ -1741,6 +1743,7 @@ fn refusal_pointer(
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
         identity: world.system().identity_limits(),
+        storage: fsl_replay::checker_storage(1_073_741_824),
     };
     match fsl_replay::replay_task_product_trace(
         &subject,
@@ -1852,6 +1855,7 @@ fn tampered_task_steps_refuse_at_their_member() {
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
         identity: world.system().identity_limits(),
+        storage: fsl_replay::checker_storage(1_073_741_824),
     };
     fsl_replay::replay_task_product_trace(
         &subject,

@@ -133,6 +133,16 @@ impl<'m, 'b> LentRoute<'m, 'b> {
     pub(crate) fn read<R>(&self, body: impl FnOnce(&EvalContext<'b>) -> R) -> R {
         body(&self.ctx.borrow())
     }
+
+    /// Record a stop from an independent storage owner with that owner's
+    /// setting and the original route position.
+    pub(crate) fn storage_stop(
+        &self,
+        stop: Stop,
+        setting: &'static str,
+    ) -> Result<Box<StopRecord>, NotAStop> {
+        self.read(|ctx| ctx.route().stop_record_with_storage_setting(stop, setting))
+    }
 }
 
 impl Route for LentRoute<'_, '_> {

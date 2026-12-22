@@ -215,7 +215,6 @@ pub(crate) fn transport(entries: Vec<PlanCertificateEntry>) -> PlanCertificateTr
             min_length: 0,
             max_length: 1,
             max_state_key_bytes: 1 << 20,
-            max_check_work: 1 << 20,
         },
         entries,
     }

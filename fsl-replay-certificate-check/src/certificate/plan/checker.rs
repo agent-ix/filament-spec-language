@@ -345,18 +345,19 @@ pub fn check_plan_certificate(
             invalid(&format!("checker model admission failed: {refused}"))
         })
     })?;
-    let mut rules = super::reader::CheckedPlanReader::new(
-        package, synthesis, &system, policies, exec,
-    )
-    .map_err(|error| match error {
-        super::reader::PlanReaderError::Policy(original) => stop_cause(original.into()),
-        super::reader::PlanReaderError::Stopped(stop) => kernel_cause(stop),
-        super::reader::PlanReaderError::Native(original) => match expansion_stop(original) {
-            Stop::Cause(cause) => cause,
-            Stop::Error(original) => native_failure(original),
-        },
-        other => native_failure(PlanSearchError::CheckerInput(other.to_string())),
-    })?;
+    let mut rules =
+        super::reader::CheckedPlanReader::new(package, synthesis, &system, policies, exec)
+            .map_err(|error| match error {
+                super::reader::PlanReaderError::Policy(original) => stop_cause(original.into()),
+                super::reader::PlanReaderError::Stopped(stop) => kernel_cause(stop),
+                super::reader::PlanReaderError::Native(original) => {
+                    match expansion_stop(original) {
+                        Stop::Cause(cause) => cause,
+                        Stop::Error(original) => native_failure(original),
+                    }
+                }
+                other => native_failure(PlanSearchError::CheckerInput(other.to_string())),
+            })?;
     check_with_rules(&system, &mut rules, lengths, transport, exec, plan_value)
 }
 
@@ -423,9 +424,7 @@ fn checked_source_selection<'a>(
 }
 
 #[implements("FR-1051-AC-4", "FR-1011-AC-2")]
-fn source_selection_visit(
-    exec: &EvalContext<'_>,
-) -> Result<(), PlanCertificateCheckStop> {
+fn source_selection_visit(exec: &EvalContext<'_>) -> Result<(), PlanCertificateCheckStop> {
     super::reader::admit_visit(exec).map_err(|record| stop_cause(record.into()))
 }
 
@@ -1139,11 +1138,8 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                 };
                 let subject = checked_subject(request, Vec::new()).expect("the source subject");
                 let direct =
-                    |selection: &PlanCertificateSelection<'_>,
-                     check_work: u64,
-                     exec: &mut EvalContext<'_>| {
+                    |selection: &PlanCertificateSelection<'_>, exec: &mut EvalContext<'_>| {
                         let mut transport = transport(Vec::new());
-                        transport.config.max_check_work = check_work;
                         check_plan_certificate(PlanCertificateCheckRequest {
                         subject: &subject,
                         selection,
@@ -1159,43 +1155,34 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                 let good = [policy("Good"); 32];
                 let selected = SourcePlanSelection::new(package, synthesis, &good);
 
-                // A visit bound the selection overruns is a search-limit stop,
-                // never a verdict.
-                let root = Root::new();
-                let mut exec = root.ctx();
-                let stop = checked_source_selection(package, &selected, &mut exec, 1).unwrap_err();
-                let PlanStopCause::Stopped(record) = stop else {
-                    panic!("the selection must retain its first stop: {stop:?}");
-                };
-                let _ = record;
-
                 let cancel = Cancel::new();
                 cancel.cancel(CancelCause::Deadline);
                 let root = Root::with_cancel(&cancel);
                 let mut exec = root.ctx();
-                let stop =
-                    checked_source_selection(package, &selected, &mut exec, 1 << 20).unwrap_err();
+                let stop = checked_source_selection(package, &selected, &exec).unwrap_err();
                 assert!(matches!(
                     stop,
                     PlanStopCause::Cancelled(CancelCause::Deadline)
                 ));
                 let selected = PlanCertificateSelection::Source(selected);
                 assert!(matches!(
-                    direct(&selected, 1 << 20, &mut exec),
+                    direct(&selected, &mut exec),
                     PlanStopCause::Cancelled(CancelCause::Deadline)
                 ));
-                let root = Root::new();
+                let cancel = Cancel::new();
+                cancel.cancel(CancelCause::Deadline);
+                let root = Root::with_cancel(&cancel);
                 let mut exec = root.ctx();
                 assert!(matches!(
-                    direct(&selected, 1, &mut exec),
-                    PlanStopCause::Stopped(_)
+                    direct(&selected, &mut exec),
+                    PlanStopCause::Cancelled(CancelCause::Deadline)
                 ));
                 for name in ["NonReference", "Different"] {
                     let refused = [policy(name)];
                     let invalid = PlanCertificateSelection::Source(SourcePlanSelection::new(
                         package, synthesis, &refused,
                     ));
-                    let error = direct(&invalid, 1 << 20, &mut exec);
+                    let error = direct(&invalid, &mut exec);
                     assert!(
                         matches!(error, PlanStopCause::NativeFailure(failure)
                     if matches!(&*failure, PlanSearchError::CheckerInput(reason) if reason.contains("over type"))),
@@ -1324,7 +1311,6 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                                 system,
                                 vec![&package.checked().temporal_clauses()[0]],
                                 &mut exec,
-                                1 << 20,
                             )
                             .unwrap();
                             let actual = reader.policy_start(0, &initial, &mut exec);
@@ -1476,60 +1462,6 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
             assert!(matches!(
                 stop,
                 PlanCertificateCheckStop::Cancelled(CancelCause::Deadline)
-            ));
-        });
-    }
-
-    #[test]
-    #[trace("FR-755-AC-2", "FR-1012-AC-19")]
-    fn the_check_work_bound_stops_the_checker_without_a_verdict() {
-        use crate::exec_fixture::Root;
-
-        with_system("", |system, initial| {
-            let mut input = two_entry_transport(system, initial);
-            input.config.max_check_work = 1;
-            let mut rules = make_rules(system);
-            let root = Root::new();
-            let mut exec = root.ctx();
-            let stop = check_with_rules(
-                system,
-                &mut rules,
-                fixture_lengths(),
-                input,
-                &mut exec,
-                None,
-            )
-            .expect_err("the second entry visit exceeds the bound");
-            assert!(matches!(
-                stop,
-                PlanCertificateCheckStop::LimitReached { value: 1, .. }
-            ));
-        });
-    }
-
-    #[test]
-    #[trace("TC-2105", "FR-755-AC-2")]
-    fn invalid_transport_limits_are_refused_without_panicking() {
-        with_system("", |system, initial| {
-            let mut input = transport(vec![entry(system, initial, 0, None)]);
-            input.config.max_check_work = 0;
-            let exec_root = crate::exec_fixture::Root::new();
-            let mut exec = exec_root.ctx();
-            let mut rules = make_rules(system);
-            let Err(PlanCertificateCheckStop::NativeFailure(failure)) = check_with_rules(
-                system,
-                &mut rules,
-                fixture_lengths(),
-                input,
-                &mut exec,
-                None,
-            ) else {
-                panic!("zero transport limit must be refused as invalid checker input");
-            };
-            assert!(matches!(
-                *failure,
-                PlanCertificateCheckFailure::CheckerInput(message)
-                    if message.contains("positive")
             ));
         });
     }
