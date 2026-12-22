@@ -75,22 +75,6 @@ fn fairness_reuses_only_the_same_retained_cancellation() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     for at in CASES {
         let result = at.run(&world);
-        if matches!(at, At::Construction) {
-            assert!(
-                matches!(
-                    result,
-                    Err(ModelCheckRefusal::Admission(failure))
-                        if matches!(
-                            *failure,
-                            fsl_replay::AdmissionFailure::Stopped(
-                                filament_exact::Stop::Cancelled { cause }
-                            ) if cause == at.source()
-                        )
-                ),
-                "{at:?} expected the admission cancellation stop"
-            );
-            continue;
-        }
         let run = result.unwrap_or_else(|error| panic!("{at:?} {error:?}"));
         assert!(!run.phase0_started);
         let [instance] = run.instances.as_slice() else {

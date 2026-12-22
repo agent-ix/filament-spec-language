@@ -221,6 +221,32 @@ pub fn check_single_existential_capturing(
         }
         .into());
     };
+    // Preserve a shared cancellation outcome before model admission can turn
+    // the stop into a construction refusal (FR-181-AC-16). No binding has
+    // been admitted yet, so this is a run-level no-decision record.
+    if cancel.poll() {
+        let source = cancel
+            .cause()
+            .ok_or_else(|| fault("a-polled-cancellation-has-a-cause"))?;
+        let record = exec::record(ctx, Stop::Cancelled { cause: source })
+            .map_err(stopped_refusal)?;
+        let end = halt_of(record).into_end(ctx)?;
+        return Ok(SingleExistentialRun {
+            phase0_started: false,
+            instances: vec![ExistentialInstanceOutcome {
+                certificate: None,
+                instance: Vec::new(),
+                outcome: ExistentialOutcome::NoDecision {
+                    end,
+                    open: BTreeSet::new(),
+                },
+                sampled: Vec::new(),
+                walks_stopped: 0,
+                stats: RunStats::default(),
+            }],
+            seed,
+        });
+    }
     let system = ModelSystem::for_hyper_alias(
         request.subject.simulation.clone(),
         clause,
@@ -410,19 +436,20 @@ impl<'a> Run<'_, 'a, '_> {
                     Self::undecided(&sampled.witnesses, retained_end(end)?, ctx)?
                 }
                 Explored::Product(product, end) => {
-                    let mut initials = Vec::new();
-                    for state in self.system.try_initial(ctx).map_err(|stop| {
-                        if stop.kernel_stop().is_some() {
-                            ModelCheckRefusal::StateUnobservable(stop)
-                        } else {
-                            not_simulated(fsl_eval::simulation::NotSimulated::native_construction(
-                                stop,
-                            ))
-                        }
-                    })? {
+                    // The product already retains every admitted root. Read
+                    // those keys here instead of asking the system to admit
+                    // its initial states a second time under a possibly
+                    // cancelled or tighter caller context.
+                    let mut initials = Vec::with_capacity(product.graph.initial().len());
+                    for root in product.graph.initial() {
+                        let state = product.state_at(*root, ctx)?;
+                        let model_state = state
+                            .components
+                            .first()
+                            .ok_or_else(|| fault("a-product-root-has-a-model-state"))?;
                         let (bytes, _) = self
                             .system
-                            .state_key(&state, IdentityLimits::default(), ctx)
+                            .state_key(model_state, IdentityLimits::default(), ctx)
                             .map_err(key_refusal)?;
                         initials.push(fsl_eval::simulation::StateKey::from_canonical_bytes(bytes));
                     }

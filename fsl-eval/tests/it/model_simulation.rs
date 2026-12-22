@@ -7,7 +7,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{IntegerInterval, ObjectReference, Value};
+use filament_exact::{CancelCause, IntegerInterval, ObjectReference, Stop, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::selection::DefinitionRef;
@@ -501,6 +501,33 @@ fn system<'w>(world: &'w World, initial: Vec<DocumentRef>, keys: &[&str]) -> Mod
         &mut route::root(&route::bounds()),
     )
     .expect("the system admits")
+}
+
+#[trace("FR-126-AC-26")]
+#[test]
+fn try_initial_rechecks_cancellation_after_initial_states_were_read() {
+    let mut world = world(vec![], "");
+    let start = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let system = system(&world, vec![start], &["c1"]);
+
+    assert_eq!(
+        system
+            .initial_states(&route::root(&route::bounds()))
+            .expect("initial states are admitted")
+            .len(),
+        1
+    );
+
+    let bounds = route::cancelled(CancelCause::Requested);
+    let failure = system
+        .try_initial(&mut route::root(&bounds))
+        .expect_err("a later caller's cancellation still applies");
+    assert!(matches!(
+        failure.kernel.as_deref(),
+        Some(Stop::Cancelled {
+            cause: CancelCause::Requested
+        })
+    ));
 }
 
 // ---------------------------------------------------------------------------
