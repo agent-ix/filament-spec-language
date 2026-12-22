@@ -20,9 +20,6 @@ use ix_trace_rs::implements;
 /// The shared proof-pass and certificate-check work default (FR-239, FR-255).
 pub const DEFAULT_ZONE_CHECK_MAX_CHECK_WORK: u64 = 100_000;
 
-/// The published task-product search work allowance (FR-255).
-pub const DEFAULT_TASK_PRODUCT_MAX_WORK: u64 = 100_000;
-
 /// The published consuming-use emission work allowance (FR-255).
 pub const DEFAULT_EMIT_USE_LOCATION_WORK_UNITS: u64 = 16_777_216;
 /// The published consuming-use emission storage allowance (FR-255).
@@ -229,8 +226,7 @@ settings! {
     ZoneCheckMaxSymbolicTransitions => "zone_check.max_symbolic_transitions", "EN-6 zone search", EdgeCount, Some(16_777_216);
     ZoneCheckMaxAutomatonStates => "zone_check.max_automaton_states", "EN-6 zone search", NodeCount, Some(1_048_576);
     ZoneCheckMaxZoneBytes => "zone_check.max_zone_bytes", "EN-6 zone search", InputBytes, Some(1_073_741_824);
-    ZoneCheckMaxCheckWork => "zone_check.max_check_work", "EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker", WorkBudget, Some(DEFAULT_ZONE_CHECK_MAX_CHECK_WORK);
-    TaskProductMaxWork => "task_product.max_work", "EN-6 timed task-product search", WorkBudget, Some(DEFAULT_TASK_PRODUCT_MAX_WORK);
+    ZoneCheckMaxCheckWork => "zone_check.max_check_work", "EN-6 task-product search pass and liveness product when explicitly supplied", WorkBudget, Some(DEFAULT_ZONE_CHECK_MAX_CHECK_WORK);
     AnalysisRetainedBytes => "analysis.retained_bytes", "analysis item retained exploration state", LogicalStorage, Some(4_294_967_296);
     StorageCheckerBytes => "storage.checker_bytes", "certificate checking", LogicalStorage, Some(1_073_741_824);
     StorageCacheBytes => "storage.cache_bytes", "evaluation caches", LogicalStorage, Some(268_435_456);
@@ -252,9 +248,7 @@ settings! {
     SmtMaxSolverSteps => "smt.max_solver_steps", "SMT backend", WorkBudget, Some(100_000_000);
     SmtMaxSolverTime => "smt.max_solver_time", "SMT backend", ElapsedTime, Some(60);
     PlanSearchMaxStates => "plan_search.max_states", "plan search", NodeCount, Some(10_000_000);
-    PlanSearchMaxWork => "plan_search.max_work", "plan search", WorkBudget, Some(100_000_000);
     PlanSearchMaxCertificateEntries => "plan_search.max_certificate_entries", "plan search", NodeCount, Some(16_777_216);
-    PlanSearchMaxCheckWork => "plan_search.max_check_work", "plan certificate checker", WorkBudget, Some(100_000_000);
     PlanSearchMaxStateKeyBytes => "plan_search.max_state_key_bytes", "plan search", InputBytes, Some(1_048_576);
 }
 
@@ -361,7 +355,6 @@ impl Setting {
                 | Self::ZoneCheckMaxAutomatonStates
                 | Self::ZoneCheckMaxZoneBytes
                 | Self::ZoneCheckMaxCheckWork
-                | Self::TaskProductMaxWork
                 | Self::AnalysisRetainedBytes
                 | Self::CertificateCheckMaxCertificateEdges
                 | Self::CertificateCheckMaxCertificateBytes
@@ -379,9 +372,7 @@ impl Setting {
                 | Self::SmtMaxSolverSteps
                 | Self::SmtMaxSolverTime
                 | Self::PlanSearchMaxStates
-                | Self::PlanSearchMaxWork
                 | Self::PlanSearchMaxCertificateEntries
-                | Self::PlanSearchMaxCheckWork
                 | Self::PlanSearchMaxStateKeyBytes
         )
     }
@@ -755,7 +746,6 @@ mod tests {
             ("zone_check.max_automaton_states", Some(1048576)),
             ("zone_check.max_zone_bytes", Some(1073741824)),
             ("zone_check.max_check_work", Some(100000)),
-            ("task_product.max_work", Some(100000)),
             ("analysis.retained_bytes", Some(4294967296)),
             ("storage.checker_bytes", Some(1073741824)),
             ("storage.cache_bytes", Some(268435456)),
@@ -777,9 +767,7 @@ mod tests {
             ("smt.max_solver_steps", Some(100000000)),
             ("smt.max_solver_time", Some(60)),
             ("plan_search.max_states", Some(10000000)),
-            ("plan_search.max_work", Some(100000000)),
             ("plan_search.max_certificate_entries", Some(16777216)),
-            ("plan_search.max_check_work", Some(100000000)),
             ("plan_search.max_state_key_bytes", Some(1048576)),
         ];
         assert_eq!(TABLE.len(), Setting::COUNT);
