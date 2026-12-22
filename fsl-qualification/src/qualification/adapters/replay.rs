@@ -208,7 +208,7 @@ fn replay_bounded(
     let mut exec =
         fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
     let storage = exec.builder().clone();
-    fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
         request,
         packages,
         limits,

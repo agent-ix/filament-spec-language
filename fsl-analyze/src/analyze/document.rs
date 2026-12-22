@@ -1853,10 +1853,12 @@ pub trait Negotiate {
     /// same context used to resolve and settle this item; callers must not
     /// create a per-item root.
     fn negotiate(
-        &self,
+        &mut self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-        owner: &EvalContext<'_>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+        cancel: &Cancel,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>);
 }
 
@@ -5421,7 +5423,7 @@ pub enum TemporalSmtOutcomeRefusal {
 /// [`AnalyzeDocumentError::Fault`] for an internal fault.
 pub fn analyze_document(
     run: AnalyzeRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<(Value, u8), AnalyzeDocumentError> {
     settle_run(run, negotiate, owner).map(|settled| (settled.document, settled.exit_code))
@@ -5442,7 +5444,7 @@ pub fn analyze_document(
 #[implements("FR-290-AC-16")]
 pub fn analyze_document_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<(Value, u8), AnalyzeDocumentError> {
@@ -5555,7 +5557,7 @@ impl SettledRun {
 /// As [`analyze_document`].
 pub fn settle_run(
     run: AnalyzeRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
@@ -5573,7 +5575,7 @@ pub fn settle_run(
 #[implements("FSpec-FR-833-AC-1")]
 pub fn settle_prove_run(
     run: AnalyzeRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
@@ -5600,7 +5602,7 @@ pub fn settle_prove_run(
 #[implements("FR-620-AC-17")]
 pub fn settle_run_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
@@ -5618,7 +5620,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
 /// sampled at each item decision, using the caller's request context.
 pub fn settle_run_with_checkpoint<'a>(
     run: AnalyzeRun<'a>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
@@ -5629,7 +5631,7 @@ pub fn settle_run_with_checkpoint<'a>(
 #[implements("FR-620-AC-18")]
 fn settle_run_for_operation<'a>(
     run: AnalyzeRun<'a>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
@@ -6929,7 +6931,14 @@ fn negotiate_items(
             settled.insert(item.request_index, SettledItem::echoed(record));
             continue;
         }
-        let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates, exec);
+        let bounds = exec.bounds();
+        let (disposition, diagnostic) = negotiate.negotiate(
+            &item,
+            &candidates,
+            bounds,
+            exec.builder(),
+            bounds.cancel(),
+        );
         // A member no route reads settles `unsupported`, except where
         // negotiation refused the item as invalid first: a kind its
         // claim's family does not admit (FR-507, FR-627-AC-4).

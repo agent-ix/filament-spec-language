@@ -423,7 +423,7 @@ fn assert_command_replay(wire: ReplayRequestWire) {
         filament_eval::StorageLimits::default(),
     );
     let replay_storage = replay_ctx.builder().clone();
-    let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
+    let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(
             wire.fixture_copy(),
             ReplayLimits::default().with_input_bytes(WIDE),

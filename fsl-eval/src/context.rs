@@ -115,17 +115,20 @@ impl<'b> EvalContext<'b> {
         }
     }
 
-    /// Create a route root using the caller's existing builder-storage ledger.
+    /// Create a route root using the caller's bounds, cancellation handle and
+    /// existing builder-storage ledger.
     ///
     /// Builder operations, pending-frame accounting, and the route's storage
     /// owner all clone the same `StorageBudget`, so every charge contributes
     /// to the one caller-owned ledger. No storage budget is created here.
     #[must_use]
-    pub fn route_root_with_storage(
+    pub fn route_root_with_owner(
         bounds: &'b Bounds,
         storage: filament_exact::StorageBudget,
+        cancel: &filament_exact::Cancel,
         settings: StorageSettings,
     ) -> Self {
+        debug_assert_eq!(bounds.cancel(), cancel);
         let eval = Exec::new_with_storage(bounds, &NO_ORIGINS, storage.clone());
         let owner = StorageOwner::new(storage, settings.builder);
         Self {
@@ -418,7 +421,12 @@ mod tests {
         let bounds = bounds(Cancel::new());
         let storage =
             filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 100);
-        let ctx = EvalContext::route_root_with_storage(&bounds, storage.clone(), SETTINGS);
+        let ctx = EvalContext::route_root_with_owner(
+            &bounds,
+            storage.clone(),
+            bounds.cancel(),
+            SETTINGS,
+        );
 
         let builder = ctx.builder().reserve(40).expect("builder reserves");
         let pending = ctx

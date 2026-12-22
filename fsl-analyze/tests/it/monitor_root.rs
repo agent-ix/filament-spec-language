@@ -1779,6 +1779,7 @@ fn reach_model_type(reached: ReachedModelType) {
                 row,
                 bounds,
                 &storage,
+                bounds.cancel(),
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
                     form: "monitor_source_collection_row",

@@ -81,7 +81,7 @@ pub fn replay_with_all_parse_calls(
     let storage = crate::route::builder();
     let result = fsl_replay::replay(fsl_replay::ReplayJob {
         parse_counts: Some(&mut counts),
-        ..fsl_replay::ReplayJob::new_with_owner(
+        ..fsl_replay::ReplayJob::new(
             request,
             packages,
             limits,

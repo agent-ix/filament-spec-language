@@ -17,10 +17,18 @@ pub fn replay_frame(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     envelope: &WitnessEnvelope<FrameCounterexample>,
     replay_limits: ReplayLimits,
-    ctx: &mut fsl_eval::context::EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    cancel: &filament_exact::Cancel,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)?;
-    spine::clause::frame_replay::replay_frame(request, packages, envelope, replay_limits, ctx)
+    let mut ctx = fsl_eval::context::EvalContext::route_root_with_owner(
+        bounds,
+        storage.clone(),
+        cancel,
+        fsl_replay_spine::route::STORAGE_SETTINGS,
+    );
+    spine::clause::frame_replay::replay_frame(request, packages, envelope, replay_limits, &mut ctx)
 }
 
 /// Decode a state-clause replay request before passing typed request data to the spine.
@@ -30,15 +38,23 @@ pub fn replay_state_clause(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
-    ctx: &mut fsl_eval::context::EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    cancel: &filament_exact::Cancel,
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let request = fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits)?;
+    let mut ctx = fsl_eval::context::EvalContext::route_root_with_owner(
+        bounds,
+        storage.clone(),
+        cancel,
+        fsl_replay_spine::route::STORAGE_SETTINGS,
+    );
     spine::clause::state_clause_replay::replay_state_clause(
         request,
         packages,
         envelope,
         replay_limits,
-        ctx,
+        &mut ctx,
     )
 }
 
@@ -49,15 +65,23 @@ pub fn derive_state_clause_witness(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
-    ctx: &mut fsl_eval::context::EvalContext<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    cancel: &filament_exact::Cancel,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
     let request =
         fsl_replay_certificate_check::request::decoder::decode(wire, replay_limits).map_err(ReplayRefusal::Request)?;
+    let mut ctx = fsl_eval::context::EvalContext::route_root_with_owner(
+        bounds,
+        storage.clone(),
+        cancel,
+        fsl_replay_spine::route::STORAGE_SETTINGS,
+    );
     spine::clause::derive_state_clause_witness_from_request(
         request,
         packages,
         envelope,
         replay_limits,
-        ctx,
+        &mut ctx,
     )
 }

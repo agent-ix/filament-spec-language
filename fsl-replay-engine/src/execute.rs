@@ -282,7 +282,7 @@ fn producer_native_join_refusal(
 /// #         projected_nodes: u64::MAX,
 /// #     },
 /// # );
-/// let replayed = replay(ReplayJob::new_with_owner(
+/// let replayed = replay(ReplayJob::new(
 ///     decode(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
@@ -384,7 +384,7 @@ fn producer_native_join_refusal(
 /// #         projected_nodes: u64::MAX,
 /// #     },
 /// # );
-/// let replayed = replay(ReplayJob::new_with_owner(
+/// let replayed = replay(ReplayJob::new(
 ///     decode(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
@@ -709,10 +709,10 @@ pub const DEFAULT_HYBRID_COEFFICIENT_BITS: u64 = 1 << 20;
 impl<'job, 'ctx> ReplayJob<'job, 'ctx> {
     /// A source-route replay with no clock selections, using the caller's
     /// existing bounded context and storage ledger. The context may have been
-    /// created by [`EvalContext::route_root_with_storage`]. `storage` must
+    /// created by [`EvalContext::route_root_with_owner`]. `storage` must
     /// refer to that context's same budget. Replay creates no second builder
     /// or route storage ledger beneath this entry.
-    pub fn new_with_owner(
+    pub fn new(
         request: Result<ReplayRequest, ReplayRequestRefusal>,
         packages: &'job fsl_semantics::model::intake::ModelPackageInput,
         limits: ReplayLimits,
