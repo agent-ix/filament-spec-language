@@ -1633,14 +1633,58 @@ pub(super) fn check(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
     let own_check = ProbabilityCheck::start(&own_bounds);
-    check_with_context(
-        system,
-        claims,
-        item,
-        bytes,
-        Offer::exact(),
-        Context::new(limits, cancel, &own_check, observe),
+    checker_admission_error(
+        &own_check,
+        limits,
+        check_with_context(
+            system,
+            claims,
+            item,
+            bytes,
+            Offer::exact(),
+            Context::new(limits, cancel, &own_check, observe),
+        ),
     )
+}
+
+/// Report checker-owned storage exhaustion as the same typed stop as other
+/// probability storage owners. The standalone document reader keeps its
+/// detailed `Limit` refusal for callers that only decode a document.
+pub(super) fn checker_admission_error<T>(
+    meter: &ProbabilityCheck<'_>,
+    limits: ProbabilityDocumentLimits,
+    result: Result<T, ProbabilityDocumentError>,
+) -> Result<T, ProbabilityDocumentError> {
+    match result {
+        Err(ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached)) => {
+            let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
+            Err(exceeded(
+                ProbabilityDocumentLimit::States,
+                bound,
+                bound.saturating_add(1),
+            ))
+        }
+        Err(ProbabilityDocumentError::Graph(ExactProbabilityGraphError::EdgeLimitReached)) => {
+            let bound = u64::try_from(limits.edges).unwrap_or(u64::MAX);
+            Err(exceeded(
+                ProbabilityDocumentLimit::Edges,
+                bound,
+                bound.saturating_add(1),
+            ))
+        }
+        Err(ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes,
+            bound,
+            actual,
+        }) => Err(meter.stop_error(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit {
+                class: filament_exact::StorageClass::Workspace,
+                bound,
+                requested: filament_exact::Needed::Exact(actual),
+            },
+        ))),
+        other => other,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1660,7 +1704,11 @@ pub(super) fn check_with_reward_control<'a, 'control>(
     ProbabilityCheck::within(work, &own_bounds, |meter| {
         let mut cx = Context::new(limits, cancel, meter, None);
         cx.reward_control = Some(control);
-        check_with_context(system, claims, item, bytes, offer, cx)
+        checker_admission_error(
+            meter,
+            limits,
+            check_with_context(system, claims, item, bytes, offer, cx),
+        )
     })
 }
 
@@ -1678,7 +1726,11 @@ pub(super) fn check_with_value_bound_control<'a, 'control>(
         let mut cx = Context::new(control.limits, control.cancel, meter, None);
         cx.reward_control = Some(control.reward);
         cx.bound_side = offer.side;
-        check_with_context(system, claims, item, bytes, offer, cx)
+        checker_admission_error(
+            meter,
+            control.limits,
+            check_with_context(system, claims, item, bytes, offer, cx),
+        )
     })
 }
 
@@ -2530,7 +2582,11 @@ pub(crate) fn check_cyclic_mdp_probability_certificate_with_identity(
     let own_check = ProbabilityCheck::start(&own_bounds);
     let mut cx = Context::new(limits, cancel, &own_check, None);
     cx.identity = identity;
-    check_with_context(system, claims, item, bytes, Offer::exact(), cx)
+    checker_admission_error(
+        &own_check,
+        limits,
+        check_with_context(system, claims, item, bytes, Offer::exact(), cx),
+    )
 }
 
 #[cfg(test)]
