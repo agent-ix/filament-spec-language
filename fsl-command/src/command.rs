@@ -3479,7 +3479,7 @@ impl<'a> RunRequest<'a> {
 /// provider repeats a registered `BackendId`, before any stage runs.
 #[implements("FR-296-AC-4", "FR-296-AC-8", "FR-296-AC-9")]
 #[implements("FR-287-AC-15")]
-pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunError>> {
+pub fn run(request: &mut RunRequest<'_>) -> std::result::Result<RunResult, Box<RunError>> {
     run_with_caller_deadline(request, false)
 }
 
@@ -3491,7 +3491,7 @@ pub use analyze::deadline::DeadlineCheckpoint;
 #[cfg(feature = "test-support")]
 /// Execute one run with an explicitly supplied monotonic test clock.
 pub fn run_with_test_clock(
-    request: &RunRequest<'_>,
+    request: &mut RunRequest<'_>,
     now: std::sync::Arc<dyn Fn(DeadlineCheckpoint) -> std::time::Duration + Send + Sync>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let cancel = request.cancel.cloned().unwrap_or_default();
@@ -3526,7 +3526,7 @@ fn publish_run_result(
 /// finite deadline still applies. Replay, checked packages, independent
 /// checks, and provider-routed requests cannot opt out through this entry.
 pub fn run_trusted_local(
-    request: &RunRequest<'_>,
+    request: &mut RunRequest<'_>,
     deadline: fsl_analyze::analyze::DeadlineSupply,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     match deadline {
@@ -3542,7 +3542,7 @@ pub fn run_trusted_local(
 }
 
 fn run_with_caller_deadline(
-    request: &RunRequest<'_>,
+    request: &mut RunRequest<'_>,
     trusted_unbounded: bool,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let trusted_unbounded = trusted_unbounded
@@ -3558,7 +3558,7 @@ fn run_with_caller_deadline(
 }
 
 fn run_with_inherited_deadline(
-    request: &RunRequest<'_>,
+    request: &mut RunRequest<'_>,
     milliseconds: u64,
     trusted_unbounded: bool,
 ) -> std::result::Result<RunResult, Box<RunError>> {
@@ -3617,24 +3617,21 @@ fn trusted_local_source(bytes: &[u8]) -> Result<Option<u64>> {
 }
 
 fn run_with_deadline(
-    request: &RunRequest<'_>,
+    request: &mut RunRequest<'_>,
     cancel: &filament_exact::Cancel,
     deadline: &analyze::deadline::RouteDeadline<'_>,
     trusted_unbounded: bool,
 ) -> std::result::Result<RunResult, Box<RunError>> {
-    let RunRequest {
-        path,
-        limits,
-        ref overrides,
-        negotiate,
-        ref providers,
-        ref options,
-        cancel: _,
-        execution,
-        export,
-        #[cfg(feature = "test-support")]
-        plan_fault,
-    } = *request;
+    let path = request.path;
+    let limits = request.limits;
+    let overrides = &request.overrides;
+    let negotiate = &mut *request.negotiate;
+    let providers = &request.providers;
+    let options = &request.options;
+    let execution = request.execution;
+    let export = request.export;
+    #[cfg(feature = "test-support")]
+    let plan_fault = request.plan_fault;
     let entry = if export.is_some() {
         fsl_replay::Operation::Export
     } else {
@@ -3757,7 +3754,7 @@ fn run_configured(
             }
             let engines = analyze::engines_with(providers, options)?;
             let settle = Settle {
-                negotiate,
+                negotiator: std::cell::RefCell::new(&mut *negotiate),
                 engines: &engines,
                 cancel,
                 deadline: Some(deadline),
@@ -7805,7 +7802,7 @@ fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -
 #[implements("FR-296-AC-7", "FR-296-AC-9", "FR-296-AC-10")]
 fn execute_prepared(
     prepared: PreparedRun,
-    settle: &settle::Settle<'_>,
+    settle: &settle::Settle<'_, '_>,
     execution: Option<RunExecution<'_>>,
 ) -> Result<RunResult> {
     poll_cancel(settle.cancel)?;

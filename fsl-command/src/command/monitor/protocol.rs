@@ -30,7 +30,7 @@ use crate::command::wire;
 use crate::command::{Result, RunCause};
 
 /// What a protocol stream needs besides its records.
-pub(super) struct Open<'a> {
+pub(super) struct Open<'a, 'n> {
     pub(super) protocol: wire::MonitorProtocolWire,
     pub(super) package: &'a fsl_package::CheckedPackage,
     pub(super) packages: &'a fsl_semantics::model::intake::ModelPackageInput,
@@ -41,7 +41,7 @@ pub(super) struct Open<'a> {
     /// The request's FR-1033 `subject`, read as FR-620 reads it.
     pub(super) subject: SubjectSelection,
     pub(super) caller: &'a crate::command::limits::CommandLimits,
-    pub(super) settle: &'a Settle<'a>,
+    pub(super) settle: &'a Settle<'n, 'a>,
 }
 
 /// The members a protocol request does not read: the temporal request's.
@@ -252,7 +252,7 @@ fn recording_item(protocol: &wire::MonitorProtocolWire) -> ItemSelection {
 #[implements("FR-644-AC-27", "FR-644-AC-28", "FR-644-AC-29", "FR-644-AC-32")]
 #[implements("FR-644-AC-33", "FR-644-AC-34", "FR-644-AC-35", "FR-644-AC-36")]
 pub(super) fn run(
-    open: Open<'_>,
+    open: Open<'_, '_>,
     records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,

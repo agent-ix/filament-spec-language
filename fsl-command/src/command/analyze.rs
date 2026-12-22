@@ -2289,7 +2289,7 @@ pub(super) fn settle_items<'u>(
     units: impl IntoIterator<Item = &'u FormalSource>,
     selections: &[fsl_package_base::TemporalClockSelection],
     routed: &RoutedItems,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
 ) -> Result<SettledRun> {
     with_settled_items(
         package,
@@ -2694,7 +2694,7 @@ fn settle_over_admitted_package<R>(
     selections: &[fsl_package_base::TemporalClockSelection],
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     routed: &RoutedItems,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     route_ctx: &mut fsl_eval::context::EvalContext<'_>,
     visit: &mut Option<impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R>,
 ) -> AdmittedAttempt<R> {
@@ -2761,7 +2761,7 @@ pub(super) fn over_admitted_package<R>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     routed: &RoutedItems,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     route_ctx: &mut fsl_eval::context::EvalContext<'_>,
     read: Option<fsl_package::AdmittedPackageRead<'_>>,
     run: impl FnOnce(
@@ -2943,7 +2943,7 @@ fn with_settled_items<'u, R>(
     selections: &[fsl_package_base::TemporalClockSelection],
     catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     routed: &RoutedItems,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R,
 ) -> Result<R> {

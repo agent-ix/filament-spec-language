@@ -154,7 +154,7 @@ pub(super) fn execute(
     limits: fsl_analyze::analyze::AnalyzeLimits,
     certification: CertificationPolicy,
     work: Work,
-    settle: &super::super::settle::Settle<'_>,
+    settle: &super::super::settle::Settle<'_, '_>,
 ) -> Result<RunResult> {
     let bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
     let route_ctx =
