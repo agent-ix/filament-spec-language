@@ -1636,6 +1636,7 @@ pub(super) fn check(
     checker_admission_error(
         &own_check,
         limits,
+        true,
         check_with_context(
             system,
             claims,
@@ -1653,12 +1654,18 @@ pub(super) fn check(
 pub(super) fn checker_admission_error<T>(
     meter: &ProbabilityCheck<'_>,
     limits: ProbabilityDocumentLimits,
+    document_owns_scalar_bound: bool,
     result: Result<T, ProbabilityDocumentError>,
 ) -> Result<T, ProbabilityDocumentError> {
     match result {
         Err(ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached)) => {
             let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
+            meter.exec().set_position(fsl_foundation::stop_record::RoutePosition {
+                kind: "state",
+                index: bound,
+            });
             Err(checker_limit_record(
+                meter,
                 fsl_foundation::stop_record::StopCause::SearchLimit,
                 ProbabilityDocumentLimit::States.setting(),
                 bound,
@@ -1668,7 +1675,12 @@ pub(super) fn checker_admission_error<T>(
         }
         Err(ProbabilityDocumentError::Graph(ExactProbabilityGraphError::EdgeLimitReached)) => {
             let bound = u64::try_from(limits.edges).unwrap_or(u64::MAX);
+            meter.exec().set_position(fsl_foundation::stop_record::RoutePosition {
+                kind: "edge",
+                index: bound,
+            });
             Err(checker_limit_record(
+                meter,
                 fsl_foundation::stop_record::StopCause::SearchLimit,
                 ProbabilityDocumentLimit::Edges.setting(),
                 bound,
@@ -1682,6 +1694,7 @@ pub(super) fn checker_admission_error<T>(
             actual,
         }) => Err(match limit {
             ProbabilityDocumentLimit::Bytes => checker_limit_record(
+                meter,
                 fsl_foundation::stop_record::StopCause::InputLimit,
                 limit.setting(),
                 bound,
@@ -1692,7 +1705,16 @@ pub(super) fn checker_admission_error<T>(
                 meter.storage_limit_error(limit.setting(), bound, actual)
             }
             ProbabilityDocumentLimit::States | ProbabilityDocumentLimit::Edges => {
+                meter.exec().set_position(fsl_foundation::stop_record::RoutePosition {
+                    kind: if limit == ProbabilityDocumentLimit::States {
+                        "state"
+                    } else {
+                        "edge"
+                    },
+                    index: bound,
+                });
                 checker_limit_record(
+                    meter,
                     fsl_foundation::stop_record::StopCause::SearchLimit,
                     limit.setting(),
                     bound,
@@ -1701,6 +1723,7 @@ pub(super) fn checker_admission_error<T>(
                 )
             }
             ProbabilityDocumentLimit::RationalBits => checker_limit_record(
+                meter,
                 fsl_foundation::stop_record::StopCause::ValueLimit,
                 limit.setting(),
                 bound,
@@ -1714,7 +1737,7 @@ pub(super) fn checker_admission_error<T>(
             },
         }),
         Err(ProbabilityDocumentError::Stopped(mut record))
-            if record.setting == Some("value.integer_bits") =>
+            if document_owns_scalar_bound && record.setting == Some("value.integer_bits") =>
         {
             record.setting = Some(ProbabilityDocumentLimit::RationalBits.setting());
             Err(ProbabilityDocumentError::Stopped(record))
@@ -1724,26 +1747,23 @@ pub(super) fn checker_admission_error<T>(
 }
 
 fn checker_limit_record(
+    meter: &ProbabilityCheck<'_>,
     cause: fsl_foundation::stop_record::StopCause,
     setting: &'static str,
     bound: u64,
     needed: u64,
     unit: fsl_foundation::stop_record::StopUnit,
 ) -> ProbabilityDocumentError {
-    use fsl_foundation::stop_record::{StopNeeded, StopRecord};
-    ProbabilityDocumentError::Stopped(Box::new(StopRecord {
+    use fsl_foundation::stop_record::StopNeeded;
+    ProbabilityDocumentError::Stopped(meter.exec().limit_exceeded(
         cause,
-        setting: Some(setting),
-        bound: Some(bound),
-        needed: Some(StopNeeded {
+        setting,
+        bound,
+        StopNeeded {
             amount: filament_exact::Needed::Exact(needed),
             unit,
-        }),
-        location: None,
-        call_stack: Vec::new(),
-        position: None,
-        steps: None,
-    }))
+        },
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1766,6 +1786,7 @@ pub(super) fn check_with_reward_control<'a, 'control>(
         checker_admission_error(
             meter,
             limits,
+            work.is_none(),
             check_with_context(system, claims, item, bytes, offer, cx),
         )
     })
@@ -1788,6 +1809,7 @@ pub(super) fn check_with_value_bound_control<'a, 'control>(
         checker_admission_error(
             meter,
             control.limits,
+            control.work.is_none(),
             check_with_context(system, claims, item, bytes, offer, cx),
         )
     })
@@ -2644,6 +2666,7 @@ pub(crate) fn check_cyclic_mdp_probability_certificate_with_identity(
     checker_admission_error(
         &own_check,
         limits,
+        true,
         check_with_context(system, claims, item, bytes, Offer::exact(), cx),
     )
 }

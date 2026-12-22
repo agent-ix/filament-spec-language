@@ -1331,6 +1331,19 @@ fn stopped(record: &fsl_foundation::stop_record::StopRecord) -> EngineReport {
     EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(record)))
 }
 
+/// Preserve configured-limit details from checker routes at the settlement
+/// boundary. Deadline and cancellation keep their existing top-level causes.
+fn stopped_with_record(record: &fsl_foundation::stop_record::StopRecord) -> EngineReport {
+    use fsl_foundation::stop_record::StopCause;
+    if matches!(record.cause, StopCause::Deadline | StopCause::Cancelled) {
+        stopped(record)
+    } else {
+        EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(record.clone()),
+        }))
+    }
+}
+
 fn settled(
     issue: ExactProbBuildIssue,
     subject: SubjectLimits<'_>,
@@ -6425,7 +6438,7 @@ fn document_failure(
 ) -> EngineReport {
     match error {
         ProbabilityDocumentError::Kernel(stop) => match exec.fail(*stop) {
-            Fail::Stopped(record) => stopped(&record),
+            Fail::Stopped(record) => stopped_with_record(&record),
             Fail::Kernel(_) => broken(),
         },
         ProbabilityDocumentError::Subject(error) => {
@@ -6442,11 +6455,7 @@ fn document_failure(
             subject,
             exec,
         ),
-        ProbabilityDocumentError::Stopped(record) => stopped(&record),
-        ProbabilityDocumentError::Kernel(stop) => match exec.route().stop_record(*stop) {
-            Ok(record) => stopped(&record),
-            Err(_) => broken(),
-        },
+        ProbabilityDocumentError::Stopped(record) => stopped_with_record(&record),
         ProbabilityDocumentError::IntegerText { bit_bound, .. } => settled(
             ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxRationalBits,
@@ -6880,18 +6889,30 @@ fn interval_failure(
     subject: SubjectLimits<'_>,
     exec: &ItemExec<'_>,
 ) -> EngineReport {
-    let scalar_stop = matches!(
-        &error,
-        ProbabilityDocumentError::Limit {
+    match error {
+        ProbabilityDocumentError::Stopped(mut record)
+            if record.setting == Some("exact_prob.max_rational_bits") =>
+        {
+            let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
+            if limit == ModelCheckLimit::ExactProbMaxPrecisionBits {
+                record.setting = Some(limit.setting());
+                record.bound = Some(value);
+                if let Some(needed) = &mut record.needed {
+                    needed.amount = ProbabilityDocumentLimits::interval_scalar_needed(needed.amount);
+                }
+            }
+            stopped_with_record(&record)
+        }
+        error @ ProbabilityDocumentError::Limit {
             limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
             ..
-        } | ProbabilityDocumentError::IntegerText { .. }
-    );
-    if !scalar_stop {
-        return document_failure(error, subject, exec);
+        }
+        | error @ ProbabilityDocumentError::IntegerText { .. } => {
+            let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
+            settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
+        }
+        error => document_failure(error, subject, exec),
     }
-    let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
-    settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
 }
 
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
@@ -6908,6 +6929,10 @@ fn interval_failure_at_claim(
             limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
             ..
         } | ProbabilityDocumentError::IntegerText { .. }
+    ) || matches!(
+        &error,
+        ProbabilityDocumentError::Stopped(stop)
+            if stop.setting.as_deref() == Some("exact_prob.max_rational_bits")
     ) {
         interval_failure(error, limits, subject, exec)
     } else {
