@@ -849,20 +849,19 @@ fn replay_probabilistic_witness_impl(
                 return error;
             }
             issue.map_or(ProbabilityWitnessError::Graph(error), |issue| match issue {
-                ExactProbBuildIssue::Expansion(stop)
-                    if stop.kernel.is_some()
-                        && matches!(
-                            stop.limit,
-                            Some(fsl_eval::simulation::ExpansionLimit::ValueLimit(
-                                filament_exact::LimitKind::IntegerBits
-                            ))
-                        ) =>
-                {
-                    ProbabilityWitnessError::Limit {
+                ExactProbBuildIssue::Expansion(stop) => match stop.kernel.as_deref() {
+                    Some(filament_exact::Stop::ValueLimit {
+                        limit: filament_exact::LimitKind::IntegerBits,
+                        bound,
+                        ..
+                    }) => ProbabilityWitnessError::Limit {
                         limit: ModelCheckLimit::ExactProbMaxRationalBits,
-                        value: limits.max_rational_bits,
-                    }
-                }
+                        value: *bound,
+                    },
+                    _ => ProbabilityWitnessError::Build(Box::new(
+                        ExactProbBuildIssue::Expansion(stop),
+                    )),
+                },
                 issue => ProbabilityWitnessError::Build(Box::new(issue)),
             })
         })?;
