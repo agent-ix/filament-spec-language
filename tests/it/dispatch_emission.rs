@@ -309,7 +309,12 @@ fn assert_captured_decisions(
             "row application and occurrence pair with the source map"
         );
         let view = package
-            .dispatch_candidates(&application, &occurrence, 100)
+            .dispatch_candidates_bounded(
+                &application,
+                &occurrence,
+                &fsl_replay_base::test_support::fixture_bounds(),
+                &fsl_replay_base::test_support::fixture_storage(),
+            )
             .expect("typed reader returns exact producer row");
         assert_eq!(view.table.application, application);
         assert_eq!(
@@ -424,7 +429,12 @@ fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
         let occurrence: CheckedOccurrence =
             serde_json::from_value(row["occurrence"].clone()).unwrap();
         let view = package
-            .dispatch_candidates(&application, &occurrence, 100)
+            .dispatch_candidates_bounded(
+                &application,
+                &occurrence,
+                &fsl_replay_base::test_support::fixture_bounds(),
+                &fsl_replay_base::test_support::fixture_storage(),
+            )
             .expect("typed reader returns exact producer row");
         assert_eq!(view.table.application, application);
         let candidates = view.candidates();
@@ -541,7 +551,12 @@ fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
     let pre_occurrence: CheckedOccurrence =
         serde_json::from_value(pre_row["occurrence"].clone()).unwrap();
     let pre_view = precondition_package
-        .dispatch_candidates(&pre_application, &pre_occurrence, 100)
+        .dispatch_candidates_bounded(
+            &pre_application,
+            &pre_occurrence,
+            &fsl_replay_base::test_support::fixture_bounds(),
+            &fsl_replay_base::test_support::fixture_storage(),
+        )
         .expect("typed precondition-bearing dispatch row is admitted");
     assert_eq!(
         pre_view.candidates().len(),
@@ -672,7 +687,12 @@ fn dispatch_candidate_witness_substitution_refuses_at_candidate_locus() {
         let occurrence: CheckedOccurrence =
             serde_json::from_value(row["occurrence"].clone()).unwrap();
         let view = package
-            .dispatch_candidates(&application, &occurrence, 100)
+            .dispatch_candidates_bounded(
+                &application,
+                &occurrence,
+                &fsl_replay_base::test_support::fixture_bounds(),
+                &fsl_replay_base::test_support::fixture_storage(),
+            )
             .expect("each exact call row reads independently");
         assert!(view
             .candidates()

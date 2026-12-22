@@ -591,7 +591,6 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
                 min_length: 0,
                 max_length: 0,
                 max_state_key_bytes: 1 << 20,
-                max_check_work: 1 << 20,
             },
             entries: Vec::new(),
         };
@@ -1776,7 +1775,6 @@ fn directly_check_policy_admission(
                     min_length: length,
                     max_length: length,
                     max_state_key_bytes: 1 << 20,
-                    max_check_work: 1 << 20,
                 },
                 entries: Vec::new(),
             },
