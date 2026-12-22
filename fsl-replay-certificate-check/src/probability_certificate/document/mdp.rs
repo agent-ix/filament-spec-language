@@ -1658,33 +1658,92 @@ pub(super) fn checker_admission_error<T>(
     match result {
         Err(ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached)) => {
             let bound = u64::try_from(limits.states).unwrap_or(u64::MAX);
-            Err(exceeded(
-                ProbabilityDocumentLimit::States,
+            Err(checker_limit_record(
+                fsl_foundation::stop_record::StopCause::SearchLimit,
+                ProbabilityDocumentLimit::States.setting(),
                 bound,
                 bound.saturating_add(1),
+                fsl_foundation::stop_record::StopUnit::Count,
             ))
         }
         Err(ProbabilityDocumentError::Graph(ExactProbabilityGraphError::EdgeLimitReached)) => {
             let bound = u64::try_from(limits.edges).unwrap_or(u64::MAX);
-            Err(exceeded(
-                ProbabilityDocumentLimit::Edges,
+            Err(checker_limit_record(
+                fsl_foundation::stop_record::StopCause::SearchLimit,
+                ProbabilityDocumentLimit::Edges.setting(),
                 bound,
                 bound.saturating_add(1),
+                fsl_foundation::stop_record::StopUnit::Count,
             ))
         }
         Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes,
+            limit,
             bound,
             actual,
-        }) => Err(meter.stop_error(filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::WorkspaceLimit {
-                class: filament_exact::StorageClass::Workspace,
+        }) => Err(match limit {
+            ProbabilityDocumentLimit::Bytes => checker_limit_record(
+                fsl_foundation::stop_record::StopCause::InputLimit,
+                limit.setting(),
                 bound,
-                requested: filament_exact::Needed::Exact(actual),
+                actual,
+                fsl_foundation::stop_record::StopUnit::Bytes,
+            ),
+            ProbabilityDocumentLimit::StorageBytes => {
+                meter.storage_limit_error(limit.setting(), bound, actual)
+            }
+            ProbabilityDocumentLimit::States | ProbabilityDocumentLimit::Edges => {
+                checker_limit_record(
+                    fsl_foundation::stop_record::StopCause::SearchLimit,
+                    limit.setting(),
+                    bound,
+                    actual,
+                    fsl_foundation::stop_record::StopUnit::Count,
+                )
+            }
+            ProbabilityDocumentLimit::RationalBits => checker_limit_record(
+                fsl_foundation::stop_record::StopCause::ValueLimit,
+                limit.setting(),
+                bound,
+                actual,
+                fsl_foundation::stop_record::StopUnit::Bits,
+            ),
+            ProbabilityDocumentLimit::Rank => ProbabilityDocumentError::Limit {
+                limit,
+                bound,
+                actual,
             },
-        ))),
+        }),
+        Err(ProbabilityDocumentError::Stopped(mut record))
+            if record.setting == Some("value.integer_bits") =>
+        {
+            record.setting = Some(ProbabilityDocumentLimit::RationalBits.setting());
+            Err(ProbabilityDocumentError::Stopped(record))
+        }
         other => other,
     }
+}
+
+fn checker_limit_record(
+    cause: fsl_foundation::stop_record::StopCause,
+    setting: &'static str,
+    bound: u64,
+    needed: u64,
+    unit: fsl_foundation::stop_record::StopUnit,
+) -> ProbabilityDocumentError {
+    use fsl_foundation::stop_record::{StopNeeded, StopRecord};
+    ProbabilityDocumentError::Stopped(Box::new(StopRecord {
+        cause,
+        setting: Some(setting),
+        bound: Some(bound),
+        needed: Some(StopNeeded {
+            amount: filament_exact::Needed::Exact(needed),
+            unit,
+        }),
+        location: None,
+        call_stack: Vec::new(),
+        position: None,
+        steps: None,
+    }))
 }
 
 #[allow(clippy::too_many_arguments)]
