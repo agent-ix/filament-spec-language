@@ -489,7 +489,6 @@ fn prepare<'item: 'exec, 'exec>(
     route: &'item ItemExec<'exec>,
     accounting: &mut accounting::Capture,
 ) -> Result<(Vec<ConditionalPart>, GeneralLongRunDocument), Failure> {
-    let mut exec = route.ctx_mut();
     let Some(value_type) = claim.activation().value_type() else {
         return Err(Failure::Unavailable);
     };
@@ -503,13 +502,11 @@ fn prepare<'item: 'exec, 'exec>(
         .claim_bindings(value_type, route.bounds(), route.storage())
         .map_err(ProductRefusal::NotSimulated)?
         .into_instances();
-    drop(exec);
     candidate.reserve(
         instances
             .len()
             .saturating_mul(std::mem::size_of::<ObjectReference>()),
     )?;
-    exec = route.ctx_mut();
     let activations = instances
         .iter()
         .map(|instance| {
@@ -546,9 +543,7 @@ fn prepare<'item: 'exec, 'exec>(
     let mut originals = Vec::new();
     for (instance, reference) in bindings {
         for activation in &activations {
-            drop(exec);
             candidate.poll()?;
-            exec = route.ctx_mut();
             let mut source = kernel::every_free_native(
                 kernel::SourceSubject {
                     timed,
@@ -575,9 +570,7 @@ fn prepare<'item: 'exec, 'exec>(
                     candidate.admission(),
                 )?;
                 for state in source.product.ids() {
-                    drop(exec);
                     candidate.poll()?;
-                    exec = route.ctx_mut();
                     if !can_activate[state.index()]
                         || !source.waiting_end_position(state, candidate.admission())?
                     {
@@ -591,27 +584,28 @@ fn prepare<'item: 'exec, 'exec>(
                         let model = source
                             .model_at(state)
                             .ok_or(ProbabilityDocumentError::Malformed)?;
-                        let quiescent = timed
-                            .is_quiescent_with_budget(
-                                model,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                                &mut *exec,
-                            )
-                            .map_err(|error| candidate::key_refusal(&*exec, error))?
-                            .map_err(kernel::SourceError::Timed)?;
+                        let quiescent = {
+                            let mut exec = route.ctx_mut();
+                            timed
+                                .is_quiescent_with_budget(
+                                    model,
+                                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                    &mut *exec,
+                                )
+                                .map_err(|error| candidate::key_refusal(&*exec, error))?
+                        }
+                        .map_err(kernel::SourceError::Timed)?;
                         if !quiescent {
                             return Err(Failure::Unavailable);
                         }
                     }
                 }
             }
-            drop(exec);
             candidate.reserve(std::mem::size_of::<(
                 kernel::Source,
                 Option<ObjectReference>,
                 ObjectReference,
             )>())?;
-            exec = route.ctx_mut();
             originals.push((source, reference.clone(), activation.clone()));
         }
     }
@@ -620,7 +614,6 @@ fn prepare<'item: 'exec, 'exec>(
             .iter()
             .all(|(source, _, _)| !source.residual_choice)
     {
-        drop(exec);
         return ratio::prepare(
             originals,
             system,
@@ -694,9 +687,7 @@ fn prepare<'item: 'exec, 'exec>(
         }
         {
             for state in source.product.ids() {
-                drop(exec);
                 candidate.poll()?;
-                exec = route.ctx_mut();
                 if source.waiting_physical_end(state, candidate.admission())? {
                     resettable[state.index()] = true;
                 }
@@ -718,10 +709,8 @@ fn prepare<'item: 'exec, 'exec>(
         // targets to decide whether any original root can activate.
         // Missing lock facts must not make an actual activation vacuous.
         let covered = {
-            drop(exec);
             let graph = Graph::new(&post, route)?;
             let covered = graph.almost_sure_reach(&target, route)?;
-            exec = route.ctx_mut();
             covered
         };
         if covered.iter().any(|covered| !*covered) {
@@ -736,9 +725,7 @@ fn prepare<'item: 'exec, 'exec>(
                 return Err(Failure::Unavailable);
             }
             for (state, value) in &source.product.decided {
-                drop(exec);
                 candidate.poll()?;
-                exec = route.ctx_mut();
                 if let Some(index) = mapped[state.index()] {
                     targets[state.index()] = true;
                     target[index] = true;
@@ -752,9 +739,7 @@ fn prepare<'item: 'exec, 'exec>(
             // New facts came from the complete original source; this
             // active view copies their indices and never reauthors origin.
             let graph = Graph::new(&post, route)?;
-            drop(exec);
             let covered = graph.almost_sure_reach(&target, route)?;
-            exec = route.ctx_mut();
             if covered.iter().any(|covered| !*covered) {
                 return Err(Failure::Unavailable);
             }
@@ -770,18 +755,14 @@ fn prepare<'item: 'exec, 'exec>(
             for labels in &post.labels {
                 predicate.push(labels[0]);
             }
-            drop(exec);
             let solution = decide_general_delay_long_run_mdp(
                 &post, &predicate, &accepting, objective, limits, route,
             )?;
-            exec = route.ctx_mut();
             Some(solution)
         } else {
             None
         };
-        drop(exec);
         candidate.reserve(std::mem::size_of::<ConditionalPart>() + 256)?;
-        exec = route.ctx_mut();
         parts.push(ConditionalPart {
             source,
             reference,
@@ -795,9 +776,7 @@ fn prepare<'item: 'exec, 'exec>(
             resettable,
         });
     }
-    drop(exec);
     let fairness = fairness_records::fair_records(system, claim, document_limits, route)?;
-    let mut exec = route.ctx_mut();
     let mut included = Vec::new();
     for (part, data) in parts.iter().enumerate() {
         if data.solution.is_some() {
@@ -815,7 +794,6 @@ fn prepare<'item: 'exec, 'exec>(
                 .expect("included numerical part"),
         ));
     }
-    drop(exec);
     let post = document::document(
         document::Subject {
             identity: identity.clone(),
@@ -840,7 +818,6 @@ fn prepare<'item: 'exec, 'exec>(
             )
         },
     )?;
-    exec = route.ctx_mut();
     let mut outer = document::document(
         document::Subject {
             identity: identity.clone(),
@@ -855,20 +832,15 @@ fn prepare<'item: 'exec, 'exec>(
         route,
         |_, _, _, _, _| Err(ProbabilityDocumentError::Malformed),
     )?;
-    exec = route.ctx_mut();
     for data in &parts {
         for state in data.source.product.ids() {
-            drop(exec);
             candidate.poll()?;
-            exec = route.ctx_mut();
             if data.source.product.labels[state.index()][0] {
                 let key = data.source.product.states[state.index()]
                     .certificate_state
                     .as_ref()
                     .ok_or(ProbabilityDocumentError::Malformed)?;
-                drop(exec);
                 candidate.reserve(key.as_bytes().len())?;
-                exec = route.ctx_mut();
                 outer.certificate.predicate_states.push(key.clone());
             }
         }
@@ -878,7 +850,6 @@ fn prepare<'item: 'exec, 'exec>(
         outer.conditional = Some(ProbabilityConditional::Vacuous);
         return Ok((parts, outer));
     }
-    drop(exec);
     let mut reset_document = document::document(
         document::Subject {
             identity,
@@ -893,7 +864,6 @@ fn prepare<'item: 'exec, 'exec>(
         route,
         |_, _, _, _, _| Err(ProbabilityDocumentError::Malformed),
     )?;
-    exec = route.ctx_mut();
     let root_count = parts
         .first()
         .map_or(0, |part| part.source.product.initial.len());
@@ -901,7 +871,6 @@ fn prepare<'item: 'exec, 'exec>(
         if data.solution.is_none() {
             continue;
         }
-        drop(exec);
         candidate.reserve(
             data.source
                 .product
@@ -909,15 +878,12 @@ fn prepare<'item: 'exec, 'exec>(
                 .len()
                 .saturating_mul(std::mem::size_of::<(ProbStateId, Rational)>()),
         )?;
-        exec = route.ctx_mut();
         let mut roots = scalar_buffer(data.source.product.initial.len(), candidate)?;
         for (ordinal, _, root) in &data.source.product.initial {
             roots.push((*ordinal, *root));
         }
         for (ordinal, root) in roots {
-            drop(exec);
             candidate.poll()?;
-            exec = route.ctx_mut();
             if !data.can_activate[root.index()] {
                 continue;
             }
@@ -930,15 +896,12 @@ fn prepare<'item: 'exec, 'exec>(
                     .values[index]
                 {
                     ExtRational::Finite(value) => {
-                        drop(exec);
                         let copy = super::super::arithmetic::owned_copy(route, value)?;
-                        exec = route.ctx_mut();
                         copy
                     }
                     _ => return Err(ProbabilityDocumentError::Malformed.into()),
                 }
             } else {
-                drop(exec);
                 let value = reset(
                     system,
                     data,
@@ -950,17 +913,14 @@ fn prepare<'item: 'exec, 'exec>(
                     cancel,
                     &mut reset_document,
                 )?;
-                exec = route.ctx_mut();
                 value
             };
             let key = data.source.product.states[root.index()]
                 .certificate_state
                 .as_ref()
                 .ok_or(ProbabilityDocumentError::Malformed)?;
-            drop(exec);
             candidate.reserve(key.as_bytes().len() + 256)?;
             let wire_value = super::super::arithmetic::owned_copy(route, &value)?;
-            exec = route.ctx_mut();
             outer.certificate.values.push(ExactProbabilityValue {
                 state: key.clone(),
                 value: wire_value,
@@ -1035,13 +995,15 @@ pub(super) fn run<'item: 'exec, 'exec>(
     ) {
         return unavailable();
     }
+    // Grid derivation reads the same ItemExec context through the funding
+    // adapter. End this guard before entering that nested evaluator path.
+    drop(exec);
     let document_limits = ProbabilityDocumentLimits::for_exact(&request.limits);
     let mut candidate = CandidateBudget::new(document_limits, route);
     let grid = match kernel::derive_grid(&timed, claim, &request.limits, candidate.admission()) {
         Ok(grid) => grid,
         Err(error) => return reset_long_run::build_error(error, subject, route),
     };
-    drop(exec);
     let prepared = prepare(
         (&system, &timed),
         claim,

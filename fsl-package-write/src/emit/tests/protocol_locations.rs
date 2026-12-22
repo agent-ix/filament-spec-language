@@ -199,12 +199,19 @@ fn assert_rows_read_back_at_their_terms(package: &CheckedPackage, wire: &Value, 
         panic!("the reader admits the package");
     };
     let walked = walk_term_visits(package);
+    let (bounds, storage) = crate::emit::tests::execution();
     for row in rows(wire) {
         let application = serde_json::from_value(row["application"].clone()).unwrap();
         let occurrence = serde_json::from_value(row["occurrence"].clone()).unwrap();
         let term_ordinal = row["term_ordinal"].as_u64().unwrap();
         let read = admitted
-            .protocol_location(&application, &occurrence, term_ordinal, u64::MAX)
+            .protocol_location_bounded(
+                &application,
+                &occurrence,
+                term_ordinal,
+                &bounds,
+                &storage,
+            )
             .expect("the reader returns the row by its key");
         let filament_contract_model::CheckedProtocolLocationOrigin::TypeDeclaration { name } =
             &read.location.origin

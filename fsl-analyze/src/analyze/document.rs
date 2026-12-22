@@ -5382,7 +5382,7 @@ pub enum TemporalSmtOutcomeRefusal {
     },
 }
 
-/// Negotiate `run`'s items with `negotiate`, analyze them under `cancel`
+/// Negotiate `run`'s items with `negotiate`, analyze them under `owner`
 /// and write FR-621's `filament-outcome/1` document with its FR-285 exit
 /// code.
 ///
@@ -5394,9 +5394,9 @@ pub enum TemporalSmtOutcomeRefusal {
 pub fn analyze_document(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<(Value, u8), AnalyzeDocumentError> {
-    settle_run(run, negotiate, cancel).map(|settled| (settled.document, settled.exit_code))
+    settle_run(run, negotiate, owner).map(|settled| (settled.document, settled.exit_code))
 }
 
 /// Write an FR-621 document with cvc5 temporal SMT outcomes.
@@ -5415,10 +5415,10 @@ pub fn analyze_document(
 pub fn analyze_document_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<(Value, u8), AnalyzeDocumentError> {
-    settle_run_with_temporal_smt_outcomes(run, negotiate, cancel, evidence)
+    settle_run_with_temporal_smt_outcomes(run, negotiate, owner, evidence)
         .map(|settled| (settled.document, settled.exit_code))
 }
 
@@ -5517,7 +5517,7 @@ impl SettledRun {
     }
 }
 
-/// Negotiate `run`'s items with `negotiate`, run them under `cancel`
+/// Negotiate `run`'s items with `negotiate`, run them under `owner`
 /// (sending each external provider its one request after every item is
 /// negotiated, FR-950) and settle each as one record: the one settlement
 /// path `analyze` and `run` share (FR-961, FR-963).
@@ -5528,12 +5528,12 @@ impl SettledRun {
 pub fn settle_run(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
         run,
         negotiate,
-        cancel,
+        owner,
         Vec::new(),
         fsl_replay::Operation::Analyze,
         &|_| None,
@@ -5546,12 +5546,12 @@ pub fn settle_run(
 pub fn settle_prove_run(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
         run,
         negotiate,
-        cancel,
+        owner,
         Vec::new(),
         fsl_replay::Operation::Prove,
         &|_| None,
@@ -5573,13 +5573,13 @@ pub fn settle_prove_run(
 pub fn settle_run_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
         run,
         negotiate,
-        cancel,
+        owner,
         evidence,
         fsl_replay::Operation::Analyze,
         &|_| None,
@@ -5587,22 +5587,22 @@ pub fn settle_run_with_temporal_smt_outcomes(
 }
 
 /// Settle an analyze or prove route with the frontend's original deadline
-/// sampled at each item decision. Other callers retain their Cancel-only API.
+/// sampled at each item decision, using the caller's request context.
 pub fn settle_run_with_checkpoint<'a>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    settle_run_for_operation(run, negotiate, cancel, Vec::new(), operation, checkpoint)
+    settle_run_for_operation(run, negotiate, owner, Vec::new(), operation, checkpoint)
 }
 
 #[implements("FR-620-AC-18")]
 fn settle_run_for_operation<'a>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
@@ -5610,7 +5610,7 @@ fn settle_run_for_operation<'a>(
     with_settlement(
         run,
         negotiate,
-        cancel,
+        owner,
         evidence,
         operation,
         checkpoint,
@@ -5634,10 +5634,10 @@ pub fn with_admitted_analyze<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
     negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
-    with_admitted_analyze_and_checkpoint(run, registry, negotiate, cancel, &|_| None, visit)
+    with_admitted_analyze_and_checkpoint(run, registry, negotiate, owner, &|_| None, visit)
 }
 
 /// Admit an analyze operation and retain its frontend item checkpoint through
@@ -5646,16 +5646,17 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
     negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     checkpoint: super::ItemCheckpoint<'a>,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let source_owner = run.package;
     let certification = run.certification;
+    let cancel = owner.bounds().cancel().clone();
     with_settlement(
         run,
         negotiate,
-        cancel,
+        owner,
         Vec::new(),
         fsl_replay::Operation::Analyze,
         checkpoint,
@@ -5692,7 +5693,7 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    owner: &'a mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
@@ -5707,6 +5708,16 @@ fn with_settlement<'a, R>(
         Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
+    let cancel = owner.bounds().cancel().clone();
+    owner
+        .poll()
+        .map_err(AnalyzeDocumentError::Stopped)?;
+    drop(
+        owner
+            .builder()
+            .reserve(1)
+            .map_err(|stop| stopped(owner, stop))?,
+    );
     let AnalyzeRun {
         package,
         binding,
@@ -5725,8 +5736,7 @@ fn with_settlement<'a, R>(
         .map_err(AnalyzeDocumentError::from)?;
     refuse_clock_claim_items(package, &items)?;
     // The source run's own route funds package read and later normalization.
-    let root = limits.route_root(cancel);
-    let mut exec = root.exec();
+    let mut exec = owner;
     let source_read = crate::provider::read_package_with_graph(
         package,
         binding.packages,
@@ -5833,7 +5843,7 @@ fn with_settlement<'a, R>(
             registrations: engines,
             operation,
         },
-        &mut exec,
+        &mut *exec,
     )?;
     let echoes = composition_native::bind_policies(echoes, certification);
     let mut indexed_evidence = BTreeMap::new();
@@ -5920,13 +5930,14 @@ fn with_settlement<'a, R>(
         super::request::AnalyzeExecution {
             engines,
             limits: &limits,
-            cancel,
+            cancel: &cancel,
             certification,
             source_read: Some(source_read),
             checkpoint,
         },
         |emission, source_input, analyze| {
-            let mut execute_exec = &mut exec;
+            let mut execute_exec = &mut *exec;
+            let execution_cancel = cancel.clone();
             let execute = Box::new(move || {
                 let mut outcome = analyze()
                     .map_err(|failure| analysis_failure(&*execute_exec, failure))?
@@ -6243,7 +6254,7 @@ fn with_settlement<'a, R>(
                         binding,
                         &limits,
                         item,
-                        cancel,
+                        &execution_cancel,
                         &mut output_admission,
                     ) {
                         Ok(written) => simulated.push(written),
