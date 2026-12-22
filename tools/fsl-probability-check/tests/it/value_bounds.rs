@@ -512,7 +512,7 @@ fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() -> Resul
     assert_eq!(code, 2, "the graph also consumes storage: {output}");
     assert_eq!(output["status"], "stopped", "{output}");
     assert_eq!(
-        output["limit"]["setting"], "certificate_check.max_working_bytes",
+        output["limit"]["setting"], "exact_prob.storage_bytes",
         "{output}"
     );
 
