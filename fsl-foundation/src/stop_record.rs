@@ -12,7 +12,7 @@ use alloc::{string::String, vec::Vec};
 
 use filament_exact::{CancelCause, LimitKind, Location, Needed, PhysicalStop, Stop};
 use ix_trace_rs::implements;
-use serde::ser::SerializeStruct;
+use serde::ser::{SerializeSeq, SerializeStruct};
 use serde::{Serialize, Serializer};
 
 /// The closed vocabulary of `StopRecord.cause` (FR-286).
@@ -255,6 +255,35 @@ impl StopRecord {
     }
 }
 
+#[derive(Serialize)]
+struct CallFrameWire<'a, Where> {
+    callee: &'a str,
+    location: Option<Where>,
+}
+
+struct CallStackWire<'a, Where, Project> {
+    frames: &'a [CallFrame],
+    project: &'a Project,
+    where_type: core::marker::PhantomData<fn() -> Where>,
+}
+
+impl<Where, Project> Serialize for CallStackWire<'_, Where, Project>
+where
+    Where: Serialize,
+    Project: Fn(&Location) -> Where,
+{
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut output = serializer.serialize_seq(Some(self.frames.len()))?;
+        for frame in self.frames {
+            output.serialize_element(&CallFrameWire {
+                callee: &frame.callee,
+                location: frame.location.as_ref().map(self.project),
+            })?;
+        }
+        output.end()
+    }
+}
+
 impl<Where, Project> Serialize for StopRecordWire<'_, Where, Project>
 where
     Where: Serialize,
@@ -267,12 +296,6 @@ where
             kind: &'static str,
             amount: Option<crate::scalar_wire::U64String>,
             unit: &'static str,
-        }
-
-        #[derive(Serialize)]
-        struct FrameWire<Where> {
-            callee: String,
-            location: Option<Where>,
         }
 
         #[derive(Serialize)]
@@ -295,15 +318,10 @@ where
             }
         });
         let location = record.location.as_ref().map(&self.project);
-        let call_stack = (!record.call_stack.is_empty()).then(|| {
-            record
-                .call_stack
-                .iter()
-                .map(|frame| FrameWire {
-                    callee: frame.callee.clone(),
-                    location: frame.location.as_ref().map(&self.project),
-                })
-                .collect::<Vec<_>>()
+        let call_stack = (!record.call_stack.is_empty()).then_some(CallStackWire {
+            frames: &record.call_stack,
+            project: &self.project,
+            where_type: core::marker::PhantomData,
         });
         let position = record.position.map(|position| PositionWire {
             kind: position.kind,
