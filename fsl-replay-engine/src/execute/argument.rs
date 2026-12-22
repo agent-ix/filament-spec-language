@@ -637,7 +637,7 @@ impl<'a> Converter<'a, '_> {
             cause: SuppliedCause::Limit(SuppliedLimit {
                 limit_kind: SuppliedLimitKind::ValueOccurrences,
                 limit: self.run.bounds().limits().value_occurrences,
-                next_steps: reached.unwrap_or(u64::MAX),
+                next_charge: reached.unwrap_or(u64::MAX),
                 counter: reached.map_or(AttemptedCount::Overflow, AttemptedCount::Count),
                 operand: None,
             }),
