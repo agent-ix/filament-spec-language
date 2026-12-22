@@ -291,7 +291,11 @@ impl ReaderProvision for PreparationCaller<'_> {
         index: &super::super::WireIndex<'_>,
         root: &CheckedNodeId,
     ) -> Result<Option<crate::equality_file::EqualityWitnessRefusal>, AdmissionStopped> {
-        self.admitted(|preparation| Ok(index.equality_refusal_with(root, preparation)?))
+        self.admitted(|preparation| {
+            let bounds = preparation.bounds();
+            let storage = preparation.storage_owner();
+            Ok(index.equality_refusal_with(root, preparation, bounds, storage)?)
+        })
     }
     #[implements("FR-226-AC-13")]
     fn integer_u64(
@@ -676,30 +680,30 @@ pub(super) fn references_with<'a>(
     preparation: &mut InputPreparation<'_>,
 ) -> Result<Vec<&'a CheckedNodeId>, WireGraphPreparationError> {
     let mut references = Vec::new();
-        crate::wire_id::visit_node_references_with(term, preparation, &mut |id, preparation| {
-            preparation.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
-            references.try_reserve_exact(1).map_err(|_| {
-                Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                    requested: filament_exact::Needed::Exact(
-                        std::mem::size_of::<&CheckedNodeId>() as u64,
-                    ),
-                })
-            })?;
-            references.push(id);
-            Ok(())
-        })
-        .map_err(|original| match original {
-            filament_contract_model::CheckedReferenceTraversalError::Budget(stop) => {
-                WireGraphPreparationError::from(stop)
-            }
-            filament_contract_model::CheckedReferenceTraversalError::Allocation {
-                requested,
-            } => WireGraphPreparationError::References(
-                filament_contract_model::CheckedReferenceTraversalError::Allocation {
-                    requested,
-                },
-            ),
+    let bounds = preparation.bounds();
+    let storage = preparation.storage_owner();
+    crate::wire_id::visit_node_references_with(term, bounds, storage, &mut |id| {
+        preparation.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
+        references.try_reserve_exact(1).map_err(|_| {
+            Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Exact(
+                    std::mem::size_of::<&CheckedNodeId>() as u64,
+                ),
+            })
         })?;
+        references.push(id);
+        Ok(())
+    })
+    .map_err(|original| match original {
+        filament_contract_model::CheckedReferenceTraversalError::Budget(stop) => {
+            WireGraphPreparationError::from(stop)
+        }
+        filament_contract_model::CheckedReferenceTraversalError::Allocation { requested } => {
+            WireGraphPreparationError::References(
+                filament_contract_model::CheckedReferenceTraversalError::Allocation { requested },
+            )
+        }
+    })?;
     Ok(references)
 }
 

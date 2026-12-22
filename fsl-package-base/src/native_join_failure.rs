@@ -183,12 +183,7 @@ impl NativeJoinFailure {
                 error.stop().and_then(stop_setting)
             }
             Self::SourceEnum(_) => None,
-            Self::Equality(error) => match error.code {
-                filament_contract_model::AdmittedEqualityReadErrorCode::WorkLimit => {
-                    Some(fsl_foundation::Setting::I2WorkUnits)
-                }
-                _ => error.stop.as_ref().and_then(stop_setting),
-            },
+            Self::Equality(error) => error.stop.as_ref().and_then(stop_setting),
         }
     }
 }

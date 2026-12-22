@@ -204,11 +204,12 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
         .cloned()
         .collect::<Vec<_>>();
     let declarations = witnesses.declaration_rows().cloned().collect::<Vec<_>>();
-    let missing = filament_contract_model::SelectedExactIdentities::from_stage_rows(
+    let missing = filament_contract_model::SelectedExactIdentities::from_stage_rows_bounded(
         &admitted,
         declarations,
         missing_rows,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .expect("remaining producer rows still join");
     let refusal = admitted

@@ -103,11 +103,8 @@ impl BarePackage<'_> {
         storage: &StorageBudget,
     ) -> Result<Vec<BareTypeInvariant>, BareTypeInvariantFailure> {
         let package = self.package();
-        let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
-            .map_err(CheckedReferenceTraversalError::Budget)
-            .map_err(BareTypeInvariantFailure::Funding)?;
         let forms = package
-            .type_invariant_forms_with_budget(&mut ledger)
+            .type_invariant_forms_bounded(bounds, storage)
             .map_err(BareTypeInvariantFailure::Funding)?
             .ok_or(BareTypeInvariantFailure::Unavailable)?;
         if forms.is_empty() {

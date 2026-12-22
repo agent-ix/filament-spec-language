@@ -244,7 +244,7 @@ impl PackageHybridReader<'_> {
             positions: BTreeMap::new(),
             functions: None,
             route: Route::Native(native),
-            limit: 0,
+            limit: None,
             used: std::cell::Cell::new(0),
         };
         let claim_node = reader.node(&row.declaration)?;

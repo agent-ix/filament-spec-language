@@ -1066,10 +1066,15 @@ fn source_operation_precondition_is_selected_by_anchor_and_located_on_both_route
         .expect("the admitted size operation identity row");
     let anchor = operation.anchor_id.clone();
     let selected_operations = identities
-        .selected_source_operations(admitted, 1_000_000)
+        .selected_source_operations(admitted, &supply_bounds, &supply_storage)
         .expect("the source-operation rows join to this admitted package");
     let selected_callable = admitted
-        .source_operation_callable(&selected_operations, &anchor, 1_000_000)
+        .source_operation_callable_bounded(
+            &selected_operations,
+            &anchor,
+            &supply_bounds,
+            &supply_storage,
+        )
         .expect("the size operation anchor resolves from its selected identity");
     assert!(
         selected_callable.callable().is_some(),

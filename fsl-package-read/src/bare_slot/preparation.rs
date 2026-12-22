@@ -79,7 +79,10 @@ pub(crate) enum SlotAdmission<'a> {
     /// The caller's preparation provision admits every step.
     Provision(&'a dyn ReaderProvision),
     /// The plain route reads under the caller's bounds and storage owner.
-    Plain(&'a filament_exact::Bounds, &'a filament_exact::StorageBudget),
+    Plain(
+        &'a filament_exact::Bounds,
+        &'a filament_exact::StorageBudget,
+    ),
 }
 impl<'p> SlotAdmission<'p> {
     /// The caller's preparation provision, absent on the plain route.
@@ -90,7 +93,12 @@ impl<'p> SlotAdmission<'p> {
         }
     }
     /// The caller's bounds and storage owner on either route.
-    pub(crate) fn exact(&self) -> (&'p filament_exact::Bounds, &'p filament_exact::StorageBudget) {
+    pub(crate) fn exact(
+        &self,
+    ) -> (
+        &'p filament_exact::Bounds,
+        &'p filament_exact::StorageBudget,
+    ) {
         match *self {
             Self::Provision(caller) => (caller.bounds(), caller.storage_budget()),
             Self::Plain(bounds, storage) => (bounds, storage),

@@ -988,9 +988,10 @@ fn protocol_nodes_are_stable_around_unrelated_declarations() {
                     .structural_value_in_row(
                         at,
                         node,
-                        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                        &fsl_package_base::NativeLedger::new(&bounds, &storage)
+                            .expect("an empty reservation is admitted"),
                         Default::default(),
-                        &filament_exact::Cancel::new(),
+                        bounds.cancel(),
                     )
                     .unwrap()
                     .to_string(),

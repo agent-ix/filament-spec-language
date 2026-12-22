@@ -613,20 +613,16 @@ fn braking2_restored_nodes_match_fspec_vectors() {
     let mut vector_document = json!({
         "semantic_graph": { "nodes": vector_nodes, "operand_rows": vector_rows }
     });
-    crate::wire_id::resolve_operand_slots(
-        &mut vector_document,
-        &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &filament_exact::Cancel::new(),
-    )
+    let (bounds, storage) = crate::emit::tests::execution();
+    crate::wire_id::resolve_operand_slots_bounded(&mut vector_document, &bounds, &storage)
     .expect("vector references resolve in their published holders");
     let vector_nodes = vector_document["semantic_graph"]["nodes"]
         .as_array()
         .unwrap();
     let (base, expected) = vector_nodes.split_at(base.len());
-    let vectors = WireGraph::of_package_value(&vector_document, &execution().0, &execution().1)
+    let vectors = WireGraph::of_package_value(&vector_document, &bounds, &storage)
         .expect("resolved vector graph");
-    let emitted = WireGraph::of_package_value(&wire, &execution().0, &execution().1)
+    let emitted = WireGraph::of_package_value(&wire, &bounds, &storage)
         .expect("the emitted graph");
     let key_text = |graph: &WireGraph, id: &Value| {
         crate::emit::tests::key_text(
@@ -891,7 +887,6 @@ fn read_back_hybrids(emission: &Emission, wire: &Value) -> HybridRead {
     .unwrap_or_else(|failure| panic!("the I2 read admits the package: {failure:?}"));
     read_hybrids(
         &read.into_value().admitted,
-        100_000,
         &execution().0,
         &execution().1,
     )

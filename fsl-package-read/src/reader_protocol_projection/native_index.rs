@@ -3,7 +3,7 @@
 use super::*;
 use crate::input_preparation::{InputPreparation, InputPreparationFailure};
 use crate::wire_id::WireGraphPreparationError;
-use filament_contract_model::{CheckedTraversalBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{CheckedReferenceTraversalError, NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
@@ -245,26 +245,44 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
     fn references<'p>(&self, term: &'p CheckedTerm) -> Result<Vec<&'p CheckedNodeId>, TypeError> {
         self.types().apply(|input| {
             let mut references = Vec::new();
-            term.visit_reference_targets_with_budget(
-                &mut ReferenceFunding(input),
-                body_locus(),
-                |id, funding| {
-                    room(&mut references, funding.0)?;
+            let bounds = input.bounds();
+            let storage = input.storage_owner();
+            term.visit_reference_targets_bounded(bounds, storage, |id| {
+                    input.work(1)?;
+                    input.storage(1, std::mem::size_of::<&CheckedNodeId>() as u128)?;
+                    if references.len() == references.capacity() {
+                        let additional = references.len().max(1);
+                        let bytes = references
+                            .len()
+                            .checked_add(additional)
+                            .and_then(|length| {
+                                length.checked_mul(std::mem::size_of::<&CheckedNodeId>())
+                            })
+                            .ok_or_else(|| {
+                                Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                                    requested: filament_exact::Needed::Unrepresentable,
+                                })
+                            })?;
+                        input.reserve_bytes(bytes as u128)?;
+                        references.try_reserve_exact(additional).map_err(|_| {
+                            Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                                requested_bytes: bytes,
+                            })
+                        })?;
+                    }
                     references.push(id);
                     Ok(())
                 },
             )
             .map_err(|original| match original {
-                filament_contract_model::CheckedReferenceTraversalError::Budget(original) => {
-                    original
+                CheckedReferenceTraversalError::Budget(original) => {
+                    InputPreparationFailure::Stop(original)
                 }
-                filament_contract_model::CheckedReferenceTraversalError::Allocation {
-                    requested,
-                } => InputPreparationFailure::Codec(WireGraphPreparationError::References(
-                    filament_contract_model::CheckedReferenceTraversalError::Allocation {
-                        requested,
-                    },
-                )),
+                CheckedReferenceTraversalError::Allocation { requested } => {
+                    InputPreparationFailure::Codec(WireGraphPreparationError::References(
+                        CheckedReferenceTraversalError::Allocation { requested },
+                    ))
+                }
             })?;
             Ok(references)
         })
@@ -479,17 +497,6 @@ fn body_locus() -> NativeJoinLocus {
     NativeJoinLocus {
         source: NativeJoinLocusSource::Package,
         form: "callable-body-read",
-    }
-}
-
-struct ReferenceFunding<'a, 'budget>(&'a mut InputPreparation<'budget>);
-impl CheckedTraversalBudget for ReferenceFunding<'_, '_> {
-    type Error = InputPreparationFailure;
-    fn bounds(&self) -> &Bounds {
-        self.0.bounds()
-    }
-    fn storage(&self) -> &StorageBudget {
-        self.0.storage_owner()
     }
 }
 

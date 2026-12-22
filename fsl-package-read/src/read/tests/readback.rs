@@ -1282,17 +1282,6 @@ fn each_reader_limit_names_its_kind_bound_actual_and_locus() {
             1,
             "/diagnostics/entries/0",
         ),
-        (
-            &base,
-            V2ReadLimits {
-                work: 0,
-                ..defaults
-            },
-            Setting::I2WorkUnits,
-            0,
-            1,
-            "/semantic_graph/nodes/0/node_id",
-        ),
     ];
     for (envelope, limits, setting, bound, actual, pointer) in cases {
         let bytes = fixture_wire_bytes(envelope);
@@ -1342,19 +1331,14 @@ fn each_reader_limit_names_its_kind_bound_actual_and_locus() {
     assert_eq!(exceeded.locus(), None);
 }
 
-/// FR-255-AC-16 (TC-721): the native storage setting changes only the
-/// caller-owned identity-join storage ceiling.
+/// FR-255-AC-16 (TC-721): the request storage setting changes only the
+/// caller-owned storage ceiling, independently of strict-read storage.
 #[trace("FR-255-AC-16", "TC-721")]
 #[test]
-fn native_join_storage_setting_changes_only_storage() {
+fn request_storage_setting_changes_only_the_storage_owner_bound() {
     let mut limits = V2ReadLimits::bounded(11);
-    let bounds = fsl_foundation::SettingLimits::bounds(&limits);
-    let work = bounds
-        .iter()
-        .find(|(setting, _)| *setting == Setting::I2WorkUnits)
-        .expect("work setting is present")
-        .1;
-    assert!(bounds.contains(&(Setting::I2NativeJoinStorage, 11)));
+    let read_storage = limits.read_storage_bytes;
+    let input_bytes = limits.artifact_bytes;
 
     assert!(fsl_foundation::SettingLimits::set_bound(
         &mut limits,
@@ -1362,10 +1346,11 @@ fn native_join_storage_setting_changes_only_storage() {
         23
     ));
     assert_eq!(limits.storage, 23);
-    assert_eq!(limits.work, work);
+    assert_eq!(limits.read_storage_bytes, read_storage);
+    assert_eq!(limits.artifact_bytes, input_bytes);
 }
 
-/// FR-255-AC-51: setting strict-read bytes leaves the logical join budget alone.
+/// FR-255-AC-51: the strict-read storage bound is independent of request storage.
 #[trace("FR-255-AC-51", "TC-721")]
 #[test]
 fn strict_read_storage_setting_changes_only_read_storage_bytes() {

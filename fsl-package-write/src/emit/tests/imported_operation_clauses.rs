@@ -92,9 +92,9 @@ fn assert_imported_use_oracle(
             return Err(format!("{name}: missing exact whole-body root region"));
         }
         let mut seen = std::collections::BTreeSet::new();
-        let mut cursor_budget = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let (bounds, storage) = crate::emit::tests::execution();
         let mut cursor = admitted
-            .use_locations_with_budget(&root, &mut cursor_budget)
+            .use_locations_bounded(&root, &bounds, &storage)
             .unwrap();
         while let Some(visit) = cursor.next_location().unwrap() {
             let path = visit
@@ -785,19 +785,10 @@ fn assert_imported_projection(
 
     let (bounds, storage) = crate::emit::tests::execution();
     let identities =
-        crate::emit::identity_rows::identity_rows(
-            emission,
-            admitted,
-            &bounds,
-            &storage,
-        ).unwrap();
+        crate::emit::identity_rows::identity_rows(emission, admitted, &bounds, &storage).unwrap();
     let equality =
-        crate::emit::equality_reader::equality_witness(
-            emission,
-            admitted,
-            &bounds,
-            &storage,
-        ).unwrap();
+        crate::emit::equality_reader::equality_witness(emission, admitted, &bounds, &storage)
+            .unwrap();
     let bare = crate::BarePackage::new(admitted)
         .with_supply(
             crate::BareSupply {

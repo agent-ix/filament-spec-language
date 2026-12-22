@@ -49,6 +49,15 @@ fn rows(
         emission, package, bounds, storage,
     ).map_err(
         |refusal| match refusal {
+            IdentityFileRefusal::Stopped(stop) => SourceSupplyRefusal::Native(
+                fsl_package_base::NativeJoinFailure::Rows(NativeRowError::stopped(
+                    stop,
+                    NativeJoinLocus {
+                        source: NativeJoinLocusSource::Package,
+                        form: "identity-file-admission",
+                    },
+                )),
+            ),
             IdentityFileRefusal::Native(native) => SourceSupplyRefusal::Native(
                 fsl_package_base::NativeJoinFailure::from(*native),
             ),
@@ -76,6 +85,15 @@ fn identity_bytes_refusal(
     fault: &'static str,
 ) -> SourceSupplyRefusal {
     match refusal {
+        IdentityFileRefusal::Stopped(stop) => SourceSupplyRefusal::Native(
+            fsl_package_base::NativeJoinFailure::Rows(NativeRowError::stopped(
+                stop,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::Package,
+                    form: "identity-file-write",
+                },
+            )),
+        ),
         IdentityFileRefusal::Rows(rows) => SourceSupplyRefusal::Native(
             fsl_package_base::NativeJoinFailure::Rows(rows),
         ),
