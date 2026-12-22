@@ -100,11 +100,7 @@ fn a_100000_term_sum_checks_at_its_node_count_on_the_default_stack() {
             let Ok(admitted) = check_at(NODE_COUNT) else {
                 panic!("the exact 200,001 expression nodes admit");
             };
-            assert_names_no_depth(&format!(
-                "{:?} {:?}",
-                admitted.work(),
-                admitted.value().build_provenance(),
-            ));
+            assert_names_no_depth(&format!("{:?}", admitted.value().build_provenance()));
         }
         let Err(StageFailure::Limit(limit)) = check_at(NODE_COUNT - 1) else {
             panic!("one below s3.nodes must be LimitExceeded");

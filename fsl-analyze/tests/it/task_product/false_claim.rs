@@ -3,7 +3,7 @@
 //! trace forged for a schedulable task is refused by the replay.
 
 use fsl_analyze::zone_check::{
-    check_task_product, TaskProductSearchLimits, TaskProductSearchOutcome,
+    check_task_product, TaskProductSearchOutcome,
 };
 use fsl_eval::simulation::model::{
     TaskProductReplayRefusal, TaskProductSystem, TaskProductTrace, TaskProductTraceStep,
@@ -41,7 +41,6 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
         !matches!(
             check_task_product(
                 &product,
-                TaskProductSearchLimits { max_steps: 4096 },
                 &mut exec,
             )
             .expect("the search is admitted"),

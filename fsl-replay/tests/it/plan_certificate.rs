@@ -237,7 +237,6 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
                 min_length,
                 max_length,
                 max_state_key_bytes: 1 << 20,
-                max_check_work: 1 << 20,
             },
             entries: vec![PlanCertificateEntry {
                 key: CertificateNodeKey {

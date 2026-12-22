@@ -175,7 +175,6 @@ pub(crate) fn model_package(
     document: &serde_json::Value,
     body: &str,
 ) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-{
     let (domain, packages) = read_k2(document);
     let (outcome, _steps) =
         kernel::normalize_with_steps(&domain, ModelNormalizationLimits::default());
@@ -229,6 +228,14 @@ pub(crate) fn model_package(
         &fsl_eval::value::S6aRewardEvaluator,
     )?;
     Ok((CheckedPackage::link(graph), view, packages))
+}
+
+/// Normalize the K2 document and check an independently composed unit body.
+pub(crate) fn model_package_unpinned(
+    document: &serde_json::Value,
+    body: &str,
+) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
+    model_package(document, body)
 }
 
 pub(crate) fn lifecycle_document_ref(label: &str) -> DocumentRef {
