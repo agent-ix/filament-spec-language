@@ -2362,58 +2362,56 @@ fn check_document_with_control(
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let own_bounds = ProbabilityBounds::new(&limits, cancel);
     let own_check = ProbabilityCheck::start(&own_bounds);
-    mdp::checker_admission_error(
-        &own_check,
-        limits,
-        (|| {
-            let bound = match value_bounds::unwrap(bytes, limits, cancel) {
-                Ok(bound) => bound,
-                Err(error) => return document_admission_error(error),
-            };
-            let offer = Offer {
-                side: bound.as_ref().map(|bound| bound.side),
-                role,
-                policy: bound.as_ref().and_then(|bound| bound.policy.as_deref()),
-            };
-            // Only a `lower` or `upper` document can be a value-bounds counterpart.
-            if offer.side.is_none() && role == CertificateRole::Counterpart {
-                return Ok(misplaced_kind());
+    let result = (|| {
+        let bound = match value_bounds::unwrap(bytes, limits, cancel) {
+            Ok(bound) => bound,
+            Err(error) => return document_admission_error(error),
+        };
+        let offer = Offer {
+            side: bound.as_ref().map(|bound| bound.side),
+            role,
+            policy: bound.as_ref().and_then(|bound| bound.policy.as_deref()),
+        };
+        // Only a `lower` or `upper` document can be a value-bounds counterpart.
+        if offer.side.is_none() && role == CertificateRole::Counterpart {
+            return Ok(misplaced_kind());
+        }
+        let mut check = check_document_bytes(
+            system,
+            claims,
+            item,
+            bound.as_ref().map_or(bytes, |bound| bound.exact.as_slice()),
+            offer,
+            limits,
+            cancel,
+            control,
+            fair_control,
+            work,
+        )?;
+        if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
+            if offer.side.is_some() {
+                accepted.document = Some(bytes.into());
+                accepted.bound = offer.side.map(Into::into);
             }
-            let mut check = check_document_bytes(
-                system,
-                claims,
-                item,
-                bound.as_ref().map_or(bytes, |bound| bound.exact.as_slice()),
-                offer,
-                limits,
-                cancel,
-                control,
-                fair_control,
-                work,
-            )?;
-            if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
-                if offer.side.is_some() {
-                    accepted.document = Some(bytes.into());
-                    accepted.bound = offer.side.map(Into::into);
-                }
+        }
+        check = super::initial_roots::retain(check, system, claims, item, limits, cancel, work)?;
+        if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
+            if let Some(bound) = &mut accepted.bound {
+                let roots =
+                    super::initial_roots::model_roots(system, claims, item, limits, cancel, work)?;
+                bound.settlement = Some(super::CheckedBoundSettlement {
+                    role,
+                    identity: item.clone(),
+                    roots: roots.into_iter().map(|root| root.key).collect(),
+                });
             }
-            check =
-                super::initial_roots::retain(check, system, claims, item, limits, cancel, work)?;
-            if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
-                if let Some(bound) = &mut accepted.bound {
-                    let roots = super::initial_roots::model_roots(
-                        system, claims, item, limits, cancel, work,
-                    )?;
-                    bound.settlement = Some(super::CheckedBoundSettlement {
-                        role,
-                        identity: item.clone(),
-                        roots: roots.into_iter().map(|root| root.key).collect(),
-                    });
-                }
-            }
-            Ok(check)
-        })(),
-    )
+        }
+        Ok(check)
+    })();
+    match work {
+        Some(meter) => mdp::checker_admission_error(meter, limits, result),
+        None => mdp::checker_admission_error(&own_check, limits, result),
+    }
 }
 
 /// How a document is offered for checking (FR-1042): the bound side it
