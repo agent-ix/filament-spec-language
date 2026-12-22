@@ -146,6 +146,18 @@ impl From<fsl_foundation::stop_record::StopRecord> for AtomStop {
     }
 }
 
+impl From<crate::simulation::ExpansionFailure> for AtomStop {
+    fn from(failure: crate::simulation::ExpansionFailure) -> Self {
+        Self::Unobservable(failure)
+    }
+}
+
+impl From<InternalFault> for AtomStop {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
 impl From<filament_eval::CallFailure> for AtomStop {
     fn from(failure: filament_eval::CallFailure) -> Self {
         match failure {

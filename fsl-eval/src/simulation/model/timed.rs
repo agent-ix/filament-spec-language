@@ -4220,7 +4220,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .map(|constraint| {
                 let place = self
                     .holder(state, receiver, constraint.via(), ctx)
-                    .map_err(ExpansionFailure::from_stop)?
+                    .map_err(ExpansionFailure::Stopped)?
                     .and_then(|holder| {
                         layout.find(
                             &self.places,
@@ -4332,7 +4332,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         path: &[String],
         ctx: &EvalContext<'_>,
-    ) -> Result<usize, Stop> {
+    ) -> Result<usize, ExpansionFailure> {
         Ok(self
             .collection(state, object, path, ctx)?
             .map_or(0, |collection| collection.elements().len()))
@@ -4362,7 +4362,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .collect();
                 let place = self
                     .holder(state, receiver, constraint.via(), ctx)
-                    .map_err(ExpansionFailure::from_stop)?
+                    .map_err(ExpansionFailure::Stopped)?
                     .and_then(|holder| {
                         layout.find(&self.places, &holder, constraint.clock(), &slots)
                     })

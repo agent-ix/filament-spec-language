@@ -79,7 +79,7 @@ impl GuardedMemo {
         steps: &GuardedSteps,
         candidates: u64,
         ctx: &crate::context::EvalContext<'_>,
-    ) -> Result<(), fsl_foundation::stop_record::StopRecord> {
+    ) -> Result<(), crate::simulation::ExpansionFailure> {
         let anchor = state.anchor();
         let base = {
             let entries = self.entries.lock().expect("task-source memo lock");
@@ -97,7 +97,8 @@ impl GuardedMemo {
                 state,
                 steps,
                 ctx,
-            )?
+            )
+            .map_err(crate::simulation::ExpansionFailure::Stopped)?
         };
         let Some(mut admitted) = base else {
             return Ok(());
@@ -134,7 +135,8 @@ impl GuardedMemo {
             state,
             steps,
             ctx,
-        )?
+        )
+        .map_err(crate::simulation::ExpansionFailure::Stopped)?
         else {
             return Ok(());
         };
