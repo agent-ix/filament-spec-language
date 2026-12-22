@@ -211,6 +211,7 @@ impl V2ReadLimits {
             edges: self.edges,
             occurrences: self.occurrences,
             diagnostics: self.diagnostics,
+            work: self.work,
         }
     }
 }
