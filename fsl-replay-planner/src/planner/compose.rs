@@ -185,10 +185,10 @@ impl SettlementSteps<'_> {
 
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn visit_n(&mut self, visits: u64) -> Result<(), StepExhaustion> {
-        let next = self.visits.saturating_add(visits);
-        if next > self.bound {
+        if visits > self.bound.saturating_sub(self.visits) {
             return Err(StepExhaustion::Bound);
         }
+        let next = self.visits + visits;
         if let Some(context) = self.context {
             context
                 .poll()

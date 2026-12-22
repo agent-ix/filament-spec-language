@@ -1340,9 +1340,9 @@ impl RecordIndex {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// [`Self::redefinition_reaches`], calling `before_link` before each
-    /// `redefines` link it follows (and so never for the member `admits`
-    /// accepts first, nor for a member with no link). The first `Err`
+    /// Walks `field`'s redefinition chain one `redefines` link at a time,
+    /// calling `before_link` before each link (and so never for the member
+    /// `admits` accepts first, nor for a member with no link). The first `Err`
     /// `before_link` returns ends the walk and is returned: that is how a
     /// caller meters the walk (FR-013's `frame.redefines-link`).
     pub(crate) fn redefinition_walk<E>(
