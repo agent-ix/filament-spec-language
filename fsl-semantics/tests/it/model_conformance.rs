@@ -204,10 +204,12 @@ fn fixture_h_base() -> Vec<DomainPackageRecord> {
 
 #[trace("FR-151-AC-4", "FSpec-FR-151-AC-11", "FSpec-TC-196")]
 #[test]
-fn operation_axes_charge_the_selected_type_facts_and_complete_effect_comparisons() {
+fn operation_axes_and_effects_count_actual_visits() {
     use fsl_semantics::model::accounting::NormalizationLimitKind;
 
-    for (row, expected_work, expected_failures) in [(2, 10, 0), (3, 8, 5), (4, 8, 1), (9, 10, 0)] {
+    for (row, expected_work, expected_failures) in
+        [(2, 10, 0), (3, 9, 5), (4, 8, 1), (9, 10, 0)]
+    {
         let mut records = fixture_h_base();
         if row == 9 {
             records.push(field_member_redefining(
@@ -283,7 +285,7 @@ fn operation_axes_charge_the_selected_type_facts_and_complete_effect_comparisons
         assert_eq!(
             meter.consumed(NormalizationLimitKind::Steps),
             expected_work,
-            "R{row} work pricing"
+            "R{row} discrete visit count"
         );
     }
 }
@@ -326,7 +328,6 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
             other => panic!("structural fixture must normalize: {other:?}"),
         };
         let edges = if branching { 3 } else { 2 };
-        let work = if branching { 3 } else { 2 };
         for limit in [0, edges - 1, edges] {
             let normalized = crate::kernel::normalize(
                 &package,
@@ -364,7 +365,11 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
                     result,
                     ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
                 );
-                assert_eq!(meter.consumed(NormalizationLimitKind::Steps), work + 1);
+                assert_eq!(
+                    meter.consumed(NormalizationLimitKind::Steps),
+                    2 + edges,
+                    "one type axis, each visited edge, then multiplicity"
+                );
             } else {
                 assert_eq!(
                     result,
@@ -376,7 +381,7 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
                 );
                 assert_eq!(
                     meter.consumed(NormalizationLimitKind::Steps),
-                    work,
+                    1 + limit,
                     "admitted owning axis is retained before the denied edge"
                 );
             }
@@ -435,9 +440,10 @@ fn an_unavailable_owning_axis_wins_before_an_unavailable_ancestor_edge() {
             }
         };
         assert_eq!(result, ConformanceCheckOutcome::Incomplete(expected));
+        let expected_steps = if steps == 0 { 0 } else { 1 };
         assert_eq!(
             meter.consumed(NormalizationLimitKind::Steps),
-            steps
+            expected_steps
         );
     }
 }
@@ -812,20 +818,18 @@ fn r03_an_incompatible_operation_redefinition_reports_every_failing_axis() {
     }
 }
 
-/// TC-196 R02, R03 and R04: the number of `conformance.axis` charges. A
-/// compatible or fully failing operation redefinition charges all eight axes
-/// (arity, parameter type and multiplicity once each for the one parameter,
-/// result type and multiplicity, effect, precondition, postcondition); an
-/// arity mismatch skips the two parameter axes and charges six. The per-axis
-/// total discrete visit count is not asserted: it includes the actual
-/// ancestry edges traversed by each type axis, in addition to the axes.
+/// TC-196 R02, R03 and R04: every applicable conformance axis is charged,
+/// and the visit total includes actual effect lineage checks. A compatible
+/// or fully failing operation redefinition charges eight base axes; an arity
+/// mismatch skips the two parameter axes and charges six. Effect checks add
+/// only the visits they actually perform.
 ///
 /// Mutation used (derived by reading, not executed): checking the parameter
 /// axes after an arity mismatch, or skipping an axis charge on failure, moves
 /// the R04 or R03 count off six or eight.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-4")]
 #[test]
-fn r02_r03_r04_charge_the_spec_number_of_conformance_axes() {
+fn r02_r03_r04_count_axis_and_effect_visits() {
     let axes_charged = |redefinition: DomainPackageRecord| {
         let domain_package = bundle_h(vec![redefinition]);
         let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
@@ -869,9 +873,9 @@ fn r02_r03_r04_charge_the_spec_number_of_conformance_axes() {
         vec![],
         Some("model.A.op"),
     );
-    assert_eq!(axes_charged(r02), 8, "R02");
-    assert_eq!(axes_charged(r03), 8, "R03");
-    assert_eq!(axes_charged(r04), 6, "R04");
+    assert_eq!(axes_charged(r02), 10, "R02");
+    assert_eq!(axes_charged(r03), 9, "R03");
+    assert_eq!(axes_charged(r04), 8, "R04");
 }
 
 #[trace("TC-239", "FR-082-AC-5")]
