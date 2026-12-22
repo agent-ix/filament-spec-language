@@ -2981,9 +2981,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let best = match self.best() {
             Ok(best) => best,
             Err(stop) => {
-                return match kernel_stop_cause(self.ctx, stop) {
-                    Ok(cause) => self.stopped(cause),
-                    Err(error) => Err(error),
+                return match stop {
+                    PlanSearchError::Kernel(stop) => match kernel_stop_cause(self.ctx, *stop) {
+                        Ok(cause) => self.stopped(cause),
+                        Err(error) => Err(error),
+                    },
+                    rule @ PlanSearchError::RuleStopped(_) => Err(rule),
+                    error => Err(error),
                 };
             }
         };
