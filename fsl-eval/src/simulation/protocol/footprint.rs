@@ -338,6 +338,9 @@ impl From<crate::simulation::model::ProtocolNodeReadError> for ProtocolFootprint
                     requested_bytes: *requested_bytes,
                 });
             }
+            ProtocolNodeReadError::Fault(code) => {
+                return Self::Expansion(ExpansionFailure::Fault(code));
+            }
             ProtocolNodeReadError::Footprint(
                 FootprintDerivationError::Refused(_) | FootprintDerivationError::Fault(_),
             ) => None,

@@ -253,7 +253,7 @@ fn unreadable(stop: Stop) -> ModelRestoreError {
 /// a malformed key, a stop stays the stop.
 fn refused_key(failure: AdmissionFailure) -> ModelRestoreError {
     match failure {
-        AdmissionFailure::Stopped(stop) => ModelKeyError::from(stop).into(),
+        AdmissionFailure::Stopped(stop) => ModelKeyError::Stopped(stop).into(),
         AdmissionFailure::Fault(fault) => ModelKeyError::Fault(fault.into()).into(),
         AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => bad(),
     }

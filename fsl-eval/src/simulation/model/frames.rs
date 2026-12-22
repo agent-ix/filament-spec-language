@@ -2278,8 +2278,10 @@ fn preparation_stop(
     use fsl_semantics::model::observation::{AdmissionFailure, ObservationPreparationError};
     match error {
         ObservationPreparationError::Stopped(stopped)
-        | ObservationPreparationError::Native(AdmissionFailure::Stopped(stopped))
-        | ObservationPreparationError::ClockIdentity(IdentityError::Stopped(stopped)) => {
+        | ObservationPreparationError::Native(AdmissionFailure::Stopped(stopped)) => {
+            ExpansionFailure::Stopped(stopped)
+        }
+        ObservationPreparationError::ClockIdentity(IdentityError::Stopped(stopped)) => {
             ExpansionFailure::from_stop(stopped)
         }
         ObservationPreparationError::Origins(origins) => match origins {

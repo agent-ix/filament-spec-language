@@ -512,7 +512,11 @@ impl<'a> Tables<'a> {
                     .value_type()
                     .ok_or_else(|| super::fault("reward-type"))?;
                 let zero = zero_of(value_type, bounds, storage)
-                    .map_err(AdmissionFailure::Stopped)?
+                    .map_err(|stop| {
+                        super::ProbabilityAdmissionFailure::NativeConstruction(
+                            ExpansionFailure::from_stop(stop),
+                        )
+                    })?
                     .ok_or_else(|| super::fault("reward-type"))?;
                 names.insert(reward.name().to_owned(), zero);
             }
@@ -522,7 +526,11 @@ impl<'a> Tables<'a> {
             .map(|(name, zero)| {
                 Identifier::construct(name, bounds, storage)
                     .map(|name| (name, zero))
-                    .map_err(AdmissionFailure::Stopped)
+                    .map_err(|stop| {
+                        super::ProbabilityAdmissionFailure::NativeConstruction(
+                            ExpansionFailure::from_stop(stop),
+                        )
+                    })
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {
@@ -1173,11 +1181,11 @@ impl ModelSystem<'_> {
                     reward.operation_name(),
                     position,
                 ) {
-                    Some(support) => Some(Domain::Listed(
-                        support
-                            .values(ctx)
-                            .map_err(super::ProbabilityAdmissionFailure::Evaluation)?,
-                    )),
+                    Some(support) => Some(Domain::Listed(support.values(ctx).map_err(|stop| {
+                        super::ProbabilityAdmissionFailure::NativeConstruction(
+                            ExpansionFailure::from_stop(stop),
+                        )
+                    })?)),
                     // A reward reads no state, so a Clock reference (a place of an
                     // object) has no domain here and leaves its reward unchecked.
                     None if !super::domain::clock_reference_paths(value_type, self.types, ctx)

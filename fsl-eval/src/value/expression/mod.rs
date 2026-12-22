@@ -398,7 +398,26 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
             )))) => {
                 let spelling =
                     fsl_foundation::diagnostic::Spelling::new(ctx.bounds(), ctx.builder());
-                let Some(record) = kernel_refusal_record(&refusal, None, &spelling)? else {
+                let record = match kernel_refusal_record(&refusal, None, &spelling) {
+                    Ok(record) => record,
+                    Err(stop) => match ctx.stop_record(stop, None) {
+                        Some(record) => return Err(record),
+                        None => {
+                            return Ok(Err(failure(
+                                Code::RuntimeInvariant,
+                                CatalogCode::new(
+                                    "runtime_invariant",
+                                    "established-invariant-broken",
+                                ),
+                                [(
+                                    "reason",
+                                    "kernel refusal projection produced a non-stop".into(),
+                                )],
+                            )))
+                        }
+                    },
+                };
+                let Some(record) = record else {
                     return Ok(Err(failure(
                         Code::RuntimeInvariant,
                         CatalogCode::new("runtime_invariant", "established-invariant-broken"),

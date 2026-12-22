@@ -34,7 +34,7 @@ fn key_stop(error: ModelKeyError) -> ExpansionFailure {
 /// reservation lasts as long as the lease.
 fn reserve(ctx: &EvalContext<'_>, bytes: usize) -> Result<StorageLease, ModelKeyError> {
     let bytes = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
-    ctx.builder().reserve(bytes).map_err(ModelKeyError::Stopped)
+    ctx.builder().reserve(bytes).map_err(ModelKeyError::from)
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]

@@ -869,6 +869,12 @@ impl From<Stop> for TimedSubjectRefusal {
     }
 }
 
+impl From<fsl_foundation::stop_record::StopRecord> for TimedSubjectRefusal {
+    fn from(record: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Construction(ExpansionFailure::Stopped(record))
+    }
+}
+
 /// The refusal of a declaration text read under the caller's bounds: a
 /// kernel stop travels as itself, a buffer that cannot be allocated as an
 /// allocation stop, and a checked key with no text is a broken invariant.
@@ -4765,7 +4771,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
         let clocks = step
             .reset(&state.clocks, ctx.bounds(), ctx.builder())
-            .map_err(super::walk::stopped)?;
+            .map_err(TimedStop::from)?;
         let invariants = self.invariants_in(&step.post, policy, ctx)?;
         if !all_hold(&invariants, &clocks, ctx)? {
             return Ok(None);
@@ -4937,7 +4943,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             (Some((_, period)), true) => period.checked_copy(ctx.bounds(), ctx.builder()),
             _ => Numbers::of(ctx).zero(),
         }
-        .map_err(super::ModelKeyError::Stopped)
+        .map_err(super::ModelKeyError::from)
     }
 
     /// The model system the subject is read over.

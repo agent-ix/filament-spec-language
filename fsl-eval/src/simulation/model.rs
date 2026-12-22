@@ -3634,7 +3634,7 @@ impl<'a> ModelSystem<'a> {
     pub fn packed_layout(
         &self,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<std::sync::Arc<PackedLayout>>, fsl_foundation::stop_record::StopRecord> {
+    ) -> Result<Option<std::sync::Arc<PackedLayout>>, ExpansionFailure> {
         if let Some(layout) = self.packed_layout.get() {
             return Ok(layout.clone());
         }
@@ -3656,7 +3656,9 @@ impl<'a> ModelSystem<'a> {
                         ctx.builder(),
                     ) {
                         Ok(reference) => reference,
-                        Err(AdmissionFailure::Stopped(stop)) => return Err(stop),
+                        Err(AdmissionFailure::Stopped(stop)) => {
+                            return Err(ExpansionFailure::Stopped(stop));
+                        }
                         Err(_) => continue,
                     };
                     if !values.contains(&reference) {
@@ -3672,7 +3674,8 @@ impl<'a> ModelSystem<'a> {
             &references,
             ctx.bounds(),
             ctx.builder(),
-        )?
+        )
+        .map_err(ExpansionFailure::from_stop)?
         .map(std::sync::Arc::new);
         Ok(self.packed_layout.get_or_init(|| layout).clone())
     }
@@ -3686,9 +3689,11 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<PackedModelState>, Stop> {
+    ) -> Result<Option<PackedModelState>, ExpansionFailure> {
         match self.packed_layout(ctx)? {
-            Some(layout) => layout.pack(state.state(), ctx.bounds(), ctx.builder()),
+            Some(layout) => layout
+                .pack(state.state(), ctx.bounds(), ctx.builder())
+                .map_err(ExpansionFailure::from_stop),
             None => Ok(None),
         }
     }
@@ -3702,15 +3707,26 @@ impl<'a> ModelSystem<'a> {
         &self,
         packed: &PackedModelState,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<crate::simulation::StateKey>, crate::simulation::StateKeyError> {
+    ) -> Result<Option<crate::simulation::StateKey>, ModelKeyExpansionError> {
         let Some(layout) = self.packed_layout(ctx)? else {
             return Ok(None);
         };
-        let Some(state) = layout.unpack(packed, ctx.bounds(), ctx.builder())? else {
+        let Some(state) = layout
+            .unpack(packed, ctx.bounds(), ctx.builder())
+            .map_err(ModelKeyExpansionError::from)?
+        else {
             return Ok(None);
         };
         self.encode_state_key(&state, identity_limits(), ctx)
             .map(Some)
+            .map_err(|error| match error {
+                crate::simulation::StateKeyError::Stopped(stop) => {
+                    ModelKeyExpansionError::from(stop)
+                }
+                crate::simulation::StateKeyError::Encoding(refusal) => {
+                    ModelKeyError::Encoding(refusal).into()
+                }
+            })
     }
 
     /// The canonical key of a raw model state, its projection bounded by
@@ -6004,7 +6020,7 @@ impl<'a> ModelSystem<'a> {
         instance: &ModelInstance,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Result<ObjectReference, InternalFault>, Stop> {
+    ) -> Result<Result<ObjectReference, InternalFault>, StopRecord> {
         self.bound_reference_using(
             over,
             instance,
@@ -6047,7 +6063,7 @@ impl<'a> ModelSystem<'a> {
         instance: &ModelInstance,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Result<ObjectReference, InternalFault>, Stop> {
+    ) -> Result<Result<ObjectReference, InternalFault>, StopRecord> {
         self.written_reference_using(
             declared,
             instance,
@@ -6537,7 +6553,7 @@ impl TransitionSystem for ModelSystem<'_> {
         if let Some(layout) = self.packed_layout(ctx).map_err(walk::stopped)? {
             if let Some(snapshot) =
                 PackedModelSnapshot::pack(layout, state, ctx.bounds(), ctx.builder())
-                    .map_err(walk::stopped)?
+                    .map_err(ExpansionFailure::from_stop)?
             {
                 return Ok(Some(crate::simulation::PackedPayload::new(snapshot)));
             }
@@ -6564,7 +6580,7 @@ impl TransitionSystem for ModelSystem<'_> {
             return Some(
                 snapshot
                     .unpack(ctx.bounds(), ctx.builder())
-                    .map_err(walk::stopped)
+                    .map_err(ExpansionFailure::from_stop)
                     .and_then(|state| state.ok_or_else(|| walk::stop(BROKEN))),
             );
         }

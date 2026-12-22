@@ -88,7 +88,7 @@ impl ModelSystem<'_> {
             declaration_bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
             universes: self
                 .universes_of(population, bounds, storage)
-                .map_err(ModelKeyError::Stopped)?,
+                .map_err(ModelKeyError::from)?,
             placeholder: Enc::Object(vec![
                 ("type", Enc::text("symmetric")),
                 ("population", Enc::text(text)),
@@ -437,7 +437,7 @@ impl ModelSystem<'_> {
         population: &DeclarationKey,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Vec<UniverseId>, Stop> {
+    ) -> Result<Vec<UniverseId>, fsl_foundation::stop_record::StopRecord> {
         let mut universes = Vec::new();
         let Some(declared) = self
             .populations
@@ -473,7 +473,7 @@ impl ModelSystem<'_> {
         permutation: &'p Permutation,
         bounds: &'c Bounds,
         storage: &'c StorageBudget,
-    ) -> Result<Renaming<'p, 'c>, Stop> {
+    ) -> Result<Renaming<'p, 'c>, fsl_foundation::stop_record::StopRecord> {
         Ok(Renaming {
             moved: permutation
                 .maps()

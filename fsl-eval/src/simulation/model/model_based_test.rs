@@ -1356,7 +1356,9 @@ impl From<Stop> for ModelBasedTestError {
 impl From<super::ModelKeyExpansionError> for ModelBasedTestError {
     fn from(error: super::ModelKeyExpansionError) -> Self {
         match crate::simulation::NotSimulated::from(error) {
-            crate::simulation::NotSimulated::Stopped(stop) => Self::Stopped(Box::new(stop)),
+            crate::simulation::NotSimulated::Stopped(stop) => {
+                Self::Expansion(ExpansionFailure::Stopped(stop))
+            }
             other => Self::NotSimulated(other),
         }
     }
@@ -1680,7 +1682,7 @@ impl ReachedBound {
     /// cancellation or a stop that is not a bound.
     fn of_stop(ctx: &EvalContext<'_>, stop: &filament_exact::Stop) -> Option<Self> {
         let record = ctx.portable_stop(stop.clone(), None).ok()?;
-        Self::at(&record, ExpansionFailure::from_stop(stop.clone()).limit?)
+        Self::at(&record, ExpansionFailure::from_stop(stop.clone()).limit()?)
     }
 
     /// The value or storage bound a portable stop `record` names. `None` for an

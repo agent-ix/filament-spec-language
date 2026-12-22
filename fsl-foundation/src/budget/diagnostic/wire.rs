@@ -1520,7 +1520,6 @@ fn native_payload_bytes<E>(
         | DiagnosticStop::Budget(BudgetStop::Cancelled(_))
         | DiagnosticStop::Budget(BudgetStop::NotHeld(_))
         | DiagnosticStop::Budget(BudgetStop::Kernel(_))
-        | DiagnosticStop::Stopped(_)
         | DiagnosticStop::NonBoolean
         | DiagnosticStop::KernelUndefined(_)
         | DiagnosticStop::ContextUnavailable(_)
@@ -1529,6 +1528,16 @@ fn native_payload_bytes<E>(
         | DiagnosticStop::TransitionIdentity(_)
         | DiagnosticStop::SizeOverflow
         | DiagnosticStop::NativeLimit(_) => 0,
+        DiagnosticStop::Stopped(record) => record
+            .call_stack
+            .iter()
+            .map(|frame| text_bytes(&frame.callee))
+            .fold(
+                record
+                    .position
+                    .map_or(0, |position| text_bytes(position.kind)),
+                u128::saturating_add,
+            ),
         DiagnosticStop::Refused(record) => text_fields_bytes(
             record
                 .fields()

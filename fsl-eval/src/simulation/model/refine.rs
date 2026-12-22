@@ -41,7 +41,7 @@ fn observation_failure(
     use fsl_semantics::model::observation::ObservationPreparationError;
     match error {
         ObservationPreparationError::Native(original) => original,
-        ObservationPreparationError::Stopped(stop) => AdmissionFailure::Stopped(stop),
+        ObservationPreparationError::Stopped(stop) => stop.into(),
         // A state this system produced carries admitted clock identities,
         // origins and objects.
         ObservationPreparationError::ClockIdentity(_)
@@ -387,7 +387,7 @@ impl<'a> ModelSystem<'a> {
         storage: &filament_exact::StorageBudget,
     ) -> Result<
         Option<&Result<fsl_semantics::model::observation::Observation, AdmissionFailure>>,
-        filament_exact::Stop,
+        fsl_foundation::stop_record::StopRecord,
     > {
         let Some(Some(original)) = self.precheck_observation.get() else {
             return Ok(None);
@@ -488,7 +488,7 @@ impl<'a> ModelSystem<'a> {
                 .construct_origin_delta(indices, rows)
                 .map_err(|error| match error {
                     super::ModelKeyExpansionError::Key(super::ModelKeyError::Stopped(stop)) => {
-                        ObservationPreparationError::Stopped(stop)
+                        ObservationPreparationError::Native(AdmissionFailure::Stopped(stop))
                     }
                     // The admission keeps its own first stop; this only unwinds.
                     _ => ObservationPreparationError::Native(AdmissionFailure::Fault(
@@ -1575,8 +1575,8 @@ impl<'a> ModelSystem<'a> {
                 .ok_or_else(|| {
                     exhausted(
                         ExpansionLimit::MaxCandidates,
-                        *budget,
-                        (*budget).saturating_add(1),
+                        u64::try_from(*budget).unwrap_or(u64::MAX),
+                        u64::try_from(*budget).unwrap_or(u64::MAX).saturating_add(1),
                     )
                 })?;
             domains.push((domain, declared.optional));
@@ -1598,7 +1598,7 @@ impl<'a> ModelSystem<'a> {
             _ => {
                 return Err(exhausted(
                     ExpansionLimit::MaxCandidates,
-                    *budget,
+                    u64::try_from(*budget).unwrap_or(u64::MAX),
                     total.map_or(u64::MAX, |needed| u64::try_from(needed).unwrap_or(u64::MAX)),
                 ));
             }

@@ -1028,7 +1028,7 @@ impl PendingPackageForm {
                 other => Err(Self::Preparation(Box::new(other))),
             },
             Self::Model(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-                package_stop_result(stop).map_err(pending_package_failure)
+                Ok(stop)
             }
             Self::SourceModel(original) => match *original {
                 fsl_package_read::source_model_read::SourceModelFault::Stopped(stop) => {
@@ -3062,7 +3062,10 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _claim: &filament_semantic_value::provenance::OccurrenceKey,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<Option<fsl_semantics::source::PackageStateGraphForm>, StopRecord> {
+    ) -> Result<
+        Option<fsl_semantics::source::PackageStateGraphForm>,
+        crate::simulation::ExpansionFailure,
+    > {
         Ok(None)
     }
     /// FR-940: evaluate one HP-1 tuple at its admitted claim occurrence.
@@ -3802,7 +3805,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _index: Option<usize>,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<Option<ProtocolSlot>, StopRecord> {
+    ) -> Result<Option<ProtocolSlot>, crate::simulation::ExpansionFailure> {
         Ok(None)
     }
 
@@ -3877,7 +3880,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         _node: &CheckedNodeId,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<Option<NodeKey>, StopRecord> {
+    ) -> Result<Option<NodeKey>, crate::simulation::ExpansionFailure> {
         Ok(None)
     }
 
@@ -4191,7 +4194,7 @@ impl ModelEvaluator for CheckedPackage {
             return Err(PACKAGE_FORM);
         };
         crate::value::evaluate_state_predicate(self, predicate, objects, over, ctx)
-            .map_err(CallFailure::from)
+            .map_err(CallFailure::Fault)
     }
 
     fn evaluate_model_relation(
@@ -4692,7 +4695,7 @@ impl ModelEvaluator for CheckedPackage {
                     self_object,
                     ctx,
                 )
-                .map_err(CallFailure::from)
+                .map_err(CallFailure::Fault)
             }
             TerminalWhen::Package(_) => Err(PACKAGE_FORM),
         }
@@ -5206,12 +5209,19 @@ impl ModelEvaluator for BarePackage<'_> {
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Option<fsl_semantics::source::PackageStateGraphForm>, StopRecord> {
+    ) -> Result<
+        Option<fsl_semantics::source::PackageStateGraphForm>,
+        crate::simulation::ExpansionFailure,
+    > {
         match self.state_graph_claim_form(claim, bounds, storage) {
             Ok(form) => Ok(Some(form)),
-            Err(fsl_package_read::BareClauseRefusal::Stopped(stop)) => Err(stop),
+            Err(fsl_package_read::BareClauseRefusal::Stopped(stop)) => {
+                Err(crate::simulation::ExpansionFailure::from_stop(stop))
+            }
             Err(fsl_package_read::BareClauseRefusal::Selection(failure)) => {
-                crate::value::selection_stop(&failure).map_or(Ok(None), Err)
+                crate::value::selection_stop(&failure)
+                    .map(|stop| crate::simulation::ExpansionFailure::Stopped(stop))
+                    .map_or(Ok(None), Err)
             }
             Err(fsl_package_read::BareClauseRefusal::Pending { .. }) => Ok(None),
         }
@@ -5929,8 +5939,11 @@ impl ModelEvaluator for BarePackage<'_> {
         index: Option<usize>,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Option<ProtocolSlot>, StopRecord> {
-        let Some(node) = self.node_key(node, bounds, storage)? else {
+    ) -> Result<Option<ProtocolSlot>, crate::simulation::ExpansionFailure> {
+        let Some(node) = self
+            .node_key(node, bounds, storage)
+            .map_err(crate::simulation::ExpansionFailure::from_stop)?
+        else {
             return Ok(None);
         };
         Ok(Some(ProtocolSlot {
@@ -6052,7 +6065,7 @@ impl ModelEvaluator for BarePackage<'_> {
             let bytes = sources.len().saturating_mul(entry);
             let _held = storage
                 .reserve(filament_exact::length_amount(bytes))
-                .map_err(FootprintDerivationError::Stopped)?;
+                .map_err(FootprintDerivationError::from)?;
             let mut parameters = Vec::new();
             let mut receivers = Vec::new();
             parameters
@@ -6060,7 +6073,7 @@ impl ModelEvaluator for BarePackage<'_> {
                 .and_then(|()| receivers.try_reserve_exact(sources.len()))
                 .map_err(|_| allocation(bytes))?;
             for source in sources {
-                bounds.poll().map_err(FootprintDerivationError::Stopped)?;
+                bounds.poll().map_err(FootprintDerivationError::from)?;
                 parameters.push((source.name(), source.value_type()));
                 if source.binder() == over {
                     receivers.push(source.index());
@@ -6129,8 +6142,9 @@ impl ModelEvaluator for BarePackage<'_> {
         node: &CheckedNodeId,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Option<NodeKey>, StopRecord> {
+    ) -> Result<Option<NodeKey>, crate::simulation::ExpansionFailure> {
         self.node_key(node, bounds, storage)
+            .map_err(crate::simulation::ExpansionFailure::from_stop)
     }
 
     fn package_protocol_operation(

@@ -216,28 +216,35 @@ impl<Where: Serialize> Serialize for StoppedRef<'_, Where> {
     #[implements("FR-286-AC-5")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let record = self.record;
-        let mut fields = serializer.serialize_struct("DiagnosticStopped", 9)?;
+        let mut fields = serializer.serialize_struct(
+            "DiagnosticStopped",
+            if record.steps.is_some() { 9 } else { 8 },
+        )?;
         fields.serialize_field("type", "stopped")?;
         fields.serialize_field("cause", record.cause.as_str())?;
         fields.serialize_field("setting", &record.setting)?;
         fields.serialize_field("bound", &record.bound.map(U64String))?;
         fields.serialize_field("needed", &record.needed.map(NeededWire::from))?;
         fields.serialize_field("location", &self.at)?;
-        let call_stack = record
-            .call_stack
-            .iter()
-            .map(|frame| FrameWire {
-                callee: frame.callee.clone(),
-                location: None::<&Where>,
-            })
-            .collect::<Vec<_>>();
-        fields.serialize_field("call_stack", &Some(call_stack))?;
+        let call_stack = (!record.call_stack.is_empty()).then(|| {
+            record
+                .call_stack
+                .iter()
+                .map(|frame| FrameWire {
+                    callee: frame.callee.clone(),
+                    location: None::<&Where>,
+                })
+                .collect::<Vec<_>>()
+        });
+        fields.serialize_field("call_stack", &call_stack)?;
         let position = record.position.map(|position| PositionWire {
             kind: position.kind.to_owned(),
             index: U64String(position.index),
         });
         fields.serialize_field("position", &position)?;
-        fields.serialize_field("steps", &record.steps.map(U64String))?;
+        if let Some(steps) = record.steps {
+            fields.serialize_field("steps", &U64String(steps))?;
+        }
         fields.end()
     }
 }

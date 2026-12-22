@@ -325,16 +325,15 @@ impl RewardEvaluator for ReferenceRewardEvaluator {
                         fields: vec![],
                         semantic_incomplete: None,
                     })),
-                    Err(stop) => fsl_foundation::stop_record::StopRecord::from_kernel(
+                    Err(stop) => match fsl_foundation::stop_record::StopRecord::from_kernel(
                         stop,
                         "storage.session_bytes",
-                    )
-                    .map_err(|not_a_stop| match not_a_stop {
-                        fsl_foundation::stop_record::NotAStop(stop) => {
+                    ) {
+                        Ok(record) => Err(record),
+                        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
                             unreachable!("handled non-stop physical failures: {stop:?}")
                         }
-                    })
-                    .map(Err),
+                    },
                 }
             }
             _ => Ok(Err(RewardEvaluationFailure {

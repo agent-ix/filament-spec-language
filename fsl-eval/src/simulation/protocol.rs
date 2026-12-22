@@ -4646,6 +4646,9 @@ pub(super) fn node_read_refusal(
         ProtocolNodeReadError::Footprint(FootprintDerivationError::Fault(_)) => {
             ProtocolRefusal::fault("a-protocol-node-footprint-derives")
         }
+        ProtocolNodeReadError::Fault(_) => {
+            ProtocolRefusal::fault("a-protocol-node-read-fault-stays-a-fault")
+        }
     }
 }
 

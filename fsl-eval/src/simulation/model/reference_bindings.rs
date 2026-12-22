@@ -789,9 +789,6 @@ fn literal_admission_failure(
         | super::letters::LettersPreparationError::Policy(PolicyStateError::NativeKey(
             super::ModelKeyError::Stopped(stop),
         )) => AdmissionFailure::Stopped(stop),
-        super::letters::LettersPreparationError::Policy(PolicyStateError::Cancelled(cause)) => {
-            AdmissionFailure::Stopped(fsl_foundation::stop_record::StopRecord::interruption(cause))
-        }
         super::letters::LettersPreparationError::Admission(_)
         | super::letters::LettersPreparationError::Policy(_) => {
             super::fault("reference-literal-resolution")
