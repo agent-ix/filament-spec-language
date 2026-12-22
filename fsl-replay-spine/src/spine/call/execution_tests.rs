@@ -120,6 +120,7 @@ impl PreparedEntries for RunFieldPrepared {
         &self,
         _clause: &QualifiedName,
         _input: &AdmittedObservations,
+        _limits: &CallLimits,
         _ctx: &mut EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -417,6 +418,7 @@ impl PreparedEntries for StubPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &CallLimits,
         ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -428,7 +430,7 @@ impl PreparedEntries for StubPrepared<'_> {
             return Err(CallFailure::Unsupported(copy_unsupported_entry(unsupported)));
         }
         self.interpreted.set(self.interpreted.get() + 1);
-        self.inner.evaluate(clause, input, ctx, cancel)
+        self.inner.evaluate(clause, input, limits, ctx, cancel)
     }
 
     fn evaluate_expression(

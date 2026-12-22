@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
 use filament_exact::{Cancel, Integer, Outcome, SemanticStop, Stop, Undefined, Value};
 use fsl_eval::execution::{
-    BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType,
-    EntrySelection, ExecutionBackend, Interpreter, InterpreterPrepared, PrepareFailure,
-    PrepareLimits, PreparedCall, PreparedEntries,
+    BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType, EntrySelection,
+    ExecutionBackend, Interpreter, InterpreterPrepared, PrepareFailure, PrepareLimits,
+    PreparedCall, PreparedEntries,
 };
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -236,10 +236,11 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.0.evaluate(clause, input, ctx, cancel)
+        self.0.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -322,10 +323,11 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, ctx, cancel)
+        self.inner.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -472,10 +474,11 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, ctx, cancel)
+        self.inner.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -629,10 +632,11 @@ impl PreparedEntries for MutationPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, ctx, cancel)
+        self.inner.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -704,10 +708,11 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, ctx, cancel)
+        self.inner.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -2034,10 +2039,11 @@ impl PreparedEntries for CompletingPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.0.evaluate(clause, input, ctx, cancel)
+        self.0.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
