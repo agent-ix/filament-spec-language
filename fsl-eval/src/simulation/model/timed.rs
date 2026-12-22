@@ -4469,7 +4469,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         path: &[String],
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&'t filament_exact::CollectionValue>, Stop> {
+    ) -> Result<Option<&'t filament_exact::CollectionValue>, fsl_foundation::stop_record::StopRecord>
+    {
         let Some(first) = path.first() else {
             return Ok(None);
         };
@@ -4569,7 +4570,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         via: &[ClockPlaceStep],
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<ObjectReference>, Stop> {
+    ) -> Result<Option<ObjectReference>, fsl_foundation::stop_record::StopRecord> {
         let mut at = object.clone();
         for step in via {
             let ClockPlaceStep::Field(name) = step else {

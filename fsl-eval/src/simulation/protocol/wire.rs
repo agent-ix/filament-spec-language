@@ -127,6 +127,9 @@ pub fn over_reference(
         Err(super::PackageProgramRefusal::Fault(fault)) => {
             return Err(super::ProtocolRefusal::Fault(fault));
         }
+        Err(super::PackageProgramRefusal::CatalogFault(code)) => {
+            return Err(super::ProtocolRefusal::CatalogFault(code));
+        }
         Err(_) => return Ok(None),
     };
     let ValueType::Reference(object_type) = &program.over_type else {

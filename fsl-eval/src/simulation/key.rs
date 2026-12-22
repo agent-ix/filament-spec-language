@@ -45,7 +45,9 @@ impl From<StateKeyError> for crate::simulation::model::TaskAutomatonRefusal {
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::Key(refusal),
-            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::Stopped(stop) => {
+                Self::Source(crate::simulation::model::TimedStop::from(stop))
+            }
         }
     }
 }

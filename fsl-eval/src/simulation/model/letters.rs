@@ -1105,7 +1105,7 @@ impl ClauseLetters<'_, '_> {
         rows: &[Row],
         instance: &ModelInstance,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<ObjectReference>, Stop> {
+    ) -> Result<Option<ObjectReference>, fsl_foundation::stop_record::StopRecord> {
         for row in rows {
             if row.key == instance.key
                 && self
@@ -1551,7 +1551,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                             bound,
                             ctx,
                         )
-                        .map_err(AtomStop::Fault)
+                        .map_err(AtomStop::from)
                 }
             }
             None => {
@@ -1577,7 +1577,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                             instance.population.node.clone(),
                             ctx,
                         )
-                        .map_err(AtomStop::Fault)
+                        .map_err(AtomStop::from)
                 }
             }
         }?;

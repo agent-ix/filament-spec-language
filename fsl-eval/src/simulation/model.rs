@@ -4344,10 +4344,10 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &'s ModelSimState,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<(&'s crate::simulation::StateKey, u64)>, Stop> {
+    ) -> Result<Option<(&'s crate::simulation::StateKey, u64)>, StopRecord> {
         enum Declined {
             Refused,
-            Stopped(Stop),
+            Stopped(StopRecord),
         }
         if self.diagnostic_budget.is_some() {
             return Ok(None);

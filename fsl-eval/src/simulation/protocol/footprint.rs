@@ -345,7 +345,7 @@ impl From<crate::simulation::model::ProtocolNodeReadError> for ProtocolFootprint
                 });
             }
             ProtocolNodeReadError::Fault(code) => {
-                return Self::Expansion(ExpansionFailure::Fault(code));
+                return Self::Expansion(ExpansionFailure::Fault(code.clone()));
             }
             ProtocolNodeReadError::Footprint(
                 FootprintDerivationError::Refused(_) | FootprintDerivationError::Fault(_),
@@ -362,6 +362,7 @@ impl From<ProtocolRefusal> for ProtocolFootprintError {
     fn from(refusal: ProtocolRefusal) -> Self {
         match refusal {
             ProtocolRefusal::Stopped(stop) => Self::Expansion(ExpansionFailure::Stopped(stop)),
+            ProtocolRefusal::CatalogFault(code) => Self::Expansion(ExpansionFailure::Fault(code)),
             other => Self::Refused(other),
         }
     }
