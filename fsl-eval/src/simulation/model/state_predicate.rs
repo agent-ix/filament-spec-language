@@ -167,22 +167,25 @@ impl ModelSystem<'_> {
                         Some(&self.reference_bindings),
                         &mut walk.ctx(),
                     )
+                    .map_err(filament_eval::CallFailure::Fault)
                 }
-                (None, Some(occurrence)) => self
-                    .evaluator()
-                    .evaluate_state_graph_predicate(
-                        occurrence,
-                        *role,
-                        self.input().types,
-                        &walk.observation.environment,
-                        bound,
-                        Vec::new(),
-                        &mut walk.ctx(),
-                    )
-                    .map_err(filament_eval::CallFailure::Fault),
+                (None, Some(occurrence)) => self.evaluator().evaluate_state_graph_predicate(
+                    occurrence,
+                    *role,
+                    self.input().types,
+                    &walk.observation.environment,
+                    bound,
+                    Vec::new(),
+                    &mut walk.ctx(),
+                ),
                 (None, None) => return Err(stop(BROKEN)),
             }
-            .map_err(|_| stop(BROKEN))?;
+            .map_err(|failure| match failure {
+                filament_eval::CallFailure::Stopped(record) => {
+                    crate::simulation::ExpansionFailure::Stopped(*record)
+                }
+                _ => stop(BROKEN),
+            })?;
             readings.push(reading_of(evaluation)?);
         }
         Ok(readings)

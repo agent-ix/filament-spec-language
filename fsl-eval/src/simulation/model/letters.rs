@@ -1105,7 +1105,7 @@ impl ClauseLetters<'_, '_> {
         rows: &[Row],
         instance: &ModelInstance,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<ObjectReference>, fsl_foundation::stop_record::StopRecord> {
+    ) -> Result<Option<ObjectReference>, crate::simulation::ExpansionFailure> {
         for row in rows {
             if row.key == instance.key
                 && self
@@ -1113,12 +1113,17 @@ impl ClauseLetters<'_, '_> {
                     .overlapping
                     .iter()
                     .any(|population| **population == row.population)
-                && self.preparation.system.types.conforms(
-                    row.reference.object_type(),
-                    self.preparation.parameter,
-                    ctx.bounds(),
-                    ctx.builder(),
-                )?
+                && self
+                    .preparation
+                    .system
+                    .types
+                    .conforms(
+                        row.reference.object_type(),
+                        self.preparation.parameter,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .map_err(crate::simulation::ExpansionFailure::from_stop)?
             {
                 return Ok(Some(row.reference.clone()));
             }
@@ -1252,7 +1257,7 @@ impl ClauseLetters<'_, '_> {
         &self,
         instance: &ModelInstance,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<ObjectReference>, Stop> {
+    ) -> Result<Option<ObjectReference>, fsl_foundation::stop_record::StopRecord> {
         Ok(self
             .preparation
             .system
@@ -1541,6 +1546,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                         Some(&self.preparation.reference_bindings),
                         ctx,
                     )
+                    .map_err(AtomStop::from)
                 } else {
                     self.preparation
                         .system
@@ -1551,7 +1557,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                             bound,
                             ctx,
                         )
-                        .map_err(AtomStop::from)
+                        .map_err(AtomStop::Fault)
                 }
             }
             None => {
@@ -1566,6 +1572,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                         Some(&self.preparation.reference_bindings),
                         ctx,
                     )
+                    .map_err(AtomStop::from)
                 } else {
                     self.preparation
                         .system
@@ -1577,7 +1584,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                             instance.population.node.clone(),
                             ctx,
                         )
-                        .map_err(AtomStop::from)
+                        .map_err(AtomStop::Fault)
                 }
             }
         }?;

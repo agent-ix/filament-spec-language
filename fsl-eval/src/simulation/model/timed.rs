@@ -4452,7 +4452,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         path: &[String],
         slot: u64,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&'t Value>, Stop> {
+    ) -> Result<Option<&'t Value>, ExpansionFailure> {
         let Some(collection) = self.collection(state, object, path, ctx)? else {
             return Ok(None);
         };
@@ -4469,12 +4469,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         path: &[String],
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&'t filament_exact::CollectionValue>, fsl_foundation::stop_record::StopRecord>
-    {
+    ) -> Result<Option<&'t filament_exact::CollectionValue>, ExpansionFailure> {
         let Some(first) = path.first() else {
             return Ok(None);
         };
-        let Some(stored) = self.stored(state, object, ctx)? else {
+        let Some(stored) = self
+            .stored(state, object, ctx)
+            .map_err(ExpansionFailure::Stopped)?
+        else {
             return Ok(None);
         };
         self.collection_in(stored, first, &path[1..], ctx)
@@ -4488,7 +4490,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         first: &str,
         below: &[String],
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&'t filament_exact::CollectionValue>, Stop> {
+    ) -> Result<Option<&'t filament_exact::CollectionValue>, ExpansionFailure> {
         let Some(fields) = self.system.fields.get(&stored.type_identity) else {
             return Ok(None);
         };
@@ -4500,8 +4502,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return Ok(None);
         };
         for name in below {
-            ctx.bounds().poll()?;
-            let Some(next) = typing.component(value, name, ctx.bounds(), ctx.builder())? else {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            let Some(next) = typing
+                .component(value, name, ctx.bounds(), ctx.builder())
+                .map_err(ExpansionFailure::from_stop)?
+            else {
                 return Ok(None);
             };
             value = next;

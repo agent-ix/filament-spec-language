@@ -150,7 +150,7 @@ pub fn over_reference(
     }
     Ok(model
         .written_reference(object_type.clone(), over, ctx.bounds(), ctx.builder())
-        .map_err(super::ProtocolRefusal::from_kernel_stop)?
+        .map_err(super::ProtocolRefusal::from)?
         .ok())
 }
 
