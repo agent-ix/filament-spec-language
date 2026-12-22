@@ -59,7 +59,7 @@ pub(super) fn replay(
     }
     let own_bounds = ProbabilityBounds::new(&ProbabilityDocumentLimits::for_exact(limits), cancel);
     ProbabilityCheck::within(work, &own_bounds, |meter| {
-        let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?;
+        let binding = super::claim_binding_with_meter(system, claim, meter)?;
         let reference = binding.as_ref().map(|binding| &binding.reference);
         if reference != witness.binding.as_ref() {
             return Err(ProbabilityWitnessError::Refused);

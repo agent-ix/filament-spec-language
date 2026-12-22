@@ -74,7 +74,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         {
             return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
         }
-        let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?;
+        let binding = super::claim_binding_with_meter(system, claim, meter)?;
         let reference = binding.as_ref().map(|binding| &binding.reference);
         if reference != evidence.binding.as_ref() {
             return Err(ProbabilityWitnessError::Refused);

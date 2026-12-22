@@ -1312,20 +1312,53 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
             "cancelled replay: {replayed:?}"
         );
     }
-    // Each working-storage budget below the replay's need stops it there.
+    // A zero caller limit is rejected before measured rows are retained.
+    let mut no_storage = defaults;
+    no_storage.document.storage_bytes = 0;
+    let stopped = replay_under(&no_storage, &Cancel::new());
+    assert!(
+        matches!(
+            &stopped,
+            Err(ProbabilityWitnessError::Limit {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: 0,
+            })
+        ),
+        "storage_bytes 0: {stopped:?}"
+    );
+
+    // Small positive limits reject input materialization. At 32768 bytes,
+    // the parsed input fits but the measured retained rows do not.
     let mut storage = 1;
     loop {
         let mut limits = defaults;
         limits.document.storage_bytes = storage;
         match replay_under(&limits, &Cancel::new()) {
             Ok(ProbabilityWitnessReplay::Reproduced(_)) => break,
+            replayed if storage == 32_768 => assert!(
+                matches!(
+                    &replayed,
+                    Err(ProbabilityWitnessError::Stopped(record))
+                        if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                            && record.setting.as_deref() == Some("exact_prob.storage_bytes")
+                            && record.bound == Some(storage)
+                            && record.needed.is_some_and(|needed|
+                                needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+                                    && matches!(
+                                        needed.amount,
+                                        filament_exact::Needed::Exact(n)
+                                            | filament_exact::Needed::AtLeast(n) if n > storage
+                                    ))
+                ),
+                "storage_bytes {storage}: {replayed:?}"
+            ),
             replayed => assert!(
                 matches!(
-                    replayed,
+                    &replayed,
                     Err(ProbabilityWitnessError::Limit {
                         limit: ModelCheckLimit::CertificateMaxWorkingBytes,
                         value,
-                    }) if value == storage
+                    }) if *value == storage
                 ),
                 "storage_bytes {storage}: {replayed:?}"
             ),
