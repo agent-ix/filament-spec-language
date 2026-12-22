@@ -517,6 +517,8 @@ fn settle_source_call(
     }
     let documents = DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
+    let root = limits.route_root(settle.cancel);
+    let mut owner = root.exec();
     let run = AnalyzeRun {
         source_observation: None,
         selections: &[],
@@ -532,7 +534,7 @@ fn settle_source_call(
     settle_run_with_checkpoint(
         run,
         settle.negotiate,
-        settle.cancel,
+        &mut owner,
         fsl_replay::Operation::Analyze,
         &|index| settle.checkpoint(index),
     )

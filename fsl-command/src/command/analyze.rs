@@ -3088,6 +3088,8 @@ fn with_settled_items<'u, R>(
             "a selected function-target replay requires the caller-selected source observation identity",
         ));
     }
+    let root = routed.limits.route_root(settle.cancel);
+    let mut owner = root.exec();
     let run = AnalyzeRun {
         selections: routed.items.as_deref().unwrap_or_default(),
         package,
@@ -3107,7 +3109,7 @@ fn with_settled_items<'u, R>(
         let mut settled = settle_run_with_checkpoint(
             run,
             settle.negotiate,
-            settle.cancel,
+            &mut owner,
             fsl_replay::Operation::Prove,
             &|index| settle.checkpoint(index),
         )
@@ -3127,7 +3129,7 @@ fn with_settled_items<'u, R>(
         run,
         &registry,
         settle.negotiate,
-        settle.cancel,
+        &mut owner,
         &|index| settle.checkpoint(index),
         |admitted| {
             visit(admitted.map_settlement(|result| {

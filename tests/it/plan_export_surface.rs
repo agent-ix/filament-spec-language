@@ -29,6 +29,19 @@ const PLAN_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
        (result implies convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1)\n\
        and (not result implies self.versionNumber = pre(self.versionNumber)) }\n";
 
+fn settle_run_with_test_owner(
+    run: fsl_analyze::analyze::document::AnalyzeRun<'_>,
+    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    cancel: &filament_exact::Cancel,
+) -> Result<
+    fsl_analyze::analyze::document::SettledRun,
+    fsl_analyze::analyze::document::AnalyzeDocumentError,
+> {
+    let root = run.limits.route_root(cancel);
+    let mut owner = root.exec();
+    fsl_analyze::analyze::document::settle_run(run, negotiate, &mut owner)
+}
+
 /// FR-447's `Braking` without `t`, with `SlowEnough` over it.
 const BRAKING: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile p = \"filament.temporal.infinite-trace/v1\";\n\
@@ -3151,7 +3164,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     let claim_key = key(&resolved_claim[0], abstract_subject);
     let mut provision = SourceProvision::default();
     provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
-    let native = settle_run(
+    let native = settle_run_with_test_owner(
         AnalyzeRun {
             package,
             binding: concrete_binding.clone(),
@@ -3531,7 +3544,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     cancel.cancel(filament_exact::CancelCause::Requested);
     let mut provision = SourceProvision::default();
     provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
-    let cancelled = settle_run(
+    let cancelled = settle_run_with_test_owner(
         AnalyzeRun {
             package,
             binding: abstract_binding.clone(),
@@ -3760,7 +3773,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     let unrelated_key = key(&unrelated_items[0], concrete);
     let mut unrelated_provision = SourceProvision::default();
     unrelated_provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
-    let unrelated = settle_run(
+    let unrelated = settle_run_with_test_owner(
         AnalyzeRun {
             package,
             binding: concrete_binding.clone(),
@@ -3829,7 +3842,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     );
     let mut changed_provision = SourceProvision::default();
     changed_provision.insert(checked.source().reference(), unit.as_bytes().to_vec());
-    let substituted = settle_run(
+    let substituted = settle_run_with_test_owner(
         AnalyzeRun {
             package,
             binding: changed_binding,

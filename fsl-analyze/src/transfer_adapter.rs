@@ -1192,6 +1192,8 @@ pub(crate) fn analyze_transfer_items(
     for source in std::iter::once(checked.source()).chain(checked.libraries()) {
         provision.insert(source.reference(), source.text().as_bytes().to_vec());
     }
+    let root = limits.route_root(cancel);
+    let mut owner = root.exec();
     let analyzed = settle_run(
         AnalyzeRun {
             source_observation: None,
@@ -1206,7 +1208,7 @@ pub(crate) fn analyze_transfer_items(
             invocation: None,
         },
         negotiate,
-        cancel,
+        &mut owner,
     )?;
     Ok(analyzed.records)
 }

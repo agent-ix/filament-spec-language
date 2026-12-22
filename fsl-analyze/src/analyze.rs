@@ -1610,7 +1610,7 @@ impl EngineBounds {
 /// A route root holds one and builds its [`EvalContext`] over it; nested work
 /// borrows that context and never builds one of its own.
 #[derive(Debug)]
-pub(crate) struct RouteRoot {
+pub struct RouteRoot {
     bounds: Bounds,
 }
 
@@ -1623,7 +1623,7 @@ impl RouteRoot {
     }
 
     /// The execution context of the route, which nested work borrows.
-    pub(crate) fn exec(&self) -> EvalContext<'_> {
+    pub fn exec(&self) -> EvalContext<'_> {
         let mut storage = filament_eval::StorageLimits::default();
         // Deep generated operation-contract types retain intermediate values
         // while the iterative walk runs; allow headroom above the default
@@ -1740,7 +1740,7 @@ impl AnalyzeLimits {
     /// The execution context of one route of this request. The request's
     /// cancel handle, armed by the frontend's deadline, is the context's
     /// cancel handle, so every poll and kernel operation observes it.
-    pub(crate) fn route_root(&self, cancel: &Cancel) -> RouteRoot {
+    pub fn route_root(&self, cancel: &Cancel) -> RouteRoot {
         RouteRoot::new(self.value, cancel)
     }
 

@@ -166,7 +166,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
         let cancel = Cancel::new();
         let negotiation = ObservedNegotiation(std::cell::Cell::new(0));
         let mut visited = false;
-        let result = with_admitted_analyze(
+        let result = crate::analyze_cli_support::with_admitted_analyze_for_test(
             AnalyzeRun {
                 source_observation: None,
                 selections: &selections,

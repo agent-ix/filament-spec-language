@@ -417,7 +417,7 @@ fn bytes_only(path: &std::path::Path) -> Value {
         &input.limits,
         &mut crate::route::TestRoot::new().exec(),
     );
-    analyze_document(
+    crate::analyze_cli_support::analyze_document_for_test(
         AnalyzeRun {
             package: &package,
             binding,

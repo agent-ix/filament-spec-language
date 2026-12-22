@@ -297,12 +297,12 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             &limits,
             &mut fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
         );
-        let settled = settle_run(
+        let settled = crate::analyze_cli_support::settle_run_for_test(
             AnalyzeRun {
                 source_observation: None,
                 package,
                 binding: binding.clone(),
-                provision,
+                provision: provision.clone(),
                 items,
                 engines: &engines,
                 limits,
@@ -330,6 +330,87 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             assert_eq!(item["counterexample"]["kind"], "time-lock", "{item}");
             assert_eq!(item["replay"]["reproduced"], true, "{item}");
         }
+
+        let fresh_items = || {
+            resolve_items(
+                package,
+                &SubjectSelection::default(),
+                Some(&selections),
+                &registry,
+                &units,
+                &binding,
+                &limits,
+                &mut fsl_replay_spine::route::route_ctx(
+                    fixture.bounds(),
+                    crate::route::storage(),
+                ),
+            )
+        };
+        let cancelled = Cancel::new();
+        let cancel_root = limits.route_root(&cancelled);
+        let mut cancel_owner = cancel_root.exec();
+        cancelled.cancel(filament_exact::CancelCause::Requested);
+        let cancelled_result = fsl_analyze::analyze::document::settle_run(
+            AnalyzeRun {
+                source_observation: None,
+                package,
+                binding: binding.clone(),
+                provision: provision.clone(),
+                items: fresh_items(),
+                engines: &engines,
+                limits,
+                certification: Default::default(),
+                invocation: None,
+                selections: &selections,
+            },
+            &crate::analyze_cli_support::Fr290,
+            &mut cancel_owner,
+        );
+        assert!(match cancelled_result {
+            Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped(_)) => true,
+            Ok(settled) => settled.records.iter().any(|record| {
+                matches!(
+                    record.value(),
+                    fsl_replay::TerminalValue::Incomplete(
+                        fsl_replay::IncompleteCause::Cancelled { .. }
+                    )
+                )
+            }),
+            Err(_) => false,
+        }, "settlement observes cancellation on the caller's context");
+
+        let storage_cancel = Cancel::new();
+        let storage_bounds = fsl_replay_spine::route::route_bounds(limits.value, &storage_cancel);
+        let mut storage_owner = fsl_replay_spine::route::route_ctx(
+            &storage_bounds,
+            filament_eval::StorageLimits {
+                builder_bytes: 0,
+                pending_bytes: 0,
+            },
+        );
+        let storage_result = fsl_analyze::analyze::document::settle_run(
+            AnalyzeRun {
+                source_observation: None,
+                package,
+                binding: binding.clone(),
+                provision,
+                items: fresh_items(),
+                engines: &engines,
+                limits,
+                certification: Default::default(),
+                invocation: None,
+                selections: &selections,
+            },
+            &crate::analyze_cli_support::Fr290,
+            &mut storage_owner,
+        );
+        assert!(match storage_result {
+            Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped(_)) => true,
+            Ok(settled) => settled.records.iter().any(|record| {
+                matches!(record.value(), fsl_replay::TerminalValue::Incomplete(_))
+            }),
+            Err(_) => false,
+        }, "settlement observes storage exhaustion on the caller's context");
         let provided = fsl_package::provide_package(package, &[], limits.subject.emit, &cancel)
             .expect("the original source compiler provides its package");
         let AnalysisEmission::Complete(emission) = provided.emission else {
