@@ -697,6 +697,28 @@ fn state_graph_truth<S>(
                     ) => stop_refusal(ctx, stop),
                     _ => mismatch,
                 },
+                ZoneCertificateRefusal::Package(failure) => match *failure {
+                    fsl_package_base::EmitRefusal::Stopped(stop) => stop_refusal(ctx, *stop),
+                    fsl_package_base::EmitRefusal::Cancelled { cause } => {
+                        stop_refusal(ctx, Stop::Cancelled { cause })
+                    }
+                    _ => mismatch,
+                },
+                ZoneCertificateRefusal::Provision(failure) => {
+                    match import_view_stop(*failure) {
+                        Some(stop) => stop_refusal(ctx, stop),
+                        None => mismatch,
+                    }
+                }
+                ZoneCertificateRefusal::SourceKey(
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+                ) => stop_refusal(ctx, stop),
+                ZoneCertificateRefusal::TaskProductPlan(failure) => match *failure {
+                    fsl_eval::simulation::model::TaskProductPlanRefusal::Stopped(
+                        fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+                    ) => stop_refusal(ctx, stop),
+                    _ => mismatch,
+                },
                 _ => mismatch,
             }
         })?;
@@ -753,6 +775,35 @@ fn state_graph_truth<S>(
     } else {
         None
     })
+}
+
+fn import_view_stop(
+    refusal: fsl_package_read::ImportViewRefusal,
+) -> Option<Stop> {
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_package_base::EmitRefusal;
+    use fsl_package_read::ImportViewRefusal;
+
+    fn emit_stop(refusal: EmitRefusal) -> Option<Stop> {
+        match refusal {
+            EmitRefusal::Stopped(stop) => Some(*stop),
+            EmitRefusal::Cancelled { cause } => Some(Stop::Cancelled { cause }),
+            _ => None,
+        }
+    }
+
+    match refusal {
+        ImportViewRefusal::RootEmission { refusal } => emit_stop(*refusal),
+        ImportViewRefusal::Emission { refusal, .. } => {
+            refusal.and_then(|refusal| emit_stop(*refusal))
+        }
+        ImportViewRefusal::Read { refusal, .. } => match *refusal {
+            StageFailure::Stopped(stop) => Some(stop),
+            StageFailure::Cancelled(cause) => Some(Stop::Cancelled { cause }),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 #[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]

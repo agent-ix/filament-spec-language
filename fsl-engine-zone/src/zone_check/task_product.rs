@@ -103,7 +103,6 @@ struct Pending {
     lasso_history: Vec<LassoVisit>,
 }
 
-#[derive(Clone)]
 struct LassoVisit {
     state_key: Vec<u8>,
     now: StorageBox<Rational>,
@@ -261,7 +260,7 @@ pub fn check_task_product(
             unresolved.push(TaskProductSearchFrontier {
                 state_key: key.clone(),
                 depth: pending.depth,
-                trace: pending.trace.clone(),
+                trace: copy_trace(&pending.trace, ctx)?,
                 final_delay: pending.delay_since_step.clone(),
                 stop: TaskProductSearchStop::QueueOverflow,
             });
@@ -333,7 +332,7 @@ pub fn check_task_product(
                         unresolved.push(TaskProductSearchFrontier {
                             state_key: key.clone(),
                             depth: pending.depth,
-                            trace: pending.trace.clone(),
+                            trace: copy_trace(&pending.trace, ctx)?,
                             final_delay: pending.delay_since_step.clone(),
                             stop: TaskProductSearchStop::UnresolvedChoice,
                         });
@@ -343,7 +342,7 @@ pub fn check_task_product(
                     } else {
                         u64::try_from(step.activations.len()).unwrap_or(u64::MAX)
                     };
-                    let mut trace = pending.trace.clone();
+                    let mut trace = copy_trace(&pending.trace, ctx)?;
                     if step.activations.is_empty() {
                         ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
                         trace.steps.push(TaskProductTraceStep {
@@ -372,7 +371,7 @@ pub fn check_task_product(
                             trace,
                             delay_since_step: zero.clone(),
                             depth: pending.depth.saturating_add(identity_count),
-                            lasso_history: pending.lasso_history.clone(),
+                            lasso_history: copy_lasso_history(&pending.lasso_history, ctx)?,
                         },
                     )?;
                     transitions = transitions.saturating_add(identity_count);
@@ -382,7 +381,7 @@ pub fn check_task_product(
                 unresolved.push(TaskProductSearchFrontier {
                     state_key: key.clone(),
                     depth: pending.depth,
-                    trace: pending.trace.clone(),
+                    trace: copy_trace(&pending.trace, ctx)?,
                     final_delay: pending.delay_since_step.clone(),
                     stop: TaskProductSearchStop::UnresolvedChoice,
                 });
@@ -400,7 +399,7 @@ pub fn check_task_product(
         let scheduler_idle = scheduler_steps.is_empty();
         for step in scheduler_steps {
             ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
-            let mut trace = pending.trace.clone();
+            let mut trace = copy_trace(&pending.trace, ctx)?;
             trace.steps.push(TaskProductTraceStep {
                 delay: pending.delay_since_step.clone(),
                 transition: step.transition(),
@@ -412,7 +411,7 @@ pub fn check_task_product(
                     trace,
                     delay_since_step: zero.clone(),
                     depth: pending.depth.saturating_add(1),
-                    lasso_history: pending.lasso_history.clone(),
+                    lasso_history: copy_lasso_history(&pending.lasso_history, ctx)?,
                 },
             )?;
             transitions = transitions.saturating_add(1);
@@ -436,10 +435,10 @@ pub fn check_task_product(
                 &num,
                 Pending {
                     state,
-                    trace: pending.trace.clone(),
+                    trace: copy_trace(&pending.trace, ctx)?,
                     delay_since_step: pending_delay,
                     depth: pending.depth,
-                    lasso_history: pending.lasso_history.clone(),
+                    lasso_history: copy_lasso_history(&pending.lasso_history, ctx)?,
                 },
             )?;
         }
@@ -536,6 +535,46 @@ fn cancelled(cancel: &Cancel) -> TaskProductSearchOutcome {
         expanded: 0,
         transitions: 0,
     }
+}
+
+fn copy_trace(
+    trace: &TaskProductTrace,
+    ctx: &EvalContext<'_>,
+) -> Result<TaskProductTrace, TaskProductSearchRefusal> {
+    let mut steps = Vec::with_capacity(trace.steps.len());
+    for step in &trace.steps {
+        ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
+        steps.push(TaskProductTraceStep {
+            delay: step.delay.clone(),
+            transition: step.transition.clone(),
+        });
+    }
+    Ok(TaskProductTrace {
+        initial_state: trace.initial_state,
+        steps,
+        lasso_entry: trace.lasso_entry,
+    })
+}
+
+fn copy_lasso_history(
+    history: &[LassoVisit],
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<LassoVisit>, TaskProductSearchRefusal> {
+    let mut copied = Vec::with_capacity(history.len());
+    for visit in history {
+        ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
+        let mut state_key = Vec::with_capacity(visit.state_key.len());
+        for chunk in visit.state_key.chunks(4096) {
+            ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
+            state_key.extend_from_slice(chunk);
+        }
+        copied.push(LassoVisit {
+            state_key,
+            now: visit.now.clone(),
+            trace_position: visit.trace_position,
+        });
+    }
+    Ok(copied)
 }
 
 /// The canonical refutation tried first when every task has a fixed demand
