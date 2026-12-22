@@ -38,8 +38,14 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
     };
     let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
     let mut admission = scenario.operations().admission(item);
-    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
-        .unwrap();
+    let grid = super::super::grid::derive(
+        &timed,
+        &item.ctx(),
+        claim,
+        &scenario.exact_limits(),
+        &mut admission,
+    )
+    .unwrap();
     let keys = key::NativeKeys::new(
         &timed,
         (&grid.caps, grid.scale),
@@ -593,8 +599,14 @@ fn native_copy_history<'model, S: Scenario<'model>>(scenario: &mut S) -> Source 
         .pop()
         .unwrap();
     let mut admission = scenario.operations().admission(item);
-    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
-        .unwrap();
+    let grid = super::super::grid::derive(
+        &timed,
+        &item.ctx(),
+        claim,
+        &scenario.exact_limits(),
+        &mut admission,
+    )
+    .unwrap();
     every_free_native(
         Subject {
             timed: &timed,

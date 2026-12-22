@@ -156,7 +156,8 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject, route),
     };
-    let timed = match TimedSystem::for_subject(&system, claim.subject(), &route.ctx()) {
+    let context = route.ctx();
+    let timed = match TimedSystem::for_subject(&system, claim.subject(), &context) {
         Ok(timed) => timed,
         Err(_) => return unavailable(),
     };
@@ -170,10 +171,11 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let mut candidate =
         CandidateBudget::new(accounting::candidate(accounting, document_limits), route);
-    let grid = match kernel::derive_grid(&timed, claim, &limits, candidate.admission()) {
+    let grid = match kernel::derive_grid(&timed, &context, claim, &limits, candidate.admission()) {
         Ok(grid) => grid,
         Err(error) => return reset_long_run::build_error(error, subject, route),
     };
+    drop(context);
     let bindings = match reset_long_run::bindings(&system, claim, route) {
         Ok(bindings) => bindings,
         Err(error) => return build_refusal(error, subject, route),
@@ -306,7 +308,14 @@ pub(in crate::analyze::exact) fn run<'item: 'exec, 'exec>(
         &mut candidate,
         route,
         |part, state, choice, candidate, _exec| {
-            action(&system, &parts[part].source, state, choice, candidate, route)
+            action(
+                &system,
+                &parts[part].source,
+                state,
+                choice,
+                candidate,
+                route,
+            )
         },
     ) {
         Ok(document) => document,

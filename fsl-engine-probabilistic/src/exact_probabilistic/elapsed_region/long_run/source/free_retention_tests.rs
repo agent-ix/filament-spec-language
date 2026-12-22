@@ -51,9 +51,14 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
         .unwrap();
     let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
     let mut admission = scenario.operations().admission(item);
-    let grid =
-        super::super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
-            .unwrap();
+    let grid = super::super::super::grid::derive(
+        &timed,
+        &item.ctx(),
+        claim,
+        &scenario.exact_limits(),
+        &mut admission,
+    )
+    .unwrap();
     assert_eq!(grid.scale, 1, "the native fixture uses whole milliseconds");
     assert_eq!(timed.places().len(), 1);
     let activation = waiting.then_some(&reference);

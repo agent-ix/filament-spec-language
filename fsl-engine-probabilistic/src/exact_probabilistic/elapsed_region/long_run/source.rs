@@ -892,17 +892,18 @@ where
         self.poll()?;
         let arguments = self.observe_arguments(phase)?;
         let mut next = phase;
+        let item = self.item();
+        let mut context = item.ctx_mut();
         if phase == Some(ActivationPhase::Waiting) {
             let active = match self.claim.claim().activation().guard() {
                 None => true,
                 Some(guard) => {
                     self.poll()?;
                     let guard_arguments = self.observe_arguments(phase)?;
-                    let item = self.item();
                     let readings = self.system.state_predicates_bound(
                         state.discrete(),
                         &[(guard, self.binding, guard_arguments)],
-                        &mut item.ctx_mut(),
+                        &mut context,
                     );
                     let mut readings = readings?;
                     match readings
@@ -928,15 +929,14 @@ where
             }
             next = Some(ActivationPhase::Active);
         }
-        let item = self.item();
         let readings = self.timed.claim_readings_bound(
             state,
             &[(self.predicate, self.binding, arguments)],
-            &mut item.ctx_mut(),
+            &mut context,
         );
         let readings = readings?;
         let reading = match readings.first() {
-            Some(reading) => reading.at(state.clocks(), &item.ctx()),
+            Some(reading) => reading.at(state.clocks(), &context),
             None => {
                 return Err(ProbabilityDocumentError::MalformedMember("predicate_states").into())
             }

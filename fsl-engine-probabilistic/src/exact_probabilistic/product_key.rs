@@ -406,6 +406,7 @@ pub fn digital_clock_valuation(
     claim: fsl_semantics::source::ClaimRef<'_>,
     key: &ProbabilityProductKey,
     item: &ItemExec<'_>,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Option<fsl_eval::simulation::model::ClockValuation>, Fail> {
     use fsl_eval::simulation::model::{ClockValuation, TimedSystem};
 
@@ -434,7 +435,7 @@ pub fn digital_clock_valuation(
     };
     // The checker's `digital_key_clocks` resolves the subject the same way,
     // package identity included.
-    let Ok(timed) = TimedSystem::for_subject(system, claim.subject(), &item.ctx()) else {
+    let Ok(timed) = TimedSystem::for_subject(system, claim.subject(), context) else {
         return Ok(None);
     };
     if encoded_clocks.len() != timed.places().len() {

@@ -41,7 +41,9 @@ fn original_planner_payloads<'model, S: Scenario<'model>>(
     let exact_limits = scenario.exact_limits();
     let limits = ProbabilityDocumentLimits::for_exact(&exact_limits);
     let mut admission = scenario.operations().admission(item);
-    let grid = super::super::grid::derive(&timed, claim, &exact_limits, &mut admission).unwrap();
+    let grid =
+        super::super::grid::derive(&timed, &item.ctx(), claim, &exact_limits, &mut admission)
+            .unwrap();
     let keys = key::NativeKeys::new(
         &timed,
         (&grid.caps, grid.scale),

@@ -212,6 +212,7 @@ fn native_fire_lock_scan_keeps_complete_commit_shape_and_exact_zero_test<
         let mut admission = scenario.operations().admission(item);
         let grid = super::super::super::grid::derive(
             &timed,
+            &item.ctx(),
             claim,
             &scenario.exact_limits(),
             &mut admission,

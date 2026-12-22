@@ -72,9 +72,14 @@ fn exercise<'model, S: Scenario<'model>>(
         .unwrap();
     let limits = ProbabilityDocumentLimits::for_exact(&scenario.exact_limits());
     let mut admission = scenario.operations().admission(item);
-    let grid =
-        super::super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
-            .unwrap();
+    let grid = super::super::super::grid::derive(
+        &timed,
+        &item.ctx(),
+        claim,
+        &scenario.exact_limits(),
+        &mut admission,
+    )
+    .unwrap();
     let keys = key::NativeKeys::new(
         &timed,
         (&grid.caps, grid.scale),

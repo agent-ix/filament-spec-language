@@ -34,9 +34,11 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
                     fsl_foundation::RequestIndex::new(0),
                     fsl_replay::outcome::accounting::AccountingSettlement::Result,
                 );
+            let context = item.ctx_mut();
             let grid =
-                kernel::derive_grid(&timed, original, &limits, candidate.admission())
+                kernel::derive_grid(&timed, &context, original, &limits, candidate.admission())
                     .unwrap();
+            drop(context);
             let (parts, document) = prepare(
                 (&system, &timed),
                 original,
@@ -105,8 +107,10 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
         let limits = ExactProbLimits::default();
         let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
         let mut candidate = CandidateBudget::new(document_limits, &item);
-        let grid = kernel::derive_grid(&timed, claim, &limits, candidate.admission())
+        let context = item.ctx_mut();
+        let grid = kernel::derive_grid(&timed, &context, claim, &limits, candidate.admission())
             .unwrap_or_else(|error| std::panic::panic_any(error));
+        drop(context);
         let instance = system
             .claim_bindings(&claim.over().unwrap().1, item.bounds(), item.storage())
             .unwrap_or_else(|error| std::panic::panic_any(error))
@@ -159,7 +163,10 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             }
             (1, Err(Failure::Document(ProbabilityDocumentError::Malformed))) => {}
             (2, Err(Failure::Document(ProbabilityDocumentError::Stopped(record)))) => {
-                assert_eq!(record.cause, fsl_foundation::stop_record::StopCause::Deadline);
+                assert_eq!(
+                    record.cause,
+                    fsl_foundation::stop_record::StopCause::Deadline
+                );
                 assert_eq!(record, item.poll().unwrap_err());
             }
             (_, result) => {

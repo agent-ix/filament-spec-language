@@ -139,8 +139,14 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
         .pop()
         .unwrap();
     let mut admission = scenario.operations().admission(item);
-    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
-        .unwrap();
+    let grid = super::super::grid::derive(
+        &timed,
+        &item.ctx(),
+        claim,
+        &scenario.exact_limits(),
+        &mut admission,
+    )
+    .unwrap();
     let keys = key::NativeKeys::new(
         &timed,
         (&grid.caps, grid.scale),
@@ -594,8 +600,14 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         .pop()
         .unwrap();
     let mut admission = scenario.operations().admission(item);
-    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
-        .unwrap();
+    let grid = super::super::grid::derive(
+        &timed,
+        &item.ctx(),
+        claim,
+        &scenario.exact_limits(),
+        &mut admission,
+    )
+    .unwrap();
     let keys = key::NativeKeys::new(
         &timed,
         (&grid.caps, grid.scale),
@@ -728,7 +740,7 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
             match (case, error) {
                 (2, error) => assert!(storage_stop_at(&error, prefix), "{error:?}"),
                 (4 | 5, error) => assert!(interrupted(&error, StopCause::Deadline), "{error:?}"),
-                    (_, error) => std::panic::panic_any(error),
+                (_, error) => std::panic::panic_any(error),
             }
         }
         assert!(builder.source.product.edges.is_empty());
@@ -1226,8 +1238,14 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
         state_edge_visits: u64::MAX,
     };
     let mut admission = scenario.operations().admission(item);
-    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
-        .expect("all original model and P constraints determine the grid");
+    let grid = super::super::grid::derive(
+        &timed,
+        &item.ctx(),
+        claim,
+        &scenario.exact_limits(),
+        &mut admission,
+    )
+    .expect("all original model and P constraints determine the grid");
     assert_eq!(grid.scale, 1);
     assert_eq!(grid.caps, vec![3]);
     let source = every_free_native(
@@ -1364,8 +1382,14 @@ fn planner_source_result<'model, S: Scenario<'model>>(
         state_edge_visits: u64::MAX,
     };
     let mut admission = scenario.operations().admission(item);
-    let grid = super::super::grid::derive(&timed, claim, &scenario.exact_limits(), &mut admission)
-        .expect("native source grid");
+    let grid = super::super::grid::derive(
+        &timed,
+        &item.ctx(),
+        claim,
+        &scenario.exact_limits(),
+        &mut admission,
+    )
+    .expect("native source grid");
     every_free_native(
         Subject {
             timed: &timed,

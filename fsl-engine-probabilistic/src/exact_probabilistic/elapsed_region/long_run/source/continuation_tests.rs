@@ -43,7 +43,9 @@ fn with_source<'model, S: Scenario<'model>>(
         .pop()
         .unwrap();
     let mut admission = operations.admission(item);
-    let grid = super::super::super::grid::derive(&timed, claim, &limits, &mut admission).unwrap();
+    let grid =
+        super::super::super::grid::derive(&timed, &item.ctx(), claim, &limits, &mut admission)
+            .unwrap();
     let mut source = super::super::every_free_native(
         super::super::Subject {
             timed: &timed,

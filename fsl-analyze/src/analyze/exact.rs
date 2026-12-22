@@ -2273,28 +2273,22 @@ pub(super) fn on_each_window_document<'item>(
 }
 
 /// Whether `product` has a cycle of positive-probability edges.
-fn has_cycle(
-    product: &ProbProduct,
-    exec: &ItemExec<'_>,
-) -> Result<bool, ProbabilityDocumentError> {
+fn has_cycle(product: &ProbProduct, exec: &ItemExec<'_>) -> Result<bool, ProbabilityDocumentError> {
     let mut ids = Vec::new();
     for id in product.ids() {
-        exec.poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
         ids.push(id);
     }
     let count = ids.len();
     let mut colour = vec![0_u8; count];
     for root in 0..count {
-        exec.poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
         if colour[root] != 0 {
             continue;
         }
         let mut stack = vec![(root, false)];
         while let Some((state, done)) = stack.pop() {
-            exec.poll()
-                .map_err(ProbabilityDocumentError::Stopped)?;
+            exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
             if done {
                 colour[state] = 2;
                 continue;
@@ -2305,8 +2299,7 @@ fn has_cycle(
             colour[state] = 1;
             stack.push((state, true));
             for edge in product.outgoing(ids[state]) {
-                exec.poll()
-                    .map_err(ProbabilityDocumentError::Stopped)?;
+                exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
                 if edge.probability.is_zero() {
                     continue;
                 }
@@ -2344,32 +2337,30 @@ fn window_witness_rows(
             .clone()
             .ok_or(ProbabilityDocumentError::Malformed)
     };
-    let chain = crate::exact_probabilistic::induced_chain(product, policy, exec).map_err(|error| {
-        match error {
-            crate::exact_probabilistic::WitnessError::Stopped(stop) => {
-                ProbabilityDocumentError::Stopped(stop.0)
+    let chain =
+        crate::exact_probabilistic::induced_chain(product, policy, exec).map_err(|error| {
+            match error {
+                crate::exact_probabilistic::WitnessError::Stopped(stop) => {
+                    ProbabilityDocumentError::Stopped(stop.0)
+                }
+                _ => ProbabilityDocumentError::Malformed,
             }
-            _ => ProbabilityDocumentError::Malformed,
-        }
-    })?;
+        })?;
     let mut decided = BTreeSet::new();
     for (state, _) in &product.decided {
-        exec.poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
         decided.insert(state.index());
     }
     let mut ids = Vec::new();
     for id in chain.ids() {
-        exec.poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
         ids.push(id);
     }
     let mut seen = BTreeSet::new();
     let mut pending = vec![start.index()];
     let mut rows = Vec::new();
     while let Some(index) = pending.pop() {
-        exec.poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
         if !seen.insert(index) || decided.contains(&index) {
             continue;
         }
@@ -2399,8 +2390,7 @@ fn window_witness_rows(
             )?),
         ));
         for edge in edges {
-            exec.poll()
-                .map_err(ProbabilityDocumentError::Stopped)?;
+            exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
             if !edge.probability.is_zero() {
                 pending.push(edge.to.index());
             }
@@ -3469,12 +3459,7 @@ fn run_accounted(
         tamper_chain,
         &mut accounting,
     );
-    let report = settle_proof_report(
-        report,
-        index,
-        BackendId::new(en5::BACKEND_ID),
-        exec.route(),
-    );
+    let report = settle_proof_report(report, index, BackendId::new(en5::BACKEND_ID), exec.route());
     accounting::stopped(&mut accounting, &report);
     report.with_accounting(accounting)
 }
@@ -7064,8 +7049,7 @@ fn bounded_certificate_of(
     }
     let mut entries = Vec::with_capacity(product.states.len());
     for (state, value) in product.states.iter().zip(values) {
-        exec.poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
         if state.accumulator.is_some() || state.pending.is_some() {
             return Err(ExactProbabilityGraphError::UnsupportedDraw.into());
         }
@@ -7101,8 +7085,7 @@ fn bounded_certificate_of(
     }
     candidate::sort(&mut entries, |row| &row.state, exec)?;
     for pair in entries.windows(2) {
-        exec.poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
         if pair[0].state == pair[1].state {
             return Err(ExactProbabilityGraphError::ExpansionRefused.into());
         }
@@ -7218,8 +7201,7 @@ fn certificate_of(
         rows.saturating_mul(std::mem::size_of::<ExactProbabilityValue>() as u64),
     )?;
     for value in values {
-        exec.poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
         let ExtRational::Finite(value) = value else {
             return Err(ExactProbabilityGraphError::ExpansionRefused.into());
         };
@@ -7235,8 +7217,7 @@ fn certificate_of(
     }
     let mut entries = Vec::with_capacity(product.states.len());
     for (state, value) in product.states.iter().zip(values) {
-        exec.poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
         let ExtRational::Finite(value) = value else {
             return Err(ExactProbabilityGraphError::ExpansionRefused.into());
         };
@@ -7260,8 +7241,7 @@ fn certificate_of(
     }
     candidate::sort(&mut entries, |row| &row.state, exec)?;
     for pair in entries.windows(2) {
-        exec.poll()
-            .map_err(ProbabilityDocumentError::Stopped)?;
+        exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
         if pair[0].state == pair[1].state {
             return Err(ExactProbabilityGraphError::ExpansionRefused.into());
         }
@@ -7824,7 +7804,8 @@ fn replay_produced_witness<
             keys::model_state_key(binding, &state.model, limits.document, cancel)
         }
     };
-    let replay_choice = |choice: &ProductAction| canonical_action(system, product, choice, exec, &key_of);
+    let replay_choice =
+        |choice: &ProductAction| canonical_action(system, product, choice, exec, &key_of);
     let Some(initial_state) = product.states.get(initial.index()) else {
         return broken();
     };
@@ -8490,8 +8471,7 @@ fn canonical_action(
 ) -> Result<fsl_replay::ProductAction, ProbabilityDocumentError> {
     canonical_action_with_keys(system, choice, &|target| {
         for state in &product.states {
-            exec.poll()
-                .map_err(ProbabilityDocumentError::Stopped)?;
+            exec.poll().map_err(ProbabilityDocumentError::Stopped)?;
             if state == target {
                 return key_of(state);
             }
@@ -9175,8 +9155,9 @@ fn timed_step_for(
     let valuation = match threaded {
         Some(threaded) => threaded.clone(),
         None => {
-            match crate::exact_probabilistic::digital_clock_valuation(system, claim, previous, item)
-            {
+            match crate::exact_probabilistic::digital_clock_valuation(
+                system, claim, previous, item, context,
+            ) {
                 Ok(Some(valuation)) => valuation,
                 Ok(None) => return Err(TimedStepFailure::Unbuilt),
                 Err(Fail::Stopped(record)) => {

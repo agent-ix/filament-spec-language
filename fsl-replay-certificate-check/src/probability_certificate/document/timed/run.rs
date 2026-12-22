@@ -1504,11 +1504,11 @@ fn apply(
         .map_err(|stop| expansion_stop(meter, stop))?
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let mut clocked = Vec::new();
-    for (operation, target) in subject
+    let steps = subject
         .timed
         .steps(&from.state, &mut meter.ctx_mut())
-        .map_err(|stop| timed_stop_error(meter, stop))?
-    {
+        .map_err(|stop| timed_stop_error(meter, stop))?;
+    for (operation, target) in steps {
         let discrete = discrete_of(system, target.discrete(), cancel, meter)?;
         clocked.push((operation, target, discrete));
     }

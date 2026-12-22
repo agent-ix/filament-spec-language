@@ -7,6 +7,7 @@ use filament_checked::model::probabilistic::DelayDistribution;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
 use filament_exact::{Integer, IntegerArithmetic, Rational};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
@@ -50,8 +51,12 @@ fn lcm(item: &ItemExec<'_>, left: &Integer, right: &Integer) -> Result<Integer, 
 /// Resets and every Given support contribute denominators, including disabled
 /// nested Fresh constructors, without inventing additional clock boundaries.
 #[implements("FR-196-AC-27", "FR-196-AC-30", "FR-204-AC-45", "FR-924-AC-10")]
+/// Derive the grid using the context already lent to the timed evaluator.
+/// This avoids borrowing the item's context cell again while an evaluator
+/// entry holds its mutable guard.
 pub fn derive<'fund>(
     timed: &TimedSystem<'_, '_>,
+    context: &EvalContext<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     budget: &mut impl ProbabilityFunding<'fund>,
@@ -71,7 +76,7 @@ pub fn derive<'fund>(
             limits.max_clocks,
         ));
     }
-    let compared = timed.compared_constraints_with_budget(&item.ctx());
+    let compared = timed.compared_constraints_with_budget(context);
     let mut constraints = compared.map_err(|error| budget.refusal(error))?;
     for part in predicate.clock_parts().into_iter().flatten() {
         budget.poll().map_err(|_| denied(budget))?;
@@ -155,7 +160,7 @@ pub fn derive<'fund>(
             .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
         *target = (*target).max(value);
     }
-    let raised = timed.raise_clock_caps_with_budget(&mut largest, &item.ctx());
+    let raised = timed.raise_clock_caps_with_budget(&mut largest, context);
     raised.map_err(|error| budget.refusal(error))?;
     budget
         .reserve_storage(super::super::storage_bytes(
