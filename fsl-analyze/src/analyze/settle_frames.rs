@@ -65,7 +65,7 @@ pub(super) fn task_product(
             crate::zone_check::TaskProductSearchOutcome::Stopped {
                 cause: crate::zone_check::TaskProductSearchStop::Stopped(stop),
                 ..
-            } => Some(super::stop_cause(stop)),
+            } => Some(IncompleteCause::Stopped { stop: stop.clone() }),
             // FSpec FR-331: unresolved dynamics with its frontier
             // evidence is `bounded-search-incomplete`.
             crate::zone_check::TaskProductSearchOutcome::Stopped {

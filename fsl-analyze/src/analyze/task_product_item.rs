@@ -225,8 +225,7 @@ pub struct TaskProductReport {
     pub(crate) native_refutation: Option<fsl_replay::TerminalRecord>,
     pub(crate) readmission_entered: bool,
     pub(crate) readmission_stop: Option<Box<fsl_foundation::stop_record::StopRecord>>,
-    /// The symbolic proof attempt, made if the concrete search did not refute
-    /// and was not cancelled.
+    /// The symbolic proof disposition. A route stop skips the proof attempt.
     pub proof: Option<TaskProof>,
     /// EN-6's task-product search result.
     pub outcome: crate::zone_check::TaskProductSearchOutcome,
@@ -367,11 +366,37 @@ pub(super) fn prepared_item_selected<'a>(
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
                 // The concrete search runs first because only it can refute.
-                let mut outcome = match crate::zone_check::check_task_product(
-                    &product,
-                    &mut exec,
-                ) {
+                use crate::zone_check::TaskProductSearchRefusal as SearchRefusal;
+                use fsl_eval::simulation::model::{TaskProductStateKeyRefusal, TimedStop};
+                use fsl_eval::simulation::ExpansionStop;
+                let mut outcome = match crate::zone_check::check_task_product(&product, &mut exec) {
                     Ok(outcome) => outcome,
+                    Err(SearchRefusal::Stopped(stop)) => {
+                        crate::zone_check::TaskProductSearchOutcome::Stopped {
+                            cause: crate::zone_check::TaskProductSearchStop::Stopped(stop),
+                            frontier: Vec::new(),
+                            expanded: 0,
+                            transitions: 0,
+                        }
+                    }
+                    Err(SearchRefusal::StateKey(TaskProductStateKeyRefusal::Stopped(stop)))
+                    | Err(SearchRefusal::TimedSource(TimedStop::PredicateStopped(stop))) => {
+                        return EngineReport::Refused(Refusal::Incomplete(
+                            fsl_replay::IncompleteCause::KernelStopped(stop),
+                        ));
+                    }
+                    Err(SearchRefusal::TimedSource(TimedStop::Expansion(ExpansionStop {
+                        kernel: Some(stop),
+                        ..
+                    }))) => {
+                        return EngineReport::Refused(Refusal::Incomplete(
+                            fsl_replay::IncompleteCause::KernelStopped(*stop),
+                        ));
+                    }
+                    Err(SearchRefusal::TimedSource(TimedStop::PredicateAllocation {
+                        requested,
+                        location,
+                    })) => return EngineReport::Refused(Refusal::Allocation { requested, location }),
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
                 let proof = match &outcome {
@@ -452,6 +477,16 @@ pub(super) fn prepared_item_selected<'a>(
                     Ok(result) => result,
                     Err(refusal) => return EngineReport::Refused(refusal),
                 };
+                if matches!(
+                    &report.outcome,
+                    crate::zone_check::TaskProductSearchOutcome::Stopped {
+                        cause: crate::zone_check::TaskProductSearchStop::Stopped(_),
+                        ..
+                    }
+                ) {
+                    report.proof = Some(proof);
+                    return EngineReport::TaskProduct(Box::new(report), None);
+                }
                 let task_search = match &report.outcome {
                     crate::zone_check::TaskProductSearchOutcome::Stopped {
                         cause:
