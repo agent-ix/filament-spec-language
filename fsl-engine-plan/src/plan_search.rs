@@ -165,7 +165,9 @@ pub enum PlanStopCause<E: std::fmt::Debug, T> {
     /// A family-specific semantic result stopped an evaluation.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original family cause retained in its native shared storage.
-    SharedFamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
+    SharedFamilySemanticIncomplete(
+        fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
+    ),
     /// The original semantic cause retained in its native conjunction table.
     RetainedFamilySemanticIncomplete(T),
 }
@@ -187,6 +189,8 @@ pub struct PlanPosition {
 pub struct PlanExplored {
     /// Search nodes admitted.
     pub states: u64,
+    /// `max_work` units granted.
+    pub work: u64,
     /// Plans excluded for a NaN objective.
     pub nan_objectives: u64,
     /// Plans excluded for an undefined objective.
@@ -510,7 +514,6 @@ pub(crate) fn admission(
 ) -> Result<Admission, ExpansionStop> {
     let mut undetermined = None;
     for finding in system.invariant_findings_at(state, ctx)? {
-        ctx.bounds().poll().map_err(ExpansionStop::from)?;
         match finding {
             ModelFinding::InvariantUndetermined {
                 clause, evaluation, ..
@@ -544,9 +547,6 @@ fn compare_key_prefix<R, O: PlanOperations<R>>(
     right: &[(O::StepKey, Option<u64>)],
 ) -> Result<std::cmp::Ordering, O::Stop> {
     for ((left_key, left_ordinal), (right_key, right_ordinal)) in left.iter().zip(right.iter()) {
-        ctx.bounds()
-            .poll()
-            .map_err(|stop| O::Stop::from(PolicyStateError::Stopped(stop)))?;
         let order = ops
             .compare_step_keys(rules, ctx, left_key, right_key)?
             .then_with(|| left_ordinal.cmp(right_ordinal));
@@ -566,9 +566,6 @@ fn copy_key_prefix<R, O: PlanOperations<R>>(
     let mut copied = Vec::new();
     fsl_eval::automaton::grow_policy_storage(&mut copied, keys.len(), ctx)?;
     for (key, ordinal) in keys {
-        ctx.bounds()
-            .poll()
-            .map_err(|stop| O::Stop::from(PolicyStateError::Stopped(stop)))?;
         copied.push((ops.copy_step_key(rules, ctx, key)?, *ordinal));
     }
     Ok(copied)
@@ -762,7 +759,10 @@ impl Charger<'_> {
     fn charge(&mut self, limit: PlanLimit) -> Result<(), ChargeFailure> {
         let count = match limit {
             PlanLimit::MaxStates => &mut self.explored.states,
-            PlanLimit::MaxCertificateEntries | PlanLimit::MaxStateKeyBytes => {
+            PlanLimit::MaxWork => &mut self.explored.work,
+            PlanLimit::MaxCertificateEntries
+            | PlanLimit::MaxCheckWork
+            | PlanLimit::MaxStateKeyBytes => {
                 return Ok(());
             }
         };
@@ -776,12 +776,9 @@ impl Charger<'_> {
             });
         }
         *count += 1;
-        Ok(())
-    }
-
-    fn poll(&mut self, bounds: &filament_exact::Bounds) -> Result<(), ChargeFailure> {
-        bounds.poll().map_err(ChargeFailure::Kernel)?;
-        self.position.candidate += 1;
+        if limit == PlanLimit::MaxWork {
+            self.position.candidate += 1;
+        }
         Ok(())
     }
 }
@@ -831,20 +828,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         charger
             .charge(limit)
             .map_err(|failure| failure.into_stop(self.ctx))
-    }
-
-    fn poll(&mut self) -> Result<(), Stop<O::Stop, O::Retained>> {
-        self.ctx
-            .bounds()
-            .poll()
-            .map_err(|stop| kernel_stop(self.ctx, stop))
-    }
-
-    fn poll_cause(&self) -> Result<(), PlanStopCause<O::Stop, O::Retained>> {
-        self.ctx.bounds().poll().map_err(|stop| {
-            kernel_stop_cause(self.ctx, stop)
-                .unwrap_or_else(|error| PlanStopCause::NativeFailure(Box::new(error)))
-        })
     }
 
     #[implements("FR-259-AC-7")]
@@ -932,7 +915,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .policy_states(self.rules, self.ctx)
             .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
         for policy in 0..self.ops.policy_count(self.rules) {
-            self.poll()?;
+            self.charge(PlanLimit::MaxWork)?;
             if self.ops.is_dense_policy(self.rules, policy) {
                 let states = std::slice::from_ref(&start);
                 let Some(regions) = self.native_word_regions(states, &[], &[])? else {
@@ -1006,11 +989,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         self.evaluate_goal(0)?;
         let mut layer = vec![0];
         for _ in 0..self.request.lengths.max() {
-            self.poll()?;
             self.order_layer(&mut layer).map_err(Stop::Cause)?;
             let mut next = Vec::new();
             for &node in &layer {
-                self.poll()?;
                 self.expand(node, &mut next)?;
             }
             if next.is_empty() {
@@ -1031,10 +1012,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let sum = self.kind == ObjectiveKind::StepSum;
         let route = route::RouteParts::of(self.ctx);
         for index in 1..layer.len() {
-            self.poll_cause()?;
             let mut cursor = index;
             while cursor > 0 {
-                self.poll_cause()?;
                 let left_index = layer[cursor];
                 let right_index = layer[cursor - 1];
                 let by_value = if sum {
@@ -1111,13 +1090,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         findings: &[ModelFinding],
     ) -> Result<(), Stop<O::Stop, O::Retained>> {
         if self.undefined.is_none() {
-            for finding in findings {
-                self.poll()?;
-                if let Some(contract) = ModelFinding::undefined_contract(finding) {
-                    let key = self.state_key(state)?;
-                    self.undefined = Some((key, contract.clause));
-                    break;
-                }
+            if let Some(contract) = findings.iter().find_map(ModelFinding::undefined_contract) {
+                let key = self.state_key(state)?;
+                self.undefined = Some((key, contract.clause));
             }
         }
         Ok(())
@@ -1138,29 +1113,23 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .system
             .transition_identities(state, self.ctx)
             .map_err(|stop| expansion_stop(stop, self.ctx))?;
-        let mut candidates = Vec::new();
-        for (step, post) in expansion.successors {
-            self.poll()?;
-            let step = self
-                .ops
-                .wrap_transition(step, self.ctx)
-                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
-            let key = self
-                .ops
-                .step_key(self.rules, self.ctx, &step)
-                .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
-            candidates.push(Candidate {
-                key: (key, None),
-                step,
-                post: Some(post),
-            });
-        }
+        let mut candidates: Vec<_> = expansion
+            .successors
+            .into_iter()
+            .map(|(step, post)| {
+                let step = self.ops.wrap_transition(step, self.ctx)?;
+                Ok(Candidate {
+                    key: (self.ops.step_key(self.rules, self.ctx, &step)?, None),
+                    step,
+                    post: Some(post),
+                })
+            })
+            .collect::<Result<_, O::Stop>>()
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
         let mut enabled: Vec<(usize, Vec<O::Step>)> = Vec::new();
         for (candidate_index, candidate) in candidates.iter().enumerate() {
-            self.poll()?;
             let mut matching = None;
             for (index, (enabled_index, _)) in enabled.iter().enumerate() {
-                self.poll()?;
                 if self
                     .ops
                     .compare_step_keys(
@@ -1187,7 +1156,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             }
         }
         for step in identities {
-            self.poll()?;
             let step = self
                 .ops
                 .wrap_transition(step, self.ctx)
@@ -1198,8 +1166,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
             let mut already_enabled = false;
             for (enabled_index, steps) in &enabled {
-                self.poll()?;
-                let same_key = self
+                if self
                     .ops
                     .compare_step_keys(
                         self.rules,
@@ -1208,18 +1175,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                         &candidates[*enabled_index].key.0,
                     )
                     .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?
-                    .is_eq();
-                let mut same_step = false;
-                if same_key {
-                    for kept in steps {
-                        self.poll()?;
-                        if self.ops.same_step(kept, &step) {
-                            same_step = true;
-                            break;
-                        }
-                    }
-                }
-                if same_key && same_step {
+                    .is_eq()
+                    && steps.iter().any(|kept| self.ops.same_step(kept, &step))
+                {
                     already_enabled = true;
                     break;
                 }
@@ -1233,10 +1191,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             }
         }
         for index in 1..candidates.len() {
-            self.poll()?;
             let mut cursor = index;
             while cursor > 0 {
-                self.poll()?;
                 let order = self
                     .ops
                     .compare_step_keys(
@@ -1278,7 +1234,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             let timed_guards = self.ops.native_timed_guards(self.rules);
             let walk = self.walk_candidates(&state, &operations, timed_guards.as_deref());
             for walked in walk.events {
-                self.poll()?;
                 match walked {
                     Walked::Completed {
                         transition,
@@ -1335,7 +1290,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let candidates = self.candidates(&state)?;
         self.nodes[parent].expanded = true;
         for Candidate { key, step, post } in candidates {
-            self.poll()?;
+            self.charge(PlanLimit::MaxWork)?;
             self.admit_candidate(parent, next, key, step, post)?;
         }
         Ok(())
@@ -1368,9 +1323,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let mut action_sets = vec![first_actions];
         let mut skip_first = true;
         for scenario in &parent_scenarios {
-            self.poll()?;
             for outcome in &scenario.outcomes {
-                self.poll()?;
                 if skip_first {
                     skip_first = false;
                     continue;
@@ -1383,35 +1336,20 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         }
         let mut action_candidates = Vec::new();
         for action in action_sets[0].iter() {
-            self.poll()?;
-            let mut present_everywhere = true;
-            for actions in &action_sets {
-                self.poll()?;
-                let mut present = false;
-                for candidate in actions {
-                    self.poll()?;
-                    if candidate.identity == action.identity {
-                        present = true;
-                        break;
-                    }
-                }
-                if !present {
-                    present_everywhere = false;
-                    break;
-                }
-            }
-            if present_everywhere {
+            if action_sets.iter().all(|actions| {
+                actions
+                    .iter()
+                    .any(|candidate| candidate.identity == action.identity)
+            }) {
                 action_candidates.push(action);
             }
         }
 
         self.nodes[parent].expanded = true;
         for action in action_candidates {
-            self.poll()?;
             let mut scenarios = Vec::new();
             let mut enabled = true;
             for parent_scenario in &parent_scenarios {
-                self.poll()?;
                 let Some(mut variants) =
                     self.scenario_variants(parent_scenario, &action.identity)?
                 else {
@@ -1483,7 +1421,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let mut events = Vec::new();
         let mut ended = None;
         let mut visit = |event: Event<'_>| match event {
-            Event::Begin(_) => match charger.poll(route.bounds()) {
+            Event::Begin(_) => match charger.charge(PlanLimit::MaxWork) {
                 Ok(()) => Control::Continue,
                 Err(failure) => {
                     ended = Some(WalkEnd::Charge(failure));
@@ -1654,7 +1592,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let mut undetermined = Vec::new();
         let mut ended = None;
         let mut visit = |event: Event<'_>| match event {
-            Event::Begin(_) => match charger.poll(route.bounds()) {
+            Event::Begin(_) => match charger.charge(PlanLimit::MaxWork) {
                 Ok(()) => Control::Continue,
                 Err(failure) => {
                     ended = Some(WalkEnd::Charge(failure));
@@ -1714,7 +1652,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             None => system.visit_plan_candidates(state, &operations, &mut visit, self.ctx),
         };
         for (clause, outcome) in undetermined {
-            self.poll()?;
             self.settle_undetermined(state, clause, outcome, true)?;
         }
         if let Some(end) = ended {
@@ -1760,26 +1697,19 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             outcomes: Vec::new(),
         }];
         for prior in &scenario.outcomes {
-            self.poll()?;
             let Some(actions) = self.actions_at(&prior.state)? else {
                 return Ok(None);
             };
-            let mut matched = None;
-            for action in actions {
-                self.poll()?;
-                if action.identity == *identity {
-                    matched = Some(action);
-                    break;
-                }
-            }
-            let Some(action) = matched else {
+            let Some(action) = actions
+                .into_iter()
+                .find(|action| action.identity == *identity)
+            else {
                 return Ok(None);
             };
             let mut per_prior = vec![PlanScenario {
                 outcomes: Vec::new(),
             }];
             for draw in action.draws {
-                self.poll()?;
                 if draw.successors.is_empty() {
                     return Ok(None);
                 }
@@ -1791,7 +1721,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 let mut extended = Vec::new();
                 for partial in &per_prior {
                     for (_, successor) in &draw.successors {
-                        self.poll()?;
+                        self.charge(PlanLimit::MaxWork)?;
                         let mut support = copy::scenario(partial, self.system, self.ctx)
                             .map_err(|stop| self.policy_stop(stop))?;
                         support.outcomes.push(PlanOutcome {
@@ -1817,13 +1747,11 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             }
             let mut combined = Vec::new();
             for partial in &partials {
-                self.poll()?;
                 for support in &per_prior {
-                    self.poll()?;
+                    self.charge(PlanLimit::MaxWork)?;
                     let mut scenario = copy::scenario(partial, self.system, self.ctx)
                         .map_err(|stop| self.policy_stop(stop))?;
                     for outcome in &support.outcomes {
-                        self.poll()?;
                         scenario.outcomes.push(
                             copy::outcome(outcome, self.system, self.ctx)
                                 .map_err(|stop| self.policy_stop(stop))?,
@@ -1835,44 +1763,31 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             partials = combined;
         }
         for scenario in &mut partials {
-            self.poll()?;
             self.canonicalize_scenario(scenario)?;
         }
         Ok(Some(partials))
     }
 
     fn canonicalize_scenario(
-        &mut self,
+        &self,
         scenario: &mut PlanScenario,
     ) -> Result<(), Stop<O::Stop, O::Retained>> {
-        let mut keyed = Vec::new();
-        for outcome in scenario.outcomes.drain(..) {
-            self.poll()?;
-            keyed.push((self.state_key(&outcome.state)?, outcome));
-        }
-        for index in 1..keyed.len() {
-            self.poll()?;
-            let mut cursor = index;
-            while cursor > 0 {
-                self.poll()?;
-                let order = keyed[cursor]
-                    .0
-                    .cmp(&keyed[cursor - 1].0)
-                    .then_with(|| keyed[cursor].1.monitors.cmp(&keyed[cursor - 1].1.monitors));
-                if !order.is_lt() {
-                    break;
-                }
-                keyed.swap(cursor, cursor - 1);
-                cursor -= 1;
-            }
-        }
+        let route = route::RouteParts::of(self.ctx);
+        let mut keyed = scenario
+            .outcomes
+            .drain(..)
+            .map(|outcome| Ok((self.state_key(&outcome.state)?, outcome)))
+            .collect::<Result<Vec<_>, Stop<O::Stop, O::Retained>>>()?;
+        keyed.sort_by(|(left_key, left), (right_key, right)| {
+            left_key
+                .cmp(right_key)
+                .then_with(|| left.monitors.cmp(&right.monitors))
+        });
         for (state_key, outcome) in keyed {
-            self.poll()?;
             if let Some(previous) = scenario.outcomes.last_mut() {
                 if self.state_key(&previous.state)? == state_key
                     && previous.monitors == outcome.monitors
                 {
-                    let route = route::RouteParts::of(self.ctx);
                     previous.probability = route::rational(
                         RationalArithmetic::Add(&previous.probability, &outcome.probability),
                         &route,
@@ -1911,7 +1826,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             let Some(regions) = self.native_word_regions(&states, &steps, &bounds)? else {
                 return Ok(());
             };
-            if self.has_dense_policies()? {
+            if self.has_dense_policies() {
                 let parent = dense_policies::history(self.ctx, states[..states.len() - 1].iter())
                     .map_err(|original| {
                     Stop::Cause(self.ops.timed_region_stop(original, self.ctx))
@@ -1974,14 +1889,12 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let states = std::cell::OnceCell::new();
         let mut next_dense = 0;
         for scenario in &mut scenarios {
-            self.poll()?;
             for outcome in &mut scenario.outcomes {
-                self.poll()?;
                 if !self.admissible(&outcome.state)? {
                     return Ok(());
                 }
                 for policy in 0..self.ops.policy_count(self.rules) {
-                    self.poll()?;
+                    self.charge(PlanLimit::MaxWork)?;
                     if policy >= next_dense && self.ops.is_dense_policy(self.rules, policy) {
                         if histories.is_none() && weighted_regions.is_none() {
                             if let Some((cell, _)) = &weighted {
@@ -2005,9 +1918,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                                 weighted_regions = Some((regions, words));
                             } else if dense_regions.is_some() {
                                 if states.get().is_none() {
-                                    let prefix = self.prefix_states(parent).map_err(|stop| {
-                                        Stop::Cause(self.ops.stop_cause(stop, self.ctx))
-                                    })?;
+                                    let prefix = self.prefix_states(parent);
                                     let _ = states.set(prefix);
                                 }
                                 let prefix =
@@ -2164,10 +2075,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let mut existing = None;
         if let Some(bucket) = self.index.get(&model_key) {
             for &candidate in bucket {
-                self.ctx
-                    .bounds()
-                    .poll()
-                    .map_err(|stop| kernel_stop(self.ctx, stop))?;
                 if self
                     .ops
                     .compare_policy_states(
@@ -2186,7 +2093,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         }
         if let Some(existing) = existing {
             // Frontier comparison with the admitted node.
-            self.poll()?;
+            self.charge(PlanLimit::MaxWork)?;
             let better = self.dominance
                 && self.better(&accumulated.value, &self.nodes[existing].accumulated.value)?;
             // The goal depends on the node alone, so only a goal node's
@@ -2310,18 +2217,14 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     }
 
     /// The representative prefix that admitted node `index`.
-    fn prefix_states(&self, mut index: usize) -> Result<Vec<ModelSimState>, O::Stop> {
+    fn prefix_states(&self, mut index: usize) -> Vec<ModelSimState> {
         let mut states = vec![self.nodes[index].state.clone()];
         while let Some((parent, _)) = &self.nodes[index].parent {
-            self.ctx
-                .bounds()
-                .poll()
-                .map_err(|stop| O::Stop::from(PolicyStateError::Stopped(stop)))?;
             index = *parent;
             states.push(self.nodes[index].state.clone());
         }
         states.reverse();
-        Ok(states)
+        states
     }
 
     /// The representative prefix that admitted node `index`.
@@ -2329,13 +2232,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         &self,
         mut index: usize,
     ) -> Result<(Vec<ModelSimState>, Vec<O::Step>), O::Stop> {
-        let states = self.prefix_states(index)?;
+        let states = self.prefix_states(index);
         let mut steps = Vec::new();
         while let Some((parent, step)) = &self.nodes[index].parent {
-            self.ctx
-                .bounds()
-                .poll()
-                .map_err(|stop| O::Stop::from(PolicyStateError::Stopped(stop)))?;
             steps.push(self.ops.copy_step(self.ctx, step)?);
             index = *parent;
         }
@@ -2349,14 +2248,14 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         if !self.request.lengths.contains(self.nodes[index].depth) {
             return Ok(());
         }
-        self.poll()?;
+        self.charge(PlanLimit::MaxWork)?;
         if self.ops.dense_timed_system(self.rules).is_some() {
             return self.evaluate_timed_goal(index);
         }
         if !self.goal_holds(index)? {
             return Ok(());
         }
-        self.poll()?;
+        self.charge(PlanLimit::MaxWork)?;
         self.evaluate_goal_value(index)
     }
 
@@ -2392,11 +2291,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             return Ok(false);
         }
         for scenario in scenarios {
-            self.poll()?;
             for outcome in &scenario.outcomes {
-                self.poll()?;
                 for (policy, monitor) in outcome.monitors.iter().enumerate() {
-                    self.poll()?;
                     if self.ops.is_dense_policy(self.rules, policy) {
                         continue;
                     }
@@ -2458,14 +2354,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             return Ok(());
         }
         let minimizes_elapsed = self.ops.minimizes_elapsed(self.rules);
-        let mut dense_policy = false;
-        for index in 0..self.ops.policy_count(self.rules) {
-            self.poll()?;
-            if self.ops.is_dense_policy(self.rules, index) {
-                dense_policy = true;
-                break;
-            }
-        }
+        let dense_policy = (0..self.ops.policy_count(self.rules))
+            .any(|index| self.ops.is_dense_policy(self.rules, index));
         let state_limit = self.request.limits.get(PlanLimit::MaxStates);
         let (schedules, cells) = match &weighted {
             Some(cell) => {
@@ -2539,13 +2429,11 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         };
         self.nodes[index].timed_cells = cells;
         for (delays, elapsed, attained) in schedules {
-            self.poll()?;
             let mut retained = Vec::new();
             grow_policy_storage(&mut retained, steps.len(), self.ctx).map_err(|original| {
                 Stop::Cause(self.ops.timed_region_stop(original.into(), self.ctx))
             })?;
             for (step, delay) in steps.iter().zip(delays) {
-                self.poll()?;
                 let step = self
                     .ops
                     .with_delay(self.ctx, step, delay)
@@ -2555,7 +2443,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             if !self.goal_holds_for(&states, &retained, scenarios)? {
                 continue;
             }
-            self.poll()?;
+            self.charge(PlanLimit::MaxWork)?;
             let value = self.goal_value(index, &states, &retained, scenarios)?;
             let Some(value) = self.completed_value(value) else {
                 continue;
@@ -2582,7 +2470,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 Stop::Cause(self.ops.timed_region_stop(original.into(), self.ctx))
             })?;
             for step in &retained {
-                self.poll()?;
                 let key = self
                     .ops
                     .step_key(self.rules, self.ctx, step)
@@ -2626,14 +2513,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     }
 
     #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-1", "FSpec-FR-808-AC-3")]
-    fn has_dense_policies(&mut self) -> Result<bool, Stop<O::Stop, O::Retained>> {
-        for policy in 0..self.ops.policy_count(self.rules) {
-            self.poll()?;
-            if self.ops.is_dense_policy(self.rules, policy) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    fn has_dense_policies(&self) -> bool {
+        (0..self.ops.policy_count(self.rules))
+            .any(|policy| self.ops.is_dense_policy(self.rules, policy))
     }
 
     fn dense_prefix_viable(
@@ -2682,10 +2564,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             Stop::Cause(self.ops.timed_region_stop(original.into(), self.ctx))
         })?;
         for step in steps {
-            self.ctx
-                .bounds()
-                .poll()
-                .map_err(|stop| kernel_stop(self.ctx, stop))?;
             let (receiver, arguments) = self.ops.native_values(step).ok_or_else(|| {
                 Stop::Cause(
                     self.ops.timed_region_stop(
@@ -2765,13 +2643,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
 
     /// The best goal node in FSpec FR-804's plan order: objective, then
     /// length, then the steps.
-    pub(crate) fn best(&mut self) -> Result<Option<usize>, PlanSearchError<O::Stop>> {
+    pub(crate) fn best(&mut self) -> Result<Option<usize>, KernelStop> {
         let mut best: Option<usize> = None;
         for index in 0..self.nodes.len() {
-            self.ctx
-                .bounds()
-                .poll()
-                .map_err(|stop| PlanSearchError::Kernel(Box::new(stop)))?;
             if self.nodes[index].goal.is_none() {
                 continue;
             }
@@ -2792,13 +2666,12 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         &mut self,
         left: usize,
         right: usize,
-    ) -> Result<Option<std::cmp::Ordering>, PlanSearchError<O::Stop>> {
+    ) -> Result<Option<std::cmp::Ordering>, KernelStop> {
         let route = route::RouteParts::of(self.ctx);
         let (left, right) = (&self.nodes[left], &self.nodes[right]);
         if let (Some(left), Some(right)) = (&left.timed_witness, &right.timed_witness) {
             if self.ops.minimizes_elapsed(self.rules) {
-                let bound = route::compare(&left.objective_bound, &right.objective_bound, &route)
-                    .map_err(|stop| PlanSearchError::Kernel(Box::new(stop)))?
+                let bound = route::compare(&left.objective_bound, &right.objective_bound, &route)?
                     .then_with(|| right.attained.cmp(&left.attained));
                 if !bound.is_eq() {
                     return Ok(Some(bound));
@@ -2807,10 +2680,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         }
         let by_value = match (&left.goal, &right.goal) {
             (Some(left), Some(right)) => match self.ops.direction(self.rules) {
-                Direction::Minimize => route::compare(left, right, &route)
-                    .map_err(|stop| PlanSearchError::Kernel(Box::new(stop)))?,
-                Direction::Maximize => route::compare(right, left, &route)
-                    .map_err(|stop| PlanSearchError::Kernel(Box::new(stop)))?,
+                Direction::Minimize => route::compare(left, right, &route)?,
+                Direction::Maximize => route::compare(right, left, &route)?,
             },
             (None, None) => std::cmp::Ordering::Equal,
             (None, Some(_)) => match self.ops.direction(self.rules) {
@@ -2834,9 +2705,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .timed_witness
             .as_ref()
             .map_or(&right.prefix, |witness| &witness.keys);
-        compare_key_prefix(self.ops, self.rules, self.ctx, left_keys, right_keys)
-            .map(Some)
-            .map_err(PlanSearchError::rule_stopped)
+        Ok(compare_key_prefix(self.ops, self.rules, self.ctx, left_keys, right_keys).ok())
     }
 
     /// The best plan found so far, replayed, for an `incomplete` result.
@@ -2850,7 +2719,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         }
         // A stop while ordering the candidates leaves the stop already in
         // hand as the cause; no best plan is then reported.
-        let best = self.best()?;
+        let best = self.best().unwrap_or(None);
         // A conjunction with no value on the way refutes (ADR-018 UE-6): no
         // plan is a claim, so none is reported.
         let best = best.filter(|_| !matches!(cause, PlanStopCause::ContractUndefined { .. }));
@@ -2921,11 +2790,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     )
                     .map_err(|original| PlanSearchError::rule_stopped(O::Stop::from(original)))?;
                     for step in &witness.steps {
-                        self.ctx.bounds().poll().map_err(|stop| {
-                            PlanSearchError::rule_stopped(O::Stop::from(PolicyStateError::Stopped(
-                                stop,
-                            )))
-                        })?;
                         copied.push(
                             self.ops
                                 .copy_step(self.ctx, step)
@@ -2981,13 +2845,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let best = match self.best() {
             Ok(best) => best,
             Err(stop) => {
-                return match stop {
-                    PlanSearchError::Kernel(stop) => match kernel_stop_cause(self.ctx, *stop) {
-                        Ok(cause) => self.stopped(cause),
-                        Err(error) => Err(error),
-                    },
-                    rule @ PlanSearchError::RuleStopped(_) => Err(rule),
-                    error => Err(error),
+                return match kernel_stop_cause(self.ctx, stop) {
+                    Ok(cause) => self.stopped(cause),
+                    Err(error) => Err(error),
                 };
             }
         };
@@ -3215,7 +3075,9 @@ pub(crate) fn limit_reached<E: std::fmt::Debug, T>(
 fn setting_for(limit: PlanLimit) -> Setting {
     match limit {
         PlanLimit::MaxStates => Setting::PlanSearchMaxStates,
+        PlanLimit::MaxWork => Setting::PlanSearchMaxWork,
         PlanLimit::MaxCertificateEntries => Setting::PlanSearchMaxCertificateEntries,
+        PlanLimit::MaxCheckWork => Setting::PlanSearchMaxCheckWork,
         PlanLimit::MaxStateKeyBytes => Setting::PlanSearchMaxStateKeyBytes,
     }
 }

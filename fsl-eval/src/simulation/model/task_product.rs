@@ -479,10 +479,9 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     ) -> Result<Vec<TaskProductState>, super::TimedStop> {
         let sources = self.source.initial(ctx).map_err(super::TimedStop::from)?;
         let now = held_zero(ctx)?;
-        let mut initial = Vec::with_capacity(sources.len());
-        for source in sources {
-            ctx.bounds().poll().map_err(super::TimedStop::from)?;
-            initial.push(TaskProductState {
+        Ok(sources
+            .into_iter()
+            .map(|source| TaskProductState {
                 source,
                 now: now.clone(),
                 arrivals: vec![None; self.plan.tasks.len()],
@@ -493,9 +492,8 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 missed: false,
                 criticality_mode: CriticalityMode::Lo,
                 pending_budget_changes: Vec::new(),
-            });
-        }
-        Ok(initial)
+            })
+            .collect())
     }
 
     /// Advances source and scheduler time together by an admissible delay.
@@ -527,7 +525,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let numbers = Numbers::of(ctx);
         let now = numbers.add(&state.now, delay)?;
         for (task_index, last) in state.arrivals.iter().enumerate() {
-            ctx.bounds().poll().map_err(super::TimedStop::from)?;
             let Some(last) = last else {
                 continue;
             };
@@ -544,7 +541,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         reached.source = source;
         reached.now = held(now, ctx)?;
         for job in &mut reached.jobs {
-            ctx.bounds().poll().map_err(super::TimedStop::from)?;
             if state.running == Some((job.task_index, job.slot)) {
                 job.service = held(numbers.add(&job.service, delay)?, ctx)?;
             }
@@ -576,7 +572,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             Ok(())
         };
         for job in &state.jobs {
-            ctx.bounds().poll()?;
             // Once the first miss is latched, deadline transitions are
             // disabled for the rest of this counterexample continuation.
             // Later deadlines therefore do not split or forbid its delays.
@@ -629,10 +624,8 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let numbers = Numbers::of(ctx);
         let mut delays: Vec<Rational> = Vec::new();
         let mut offer = |delay: Rational| -> Result<(), Stop> {
-            ctx.bounds().poll()?;
             if !delay.is_zero() && !delay.numerator().is_negative() {
                 for held in &delays {
-                    ctx.bounds().poll()?;
                     if numbers.order(held, &delay)? == Ordering::Equal {
                         return Ok(());
                     }
@@ -645,9 +638,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             offer(numbers.copy(bound)?)?;
         }
         for window in windows {
-            ctx.bounds().poll().map_err(super::TimedStop::from)?;
             for interval in window.intervals {
-                ctx.bounds().poll().map_err(super::TimedStop::from)?;
                 let (lower, _) = interval.lower();
                 offer(numbers.copy(lower)?)?;
                 if let Some((upper, _)) = interval.upper() {
@@ -656,7 +647,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             }
         }
         for (task_index, last) in state.arrivals.iter().enumerate() {
-            ctx.bounds().poll().map_err(super::TimedStop::from)?;
             let Some(last) = last else {
                 continue;
             };
@@ -668,7 +658,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             offer(numbers.sub(&numbers.add(last, interarrival)?, &state.now)?)?;
         }
         for job in &state.jobs {
-            ctx.bounds().poll().map_err(super::TimedStop::from)?;
             if !state.missed {
                 offer(numbers.sub(&job.deadline, &state.now)?)?;
             }
@@ -688,10 +677,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             let ready_at = numbers.add(&job.activated_at, &job.jitter)?;
             offer(numbers.sub(&ready_at, &state.now)?)?;
         }
-        try_sort_by(&mut delays, |left, right| {
-            ctx.bounds().poll()?;
-            numbers.order(left, right)
-        })?;
+        try_sort_by(&mut delays, |left, right| numbers.order(left, right))?;
         Ok(delays)
     }
 
@@ -725,11 +711,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         // not change future scheduling, so key live jobs by their stable
         // task slot to merge equivalent release interleavings.
         let mut jobs: Vec<_> = state.jobs.iter().collect();
-        try_sort_by(&mut jobs, |left, right| {
-            ctx.bounds().poll()?;
-            Ok((left.task_index, left.slot).cmp(&(right.task_index, right.slot)))
-        })
-        .map_err(TaskProductStateKeyRefusal::Stopped)?;
+        jobs.sort_by_key(|job| (job.task_index, job.slot));
         let rational_text = |value: &Rational| -> Result<String, Stop> {
             let mut text = String::new();
             push_rational_key(&mut text, value, &numbers)?;
@@ -737,7 +719,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         };
         let mut arrivals = Vec::with_capacity(state.arrivals.len());
         for arrival in &state.arrivals {
-            ctx.bounds().poll().map_err(TaskProductStateKeyRefusal::Stopped)?;
             arrivals.push(match arrival {
                 Some(last) => Some(rational_text(&numbers.sub(&state.now, last)?)?),
                 None => None,
@@ -745,7 +726,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         }
         let mut keyed_jobs = Vec::with_capacity(jobs.len());
         for job in &jobs {
-            ctx.bounds().poll().map_err(TaskProductStateKeyRefusal::Stopped)?;
             keyed_jobs.push(super::task_key::TaskKeyJob {
                 task: job.task_index,
                 rank: None,
@@ -801,7 +781,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             .iter()
             .zip(state.source.clocks().values())
         {
-            ctx.bounds().poll().map_err(TaskProductStateKeyRefusal::Stopped)?;
             key.push('|');
             let live = self
                 .source
@@ -861,7 +840,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             CriticalityMode::Hi => 'h',
         });
         for pending in &state.pending_budget_changes {
-            ctx.bounds().poll().map_err(TaskProductStateKeyRefusal::Stopped)?;
             key.push(':');
             key.push_str(&pending.task_index.to_string());
             key.push('@');
@@ -879,7 +857,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             );
         }
         for (task_index, arrival) in state.arrivals.iter().enumerate() {
-            ctx.bounds().poll().map_err(TaskProductStateKeyRefusal::Stopped)?;
             key.push_str(&task_index.to_string());
             key.push(':');
             match arrival {
@@ -892,7 +869,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         }
         let mut jobs = Vec::with_capacity(state.jobs.len());
         for job in &state.jobs {
-            ctx.bounds().poll().map_err(TaskProductStateKeyRefusal::Stopped)?;
             let task = self
                 .plan
                 .task_set
@@ -908,7 +884,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 &numbers.sub(&job.deadline, &state.now)?,
                 &*job.service,
             ] {
-                ctx.bounds().poll().map_err(TaskProductStateKeyRefusal::Stopped)?;
                 row.push(':');
                 row.push_str(&rational_display(value, &numbers)?);
             }
@@ -931,13 +906,8 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             ));
             jobs.push(row);
         }
-        try_sort_by(&mut jobs, |left, right| {
-            ctx.bounds().poll()?;
-            Ok(left.cmp(right))
-        })
-        .map_err(TaskProductStateKeyRefusal::Stopped)?;
+        jobs.sort_unstable();
         for job in jobs {
-            ctx.bounds().poll().map_err(TaskProductStateKeyRefusal::Stopped)?;
             key.push('|');
             key.push_str(&job);
         }
@@ -970,24 +940,20 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let numbers = Numbers::of(ctx);
         let mut found = Vec::new();
         for (source, reached) in steps {
-            ctx.bounds()
-                .poll()
-                .map_err(|stop| TaskProductMoveRefusal::TimedSource(TimedStop::from(stop)))?;
             let mut next = state.clone();
             next.source = reached;
             let enters_hi = state.criticality_mode == CriticalityMode::Lo
                 && self.plan.switches_mode_on(source.operation());
             if enters_hi {
                 next.criticality_mode = CriticalityMode::Hi;
-                let mut preexisting = Vec::new();
-                for job in &state.jobs {
-                    ctx.bounds().poll().map_err(stopped)?;
-                    if self.plan.task_set.tasks()[job.task_index].criticality() == Criticality::Hi {
-                        preexisting.push(job);
-                    }
-                }
+                let mut preexisting: Vec<_> = state
+                    .jobs
+                    .iter()
+                    .filter(|job| {
+                        self.plan.task_set.tasks()[job.task_index].criticality() == Criticality::Hi
+                    })
+                    .collect();
                 try_sort_by(&mut preexisting, |left, right| {
-                    ctx.bounds().poll()?;
                     let by_name = self.plan.task_set.tasks()[left.task_index]
                         .name()
                         .cmp(self.plan.task_set.tasks()[right.task_index].name());
@@ -998,33 +964,24 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     Ok(by_activation.then_with(|| left.occurrence.cmp(&right.occurrence)))
                 })
                 .map_err(stopped)?;
-                next.pending_budget_changes.reserve(preexisting.len());
-                for job in preexisting {
-                    ctx.bounds().poll().map_err(stopped)?;
-                    next.pending_budget_changes.push(PendingBudgetChange {
+                next.pending_budget_changes = preexisting
+                    .into_iter()
+                    .map(|job| PendingBudgetChange {
                         task_index: job.task_index,
                         slot: job.slot,
                         generation: job.generation,
                         occurrence: job.occurrence,
                         source_transition: source.transition().clone(),
-                    });
-                }
+                    })
+                    .collect();
             }
             let mut activations = Vec::new();
             let mut enabled = true;
             let mut unresolved_demand = false;
             for release in self.plan.releases_for_operation(source.operation()) {
-                ctx.bounds().poll().map_err(stopped)?;
-                let mut bound = None;
-                for candidate in &self.plan.tasks {
-                    ctx.bounds().poll().map_err(stopped)?;
-                    if self.plan.task_set.tasks()[candidate.task_index].name()
-                        == release.task.name()
-                    {
-                        bound = Some(candidate);
-                        break;
-                    }
-                }
+                let bound = self.plan.tasks.iter().find(|bound| {
+                    self.plan.task_set.tasks()[bound.task_index].name() == release.task.name()
+                });
                 let Some(bound) = bound else {
                     continue;
                 };
@@ -1067,20 +1024,12 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 if !task.jitter().is_zero() {
                     return Err(TaskProductMoveRefusal::VariableJitter);
                 }
-                let mut slot = None;
-                for candidate in 0..bound.max_jobs {
-                    ctx.bounds().poll().map_err(stopped)?;
-                    let mut occupied = false;
-                    for job in &state.jobs {
-                        ctx.bounds().poll().map_err(stopped)?;
-                        occupied |= job.task_index == bound.task_index && job.slot == candidate;
-                    }
-                    if !occupied {
-                        slot = Some(candidate);
-                        break;
-                    }
-                }
-                let Some(slot) = slot else {
+                let Some(slot) = (0..bound.max_jobs).find(|slot| {
+                    !state
+                        .jobs
+                        .iter()
+                        .any(|job| job.task_index == bound.task_index && job.slot == *slot)
+                }) else {
                     enabled = false;
                     break;
                 };
@@ -1141,11 +1090,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 // One source move can release several tasks. The wire trace
                 // represents that atomic move as activation steps ordered by
                 // task name, regardless of declaration order.
-                try_sort_by(&mut activations, |left, right| {
-                    ctx.bounds().poll()?;
-                    Ok(left.task.cmp(&right.task))
-                })
-                .map_err(stopped)?;
+                activations.sort_by(|left, right| left.task.cmp(&right.task));
                 found.push(TaskProductSourceStep {
                     source,
                     state: next,
@@ -1176,20 +1121,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let steps = self.source.steps(&state.source, ctx)?;
         let numbers = Numbers::of(ctx);
         for (source, _) in steps {
-            ctx.bounds().poll().map_err(TimedStop::from)?;
             for release in self.plan.releases_for_operation(source.operation()) {
-                ctx.bounds().poll().map_err(TimedStop::from)?;
-                let mut bound = None;
-                for candidate in &self.plan.tasks {
-                    ctx.bounds().poll().map_err(TimedStop::from)?;
-                    if self.plan.task_set.tasks()[candidate.task_index].name()
-                        == release.task.name()
-                    {
-                        bound = Some(candidate);
-                        break;
-                    }
-                }
-                let Some(bound) = bound else {
+                let Some(bound) = self.plan.tasks.iter().find(|bound| {
+                    self.plan.task_set.tasks()[bound.task_index].name() == release.task.name()
+                }) else {
                     continue;
                 };
                 let task = &self.plan.task_set.tasks()[bound.task_index];
@@ -1207,14 +1142,12 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                         continue;
                     }
                 }
-                let mut live_jobs = 0_u64;
-                for job in &state.jobs {
-                    ctx.bounds().poll().map_err(TimedStop::from)?;
-                    if job.task_index == bound.task_index {
-                        live_jobs = live_jobs.saturating_add(1);
-                    }
-                }
-                if live_jobs >= bound.max_jobs {
+                let live_jobs = state
+                    .jobs
+                    .iter()
+                    .filter(|job| job.task_index == bound.task_index)
+                    .count();
+                if u64::try_from(live_jobs).unwrap_or(u64::MAX) >= bound.max_jobs {
                     return Ok(true);
                 }
             }
@@ -1238,19 +1171,12 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             Ok(numbers.order(left, right)? == Ordering::Less)
         };
         if let Some(pending) = state.pending_budget_changes.first() {
-            let mut found = None;
-            for (index, job) in state.jobs.iter().enumerate() {
-                ctx.bounds().poll()?;
-                if job.task_index == pending.task_index
+            let Some(index) = state.jobs.iter().position(|job| {
+                job.task_index == pending.task_index
                     && job.slot == pending.slot
                     && job.generation == pending.generation
                     && job.occurrence == pending.occurrence
-                {
-                    found = Some(index);
-                    break;
-                }
-            }
-            let Some(index) = found else {
+            }) else {
                 return Ok(Vec::new());
             };
             let job = &state.jobs[index];
@@ -1274,7 +1200,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             // by the order the jobs were released.
             let mut first: Option<&TaskProductJob> = None;
             for job in &state.jobs {
-                ctx.bounds().poll()?;
                 if below(&state.now, &job.deadline)? || !below(&job.service, &job.demand)? {
                     continue;
                 }
@@ -1298,15 +1223,11 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             }
         }
         if let Some((task_index, slot)) = state.running {
-            let mut found = None;
-            for (index, job) in state.jobs.iter().enumerate() {
-                ctx.bounds().poll()?;
-                if job.task_index == task_index && job.slot == slot {
-                    found = Some(index);
-                    break;
-                }
-            }
-            if let Some(index) = found {
+            if let Some(index) = state
+                .jobs
+                .iter()
+                .position(|job| job.task_index == task_index && job.slot == slot)
+            {
                 let job = &state.jobs[index];
                 if !below(&job.service, &job.demand)? {
                     let mut reached = state.clone();
@@ -1324,15 +1245,11 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             }
         }
         if let Some((task_index, slot)) = state.running {
-            let mut found = None;
-            for (index, job) in state.jobs.iter().enumerate() {
-                ctx.bounds().poll()?;
-                if job.task_index == task_index && job.slot == slot {
-                    found = Some(index);
-                    break;
-                }
-            }
-            let Some(index) = found else {
+            let Some(index) = state
+                .jobs
+                .iter()
+                .position(|job| job.task_index == task_index && job.slot == slot)
+            else {
                 return Ok(Vec::new());
             };
             let job = &state.jobs[index];
@@ -1355,7 +1272,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         }
         let mut best: Option<&TaskProductJob> = None;
         for job in &state.jobs {
-            ctx.bounds().poll()?;
             if !job.ready {
                 continue;
             }
@@ -1371,10 +1287,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 continue;
             }
             let earlier = match best {
-                Some(held) => {
-                    ctx.bounds().poll()?;
-                    self.job_order(job, held, &numbers)?.is_lt()
-                }
+                Some(held) => self.job_order(job, held, &numbers)?.is_lt(),
                 None => true,
             };
             if earlier {
@@ -1388,14 +1301,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             if running == (best.task_index, best.slot) {
                 return Ok(Vec::new());
             }
-            let mut current = None;
-            for job in &state.jobs {
-                ctx.bounds().poll()?;
-                if job.task_index == running.0 && job.slot == running.1 {
-                    current = Some(job);
-                    break;
-                }
-            }
+            let current = state
+                .jobs
+                .iter()
+                .find(|job| job.task_index == running.0 && job.slot == running.1);
             let Some(current) = current else {
                 return Ok(Vec::new());
             };
@@ -1496,7 +1405,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         let mut positions = vec![state.clone()];
         let mut step_index = 0;
         while step_index < trace.steps.len() {
-            ctx.bounds().poll().map_err(stopped)?;
             let recorded = &trace.steps[step_index];
             let delayed = self
                 .delay(&state, &recorded.delay, ctx)
@@ -1514,7 +1422,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 TaskProductTransition::Task(identity)
                     if identity.action == TaskTransitionAction::Activate =>
                 {
-                    self.check_static(step_index, identity, ctx)?;
+                    self.check_static(step_index, identity)?;
                     let moves = self.source_steps(&state, ctx).map_err(moved)?;
                     let candidate = Self::activation_move(&moves, identity).ok_or_else(|| {
                         member_refusal(
@@ -1526,7 +1434,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     })?;
                     let count = candidate.activations.len();
                     for (offset, derived) in candidate.activations.iter().enumerate() {
-                        ctx.bounds().poll().map_err(stopped)?;
                         let at = step_index + offset;
                         let supplied = match trace.steps.get(at) {
                             Some(TaskProductTraceStep {
@@ -1552,7 +1459,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                                     .map_err(stopped)?;
                                 return Err(member_refusal(at, "/delay", shown, "0"));
                             }
-                            self.check_static(at, supplied, ctx)?;
+                            self.check_static(at, supplied)?;
                         }
                         compare_identity(at, supplied, derived, &Numbers::of(ctx))?;
                     }
@@ -1598,24 +1505,13 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 }
                 TaskProductTransition::Source(identity) => {
                     let moves = self.source_steps(&state, ctx).map_err(moved)?;
-                    let mut found = None;
-                    let mut activating = None;
-                    for step in &moves {
-                        ctx.bounds().poll().map_err(stopped)?;
-                        if step.activations.is_empty() && step.source.transition() == identity {
-                            found = Some(step);
-                            break;
-                        }
-                        if activating.is_none()
-                            && !step.activations.is_empty()
-                            && step.source.transition() == identity
-                        {
-                            activating = Some(step);
-                        }
-                    }
-                    if let Some(found) = found {
+                    if let Some(found) = moves.iter().find(|step| {
+                        step.activations.is_empty() && step.source.transition() == identity
+                    }) {
                         state = found.state.clone();
-                    } else if let Some(activating) = activating {
+                    } else if let Some(activating) = moves.iter().find(|step| {
+                        !step.activations.is_empty() && step.source.transition() == identity
+                    }) {
                         let first = &activating.activations[0];
                         return Err(member_refusal(
                             step_index,
@@ -1634,16 +1530,13 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                     1
                 }
                 TaskProductTransition::Task(identity) => {
-                    self.check_static(step_index, identity, ctx)?;
+                    self.check_static(step_index, identity)?;
                     let derived = self.scheduler_steps(&state, ctx).map_err(stopped)?;
-                    let mut candidates = Vec::new();
-                    for step in &derived {
-                        ctx.bounds().poll().map_err(stopped)?;
-                        if step.identity.action == identity.action {
-                            candidates.push(step);
-                        }
-                    }
-                    if candidates.is_empty() {
+                    let mut same_action = derived
+                        .iter()
+                        .filter(|step| step.identity.action == identity.action)
+                        .peekable();
+                    if same_action.peek().is_none() {
                         return Err(member_refusal(
                             step_index,
                             "/transition",
@@ -1651,23 +1544,19 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                             "no enabled step with this action",
                         ));
                     }
-                    let mut chosen = candidates[0];
-                    for candidate in &candidates {
-                        ctx.bounds().poll().map_err(stopped)?;
-                        if candidate.identity.task == identity.task
-                            && candidate.identity.job == identity.job
-                        {
-                            chosen = candidate;
-                            break;
-                        }
-                    }
+                    let candidates: Vec<_> = same_action.collect();
+                    let chosen = candidates
+                        .iter()
+                        .find(|step| {
+                            step.identity.task == identity.task && step.identity.job == identity.job
+                        })
+                        .unwrap_or(&candidates[0]);
                     compare_identity(step_index, identity, &chosen.identity, &Numbers::of(ctx))?;
                     state = chosen.state.clone();
                     1
                 }
             };
             for offset in 0..consumed {
-                ctx.bounds().poll().map_err(stopped)?;
                 positions.push(state.clone());
                 observe(step_index + offset, &state)?;
             }
@@ -1734,7 +1623,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         &self,
         step: usize,
         supplied: &TaskTransitionIdentity,
-        ctx: &EvalContext<'_>,
     ) -> Result<(), TaskProductReplayRefusal> {
         let set = &self.plan.task_set;
         if supplied.task_set != set.name() {
@@ -1745,17 +1633,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 set.name(),
             ));
         }
-        let mut found = None;
-        for task in set.tasks() {
-            ctx.bounds()
-                .poll()
-                .map_err(|stop| TaskProductReplayRefusal::TimedSource(TimedStop::from(stop)))?;
-            if task.name() == supplied.task {
-                found = Some(task);
-                break;
-            }
-        }
-        let Some(task) = found else {
+        let Some(task) = set.tasks().iter().find(|task| task.name() == supplied.task) else {
             return Err(member_refusal(
                 step,
                 "/transition/task",

@@ -9175,8 +9175,9 @@ fn timed_step_for(
     let valuation = match threaded {
         Some(threaded) => threaded.clone(),
         None => {
-            match crate::exact_probabilistic::digital_clock_valuation(system, claim, previous, item)
-            {
+            match crate::exact_probabilistic::digital_clock_valuation_with_context(
+                system, claim, previous, item, context,
+            ) {
                 Ok(Some(valuation)) => valuation,
                 Ok(None) => return Err(TimedStepFailure::Unbuilt),
                 Err(Fail::Stopped(record)) => {

@@ -268,6 +268,7 @@ pub(crate) fn transport<R, O: PlanOperations<R>>(
             min_length: lengths.min(),
             max_length: lengths.max(),
             max_state_key_bytes: limits.get(PlanLimit::MaxStateKeyBytes),
+            max_check_work: limits.get(PlanLimit::MaxCheckWork),
         },
         entries: certificate
             .entries

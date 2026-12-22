@@ -778,7 +778,14 @@ pub fn judge_closed_tuple(
             }
             // A body stop that ranks before the `match` conjunct's position
             // is the finding: it leaves the tuple undecided (FR-177).
-            stop @ ClosedVerdict::Stopped { position, .. } if position < found.position => stop,
+            stop @ (ClosedVerdict::Stopped { .. }
+            | ClosedVerdict::Incomplete(_)
+            | ClosedVerdict::FamilyIncomplete(_)
+            | ClosedVerdict::FamilyIncompleteShared(_))
+                if stop_position(&stop) < found.position =>
+            {
+                stop
+            }
             _ => ClosedVerdict::Undefined(found),
         },
     }

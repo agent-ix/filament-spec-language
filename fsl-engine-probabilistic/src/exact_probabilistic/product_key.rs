@@ -407,6 +407,20 @@ pub fn digital_clock_valuation(
     key: &ProbabilityProductKey,
     item: &ItemExec<'_>,
 ) -> Result<Option<fsl_eval::simulation::model::ClockValuation>, Fail> {
+    digital_clock_valuation_with_context(system, claim, key, item, &item.ctx())
+}
+
+/// Recover a digital clock valuation using an already borrowed item context.
+///
+/// Callers that hold the item context for an evaluator operation must pass
+/// that same context here rather than reborrowing it through [`ItemExec`].
+pub fn digital_clock_valuation_with_context(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    claim: fsl_semantics::source::ClaimRef<'_>,
+    key: &ProbabilityProductKey,
+    item: &ItemExec<'_>,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> Result<Option<fsl_eval::simulation::model::ClockValuation>, Fail> {
     use fsl_eval::simulation::model::{ClockValuation, TimedSystem};
 
     let Ok(root) = serde_json::from_slice::<Value>(key.as_bytes()) else {
@@ -434,7 +448,7 @@ pub fn digital_clock_valuation(
     };
     // The checker's `digital_key_clocks` resolves the subject the same way,
     // package identity included.
-    let Ok(timed) = TimedSystem::for_subject(system, claim.subject(), &item.ctx()) else {
+    let Ok(timed) = TimedSystem::for_subject(system, claim.subject(), context) else {
         return Ok(None);
     };
     if encoded_clocks.len() != timed.places().len() {

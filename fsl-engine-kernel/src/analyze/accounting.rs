@@ -31,7 +31,7 @@ pub fn reached(
 }
 
 #[implements("FR-621-AC-37")]
-/// Record the structural certificate-check limits used by the zone checker.
+/// Record the three certificate-check limits used by the zone checker.
 pub fn zone_checker(
     accounting: &mut ItemAccounting,
     limits: fsl_replay_base::limits::CertificateCheckLimits,
@@ -39,6 +39,7 @@ pub fn zone_checker(
     for (name, value) in [
         ("max_certificate_edges", limits.max_certificate_edges),
         ("max_certificate_bytes", limits.max_certificate_bytes),
+        ("max_check_work", limits.max_check_work),
     ] {
         accounting.set_limit(name, value)?;
     }

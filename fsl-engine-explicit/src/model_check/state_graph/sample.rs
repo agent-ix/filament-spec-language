@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{
-    length_amount, ObjectReference, Stop, StorageBudget, StorageClass, StorageLease,
+    ObjectReference, Stop, StorageBudget,
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
@@ -32,6 +32,7 @@ use fsl_eval::simulation::{
     NotSimulated, ObservedSample, ObserverDecision, SampleExpansion, SampleObservation,
     SampleProvenance, StateKey, StopReason,
 };
+use fsl_foundation::cache::BoundedCache;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::state_graph::{GraphWitness, ModelPath, WitnessSource};
@@ -55,26 +56,18 @@ type Target<'a> = (
     Option<&'a ObjectReference>,
 );
 
-/// The live bytes the optional truth cache may hold. A full cache skips
-/// retention and leaves subsequent readings to the evaluator.
-const TRUTH_CACHE_BYTES: u64 = 64 * 1024 * 1024;
-
 /// Stable truth readings only. Target indices identify the fixed claim,
 /// role and binding in this phase; positions and witness paths are never
-/// retained. Each retained key is reserved against the cache's byte budget
-/// before allocation and released when the cache drops.
+/// retained. Entries use the request's shared cache owner; entries which do
+/// not fit are skipped and read again from the evaluator.
 struct TruthMemo {
-    values: BTreeMap<StateKey, BTreeMap<usize, bool>>,
-    storage: StorageBudget,
-    leases: Vec<StorageLease>,
+    values: BoundedCache<(StateKey, usize), bool>,
 }
 
 impl TruthMemo {
-    fn new(bytes: u64) -> Self {
+    fn new(owner: StorageBudget) -> Self {
         Self {
-            values: BTreeMap::new(),
-            storage: StorageBudget::new(StorageClass::Cache, bytes),
-            leases: Vec::new(),
+            values: BoundedCache::new(owner),
         }
     }
 
@@ -86,10 +79,11 @@ impl TruthMemo {
         target: usize,
         ctx: &EvalContext<'_>,
     ) -> Result<Option<bool>, Stop> {
+        let lookup = (key.clone(), target);
         let truth = self
             .values
-            .get(key)
-            .and_then(|values| values.get(&target))
+            .get(&lookup, None)
+            .expect("cache lookup without cancellation")
             .copied();
         if truth.is_some() {
             exec::poll(ctx)?;
@@ -103,18 +97,16 @@ impl TruthMemo {
             PredicateReading::False => false,
             PredicateReading::Undefined { .. } | PredicateReading::Refused(_) => return,
         };
-        let retained = length_amount(key.as_bytes().len())
-            .saturating_add(length_amount(std::mem::size_of::<(StateKey, usize, bool)>()))
-            .saturating_add(128);
-        if let Ok(lease) = self.storage.reserve(retained) {
-            self.leases.push(lease);
-            if let Some(values) = self.values.get_mut(key) {
-                values.insert(target, truth);
-            } else {
-                self.values
-                    .insert(key.clone(), BTreeMap::from([(target, truth)]));
-            }
-        }
+        let payload = key
+            .as_bytes()
+            .len()
+            .saturating_mul(2)
+            .saturating_add(std::mem::size_of::<bool>());
+        self.values.insert(
+            (key.clone(), target),
+            truth,
+            u64::try_from(payload).unwrap_or(u64::MAX),
+        );
     }
 }
 
@@ -260,7 +252,7 @@ impl Phase<'_, '_> {
             ));
         }
         let sampler = sampler()?;
-        let mut truths = TruthMemo::new(TRUTH_CACHE_BYTES);
+        let mut truths = TruthMemo::new(self.system.input().cache_owner().clone());
         let mut targets: Vec<Target<'_>> = Vec::with_capacity(instances.len());
         for view in instances {
             let Some((_, Some(target))) = view
@@ -857,13 +849,13 @@ mod tests {
     #[trace("FR-166-AC-1")]
     #[test]
     fn truth_memo_separates_states_and_target_instances() {
-        let mut memo = TruthMemo::new(TRUTH_CACHE_BYTES);
+        let mut memo = TruthMemo::new(fsl_foundation::cache::cache_owner(64 * 1024 * 1024));
         let zero = StateKey::from_canonical_bytes(b"0".to_vec());
         let one = StateKey::from_canonical_bytes(b"1".to_vec());
         memo.retain(&zero, 0, &PredicateReading::False);
         memo.retain(&zero, 1, &PredicateReading::True);
         memo.retain(&one, 0, &PredicateReading::True);
-        let retained_bytes = memo.storage.live();
+        let retained_bytes = memo.values.owner().live();
         assert!(
             retained_bytes > 0,
             "truth cache retains admitted owner bytes"
@@ -883,7 +875,7 @@ mod tests {
     #[trace("FR-166-AC-1", "FR-166-AC-5")]
     #[test]
     fn truth_memo_does_not_retain_unreadable_results() {
-        let mut memo = TruthMemo::new(TRUTH_CACHE_BYTES);
+        let mut memo = TruthMemo::new(fsl_foundation::cache::cache_owner(64 * 1024 * 1024));
         let key = StateKey::from_canonical_bytes(b"0".to_vec());
         memo.retain(
             &key,
@@ -908,26 +900,26 @@ mod tests {
             assert_eq!(memo.get(&key, 1, ctx), Ok(None));
         });
         assert!(memo.values.is_empty());
-        assert_eq!(memo.storage.live(), 0);
+        assert_eq!(memo.values.owner().live(), 0);
     }
 
     /// Retention denial leaves no allocated cache entry and permits fallback.
     #[trace("FR-166-AC-1", "FR-166-AC-4")]
     #[test]
     fn truth_memo_admits_storage_before_retaining_keys() {
-        let mut memo = TruthMemo::new(0);
+        let mut memo = TruthMemo::new(fsl_foundation::cache::cache_owner(0));
         let key = StateKey::from_canonical_bytes(b"0".to_vec());
         memo.retain(&key, 0, &PredicateReading::False);
         with_ctx(|ctx| assert_eq!(memo.get(&key, 0, ctx), Ok(None)));
         assert!(memo.values.is_empty());
-        assert_eq!(memo.storage.live(), 0);
+        assert_eq!(memo.values.owner().live(), 0);
     }
 
     /// Cache hits continue to observe cancellation.
     #[trace("FR-166-AC-4")]
     #[test]
     fn truth_memo_hits_observe_cancellation() {
-        let mut memo = TruthMemo::new(TRUTH_CACHE_BYTES);
+        let mut memo = TruthMemo::new(fsl_foundation::cache::cache_owner(64 * 1024 * 1024));
         let key = StateKey::from_canonical_bytes(b"0".to_vec());
         memo.retain(&key, 0, &PredicateReading::False);
         with_ctx(|ctx| {
