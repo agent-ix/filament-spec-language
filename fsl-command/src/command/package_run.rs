@@ -2402,7 +2402,7 @@ fn settle_value_call(
         },
         function,
         &items,
-        settle.negotiate,
+        &mut *settle.negotiator(),
         settle.cancel,
         &|index| settle.checkpoint(index),
     )

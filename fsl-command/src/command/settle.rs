@@ -12,6 +12,7 @@ use fsl_package::AnalysisView;
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
+use std::cell::{RefCell, RefMut};
 
 use super::requirements::Requirements;
 use super::{Result, RunCause};
@@ -20,7 +21,7 @@ use super::{Result, RunCause};
 /// negotiator, the run's registry and the settlement's cancel handle.
 pub(super) struct Settle<'a> {
     /// The caller's negotiator (FSpec FR-711).
-    pub negotiate: &'a mut dyn Negotiate,
+    pub negotiator: RefCell<&'a mut dyn Negotiate>,
     /// The selected starting registry with the caller's providers added.
     pub engines: &'a Engines,
     /// The settlement's cancel handle.
@@ -30,6 +31,10 @@ pub(super) struct Settle<'a> {
 }
 
 impl Settle<'_> {
+    pub(super) fn negotiator(&self) -> RefMut<'_, dyn Negotiate> {
+        RefMut::map(self.negotiator.borrow_mut(), |negotiator| &mut **negotiator)
+    }
+
     pub(super) fn checkpoint(
         &self,
         index: fsl_foundation::RequestIndex,
@@ -393,7 +398,7 @@ fn settle_admitted_call(
         },
         members.function(),
         &items,
-        settle.negotiate,
+        &mut *settle.negotiator(),
         settle.cancel,
         &|index| settle.checkpoint(index),
     )
@@ -533,7 +538,7 @@ fn settle_source_call(
     };
     settle_run_with_checkpoint(
         run,
-        settle.negotiate,
+        &mut *settle.negotiator(),
         &mut owner,
         fsl_replay::Operation::Analyze,
         &|index| settle.checkpoint(index),

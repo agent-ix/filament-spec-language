@@ -864,7 +864,7 @@ impl Execution<'_> {
             self.inputs,
             self.engines,
             self.registry,
-            self.negotiate,
+            &mut *self.negotiate,
             self.limits,
             self.cancel,
         );

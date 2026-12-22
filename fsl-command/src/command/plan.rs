@@ -372,7 +372,7 @@ pub(super) fn run_selected(
             &plan,
             &inputs,
             settle.engines,
-            settle.negotiate,
+            &mut *settle.negotiator(),
             &analyze_limits,
             settle.cancel,
         )

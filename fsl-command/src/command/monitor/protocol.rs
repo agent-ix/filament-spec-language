@@ -318,7 +318,7 @@ pub(super) fn run(
             let package_name = run.package.package().name().to_owned();
             let streamed = with_admitted_package_protocol_monitor(
                 run,
-                settle.negotiate,
+                &mut *settle.negotiator(),
                 settle.cancel,
                 |admitted| {
                     stream_admitted(

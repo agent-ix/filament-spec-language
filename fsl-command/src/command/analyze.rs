@@ -2215,7 +2215,7 @@ fn run_input_with<R>(
                 Some(catalog),
                 &routed,
                 &Settle {
-                    negotiate,
+                    negotiator: std::cell::RefCell::new(negotiate),
                     engines: &engines,
                     cancel,
                     deadline: Some(deadline),
@@ -2716,7 +2716,7 @@ fn settle_over_admitted_package<R>(
             let name = run.package.package().name().to_owned();
             let settled = with_admitted_package_and_checkpoint(
                 run,
-                settle.negotiate,
+                &mut *settle.negotiator(),
                 settle.cancel,
                 fsl_replay::Operation::Analyze,
                 &|index| settle.checkpoint(index),
@@ -3108,7 +3108,7 @@ fn with_settled_items<'u, R>(
     if operation != fsl_replay::Operation::Analyze {
         let mut settled = settle_run_with_checkpoint(
             run,
-            settle.negotiate,
+            &mut *settle.negotiator(),
             &mut owner,
             fsl_replay::Operation::Prove,
             &|index| settle.checkpoint(index),
@@ -3128,7 +3128,7 @@ fn with_settled_items<'u, R>(
     with_admitted_analyze_and_checkpoint(
         run,
         &registry,
-        settle.negotiate,
+        &mut *settle.negotiator(),
         &mut owner,
         &|index| settle.checkpoint(index),
         |admitted| {

@@ -1640,7 +1640,7 @@ where
         ))
     })?;
     let settle = Settle {
-        negotiate,
+        negotiator: std::cell::RefCell::new(negotiate),
         engines: &engines,
         cancel,
         deadline: Some(opening),
@@ -1804,7 +1804,7 @@ mod tests {
         let engines =
             super::super::analyze::engines_with(Vec::new(), &ProviderOptions::default()).unwrap();
         let settle = Settle {
-            negotiate: &NoNegotiation,
+            negotiator: std::cell::RefCell::new(&mut NoNegotiation),
             engines: &engines,
             cancel: &cancel,
             deadline: None,

@@ -174,7 +174,7 @@ impl Transfer<'_> {
                         .checker_record()
                         .assurance_profile_selected(),
                 ),
-                self.settle.negotiate,
+                &mut *self.settle.negotiator(),
                 self.settle.cancel,
             ),
         )

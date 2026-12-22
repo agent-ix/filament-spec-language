@@ -387,8 +387,8 @@ mod tests {
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &CandidateOutcome,
             _bounds: &filament_exact::Bounds,
-        _storage: &filament_exact::StorageBudget,
-        _cancel: &filament_exact::Cancel,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
         ) -> (
             fsl_route::routing::RouteDisposition,
             Option<fsl_analyze::analyze::DispositionDiagnostic>,
@@ -404,7 +404,8 @@ mod tests {
                     }),
                 );
             }
-            Supported.negotiate(item, candidates, _owner)
+            let mut supported = Supported;
+            supported.negotiate(item, candidates, _bounds, _storage, _cancel)
         }
     }
 
