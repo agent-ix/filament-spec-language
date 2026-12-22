@@ -212,20 +212,6 @@ pub(super) struct StoppedRef<'a, Where> {
     pub(super) at: Option<&'a Where>,
 }
 
-enum StoppedLocationRef<'a, Where> {
-    Diagnostic(&'a Where),
-    Record(&'a filament_exact::Location),
-}
-
-impl<Where: Serialize> Serialize for StoppedLocationRef<'_, Where> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Diagnostic(location) => location.serialize(serializer),
-            Self::Record(location) => location.serialize(serializer),
-        }
-    }
-}
-
 impl<Where: Serialize> Serialize for StoppedRef<'_, Where> {
     #[implements("FR-286-AC-5")]
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -236,18 +222,13 @@ impl<Where: Serialize> Serialize for StoppedRef<'_, Where> {
         fields.serialize_field("setting", &record.setting)?;
         fields.serialize_field("bound", &record.bound.map(U64String))?;
         fields.serialize_field("needed", &record.needed.map(NeededWire::from))?;
-        let location = match (self.at, record.location.as_ref()) {
-            (Some(location), _) => Some(StoppedLocationRef::Diagnostic(location)),
-            (None, Some(location)) => Some(StoppedLocationRef::Record(location)),
-            (None, None) => None,
-        };
-        fields.serialize_field("location", &location)?;
+        fields.serialize_field("location", &self.at)?;
         let call_stack = record
             .call_stack
             .iter()
             .map(|frame| FrameWire {
                 callee: frame.callee.clone(),
-                location: frame.location.as_ref(),
+                location: None::<&Where>,
             })
             .collect::<Vec<_>>();
         fields.serialize_field("call_stack", &Some(call_stack))?;
