@@ -255,22 +255,12 @@ pub(super) fn finish_recording_acquisition_headers(
             Read::NativePrefix(_) | Read::RecordingPreparation(_)
                 if let Some(native) = recording_read_native_prefix(error) =>
             {
-                use fsl_analyze::protocol_analysis::recording::RecordingRefusal;
                 use fsl_eval::simulation::model::{
                     ModelKeyError as Key, ModelKeyExpansionError as Expansion,
                 };
                 use fsl_foundation::diagnostic::EncodingRefusal;
                 use fsl_replay::NativeProtocolPrefixRefusal as Prefix;
-                if let Some((setting, amount, locus)) =
-                    RecordingRefusal::native_prefix_limit(native)
-                {
-                    valid &= header.set_static("kind", setting.kind().catalog_cause());
-                    valid &= header.set_u128("actual", amount);
-                    valid &= header.set_static("setting", setting.name());
-                    if let Some(locus) = locus {
-                        valid &= header.set_static("native_form", locus.form);
-                    }
-                } else if let Some(limit) = recording_native_prefix_encoding_limit(native) {
+                if let Some(limit) = recording_native_prefix_encoding_limit(native) {
                     valid &= header.set_static("kind", limit.kind().catalog_cause());
                     valid &= header.set_u128("bound", u128::from(limit.configured_bound()));
                     valid &= header.set_u128("actual", limit.actual());
