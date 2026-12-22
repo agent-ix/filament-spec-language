@@ -2158,22 +2158,10 @@ fn recording_native_prefix_encoding_limit(
 fn recording_native_prefix_details(
     error: &fsl_replay::NativeProtocolPrefixRefusal,
 ) -> serde_json::Map<String, serde_json::Value> {
-    use fsl_analyze::protocol_analysis::recording::RecordingRefusal;
     use fsl_eval::simulation::model::{ModelKeyError as Key, ModelKeyExpansionError as Expansion};
     use fsl_foundation::diagnostic::EncodingRefusal;
     use fsl_replay::NativeProtocolPrefixRefusal as Prefix;
     use serde_json::{json, Map, Value};
-    if let Some((setting, visits, locus)) = RecordingRefusal::native_prefix_limit(error) {
-        let mut fields = Map::from_iter([
-            ("kind".to_owned(), json!(setting.kind().catalog_cause())),
-            ("actual".to_owned(), json!(visits.to_string())),
-            ("setting".to_owned(), json!(setting.name())),
-        ]);
-        if let Some(locus) = locus {
-            fields.insert("native_form".to_owned(), json!(locus.form));
-        }
-        return fields;
-    }
     if let Some(limit) = recording_native_prefix_encoding_limit(error) {
         return package_read_limit_details(limit, None);
     }
