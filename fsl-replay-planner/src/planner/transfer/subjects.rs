@@ -21,6 +21,15 @@ pub struct AdmittedTransferSubjects<'s, 'd> {
     pub(super) package: &'s CheckedPackage,
     pub(super) refinement: NodeKey,
     pub(super) bindings: [&'s SubjectBinding<'d>; 2],
+    pub(super) bounds: filament_exact::Bounds,
+}
+
+impl AdmittedTransferSubjects<'_, '_> {
+    pub(super) fn poll(&self) -> Result<(), TransferSettlementRefusal> {
+        self.bounds
+            .poll()
+            .map_err(TransferSettlementRefusal::Stopped)
+    }
 }
 
 /// Admit initialization shape/model and every explicit universe selector once,
@@ -42,6 +51,9 @@ pub fn admit_transfer_subjects<'s, 'd>(
         .refinement_emitting(refinement)
         .ok_or(super::super::KeyWireError)?;
     let [concrete, abstract_subject] = bindings;
+    exec.bounds()
+        .poll()
+        .map_err(TransferSettlementRefusal::Stopped)?;
     for (side, binding, model) in [
         (
             "abstract",
@@ -54,13 +66,19 @@ pub fn admit_transfer_subjects<'s, 'd>(
             &facts.concrete_model_selection().identity,
         ),
     ] {
+        exec.bounds()
+            .poll()
+            .map_err(TransferSettlementRefusal::Stopped)?;
         check_universes(
             binding.universe_selectors.iter().cloned(),
             SubjectDocuments::from_provision(binding.snapshots),
         )
         .map_err(|source| TransferSettlementRefusal::SelectedUniverse { side, source })?;
-        selected_subject(package, binding)?;
+        selected_subject(package, binding, exec.bounds())?;
         for (index, initial) in binding.initial.iter().enumerate() {
+            exec.bounds()
+                .poll()
+                .map_err(TransferSettlementRefusal::Stopped)?;
             let request = fsl_eval::simulation::model::ModelSimulationRequest {
                 input: fsl_eval::simulation::model::ModelCheckInput::source(package),
                 packages: binding.packages,
@@ -85,5 +103,6 @@ pub fn admit_transfer_subjects<'s, 'd>(
         package,
         refinement: refinement.clone(),
         bindings,
+        bounds: exec.bounds().clone(),
     })
 }

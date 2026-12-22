@@ -85,13 +85,6 @@ fn distribution_key(
     }
 }
 
-/// The checker's own count of discrete entry and candidate visits against
-/// `plan_search.max_check_work`.
-struct CheckVisits {
-    bound: u64,
-    used: u64,
-}
-
 pub(super) struct CheckRequest<'call, 'model, 'exec, R> {
     pub(super) system: &'call ModelSystem<'model>,
     pub(super) rules: &'call mut R,
@@ -111,23 +104,8 @@ struct DeterministicSuccessorRequest<'call, 'model, 'exec, R> {
     entries: &'call [Entry],
     states: &'call [ModelSimState],
     steps: &'call [PlanStep],
-    visits: &'call mut CheckVisits,
     exec: &'call mut EvalContext<'exec>,
     dense_regions: Option<&'call mut [Option<super::timed_regions::Regions>]>,
-}
-
-impl CheckVisits {
-    /// Count one visit. A cancel or deadline keeps its own cause; reaching the
-    /// bound is the existing `max_check_work` limit.
-    fn admit(&mut self, route: &(impl Route + ?Sized)) -> Result<(), PlanStopCause> {
-        route.bounds().poll().map_err(kernel_cause)?;
-        let next = self.used.saturating_add(1);
-        if next > self.bound {
-            return Err(limit_reached(PlanLimit::MaxCheckWork, self.bound));
-        }
-        self.used = next;
-        Ok(())
-    }
 }
 
 /// A copy of `state` admitted against the route, or the check's stop.
@@ -164,8 +142,8 @@ fn copy_step(
 /// certificate of infeasibility.
 ///
 /// # Errors
-/// [`PlanStopCause`] when `max_check_work`, a value or storage bound or a
-/// cancellation stops the check before a verdict.
+/// [`PlanStopCause`] when a value or storage bound or a cancellation stops the
+/// check before a verdict.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
@@ -182,10 +160,6 @@ pub(crate) fn check<R: PlanRules>(
         exec,
         plan_value,
     } = request;
-    let mut visits = CheckVisits {
-        bound: limits.get(PlanLimit::MaxCheckWork),
-        used: 0,
-    };
     let reject = |rule, entry| Ok(CertificateOutcome::Rejected { rule, entry });
     let entries = &certificate.entries;
     // Rule `initial`: entry 0 is the initial node.
@@ -332,7 +306,7 @@ pub(crate) fn check<R: PlanRules>(
         None
     };
     for (index, entry) in entries.iter().enumerate() {
-        visits.admit(&*exec)?;
+        exec.poll().map_err(kernel_cause)?;
         if !entry_has_valid_prefix(
             system,
             rules,
@@ -372,7 +346,6 @@ pub(crate) fn check<R: PlanRules>(
                     states: &states,
                     steps: &steps,
                     certificate,
-                    visits: &mut visits,
                     exec,
                     limits,
                 },
@@ -393,7 +366,6 @@ pub(crate) fn check<R: PlanRules>(
             entries,
             states: &states,
             steps: &steps,
-            visits: &mut visits,
             exec,
             dense_regions: dense_regions.as_deref_mut(),
         })? {
@@ -408,7 +380,6 @@ pub(crate) fn check<R: PlanRules>(
             plan_value,
         },
         rules,
-        &mut visits,
         exec,
         weighted
             .as_ref()
@@ -455,7 +426,6 @@ struct EntryGoals<'a, 'model> {
 fn check_entry_goals<R: PlanRules>(
     goals: EntryGoals<'_, '_>,
     rules: &mut R,
-    visits: &mut CheckVisits,
     exec: &mut EvalContext<'_>,
     weighted: Option<(&weighted_timed::Timing, &[Option<CheckedWeightedCell>])>,
     mut dense_regions: Option<&mut [Option<super::timed_regions::Regions>]>,
@@ -492,7 +462,7 @@ fn check_entry_goals<R: PlanRules>(
                     .as_mut()
                     .and_then(|regions| regions.get_mut(index)?.take()),
             };
-            let Some(value) = timed_value(system, rules, timed_entry, visits, exec)? else {
+            let Some(value) = timed_value(system, rules, timed_entry, exec)? else {
                 return reject(CertificateRule::Closure, index);
             };
             value
@@ -626,14 +596,13 @@ fn check_deterministic_successors<R: PlanRules>(
         entries,
         states,
         steps,
-        visits,
         exec,
         mut dense_regions,
     } = request;
     let native = rules.native_operations();
     let mut derived = Vec::new();
     if let Some(operations) = &native {
-        let candidates = native_candidates(system, entry, operations, rules, visits, exec)?;
+        let candidates = native_candidates(system, entry, operations, rules, exec)?;
         let prefix = PlanView {
             states,
             steps,
@@ -708,9 +677,7 @@ fn check_deterministic_successors<R: PlanRules>(
     };
     let mut records = 0_usize;
     for (_, step, state) in derived {
-        if native.is_none() {
-            visits.admit(&*exec)?;
-        }
+        exec.poll().map_err(kernel_cause)?;
         let region = if dense_regions.is_some() {
             let Some(region) =
                 viable_dense_child(system, rules, states, steps, (&step, &state), exec)?
@@ -860,15 +827,13 @@ impl NativeCandidate {
     }
 }
 
-/// Walk the native candidates of `entry` and keep each completed one. Every
-/// completed candidate is one visit against `max_check_work`.
+/// Walk the native candidates of `entry` and keep each completed one.
 #[implements("FR-1012-AC-19", "FR-090-AC-27")]
 fn native_candidates<R: PlanRules>(
     system: &ModelSystem<'_>,
     entry: &Entry,
     operations: &[(filament_exact::EffectiveId, String)],
     rules: &R,
-    visits: &mut CheckVisits,
     exec: &mut EvalContext<'_>,
 ) -> Result<Vec<NativeCandidate>, PlanStopCause> {
     use fsl_eval::simulation::model::{
@@ -887,7 +852,7 @@ fn native_candidates<R: PlanRules>(
             state,
             outcome,
         } => {
-            let kept = visits.admit(&parts).and_then(|()| {
+            let kept = parts.bounds().poll().map_err(kernel_cause).and_then(|()| {
                 let candidate = NativeCandidate::copy(
                     system, transition, outcome, receiver, arguments, state, &parts,
                 )?;
@@ -996,7 +961,6 @@ struct ProbabilisticSuccessorContext<'a, 's, 'exec, R> {
     states: &'a [ModelSimState],
     steps: &'a [PlanStep],
     certificate: &'a Certificate,
-    visits: &'a mut CheckVisits,
     exec: &'a mut EvalContext<'exec>,
     limits: PlanSearchLimits,
 }
@@ -1021,7 +985,6 @@ fn check_probabilistic_successors<R: PlanRules>(
         states,
         steps,
         certificate,
-        visits,
         exec,
         limits,
     } = context;
@@ -1040,7 +1003,7 @@ fn check_probabilistic_successors<R: PlanRules>(
             let Some(state) = history.states.last() else {
                 return Ok(false);
             };
-            visits.admit(&*exec)?;
+            exec.poll().map_err(kernel_cause)?;
             let Some(actions) = checked_distribution(super::distribution::actions_at_with_guards(
                 system,
                 state,
@@ -1081,7 +1044,7 @@ fn check_probabilistic_successors<R: PlanRules>(
         return Ok(entry.successors.is_empty());
     };
     for action in actions {
-        visits.admit(&*exec)?;
+        exec.poll().map_err(kernel_cause)?;
         let Some(draw) = action.draws.first() else {
             continue;
         };
@@ -1681,7 +1644,6 @@ fn timed_value<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
     timed: TimedEntry<'_>,
-    visits: &mut CheckVisits,
     exec: &mut EvalContext<'_>,
 ) -> Result<Option<Option<Rational>>, PlanStopCause> {
     let TimedEntry {
@@ -1772,7 +1734,7 @@ fn timed_value<R: PlanRules>(
     };
     let mut best: Option<Rational> = None;
     for (delays, elapsed, _) in schedules {
-        visits.admit(&*exec)?;
+        exec.poll().map_err(kernel_cause)?;
         let mut scheduled = Vec::new();
         exact_ops::growth(&mut scheduled, steps.len(), &*exec).map_err(kernel_cause)?;
         for (step, delay) in steps.iter().zip(delays) {

@@ -372,7 +372,7 @@ pub(super) fn read(
 
 pub(super) fn settled(declaration: &PlannerDeclaration, request: &Value) -> PlannerResult {
     let read = read(declaration, request).expect("the request is admitted");
-    settle_declared(declaration, &read, Budget::default()).expect("the item settles")
+    settle_declared(declaration, &read).expect("the item settles")
 }
 
 pub(super) fn refusal(
@@ -894,7 +894,7 @@ fn trust_is_the_weakest_deciding_premise_and_certified_is_never_read_from_bytes(
         &limits,
     )
     .expect("admitted");
-    let trusted = settle_declared(&declaration, &admitted, Budget::default()).expect("settles");
+    let trusted = settle_declared(&declaration, &admitted).expect("settles");
     assert_eq!(trusted.value, PlannerValue::Proved);
     assert_eq!(trusted.certification, Some(Certification::Trusted));
 
@@ -928,43 +928,11 @@ fn trust_is_the_weakest_deciding_premise_and_certified_is_never_read_from_bytes(
             }
         }
     }
-    let certified = settle_declared(&declaration, &in_process, Budget::default()).expect("settles");
+    let certified = settle_declared(&declaration, &in_process).expect("settles");
     assert_eq!(certified.certification, Some(Certification::Certified));
 }
 
 // ---- case 9; FR-492-AC-9 ---------------------------------------------------
-
-#[trace("FSpec-TC-986", "FSpec-FR-492-AC-9")]
-#[trace("TC-1329", "FR-529-AC-4")]
-#[test]
-fn a_work_budget_below_the_slot_count_settles_incomplete_naming_max_work() {
-    let declaration = declaration();
-    let mut request = request_for(&declaration);
-    request["limits"] = json!({"max_work": 2});
-    let result = settled(&declaration, &request);
-    assert_eq!(result.value, PlannerValue::Incomplete);
-    let wire = result.to_wire().expect("wire");
-    assert_eq!(wire["value"], "incomplete");
-    assert_eq!(wire["basis"], "unavailable");
-    assert_eq!(
-        wire["cause"],
-        json!({
-            "type": "limit-reached",
-            "limit": "max_work",
-            "value": 2,
-            "setting": "planner.max_work",
-        })
-    );
-    // A budget equal to the slot count completes.
-    request["limits"] = json!({"max_work": 7});
-    assert_eq!(settled(&declaration, &request).value, PlannerValue::Proved);
-    // The other stops stay distinct: unsupported and an exhausted premise
-    // bound are the slot's own causes, not `max_work`.
-    assert_ne!(
-        settled(&declaration, &request).value,
-        PlannerValue::Incomplete
-    );
-}
 
 // ---- FSpec FR-331-AC-65: the producer's guard cause --------------------------
 
@@ -1217,7 +1185,7 @@ fn a_model_claim_naming_an_unsupplied_assumption_is_premise_unproved() {
         panic!("the model claim is filled");
     };
     claim.model_claim_assumptions = ["Fair".to_owned()].into();
-    let result = settle_declared(&declaration, &admitted, Budget::default()).expect("settles");
+    let result = settle_declared(&declaration, &admitted).expect("settles");
     assert_eq!(result.value, PlannerValue::Inconclusive);
     assert_eq!(
         premise(&result),
@@ -1235,7 +1203,7 @@ fn a_model_claim_naming_an_unsupplied_assumption_is_premise_unproved() {
         panic!("the model claim is filled");
     };
     claim.model_claim_assumptions = ["Fair".to_owned()].into();
-    let result = settle_declared(&declaration, &admitted, Budget::default()).expect("settles");
+    let result = settle_declared(&declaration, &admitted).expect("settles");
     assert_eq!(result.value, PlannerValue::Proved);
 }
 
@@ -1432,17 +1400,6 @@ fn the_document_and_its_members_are_checked_first() {
     let mut role = request_for(&declaration);
     role["item"]["role"] = json!("composition");
     assert_eq!(refusal(&declaration, &role), invalid("/item/role"));
-    let mut limits = request_for(&declaration);
-    limits["limits"] = json!({"max_work": "many"});
-    assert_eq!(
-        refusal(&declaration, &limits),
-        (
-            "invalid_runtime_input",
-            "wrong-value-kind",
-            "/limits/max_work".to_owned()
-        )
-    );
-
     let tight = ReadLimits { input_bytes: 8 };
     let over = read_declared(
         &declaration,
@@ -1600,25 +1557,24 @@ fn incomplete_schedulability_entries_read_and_bind_task_search_frontiers() {
             "expanded": false
         }],
         "edges": [],
-        "frontier": [{"node": 0, "reason": "work-limit", "open": ["successors"]}],
-        "limit": {"type": "limit-reached", "limit": "max_work", "value": 1, "setting": "max_work"}
+        "frontier": [{"node": 0, "reason": "unresolved-choice", "open": ["demand"]}]
     });
     let entry = with(
         base("incomplete"),
         json!({
             "kind": "schedulability",
-            "cause": {"type": "limit-reached", "limit": "max_work", "value": 1, "setting": "max_work"},
+            "cause": {"type": "bounded-search-incomplete", "reason": "unresolved-dynamics"},
             "task_search": search
         }),
     );
     let read = read_entry(&entry, 0, ProviderParty::FirstParty).expect("task search reads");
     let evidence = read.task_search.expect("task search is retained");
     assert_eq!(evidence.nodes.len(), 1);
-    assert_eq!(evidence.frontier[0].reason, "work-limit");
-    assert_eq!(evidence.limit.expect("limit evidence").value, 1);
+    assert_eq!(evidence.frontier[0].reason, "unresolved-choice");
+    assert!(evidence.limit.is_none());
 
     let mut mismatched = entry.clone();
-    mismatched["task_search"]["limit"]["value"] = json!(2);
+    mismatched["cause"] = json!({"type": "timed-out"});
     assert_eq!(
         entry_defect(&mismatched, ProviderParty::FirstParty).0,
         "/task_search"

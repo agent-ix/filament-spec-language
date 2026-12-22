@@ -482,22 +482,6 @@ fn an_unregistered_backend_settles_the_item_unsupported_naming_the_capability() 
     sibling_settles_unchanged(&source);
 }
 
-#[trace("TC-1329", "FR-529-AC-4")]
-#[trace("FSpec-TC-986", "FSpec-FR-492-AC-9")]
-#[test]
-fn an_exhausted_work_budget_settles_the_item_incomplete_naming_max_work() {
-    let (source, chain) = liveness_chain();
-    let mut request = positive(&chain);
-    request["limits"] = json!({"max_work": 2});
-    let result = chain.settled(&request);
-    assert_eq!(result.value, PlannerValue::Incomplete);
-    let wire = result.to_wire().expect("wire");
-    assert_eq!(wire["cause"]["type"], "limit-reached");
-    assert_eq!(wire["cause"]["limit"], "max_work");
-    assert_eq!(wire["cause"]["setting"], "planner.max_work");
-    sibling_settles_unchanged(&source);
-}
-
 // ---- FR-529-AC-6, AC-7: admission ---------------------------------------------
 
 #[trace("TC-1329", "FR-529-AC-6")]

@@ -619,16 +619,6 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
     assert_eq!(result.value, PlannerValue::Inconclusive);
     assert_eq!(premise(&result).map(|(slot, _)| slot), Some(SENDS as u64));
 
-    // An exhausted budget.
-    let mut exhausted = positive(&chain);
-    exhausted["limits"] = json!({"max_work": 2});
-    let result = chain.settled(&exhausted);
-    assert_eq!(result.value, PlannerValue::Incomplete);
-    assert_eq!(
-        result.to_wire().expect("wire")["cause"]["limit"],
-        "max_work"
-    );
-
     // An unsupported rule: `interface` derives a FR-331 `composition` request
     // item, and with no composition-capable backend registered its candidate
     // set is empty (FSpec FR-348-AC-4).

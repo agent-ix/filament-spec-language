@@ -11,25 +11,14 @@ use fsl_eval::simulation::model::{
     TaskProductMoveRefusal, TaskProductState, TaskProductStateKeyRefusal, TaskProductSystem,
     TaskProductTrace, TaskProductTraceStep, TimedStop,
 };
-use fsl_foundation::stop_record::StopClass;
-use fsl_foundation::Setting;
 
-use super::search::counted;
 use crate::numbers::Numbers;
 
-/// The effective work budget for one task-product search.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TaskProductSearchLimits {
-    /// Product nodes expanded, including source and scheduler successor
-    /// enumeration.
-    pub max_work: u64,
-}
-
 /// Why the dedicated task-product search returned no settled result.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TaskProductSearchStop {
-    /// The configured task-product expansion budget was reached.
-    WorkLimit(u64),
+    /// The route stopped at a cooperative poll.
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// A continuous demand or jitter choice needs bounded path selection.
     UnresolvedChoice,
     /// A due task release cannot be materialized because every candidate
@@ -91,6 +80,9 @@ pub enum TaskProductSearchOutcome {
 /// Why a task-product request could not enter the dedicated search.
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum TaskProductSearchRefusal {
+    /// The route stopped during a cooperative search poll.
+    #[error("the task-product search stopped at a route poll")]
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// A product node could not be encoded for coverage.
     #[error("a task-product state has no canonical finite key")]
     StateKey(#[from] TaskProductStateKeyRefusal),
@@ -127,7 +119,6 @@ struct LassoVisit {
 /// of a miss.
 pub fn check_task_product(
     product: &TaskProductSystem<'_, '_>,
-    limits: TaskProductSearchLimits,
     ctx: &mut EvalContext<'_>,
 ) -> Result<TaskProductSearchOutcome, TaskProductSearchRefusal> {
     let cancel = ctx.bounds().cancel();
@@ -136,9 +127,18 @@ pub fn check_task_product(
     }
     let builder = ctx.builder().clone();
     let num = Numbers::under(ctx.bounds(), &builder);
-    let configured_work = limits.max_work;
-    let (preferred_refutation, preferred_work) =
-        preferred_refutation(product, configured_work, ctx)?;
+    let preferred_refutation = match preferred_refutation(product, ctx) {
+        Ok(result) => result,
+        Err(TaskProductSearchRefusal::Stopped(stop)) => {
+            return Ok(TaskProductSearchOutcome::Stopped {
+                cause: TaskProductSearchStop::Stopped(stop),
+                frontier: Vec::new(),
+                expanded: 0,
+                transitions: 0,
+            })
+        }
+        Err(error) => return Err(error),
+    };
     if let Some(refutation) = preferred_refutation {
         return Ok(TaskProductSearchOutcome::Refuted(refutation));
     }
@@ -153,6 +153,7 @@ pub fn check_task_product(
         .into_iter()
         .enumerate()
     {
+        ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
         queue.push(
             &num,
             Pending {
@@ -173,6 +174,14 @@ pub fn check_task_product(
     let mut transitions = 0_u64;
     let mut unresolved = Vec::new();
     while let Some(mut pending) = queue.pop_earliest() {
+        if let Err(stop) = ctx.poll() {
+            return Ok(TaskProductSearchOutcome::Stopped {
+                cause: TaskProductSearchStop::Stopped(stop),
+                frontier: unresolved,
+                expanded,
+                transitions,
+            });
+        }
         if cancel.poll() {
             return Ok(cancelled(cancel));
         }
@@ -188,7 +197,26 @@ pub fn check_task_product(
             // self-loop can close the lasso before the next periodic release
             // and put that activation in the loop instead of the miss stem.
             let activation_due = match product.source_steps(&pending.state, ctx) {
-                Ok(steps) => steps.iter().any(|step| !step.activations.is_empty()),
+                Ok(steps) => {
+                    let mut due = false;
+                    for step in &steps {
+                        ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
+                        due |= !step.activations.is_empty();
+                    }
+                    due
+                }
+                Err(TaskProductMoveRefusal::TimedSource(
+                    fsl_eval::simulation::model::TimedStop::PredicateStopped(stop),
+                )) => return Err(TaskProductSearchRefusal::TimedSource(
+                    fsl_eval::simulation::model::TimedStop::PredicateStopped(stop),
+                )),
+                Err(TaskProductMoveRefusal::TimedSource(
+                    fsl_eval::simulation::model::TimedStop::Expansion(expansion),
+                )) if expansion.kernel.is_some() => {
+                    return Err(TaskProductSearchRefusal::TimedSource(
+                        fsl_eval::simulation::model::TimedStop::Expansion(expansion),
+                    ));
+                }
                 Err(_) => true,
             };
             if !activation_due && !queue_cap_blocked {
@@ -234,52 +262,43 @@ pub fn check_task_product(
                 stop: TaskProductSearchStop::QueueOverflow,
             });
         }
-        if let Err(stop) = counted(ctx.route(), Setting::TaskProductMaxWork, configured_work) {
-            let frontier = std::iter::once(TaskProductSearchFrontier {
-                state_key: key,
-                depth: pending.depth,
-                trace: pending.trace,
-                final_delay: pending.delay_since_step,
-                stop: TaskProductSearchStop::WorkLimit(configured_work),
-            })
-            .chain(unresolved)
-            .collect();
-            if stop.cause.class() == StopClass::Interrupted {
-                return Ok(cancelled(cancel));
-            }
-            return Ok(TaskProductSearchOutcome::Stopped {
-                cause: TaskProductSearchStop::WorkLimit(configured_work),
-                frontier,
-                expanded: preferred_work.saturating_add(expanded),
-                transitions,
-            });
-        }
         expanded = expanded.saturating_add(1);
         match product.source_steps(&pending.state, ctx) {
             Ok(steps) => {
-                let source_key = product
-                    .source()
-                    .state_key(pending.state.source(), ctx)
-                    .ok();
-                let same_source = |step: &fsl_eval::simulation::model::TaskProductSourceStep,
-                                   ctx: &EvalContext<'_>| {
-                    source_key.as_ref().is_some_and(|key| {
-                        product
-                            .source()
-                            .state_key(step.state.source(), ctx)
-                            .ok()
-                            .as_ref()
-                            == Some(key)
-                    })
+                let source_key = match product.source().state_key(pending.state.source(), ctx) {
+                    Ok(key) => Some(key),
+                    Err(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)) => {
+                        return Err(TaskProductSearchRefusal::StateKey(
+                            TaskProductStateKeyRefusal::Stopped(stop),
+                        ));
+                    }
+                    Err(_) => None,
                 };
-                let canonical_release = steps
-                    .iter()
-                    .filter(|step| step.activations.len() == 1)
-                    .filter(|step| same_source(step, ctx))
-                    .map(|step| step.activations[0].task.as_str())
-                    .min()
-                    .map(str::to_owned);
+                let mut canonical_release: Option<String> = None;
+                for step in &steps {
+                    ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
+                    let same_source = if step.activations.len() == 1 {
+                        match product.source().state_key(step.state.source(), ctx) {
+                            Ok(key) => source_key.as_ref() == Some(&key),
+                            Err(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)) => {
+                                return Err(TaskProductSearchRefusal::StateKey(
+                                    TaskProductStateKeyRefusal::Stopped(stop),
+                                ));
+                            }
+                            Err(_) => false,
+                        }
+                    } else {
+                        false
+                    };
+                    if same_source {
+                        let task = step.activations[0].task.as_str();
+                        if canonical_release.as_ref().map_or(true, |best| task < best) {
+                            canonical_release = Some(task.to_owned());
+                        }
+                    }
+                }
                 for step in steps {
+                    ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
                     if step.activations.len() == 1
                         && canonical_release.as_ref().is_some_and(|canonical| {
                             step.activations[0].task.as_str() != canonical
@@ -304,6 +323,7 @@ pub fn check_task_product(
                     if !identities.is_empty() {
                         let mut trace = pending.trace.clone();
                         for (index, identity) in identities.iter().cloned().enumerate() {
+                            ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
                             trace.steps.push(TaskProductTraceStep {
                                 delay: if index == 0 {
                                     pending.delay_since_step.clone()
@@ -349,6 +369,7 @@ pub fn check_task_product(
             .map_err(stopped)?;
         let scheduler_idle = scheduler_steps.is_empty();
         for step in scheduler_steps {
+            ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
             let mut trace = pending.trace.clone();
             trace.steps.push(TaskProductTraceStep {
                 delay: pending.delay_since_step.clone(),
@@ -370,6 +391,7 @@ pub fn check_task_product(
             .next_event_delays(&pending.state, ctx)
             .map_err(TaskProductSearchRefusal::TimedSource)?;
         for delay in &delays {
+            ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
             let Some(state) = product
                 .delay(&pending.state, delay, ctx)
                 .map_err(TaskProductSearchRefusal::TimedSource)?
@@ -405,7 +427,7 @@ pub fn check_task_product(
                 .is_quiescent(pending.state.source().discrete(), ctx)
                 .map_err(TaskProductSearchRefusal::TimedSource)?
         {
-            let positive_delay = match earliest(&num, &delays)? {
+            let positive_delay = match earliest(&num, &delays, ctx)? {
                 Some(bound) => {
                     let two = num.count(2).map_err(stopped)?;
                     num.div(bound, &two).map_err(stopped)?
@@ -427,18 +449,44 @@ pub fn check_task_product(
                 transition: fsl_foundation::task_transition::TaskProductTransition::TerminalStutter,
             });
             trace.lasso_entry = Some(entry);
-            if product.replay_trace_states(&trace, ctx).is_ok() {
-                return Ok(TaskProductSearchOutcome::Refuted(
-                    TaskProductSearchRefutation { trace },
-                ));
+            match product.replay_trace_states(&trace, ctx) {
+                Ok(_) => {
+                    return Ok(TaskProductSearchOutcome::Refuted(
+                        TaskProductSearchRefutation { trace },
+                    ));
+                }
+                Err(fsl_eval::simulation::model::TaskProductReplayRefusal::TimedSource(
+                    TimedStop::PredicateStopped(stop),
+                )) => {
+                    return Err(TaskProductSearchRefusal::TimedSource(
+                        TimedStop::PredicateStopped(stop),
+                    ));
+                }
+                Err(fsl_eval::simulation::model::TaskProductReplayRefusal::TimedSource(
+                    TimedStop::Expansion(expansion),
+                )) if expansion.kernel.is_some() => {
+                    return Err(TaskProductSearchRefusal::TimedSource(
+                        TimedStop::Expansion(expansion),
+                    ));
+                }
+                Err(_) => {}
             }
         }
     }
+    let mut queue_cap = false;
+    for frontier in &unresolved {
+        if let Err(stop) = ctx.poll() {
+            return Ok(TaskProductSearchOutcome::Stopped {
+                cause: TaskProductSearchStop::Stopped(stop),
+                frontier: unresolved,
+                expanded,
+                transitions,
+            });
+        }
+        queue_cap |= frontier.stop == TaskProductSearchStop::QueueOverflow;
+    }
     Ok(TaskProductSearchOutcome::Stopped {
-        cause: if unresolved
-            .iter()
-            .any(|frontier| frontier.stop == TaskProductSearchStop::QueueOverflow)
-        {
+        cause: if queue_cap {
             TaskProductSearchStop::QueueOverflow
         } else if unresolved.is_empty() {
             TaskProductSearchStop::RegionClosureRequired
@@ -446,7 +494,7 @@ pub fn check_task_product(
             TaskProductSearchStop::UnresolvedChoice
         },
         frontier: unresolved,
-        expanded: preferred_work.saturating_add(expanded),
+        expanded,
         transitions,
     })
 }
@@ -460,43 +508,38 @@ fn cancelled(cancel: &Cancel) -> TaskProductSearchOutcome {
     }
 }
 
-/// The canonical refutation tried first when every task has a fixed work
-/// demand and no jitter; otherwise nothing is tried and no work is spent.
+/// The canonical refutation tried first when every task has a fixed demand
+/// and no jitter.
 fn preferred_refutation(
     product: &TaskProductSystem<'_, '_>,
-    configured_work: u64,
     ctx: &mut EvalContext<'_>,
-) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
-    if product.plan().has_fixed_work_demand()
-        && product
-            .plan()
-            .task_set
-            .tasks()
-            .iter()
-            .all(|task| task.jitter().is_zero())
-    {
-        canonical_refutation(product, configured_work, configured_work.min(512), ctx)
+) -> Result<Option<TaskProductSearchRefutation>, TaskProductSearchRefusal> {
+    let mut no_jitter = true;
+    for task in product.plan().task_set.tasks() {
+        ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
+        no_jitter &= task.jitter().is_zero();
+    }
+    if product.plan().has_fixed_work_demand() && no_jitter {
+        canonical_refutation(product, ctx)
     } else {
-        Ok((None, 0))
+        Ok(None)
     }
 }
 
 fn canonical_refutation(
     product: &TaskProductSystem<'_, '_>,
-    configured_work: u64,
-    budget: u64,
     ctx: &mut EvalContext<'_>,
-) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
+) -> Result<Option<TaskProductSearchRefutation>, TaskProductSearchRefusal> {
     let builder = ctx.builder().clone();
     let num = Numbers::under(ctx.bounds(), &builder);
     let zero = held(&num, num.zero().map_err(stopped)?)?;
-    let mut work = 0_u64;
     for (initial_state, mut state) in product
         .initial(ctx)
         .map_err(TaskProductSearchRefusal::TimedSource)?
         .into_iter()
         .enumerate()
     {
+        ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
         let mut trace = TaskProductTrace {
             initial_state,
             steps: Vec::new(),
@@ -505,27 +548,31 @@ fn canonical_refutation(
         let mut delay_since_step = zero.clone();
         let mut pre_miss = BTreeSet::new();
         let mut lasso_history = Vec::<LassoVisit>::new();
-        while work < budget {
-            if counted(ctx.route(), Setting::TaskProductMaxWork, configured_work).is_err() {
-                return Ok((None, work));
-            }
-            work = work.saturating_add(1);
+        loop {
+            ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
             let queue_cap_blocked = product
                 .queue_cap_blocked(&state, ctx)
                 .map_err(TaskProductSearchRefusal::TimedSource)?;
             if state.deadline_missed() && delay_since_step.is_zero() && !queue_cap_blocked {
-                let activation_due = product
-                    .source_steps(&state, ctx)
-                    .map_err(|_| TaskProductSearchRefusal::ProductExpansion)?
-                    .iter()
-                    .any(|step| !step.activations.is_empty());
+                let steps = match product.source_steps(&state, ctx) {
+                    Ok(steps) => steps,
+                    Err(TaskProductMoveRefusal::TimedSource(stop)) => {
+                        return Err(TaskProductSearchRefusal::TimedSource(stop));
+                    }
+                    Err(_) => return Err(TaskProductSearchRefusal::ProductExpansion),
+                };
+                let mut activation_due = false;
+                for step in &steps {
+                    ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
+                    activation_due |= !step.activations.is_empty();
+                }
                 if !activation_due {
                     let key = product.lasso_state_key(&state, ctx)?;
                     if let Some(position) =
-                        lasso_return(&num, &lasso_history, &key, state.now())?
+                        lasso_return(&num, &lasso_history, &key, state.now(), ctx)?
                     {
                         trace.lasso_entry = Some(position);
-                        return Ok((Some(TaskProductSearchRefutation { trace }), work));
+                        return Ok(Some(TaskProductSearchRefutation { trace }));
                     }
                     lasso_history.push(LassoVisit {
                         state_key: key,
@@ -562,15 +609,21 @@ fn canonical_refutation(
                     return Err(TaskProductSearchRefusal::TimedSource(stop));
                 }
             };
-            let mut activating = source_steps
-                .iter()
-                .filter(|step| !step.activations.is_empty())
-                .collect::<Vec<_>>();
-            activating
-                .sort_by(|left, right| left.activations[0].task.cmp(&right.activations[0].task));
-            if let Some(step) = activating.first() {
+            let mut activating = None;
+            for step in &source_steps {
+                ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
+                if !step.activations.is_empty()
+                    && activating.map_or(true, |best: &fsl_eval::simulation::model::TaskProductSourceStep| {
+                        step.activations[0].task < best.activations[0].task
+                    })
+                {
+                    activating = Some(step);
+                }
+            }
+            if let Some(step) = activating {
                 let identities = step.transitions();
                 for (index, identity) in identities.into_iter().enumerate() {
+                    ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
                     trace.steps.push(TaskProductTraceStep {
                         delay: if index == 0 {
                             delay_since_step.clone()
@@ -590,6 +643,7 @@ fn canonical_refutation(
                 .next_event_delays(&state, ctx)
                 .map_err(TaskProductSearchRefusal::TimedSource)?
             {
+                ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
                 if let Some(next) = product
                     .delay(&state, &delay, ctx)
                     .map_err(TaskProductSearchRefusal::TimedSource)?
@@ -607,11 +661,8 @@ fn canonical_refutation(
                 num.add(&delay_since_step, &delay).map_err(stopped)?,
             )?;
         }
-        if work >= budget {
-            break;
-        }
     }
-    Ok((None, work))
+    Ok(None)
 }
 
 /// The trace position of the latest earlier visit of `key` at a time before
@@ -621,8 +672,10 @@ fn lasso_return(
     history: &[LassoVisit],
     key: &[u8],
     now: &Rational,
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<usize>, TaskProductSearchRefusal> {
     for visit in history.iter().rev() {
+        ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
         if visit.state_key == key && num.greater(now, &visit.now).map_err(stopped)? {
             return Ok(Some(visit.trace_position));
         }
@@ -634,9 +687,11 @@ fn lasso_return(
 fn earliest<'d>(
     num: &Numbers<'_>,
     delays: &'d [Rational],
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<&'d Rational>, TaskProductSearchRefusal> {
     let mut least: Option<&Rational> = None;
     for delay in delays {
+        ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
         least = match least {
             Some(held) if num.order(held, delay).map_err(stopped)? != Ordering::Greater => {
                 Some(held)

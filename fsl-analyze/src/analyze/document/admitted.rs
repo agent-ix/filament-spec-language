@@ -597,7 +597,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         dependencies: &fsl_replay::planner::DependencyGraphs,
         bytes: &[u8],
         limits: &fsl_replay::planner::ReadLimits,
-        budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::PlannerResult, CompositionSettlementRefusal> {
         let request = self.read_source_composition_bound(
             request_index,
@@ -605,10 +604,9 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             dependencies,
             bytes,
             limits,
-            budget,
         )?;
         request
-            .settle_bound(budget, self.selection.certification)
+            .settle_bound(self.selection.certification)
             .map_err(|error| match error {
                 fsl_replay::planner::SettleRefusal::Contextual(error) => {
                     self.context_refusal(*error)
@@ -625,7 +623,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         dependencies: &fsl_replay::planner::DependencyGraphs,
         bytes: &[u8],
         limits: &fsl_replay::planner::ReadLimits,
-        budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::SettlementRequest, CompositionSettlementRefusal> {
         let declaration = self.bound_source_declaration(request_index, package, dependencies)?;
         let (bounds, storage, identity_limits) = self.planner_resources()?;
@@ -635,7 +632,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             declaration,
             bytes,
             limits,
-            budget,
             fsl_replay::planner::AccountingContext::new(bounds, storage, identity_limits),
         )
         .map_err(|error| self.context_refusal(error))
@@ -676,7 +672,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     ///
     /// # Errors
     /// Preserves original package declaration, accounting, request and settlement
-    /// refusals with the same policy and independent planner budget.
+    /// refusals with the same policy and retained route context.
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn settle_composition_bound_admitted(
@@ -686,7 +682,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         dependencies: &fsl_replay::planner::DependencyGraphs,
         bytes: &[u8],
         limits: &fsl_replay::planner::ReadLimits,
-        budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::PlannerResult, CompositionSettlementRefusal> {
         let request = self.read_admitted_composition_bound(
             request_index,
@@ -694,10 +689,9 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             dependencies,
             bytes,
             limits,
-            budget,
         )?;
         request
-            .settle_bound(budget, self.selection.certification)
+            .settle_bound(self.selection.certification)
             .map_err(|error| match error {
                 fsl_replay::planner::SettleRefusal::Contextual(error) => {
                     self.context_refusal(*error)
@@ -714,7 +708,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         dependencies: &fsl_replay::planner::DependencyGraphs,
         bytes: &[u8],
         limits: &fsl_replay::planner::ReadLimits,
-        budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::SettlementRequest, CompositionSettlementRefusal> {
         let declaration = self.bound_admitted_declaration(request_index, package, dependencies)?;
         let (bounds, storage, identity_limits) = self.planner_resources()?;
@@ -724,7 +717,6 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
             declaration,
             bytes,
             limits,
-            budget,
             fsl_replay::planner::AccountingContext::new(&bounds, &storage, identity_limits),
         )
         .map_err(|error| self.context_refusal(error))
@@ -772,16 +764,8 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         dependencies: &fsl_replay::planner::DependencyGraphs,
         bytes: &[u8],
         limits: &fsl_replay::planner::ReadLimits,
-        budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::SettlementRequest, CompositionSettlementRefusal> {
-        self.read_source_composition_bound(
-            request_index,
-            package,
-            dependencies,
-            bytes,
-            limits,
-            budget,
-        )
+        self.read_source_composition_bound(request_index, package, dependencies, bytes, limits)
     }
 
     /// Admit through the original admitted factory without executing settlement.
@@ -793,23 +777,15 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         dependencies: &fsl_replay::planner::DependencyGraphs,
         bytes: &[u8],
         limits: &fsl_replay::planner::ReadLimits,
-        budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::SettlementRequest, CompositionSettlementRefusal> {
-        self.read_admitted_composition_bound(
-            request_index,
-            package,
-            dependencies,
-            bytes,
-            limits,
-            budget,
-        )
+        self.read_admitted_composition_bound(request_index, package, dependencies, bytes, limits)
     }
 
     /// Author structural keys from the same original source-bound factory as settlement.
     /// No supplied pair or settlement result enters this test-only path.
     ///
     /// # Errors
-    /// Preserves original owner, declaration and cumulative budget refusals.
+    /// Preserves original owner, declaration and cumulative accounting refusals.
     #[cfg(feature = "test-support")]
     pub fn source_composition_for_authoring(
         &self,
@@ -823,7 +799,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// Author structural keys from the same authenticated package factory as settlement.
     ///
     /// # Errors
-    /// Preserves original owner, declaration and cumulative budget refusals.
+    /// Preserves original owner, declaration and cumulative accounting refusals.
     #[cfg(feature = "test-support")]
     pub fn admitted_composition_for_authoring(
         &self,

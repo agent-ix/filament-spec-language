@@ -1113,9 +1113,6 @@ fn leaked_exec() -> &'static mut EvalContext<'static> {
 }
 
 /// The checker's discrete-visit bound under the default search limits.
-fn check_work() -> u64 {
-    PlanSearchLimits::default().get(PlanLimit::MaxCheckWork)
-}
 
 fn limited(limit: PlanLimit, value: u64) -> PlanSearchLimits {
     let mut limits = PlanSearchLimits::default();
@@ -1439,7 +1436,6 @@ fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
         &system,
         vec![],
         &mut exec,
-        check_work(),
     )
     .unwrap();
     assert!(rules.probabilistic());
@@ -2166,7 +2162,6 @@ fn source_policy_acceptance_requires_closed_truth_and_raw_clause_reading() {
             &system,
             vec![node],
             &mut exec,
-            check_work(),
         )
         .expect("the source plan is checked");
         let MonitorStep::Continue(monitor) = rules
@@ -2247,7 +2242,6 @@ fn timed_replay_checks_a_recorded_delay_against_the_native_guard() {
         &system,
         vec![],
         &mut exec,
-        check_work(),
     )
     .unwrap();
     let lengths = PlanLengths::new(1, 1).unwrap();
@@ -2448,7 +2442,6 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
         &system,
         vec![],
         &mut exec,
-        check_work(),
     )
     .expect("the finite source plan admits");
     let result = search_source_for_populations(
@@ -2613,7 +2606,6 @@ fn finite_reference_and_enum_arguments_follow_typed_product_order() {
             &system,
             vec![],
             &mut exec,
-            check_work(),
         )
         .unwrap();
         let result = search_source_for_populations(
@@ -2679,7 +2671,6 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
         &system,
         vec![],
         &mut exec,
-        check_work(),
     )
     .unwrap();
     let result = search_source_for_populations(
@@ -2764,7 +2755,6 @@ fn finite_reference_arguments_over_an_empty_population_have_no_invocations() {
         &system,
         vec![],
         &mut exec,
-        check_work(),
     )
     .unwrap();
     let result = search_source_for_populations(
@@ -3647,7 +3637,6 @@ fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
             &system,
             vec![],
             &mut exec,
-            check_work(),
         )
         .expect("the original plan owner admits");
         assert!(!rules
@@ -3668,7 +3657,6 @@ fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
         &system,
         vec![],
         &mut exec,
-        check_work(),
     )
     .expect("the native reader reaches original expression evaluation");
     let cancel = Cancel::new();
@@ -3717,7 +3705,6 @@ fn lambda_objective_arithmetic_keeps_requested_and_deadline_cancellation() {
         &system,
         vec![],
         &mut exec,
-        check_work(),
     )
     .unwrap();
     let result = search_source(
@@ -3779,7 +3766,6 @@ fn lambda_objective_arithmetic_keeps_requested_and_deadline_cancellation() {
                 &system,
                 vec![],
                 leaked_exec(),
-                check_work(),
             )
             .unwrap();
             let outcome = match operation {
@@ -3828,7 +3814,6 @@ fn lambda_objective_arithmetic_keeps_requested_and_deadline_cancellation() {
             &system,
             vec![],
             &mut cancelled_exec,
-            check_work(),
         )
         .unwrap();
         let mut rules = CancelPotentialAdd {
@@ -3883,7 +3868,6 @@ fn lambda_objective_certificate_rejects_a_forged_accumulated_total() {
             &system,
             vec![],
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         let fault = PlanFault::ForgeAccumulated {
@@ -3940,7 +3924,6 @@ fn lambda_objective_certificate_rejects_a_forged_initial_offset() {
             &system,
             vec![],
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         let fault = PlanFault::ForgeInitialValue {
@@ -3997,7 +3980,6 @@ fn lambda_objective_classification_preserves_whole_plan_terms_and_default_length
             &system,
             vec![],
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         assert_eq!(rules.objective_kind(), kind);
@@ -4181,7 +4163,6 @@ fn native_tick_plan_preparation_keeps_original_period_and_cancellation() {
             &system,
             vec![],
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         let operations = selector
@@ -4235,7 +4216,6 @@ fn native_tick_plan_preparation_keeps_original_period_and_cancellation() {
                 &system,
                 vec![],
                 leaked_exec(),
-                check_work(),
             )
             .unwrap();
             let prepared = reader
@@ -4266,7 +4246,6 @@ fn native_tick_plan_preparation_keeps_original_period_and_cancellation() {
                     &system,
                     vec![],
                     leaked_exec(),
-                    check_work(),
                 )
                 .unwrap();
                 assert!(
@@ -4335,7 +4314,6 @@ fn step_profile_plan_tails_keep_counting_through_search_replay_and_certification
                     &system,
                     vec![node],
                     leaked_exec(),
-                    check_work(),
                 )
                 .expect("the step-profile policy has a plan consumer");
                 let result = search_source_with(
@@ -4440,7 +4418,6 @@ fn step_profile_plan_tails_preserve_certificate_demotion_and_named_limits() {
                     &system,
                     vec![node],
                     leaked_exec(),
-                    check_work(),
                 )
                 .unwrap();
                 let fault = PlanFault::DropSuccessor {
@@ -4518,7 +4495,6 @@ fn step_profile_plan_tails_reject_a_policy_breaking_reported_candidate() {
             &system,
             vec![],
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         let candidate = search_source(
@@ -4557,7 +4533,6 @@ fn step_profile_plan_tails_reject_a_policy_breaking_reported_candidate() {
             &system,
             vec![node],
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         let error = search_source_with(
@@ -4856,7 +4831,6 @@ fn assert_policy_diamond(unit_contracts: bool) {
                 &system,
                 vec![node],
                 leaked_exec(),
-                check_work(),
             )
             .unwrap();
             let result = search_source_with(
@@ -4953,7 +4927,6 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
         &system,
         vec![&world.package.checked().temporal_clauses()[0]],
         leaked_exec(),
-        check_work(),
     )
     .unwrap();
     let result = search_source_with(
@@ -4993,7 +4966,6 @@ fn assert_policy_diamond_forgery(unit_contracts: bool) {
             &system,
             vec![&world.package.checked().temporal_clauses()[0]],
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         let result = search_source_with(
@@ -5034,7 +5006,6 @@ fn positive_source_policy_certificate_rejects_a_substituted_monitor() {
         &system,
         vec![&world.package.checked().temporal_clauses()[0]],
         leaked_exec(),
-        check_work(),
     )
     .unwrap();
     let fault = PlanFault::ForgePolicyStates {
@@ -5097,7 +5068,6 @@ fn positive_source_policy_cancellation_keeps_the_original_session() {
                 &system,
                 vec![node],
                 &mut exec,
-                check_work(),
             )
             .unwrap();
             let MonitorStep::Continue(bytes) = rules.policy_start(0, &initial, &mut exec).unwrap()
@@ -5166,7 +5136,6 @@ fn positive_source_policy_instances_preserve_order_and_cancellation() {
             &system,
             vec![node],
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         let state = system
@@ -5263,7 +5232,6 @@ fn positive_source_policy_stage_boundary_keeps_required_future_forms_explicit() 
             &system,
             vec![node],
             leaked_exec(),
-            check_work(),
         )
         .expect("the supported positive-length policy is admitted");
         assert!(
@@ -5347,7 +5315,6 @@ fn prepared_policy_readers_release_observations_and_read_changed_states() {
         &system,
         vec![node],
         leaked_exec(),
-        check_work(),
     )
     .unwrap();
     let MonitorStep::Continue(before) = rules.policy_start(0, &initial, leaked_exec()).unwrap()
@@ -5396,7 +5363,6 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
         &system,
         vec![node],
         leaked_exec(),
-        check_work(),
     )
     .unwrap();
     let policy = StepPolicy::new(node.clause()).unwrap();
@@ -5445,7 +5411,6 @@ fn prepared_policy_readers_preserve_cold_empty_close_and_malformed_monitors() {
             &system,
             policies.clone(),
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         let result = search_source_with(
@@ -5878,7 +5843,6 @@ fn compact_policy_readers_keep_the_original_identity_refusal() {
             &system,
             vec![node],
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         let actual = rules.policy_start(0, &initial, leaked_exec());
@@ -6019,7 +5983,7 @@ fn independent_fixed_plan_rules_reject_forged_goal_free_answers() {
             checker_stop_cause,
             check_forged_answer,
         );
-        let mut rules = fsl_replay::plan_certificate::CheckedPlanReader::new(&world.package, synthesis, &system, vec![policy], leaked_exec(), check_work()).unwrap();
+        let mut rules = fsl_replay::plan_certificate::CheckedPlanReader::new(&world.package, synthesis, &system, vec![policy], leaked_exec()).unwrap();
         let result = search(&system, &mut TestRoot::new().exec(), &mut rules, &NativePlanOperations, &mut checker, PlanSearchRequest {
             lengths: PlanLengths::new(length, length).unwrap(),
             limits: PlanSearchLimits::default(),
@@ -6101,7 +6065,6 @@ fn independent_dense_plan_rules_reject_flipped_idle_tail_labels() {
             &system,
             vec![policy],
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         let result = fsl_analyze::plan_search::search(
@@ -6169,7 +6132,6 @@ fn an_unbounded_dense_source_window_holds_on_every_divergent_tail() {
         &system,
         vec![policy],
         leaked_exec(),
-        check_work(),
     )
     .unwrap();
     let result = fsl_analyze::plan_search::search(
@@ -6218,7 +6180,6 @@ fn dense_policy_preparation_observes_the_request_cancellation() {
         &system,
         vec![policy],
         &mut exec,
-        check_work(),
     )
     .unwrap();
     assert!(!reader.has_empty_policy_instance(&mut exec).unwrap());
@@ -6299,7 +6260,6 @@ fn independent_tick_checker_rejects_forged_wins_at_wrong_ticks_and_activations()
                 &system,
                 vec![supplied],
                 leaked_exec(),
-                check_work(),
             )
             .unwrap();
             let result = search(
@@ -6465,7 +6425,6 @@ fn independent_counted_checker_requires_the_reported_value_to_have_a_goal() {
             &system,
             vec![&policies[0]],
             leaked_exec(),
-            check_work(),
         )
         .unwrap();
         let result = search(

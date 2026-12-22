@@ -205,7 +205,8 @@ impl super::AnalyzeExecution<'_> {
     ///
     /// # Errors
     /// Returns original typed declaration, request and planner refusals. No caller
-    /// premise supplies binding authority or replenishes native work allowances.
+    /// premise supplies binding authority; admission and settlement share the
+    /// retained native accounting context.
     #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-19")]
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     #[implements("FR-287-AC-15")]
@@ -214,7 +215,6 @@ impl super::AnalyzeExecution<'_> {
         request_index: u64,
         bytes: &[u8],
         limits: &fsl_replay::planner::ReadLimits,
-        budget: fsl_replay::planner::Budget,
     ) -> Result<fsl_replay::planner::PlannerResult, Box<crate::command::RunError>> {
         let dependencies = self.composition_dependency_graphs(request_index)?;
         let fail = |refusal| {
@@ -227,14 +227,7 @@ impl super::AnalyzeExecution<'_> {
         match &self.inputs.package {
             Package::Source(package) => self
                 .admitted
-                .settle_composition_bound(
-                    request_index,
-                    package,
-                    &dependencies,
-                    bytes,
-                    limits,
-                    budget,
-                )
+                .settle_composition_bound(request_index, package, &dependencies, bytes, limits)
                 .map_err(fail),
             Package::Admitted(_, _, _, package) => self
                 .admitted
@@ -244,7 +237,6 @@ impl super::AnalyzeExecution<'_> {
                     &dependencies,
                     bytes,
                     limits,
-                    budget,
                 )
                 .map_err(fail),
         }

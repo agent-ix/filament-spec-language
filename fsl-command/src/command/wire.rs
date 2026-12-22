@@ -405,8 +405,6 @@ pub(super) struct RefinementTransfer {
     pub observations: std::collections::BTreeMap<String, String>,
     #[serde(default, deserialize_with = "from_object_opt")]
     pub premises: Option<TransferPremises>,
-    #[serde(default, deserialize_with = "from_object")]
-    pub limits: TransferLimits,
     #[serde(default, deserialize_with = "from_object_opt")]
     pub observation_limits: Option<fsl_replay::spine::ObservationLimitsWire>,
 }
@@ -429,14 +427,6 @@ pub(super) struct TransferPremises {
     pub refinement: Option<serde_json::Value>,
     #[serde(default, deserialize_with = "from_object")]
     pub claims: std::collections::BTreeMap<String, serde_json::Value>,
-}
-
-/// FR-1030's planner budget.
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct TransferLimits {
-    #[serde(default, deserialize_with = "counter")]
-    pub max_work: Option<u64>,
 }
 
 fn string_list<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Vec<String>, D::Error> {

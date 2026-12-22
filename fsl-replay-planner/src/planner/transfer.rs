@@ -24,16 +24,12 @@ use super::settle::under_policy;
 use super::step_for_step::StepForStep;
 use super::{
     settle::{fairness_value, fold_certifications, label_str},
-    Budget, PlannerCause, PlannerValue,
+    PlannerCause, PlannerValue,
 };
 use fsl_replay_base::proof_result::{
     Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome,
     TransferReason,
 };
-
-/// The work one transfer spends: one unit for each of its two premise slots
-/// (FSpec FR-492 `limits.max_work` counts one unit per slot read).
-const TRANSFER_WORK: u64 = 2;
 
 /// Checked package facts against which a transfer settlement request is
 /// admitted.
@@ -165,11 +161,10 @@ impl SettledTransfer {
 #[implements("FSpec-FR-820-AC-1")]
 pub(crate) fn settle_transfer_facts(
     request: &TransferSettlement,
-    budget: Budget,
     policy: CertificationPolicy,
 ) -> Result<SettledTransfer, super::KeyWireError> {
     let transfer = transfer_record(request)?;
-    let (value, cause, certification) = transfer_decision(request, budget)?;
+    let (value, cause, certification) = transfer_decision(request)?;
     let (value, cause, certification) =
         under_policy(policy, value, cause.map(std::sync::Arc::new), certification);
     let mut result = json!({
@@ -297,11 +292,11 @@ pub fn settle_transfer(
     selection: TransferClauseSelection<'_, '_>,
     premises: [TransferPremise<'_>; 2],
     subjects: &AdmittedTransferSubjects<'_, '_>,
-    budget: Budget,
     policy: CertificationPolicy,
     read: Option<&fsl_package::AdmittedPackageRead<'_>>,
 ) -> Result<SettledTransfer, TransferSettlementRefusal> {
     let TransferClauseSelection { refinement, clause } = selection;
+    subjects.poll()?;
     let graph = package.checker_record();
     if !std::sync::Arc::ptr_eq(&package.shared_graph(), &subjects.package.shared_graph())
         || refinement != &subjects.refinement
@@ -309,6 +304,7 @@ pub fn settle_transfer(
         return Err(TransferSettlementRefusal::Binding("selected subject owner"));
     }
     for premise in premises {
+        subjects.poll()?;
         admit_identity(package, premise.parts().0)?;
     }
     let [refinement_premise, claim_premise] = premises;
@@ -348,18 +344,20 @@ pub fn settle_transfer(
     let abstract_subject =
         serde_json::from_str(&temporal.subject).map_err(TransferSettlementRefusal::Subject)?;
     let identities = [refinement_key.to_wire()?, claim_key.to_wire()?];
-    let node = graph
-        .checked()
-        .temporal_clauses()
-        .iter()
-        .find(|node| node.identity() == clause.node() && node.claim() == clause.origin())
-        .ok_or(super::KeyWireError)?;
-    let mut fairness = node
-        .clause()
-        .fairness()
-        .iter()
-        .map(super::FairnessKey::of)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut selected_node = None;
+    for candidate in graph.checked().temporal_clauses() {
+        subjects.poll()?;
+        if candidate.identity() == clause.node() && candidate.claim() == clause.origin() {
+            selected_node = Some(candidate);
+            break;
+        }
+    }
+    let node = selected_node.ok_or(super::KeyWireError)?;
+    let mut fairness = Vec::new();
+    for constraint in node.clause().fairness() {
+        subjects.poll()?;
+        fairness.push(super::FairnessKey::of(constraint)?);
+    }
     fairness.sort();
     if temporal.fairness != fairness {
         return Err(TransferSettlementRefusal::Binding(
@@ -372,6 +370,7 @@ pub fn settle_transfer(
         claim_premise,
         &abstract_subject,
         abstract_binding,
+        &subjects.bounds,
     )?;
     let (_, subject) = admit_record(
         package,
@@ -379,6 +378,7 @@ pub fn settle_transfer(
         refinement_premise,
         &subject,
         concrete_binding,
+        &subjects.bounds,
     )?;
     let facts = TransferFacts::from_package(package, refinement, clause, subject, identities)?;
     if let Some(refinement) = refinement_record.transfer_context() {
@@ -387,25 +387,47 @@ pub fn settle_transfer(
                 "abstract initial document references",
             ));
         }
-        if abstract_binding.initial.iter().any(|document| {
-            SubjectDocuments::get(&refinement.documents(), document)
+        let mut initial_mismatch = false;
+        for document in &abstract_binding.initial {
+            subjects.poll()?;
+            initial_mismatch |= SubjectDocuments::get(&refinement.documents(), document)
                 != abstract_binding.snapshots.get(document).map(Vec::as_slice)
-                || SubjectDocuments::get(&refinement.documents(), document).is_none()
-        }) {
+                || SubjectDocuments::get(&refinement.documents(), document).is_none();
+            if initial_mismatch {
+                break;
+            }
+        }
+        if initial_mismatch {
             return Err(TransferSettlementRefusal::Binding(
                 "abstract initial document contents",
             ));
         }
     }
-    if declaration.populations().len() != abstract_binding.universes.len()
-            || declaration.populations().iter().any(|row| {
-                let concrete = concrete_binding.universes.iter()
-                    .find(|universe| &universe.population == row.concrete_population());
-                let abstract_universe = abstract_binding.universes.iter()
-                    .find(|universe| &universe.population == row.abstract_population());
-                !matches!((concrete, abstract_universe), (Some(concrete), Some(abstract_universe)) if concrete.keys == abstract_universe.keys)
-            })
-        {
+    let mut population_mismatch = declaration.populations().len() != abstract_binding.universes.len();
+    for row in declaration.populations() {
+        subjects.poll()?;
+        let mut concrete = None;
+        for universe in &concrete_binding.universes {
+            subjects.poll()?;
+            if &universe.population == row.concrete_population() {
+                concrete = Some(universe);
+                break;
+            }
+        }
+        let mut abstract_universe = None;
+        for universe in &abstract_binding.universes {
+            subjects.poll()?;
+            if &universe.population == row.abstract_population() {
+                abstract_universe = Some(universe);
+                break;
+            }
+        }
+        population_mismatch |= !matches!((concrete, abstract_universe), (Some(concrete), Some(abstract_universe)) if concrete.keys == abstract_universe.keys);
+        if population_mismatch {
+            break;
+        }
+    }
+    if population_mismatch {
             return Err(TransferSettlementRefusal::Binding("refinement population mapping"));
         }
     let settled = TransferSettlement::from_settled_facts(
@@ -422,7 +444,7 @@ pub fn settle_transfer(
             ),
         ],
     );
-    settle_transfer_facts(&settled, budget, policy).map_err(TransferSettlementRefusal::Key)
+    settle_transfer_facts(&settled, policy).map_err(TransferSettlementRefusal::Key)
 }
 
 #[implements("FR-1030-AC-13")]
@@ -470,10 +492,11 @@ fn admit_record(
     premise: TransferPremise<'_>,
     subject: &Value,
     binding: &SubjectBinding<'_>,
+    bounds: &filament_exact::Bounds,
 ) -> Result<(bool, Value), TransferSettlementRefusal> {
     let (key, record) = premise.parts();
     let temporal = key.temporal.as_ref().ok_or(super::KeyWireError)?;
-    let selected_subject = selected_subject(package, binding)?;
+    let selected_subject = selected_subject(package, binding, bounds)?;
     if subject != &selected_subject {
         return Err(TransferSettlementRefusal::Binding(
             "original subject selection",
@@ -591,7 +614,11 @@ fn admit_record(
 fn selected_subject(
     package: &CheckedPackage,
     binding: &SubjectBinding<'_>,
+    bounds: &filament_exact::Bounds,
 ) -> Result<Value, TransferSettlementRefusal> {
+    bounds
+        .poll()
+        .map_err(TransferSettlementRefusal::Stopped)?;
     if binding.initial.is_empty()
         || binding
             .initial
@@ -614,30 +641,24 @@ fn selected_subject(
         ));
     }
     let documents = |references: &[fsl_semantics::model::observation::DocumentRef]| {
-        references
-            .iter()
-            .map(|document| json!({"authority":document.authority,"identity":document.identity}))
-            .collect::<Vec<_>>()
+        let mut values = Vec::with_capacity(references.len());
+        for document in references {
+            bounds
+                .poll()
+                .map_err(TransferSettlementRefusal::Stopped)?;
+            values.push(json!({"authority":document.authority,"identity":document.identity}));
+        }
+        Ok::<_, TransferSettlementRefusal>(values)
     };
     Ok(
-        json!({"initial_states":documents(&binding.initial),"universes":documents(&binding.universe_selectors),"proof_bounds":[]}),
+        json!({"initial_states":documents(&binding.initial)?,"universes":documents(&binding.universe_selectors)?,"proof_bounds":[]}),
     )
 }
 
 #[implements("FSpec-FR-820-AC-1")]
 fn transfer_decision(
     request: &TransferSettlement,
-    budget: Budget,
 ) -> Result<(PlannerValue, Option<PlannerCause>, Option<Certification>), super::KeyWireError> {
-    if budget.max_work < TRANSFER_WORK {
-        return Ok((
-            PlannerValue::Incomplete,
-            Some(PlannerCause::WorkLimit {
-                value: budget.max_work,
-            }),
-            None,
-        ));
-    }
     if !request.step_for_step.holds() {
         if let Some(operator) = &request.fragment_operator {
             return Ok(not_preserving(TransferReason::Fragment {

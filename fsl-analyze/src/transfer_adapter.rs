@@ -495,8 +495,6 @@ pub struct TransferRouteInput<'a> {
     supplied_refinement: Option<&'a Value>,
     /// Optional supplied claim premise results by clause name.
     supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
-    /// Optional planner work limit from the request.
-    max_work: Option<u64>,
     /// Effective caller limits.
     limits: &'a fsl_replay::CallerLimits,
     /// Registered analyzers for premise settlement.
@@ -525,7 +523,6 @@ impl<'a> TransferRouteInput<'a> {
         clauses: &'a [String],
         supplied_refinement: Option<&'a Value>,
         supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
-        max_work: Option<u64>,
         limits: &'a fsl_replay::CallerLimits,
         engines: &'a Engines,
         certification: CertificationPolicy,
@@ -545,7 +542,6 @@ impl<'a> TransferRouteInput<'a> {
             clauses,
             supplied_refinement,
             supplied_claims,
-            max_work,
             limits,
             engines,
             certification,
@@ -581,7 +577,6 @@ pub fn execute_transfer_route(
         clauses,
         supplied_refinement,
         supplied_claims,
-        max_work,
         limits,
         engines,
         certification,
@@ -607,7 +602,6 @@ pub fn execute_transfer_route(
         clauses,
         supplied_refinement,
         supplied_claims,
-        max_work,
         engines,
         transfer_analysis_limits(limits),
         certification,
@@ -642,8 +636,6 @@ pub struct TransferExecutionInput<'a> {
     supplied_refinement: Option<&'a Value>,
     /// Optional supplied claim premise results by clause name.
     supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
-    /// Optional planner work limit from the request.
-    max_work: Option<u64>,
     /// Registered analyzers for premise settlement.
     engines: &'a Engines,
     /// Effective limits for premise admission and settlement.
@@ -671,7 +663,6 @@ impl<'a> TransferExecutionInput<'a> {
         clauses: &'a [String],
         supplied_refinement: Option<&'a Value>,
         supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
-        max_work: Option<u64>,
         engines: &'a Engines,
         limits: AnalyzeLimits,
         certification: CertificationPolicy,
@@ -690,7 +681,6 @@ impl<'a> TransferExecutionInput<'a> {
             clauses,
             supplied_refinement,
             supplied_claims,
-            max_work,
             engines,
             limits,
             certification,
@@ -797,7 +787,6 @@ pub fn execute_transfer(
         clauses,
         supplied_refinement,
         supplied_claims,
-        max_work,
         engines,
         limits,
         certification,
@@ -826,6 +815,9 @@ pub fn execute_transfer(
 
     let mut registry = fsl_route::Registry::new();
     for descriptor in engines.registrations() {
+        exec.bounds()
+            .poll()
+            .map_err(TransferExecutionFailure::Stopped)?;
         registry
             .register(descriptor.clone())
             .map_err(|_| TransferExecutionFailure::Fault)?;
@@ -845,6 +837,26 @@ pub fn execute_transfer(
             &mut exec,
         )
         .map_err(transfer_subject_refusal)?;
+    let mut claim_selections = Vec::with_capacity(selected.clauses.len());
+    for node in &selected.clauses {
+        exec.bounds()
+            .poll()
+            .map_err(TransferExecutionFailure::Stopped)?;
+        let stutter_closure = matches!(
+            node.clause().property_form(),
+            Some(filament_semantic_value::fairness::PropertyForm::Liveness)
+        );
+        claim_selections.push(ItemSelection {
+            claim: Some(node.clause().name().to_owned()),
+            kind: Some("temporal-satisfaction".to_owned()),
+            temporal: Some(super::analyze::document::TemporalSelection {
+                subject: Some(abstract_subject.clone()),
+                stutter_closure: stutter_closure.then_some(true),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    }
     let units = [checked.source().reference().clone()];
     let route = limits.route_root(cancel);
     let mut exec = route.exec();
@@ -890,27 +902,8 @@ pub fn execute_transfer(
         &refinement_selection,
     )?)
     .map_err(|_| TransferExecutionFailure::Fault)?;
-    let claim_selections = selected
-        .clauses
-        .iter()
-        .map(|node| {
-            let stutter_closure = matches!(
-                node.clause().property_form(),
-                Some(filament_semantic_value::fairness::PropertyForm::Liveness)
-            );
-            ItemSelection {
-                claim: Some(node.clause().name().to_owned()),
-                kind: Some("temporal-satisfaction".to_owned()),
-                temporal: Some(super::analyze::document::TemporalSelection {
-                    subject: Some(abstract_subject.clone()),
-                    stutter_closure: stutter_closure.then_some(true),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }
-        })
-        .collect::<Vec<_>>();
     let claim_premises = resolve(abstract_subject, &abstract_binding, &claim_selections)?;
+    drop(resolve);
 
     let supplied_refinement = supplied_refinement
         .map(|supplied| {
@@ -924,11 +917,12 @@ pub fn execute_transfer(
         })
         .transpose()
         .map_err(TransferExecutionFailure::SuppliedPremise)?;
-    let supplied_claim_results = selected
-        .clauses
-        .iter()
-        .zip(&claim_premises)
-        .map(|(node, premise)| {
+    let mut supplied_claim_results = Vec::with_capacity(selected.clauses.len());
+    for (node, premise) in selected.clauses.iter().zip(&claim_premises) {
+        exec.bounds()
+            .poll()
+            .map_err(TransferExecutionFailure::Stopped)?;
+        supplied_claim_results.push(
             supplied_claims
                 .get(node.clause().name())
                 .map(|supplied| {
@@ -943,8 +937,11 @@ pub fn execute_transfer(
                         exec.route(),
                     )
                 })
-                .transpose()
-        })
+                .transpose(),
+        );
+    }
+    let supplied_claim_results = supplied_claim_results
+        .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .map_err(TransferExecutionFailure::SuppliedPremise)?;
 
@@ -972,6 +969,9 @@ pub fn execute_transfer(
     let mut claim_premise_keys = Vec::with_capacity(claim_premises.len());
     let mut items = Vec::new();
     for (mut premise, supplied) in claim_premises.into_iter().zip(&supplied_claim_results) {
+        exec.bounds()
+            .poll()
+            .map_err(TransferExecutionFailure::Stopped)?;
         if supplied.is_none() {
             items.push(take_transfer_claim(&mut premise)?);
         }
@@ -993,9 +993,6 @@ pub fn execute_transfer(
     };
     let mut analyzed = analyzed.into_iter();
 
-    let budget = fsl_replay::planner::Budget {
-        max_work: max_work.unwrap_or(fsl_replay::planner::DEFAULT_MAX_WORK),
-    };
     let mut transfers = Vec::new();
     let mut values = Vec::new();
     let mut step_for_step = None;
@@ -1005,6 +1002,9 @@ pub fn execute_transfer(
         .zip(claim_premise_keys)
         .zip(supplied_claim_results)
     {
+        exec.bounds()
+            .poll()
+            .map_err(TransferExecutionFailure::Stopped)?;
         let claim = match &supplied {
             Some(_) => None,
             None => Some(analyzed.next().ok_or(TransferExecutionFailure::Fault)?),
@@ -1039,7 +1039,6 @@ pub fn execute_transfer(
             },
             [refinement_input, claim_input],
             &admitted_subjects,
-            budget,
             certification,
             None,
         )

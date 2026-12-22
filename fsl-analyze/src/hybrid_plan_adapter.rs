@@ -5,6 +5,7 @@ use filament_exact::{
     evaluate_rational_arithmetic, Integer, Outcome, Rational, RationalArithmetic, Stop,
 };
 use fsl_eval::context::EvalContext;
+use fsl_forms::{BinaryOperator, ExprNode, SynthesisDirectionForm};
 use fsl_model_intake::hybrid::{self as form, ExpressionForm, HybridForm};
 use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
 use fsl_semantics::check::{
@@ -63,28 +64,18 @@ pub enum FinalModeCandidateValidation {
 /// Resource use by source-derived hybrid plan candidate search.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HybridCandidateCounts {
-    /// Candidate paths admitted to the search frontier.
+    /// Candidate paths and dwell assignments admitted to the search.
     states: u64,
-    /// Transitions and dwell assignments examined.
-    work: u64,
 }
 
 impl HybridCandidateCounts {
-    /// Construct counts at the command edge after applying its local work.
-    pub fn new(states: u64, work: u64) -> Self {
-        Self { states, work }
+    /// Construct counts at the command edge.
+    pub fn new(states: u64) -> Self {
+        Self { states }
     }
-    /// Candidate paths admitted to the search frontier.
+    /// Candidate paths and dwell assignments admitted to the search.
     pub fn states(&self) -> u64 {
         self.states
-    }
-    /// Transitions and dwell assignments examined.
-    pub fn work(&self) -> u64 {
-        self.work
-    }
-    /// Return these counts with an updated work value.
-    pub fn with_work(self, work: u64) -> Self {
-        Self { work, ..self }
     }
 }
 
@@ -180,12 +171,14 @@ pub enum HybridCandidateSearch<T> {
         /// The bound that stopped the search.
         cause: HybridCandidateStop,
     },
+    /// The authored continuous-delay objective has no independent extremum
+    /// proof, so no generated candidate can be admitted soundly.
+    UnsupportedObjective,
 }
 
 struct CandidateMeter {
     counts: HybridCandidateCounts,
     max_states: u64,
-    max_work: u64,
     deadline_ms: Option<u64>,
     started: std::time::Instant,
 }
@@ -195,7 +188,6 @@ impl CandidateMeter {
         Self {
             counts: HybridCandidateCounts::default(),
             max_states: limits.get(PlanLimit::MaxStates),
-            max_work: limits.get(PlanLimit::MaxWork),
             deadline_ms,
             started: std::time::Instant::now(),
         }
@@ -212,17 +204,9 @@ impl CandidateMeter {
         }
     }
 
-    #[implements("FR-1011-AC-1")]
-    fn charge_work(&mut self) -> Result<(), HybridCandidateStop> {
-        self.check_deadline()?;
-        if self.counts.work >= self.max_work {
-            return Err(HybridCandidateStop::Limit {
-                limit: "max_work",
-                value: self.max_work,
-            });
-        }
-        self.counts.work += 1;
-        Ok(())
+    fn poll(&self, exec: &EvalContext<'_>) -> Result<(), HybridCandidateStop> {
+        exec.bounds().poll().map_err(HybridCandidateStop::from)?;
+        self.check_deadline()
     }
 
     #[implements("FR-1011-AC-1")]
@@ -298,18 +282,39 @@ pub fn search_candidates<T, E>(
         exec,
     } = request;
     let mut meter = CandidateMeter::new(limits, deadline_ms);
-    let Some(initial) = initial_entries(source, model).and_then(|entries| {
+    if let Err(cause) = meter.poll(exec) {
+        return Ok(HybridCandidateSearch::Stopped {
+            counts: meter.counts,
+            cause,
+        });
+    }
+    match synthesis_has_unsupported_elapsed_objective(synthesis, checked_graph, exec.bounds()) {
+        Ok(true) => return Ok(HybridCandidateSearch::UnsupportedObjective),
+        Ok(false) => {}
+        Err(stop) => {
+            return Ok(HybridCandidateSearch::Stopped {
+                counts: meter.counts,
+                cause: stop.into(),
+            })
+        }
+    }
+    let initial_entries = match initial_entries_bounded(source, model, exec) {
+        Ok(entries) => entries,
+        Err(stop) => {
+            return Ok(HybridCandidateSearch::Stopped {
+                counts: meter.counts,
+                cause: stop.into(),
+            })
+        }
+    };
+    let Some(initial) = initial_entries.and_then(|entries| {
         let [(mode, _)] = entries.as_slice() else {
             return None;
         };
         Some(*mode)
     }) else {
-        return Ok(HybridCandidateSearch::Stopped {
+        return Ok(HybridCandidateSearch::Exhausted {
             counts: meter.counts,
-            cause: HybridCandidateStop::Limit {
-                limit: "max_work",
-                value: limits.get(PlanLimit::MaxWork),
-            },
         });
     };
     if let Err(cause) = meter.admit_state() {
@@ -323,12 +328,18 @@ pub fn search_candidates<T, E>(
         mode: initial,
     }];
     for length in 0..=maximum {
+        if let Err(cause) = meter.poll(exec) {
+            return Ok(HybridCandidateSearch::Stopped {
+                counts: meter.counts,
+                cause,
+            });
+        }
         if paths.is_empty() {
             break;
         }
         if length >= minimum {
             for state in &paths {
-                if let Err(cause) = meter.check_deadline() {
+                if let Err(cause) = meter.poll(exec) {
                     return Ok(HybridCandidateSearch::Stopped {
                         counts: meter.counts,
                         cause,
@@ -346,7 +357,7 @@ pub fn search_candidates<T, E>(
                 };
                 let mut total = 0_u64;
                 loop {
-                    if let Err(cause) = meter.check_deadline() {
+                    if let Err(cause) = meter.poll(exec) {
                         return Ok(HybridCandidateSearch::Stopped {
                             counts: meter.counts,
                             cause,
@@ -378,17 +389,36 @@ pub fn search_candidates<T, E>(
                             break;
                         }
                     }
-                    let mut dwell_vectors = DwellVectors::new(path.len(), total);
+                    let mut dwell_vectors =
+                        match DwellVectors::new(path.len(), total, || meter.poll(exec)) {
+                            Ok(vectors) => vectors,
+                            Err(cause) => {
+                                return Ok(HybridCandidateSearch::Stopped {
+                                    counts: meter.counts,
+                                    cause,
+                                })
+                            }
+                        };
                     while dwell_vectors.has_next() {
-                        if let Err(cause) = meter.charge_work() {
+                        let Some(dwell_values) =
+                            (match dwell_vectors.next_bounded(|| meter.poll(exec)) {
+                                Ok(values) => values,
+                                Err(cause) => {
+                                    return Ok(HybridCandidateSearch::Stopped {
+                                        counts: meter.counts,
+                                        cause,
+                                    })
+                                }
+                            })
+                        else {
+                            break;
+                        };
+                        if let Err(cause) = meter.admit_state() {
                             return Ok(HybridCandidateSearch::Stopped {
                                 counts: meter.counts,
                                 cause,
                             });
                         }
-                        let Some(dwell_values) = dwell_vectors.next() else {
-                            break;
-                        };
                         let (schedule, horizon) =
                             match scheduled_dwells(model, path, &dwell_values, grid, exec) {
                                 Ok(scheduled) => scheduled,
@@ -421,9 +451,18 @@ pub fn search_candidates<T, E>(
                                 })
                             }
                         };
-                        let claim = fresh_claim_name(source, synthesis.name());
+                        let claim = match fresh_claim_name(source, synthesis.name(), exec.bounds())
+                        {
+                            Ok(claim) => claim,
+                            Err(stop) => {
+                                return Ok(HybridCandidateSearch::Stopped {
+                                    counts: meter.counts,
+                                    cause: stop.into(),
+                                })
+                            }
+                        };
                         let value = settle(&candidate, &claim, &schedule)?;
-                        if let Err(cause) = meter.check_deadline() {
+                        if let Err(cause) = meter.poll(exec) {
                             return Ok(HybridCandidateSearch::Stopped {
                                 counts: meter.counts,
                                 cause,
@@ -445,7 +484,7 @@ pub fn search_candidates<T, E>(
             }
         }
         if length < maximum {
-            match expand_candidate_paths(model, &paths, &mut meter) {
+            match expand_candidate_paths(model, &paths, &mut meter, exec) {
                 Ok(next) => paths = next,
                 Err(cause) => {
                     return Ok(HybridCandidateSearch::Stopped {
@@ -456,15 +495,83 @@ pub fn search_candidates<T, E>(
             }
         }
     }
-    if let Err(stop) = exec.bounds().poll() {
+    if let Err(stop) = meter.poll(exec) {
         return Ok(HybridCandidateSearch::Stopped {
             counts: meter.counts,
-            cause: stop.into(),
+            cause: stop,
         });
     }
     Ok(HybridCandidateSearch::Exhausted {
         counts: meter.counts,
     })
+}
+
+fn expression_reads_elapsed(
+    root: fsl_forms::ExprRef<'_>,
+    bounds: &filament_exact::Bounds,
+) -> Result<bool, Stop> {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        bounds.poll()?;
+        if matches!(node.node(), ExprNode::Field { field, .. } if field == "elapsed") {
+            return Ok(true);
+        }
+        for child in node.children() {
+            bounds.poll()?;
+            pending.push(child);
+        }
+    }
+    Ok(false)
+}
+
+fn synthesis_has_unsupported_elapsed_objective(
+    synthesis: &CheckedHybridSynthesis,
+    checked_graph: &fsl_semantics::check::SourceCheckedGraph,
+    bounds: &filament_exact::Bounds,
+) -> Result<bool, Stop> {
+    let Some(objective) = synthesis.form().objective.as_ref() else {
+        return Ok(false);
+    };
+    let model_name = &synthesis.model_form().name.name;
+    let mut dense = false;
+    for source in checked_graph.time_sources() {
+        bounds.poll()?;
+        if source.model.as_str() == model_name.as_str()
+            && matches!(
+                &source.source,
+                filament_checked::model::temporal::TimeSourceKind::Dense
+            )
+        {
+            dense = true;
+            break;
+        }
+    }
+    if !dense {
+        return Ok(false);
+    }
+    let root = objective.expression.expression.root();
+    if !expression_reads_elapsed(root, bounds)? {
+        return Ok(false);
+    }
+    if objective.direction == SynthesisDirectionForm::Maximize {
+        return Ok(true);
+    }
+    match root.node() {
+        ExprNode::Binary {
+            operator: BinaryOperator::Multiply,
+            left,
+            right,
+        } => {
+            let left = root.at(*left);
+            let right = root.at(*right);
+            if left.same_tree_bounded(right, bounds)? {
+                expression_reads_elapsed(left, bounds)
+            } else {
+                Ok(false)
+            }
+        }
+        _ => Ok(false),
+    }
 }
 
 /// The scheduled transitions of `path` with the dwell `multipliers` of
@@ -485,6 +592,7 @@ fn scheduled_dwells(
     let mut schedule = Vec::new();
     let mut horizon = whole(0, exec)?;
     for (&(source_mode, transition), &multiplier) in path.iter().zip(multipliers) {
+        exec.bounds().poll()?;
         let dwell = grid_multiple(grid, multiplier, exec)?;
         horizon = exact(RationalArithmetic::Add(&horizon, &dwell), exec)?;
         schedule.push(crate::hybrid_plan_rendering::ScheduledTransition::new(
@@ -504,20 +612,30 @@ fn expand_candidate_paths(
     model: &HybridForm,
     paths: &[CandidatePathState],
     meter: &mut CandidateMeter,
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<CandidatePathState>, HybridCandidateStop> {
-    meter.check_deadline()?;
+    meter.poll(exec)?;
     let mut output = Vec::new();
     for state in paths {
+        meter.poll(exec)?;
         let Some(current) = model.modes.get(state.mode) else {
             continue;
         };
         for (index, transition) in current.transitions.iter().enumerate() {
-            meter.charge_work()?;
-            let Some(target) = mode_index(model, &transition.target.name) else {
+            meter.poll(exec)?;
+            let target = match mode_index_bounded(model, &transition.target.name, exec) {
+                Ok(target) => target,
+                Err(stop) => return Err(stop.into()),
+            };
+            let Some(target) = target else {
                 continue;
             };
             meter.admit_state()?;
-            let mut next = state.path.clone();
+            let mut next = Vec::with_capacity(state.path.len().saturating_add(1));
+            for prior in &state.path {
+                meter.poll(exec)?;
+                next.push(*prior);
+            }
             next.push((state.mode, index));
             output.push(CandidatePathState {
                 path: next,
@@ -615,14 +733,19 @@ pub fn validate_final_mode_candidate(
         filament_exact::StorageClass::Builder,
         read_limits.read_storage_bytes,
     );
-    admit_candidate(package_bytes, model_documents, read_limits, &bounds, &storage).map_err(|failure| {
-        match failure {
-            HybridCandidateAdmissionFailure::Stopped(stop) => {
-                HybridCandidateValidationFailure::Stopped(stop)
-            }
-            HybridCandidateAdmissionFailure::Evidence | HybridCandidateAdmissionFailure::Admission => {
-                HybridCandidateValidationFailure::Admission
-            }
+    admit_candidate(
+        package_bytes,
+        model_documents,
+        read_limits,
+        &bounds,
+        &storage,
+    )
+    .map_err(|failure| match failure {
+        HybridCandidateAdmissionFailure::Stopped(stop) => {
+            HybridCandidateValidationFailure::Stopped(stop)
+        }
+        HybridCandidateAdmissionFailure::Evidence | HybridCandidateAdmissionFailure::Admission => {
+            HybridCandidateValidationFailure::Admission
         }
     })?;
     let Some(model) = graph.hybrid_models().get(synthesis.model().get()) else {
@@ -749,10 +872,8 @@ mod candidate_admission_tests {
     #[test]
     fn candidate_admission_rejects_non_package_bytes() {
         let read_limits = fsl_package_base::V2ReadLimits::fixture();
-        let bounds = filament_exact::Bounds::new(
-            read_limits.value_limits(),
-            filament_exact::Cancel::new(),
-        );
+        let bounds =
+            filament_exact::Bounds::new(read_limits.value_limits(), filament_exact::Cancel::new());
         let storage = filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Builder,
             read_limits.read_storage_bytes,
@@ -1191,7 +1312,7 @@ fn path_dwell_horizon(
     if only_step.0 != initial_mode {
         return Ok(None);
     }
-    let Some(entries) = initial_entries(source, model) else {
+    let Some(entries) = initial_entries_bounded(source, model, exec)? else {
         return Ok(None);
     };
     if entries.len() != 1 || entries[0].0 != initial_mode {
@@ -1205,6 +1326,7 @@ fn path_dwell_horizon(
         storage: exec.builder(),
     };
     for equation in &mode.equations {
+        exec.bounds().poll()?;
         let variable = equation.variable.name.as_str();
         let Some(initial) = model
             .initial
@@ -1247,21 +1369,59 @@ fn path_dwell_horizon(
 pub fn initial_entries<'a>(
     source: &'a str,
     model: &'a HybridForm,
-) -> Option<Vec<(usize, &'a str)>> {
+    bounds: &filament_exact::Bounds,
+) -> Result<Option<Vec<(usize, &'a str)>>, Stop> {
     match &model.initial {
-        Some(initial) => initial
-            .entries
-            .iter()
-            .map(|entry| {
-                Some((
-                    mode_index(model, &entry.mode.name)?,
-                    source_expression(source, &entry.condition)?,
-                ))
-            })
-            .collect(),
-        None if model.modes.is_empty() => None,
-        None => Some(vec![(0, "true")]),
+        Some(initial) => {
+            let mut entries = Vec::with_capacity(initial.entries.len());
+            for entry in &initial.entries {
+                bounds.poll()?;
+                let Some(mode) = mode_index_with_bounds(model, &entry.mode.name, bounds)? else {
+                    return Ok(None);
+                };
+                let Some(condition) = source_expression(source, &entry.condition) else {
+                    return Ok(None);
+                };
+                entries.push((mode, condition));
+            }
+            Ok(Some(entries))
+        }
+        None if model.modes.is_empty() => Ok(None),
+        None => {
+            bounds.poll()?;
+            Ok(Some(vec![(0, "true")]))
+        }
     }
+}
+
+fn initial_entries_bounded<'a>(
+    source: &'a str,
+    model: &'a HybridForm,
+    exec: &EvalContext<'_>,
+) -> Result<Option<Vec<(usize, &'a str)>>, Stop> {
+    initial_entries(source, model, exec.bounds())
+}
+
+fn mode_index_bounded(
+    model: &HybridForm,
+    name: &str,
+    exec: &EvalContext<'_>,
+) -> Result<Option<usize>, Stop> {
+    mode_index_with_bounds(model, name, exec.bounds())
+}
+
+pub(crate) fn mode_index_with_bounds(
+    model: &HybridForm,
+    name: &str,
+    bounds: &filament_exact::Bounds,
+) -> Result<Option<usize>, Stop> {
+    for (index, mode) in model.modes.iter().enumerate() {
+        bounds.poll()?;
+        if mode.name.name == name {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
 }
 
 /// Resolve a checked hybrid mode name to its stable model position.
@@ -1272,8 +1432,12 @@ pub(crate) fn mode_index(model: &HybridForm, name: &str) -> Option<usize> {
 
 /// Produce a collision-free sequence of generated hybrid identifiers.
 #[implements("FSpec-FR-819-AC-1")]
-pub(crate) fn fresh_names(source: &str) -> (String, String, String, String, String) {
+pub(crate) fn fresh_names(
+    source: &str,
+    bounds: &filament_exact::Bounds,
+) -> Result<(String, String, String, String, String), Stop> {
     for suffix in 0_u64.. {
+        bounds.poll()?;
         let names = (
             format!("fslPlanClock{suffix}"),
             format!("fslPlanElapsed{suffix}"),
@@ -1281,11 +1445,15 @@ pub(crate) fn fresh_names(source: &str) -> (String, String, String, String, Stri
             format!("fslPlanGoal{suffix}"),
             format!("FslPlanCandidate{suffix}"),
         );
-        if [&names.0, &names.1, &names.2, &names.3, &names.4]
-            .into_iter()
-            .all(|name| !source.contains(name))
-        {
-            return names;
+        let mut available = true;
+        for name in [&names.0, &names.1, &names.2, &names.3, &names.4] {
+            if source_contains_bounded(source, name, bounds)? {
+                available = false;
+                break;
+            }
+        }
+        if available {
+            return Ok(names);
         }
     }
     unreachable!("a fresh generated identifier set exists")
@@ -1293,14 +1461,42 @@ pub(crate) fn fresh_names(source: &str) -> (String, String, String, String, Stri
 
 /// Produce a collision-free temporal claim name.
 #[implements("FSpec-FR-819-AC-1")]
-pub fn fresh_claim_name(source: &str, synthesis_name: &str) -> String {
+pub fn fresh_claim_name(
+    source: &str,
+    synthesis_name: &str,
+    bounds: &filament_exact::Bounds,
+) -> Result<String, Stop> {
     for suffix in 0_u64.. {
+        bounds.poll()?;
         let name = format!("FslPlanClaim{suffix}");
-        if name != synthesis_name && !source.contains(&name) {
-            return name;
+        if name != synthesis_name && !source_contains_bounded(source, &name, bounds)? {
+            return Ok(name);
         }
     }
     unreachable!("a fresh generated identifier exists")
+}
+
+pub(crate) fn source_contains_bounded(
+    source: &str,
+    needle: &str,
+    bounds: &filament_exact::Bounds,
+) -> Result<bool, Stop> {
+    bounds.poll()?;
+    let haystack = source.as_bytes();
+    let needle = needle.as_bytes();
+    if needle.is_empty() {
+        return Ok(true);
+    }
+    let Some(last) = haystack.len().checked_sub(needle.len()) else {
+        return Ok(false);
+    };
+    for start in 0..=last {
+        bounds.poll()?;
+        if &haystack[start..start + needle.len()] == needle {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Render an exact rational as a canonical source literal.
@@ -1379,32 +1575,41 @@ struct DwellVectors {
 impl DwellVectors {
     /// Start enumerating positive vectors of `length` summing to `total`.
     #[implements("FR-1011-AC-1")]
-    fn new(length: usize, total: u64) -> Self {
+    fn new<E>(
+        length: usize,
+        total: u64,
+        mut poll: impl FnMut() -> Result<(), E>,
+    ) -> Result<Self, E> {
+        poll()?;
         if length == 0 {
-            return Self {
+            return Ok(Self {
                 values: Vec::new(),
                 total,
                 empty_pending: total == 0,
                 done: total != 0,
-            };
+            });
         }
         let length_u64 = u64::try_from(length).unwrap_or(u64::MAX);
         if total < length_u64 {
-            return Self {
+            return Ok(Self {
                 values: Vec::new(),
                 total,
                 empty_pending: false,
                 done: true,
-            };
+            });
         }
-        let mut values = vec![1; length];
+        let mut values = Vec::with_capacity(length);
+        for _ in 0..length {
+            poll()?;
+            values.push(1);
+        }
         values[length - 1] = total - (length_u64 - 1);
-        Self {
+        Ok(Self {
             values,
             total,
             empty_pending: false,
             done: false,
-        }
+        })
     }
 
     /// Whether one or more vectors remain to be read.
@@ -1413,6 +1618,7 @@ impl DwellVectors {
         self.empty_pending || !self.done
     }
 
+    #[cfg(test)]
     fn advance(&mut self) -> bool {
         let length = self.values.len();
         for index in (0..length.saturating_sub(1)).rev() {
@@ -1430,8 +1636,63 @@ impl DwellVectors {
         }
         false
     }
+
+    fn next_bounded<E>(
+        &mut self,
+        mut poll: impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<Vec<u64>>, E> {
+        if self.empty_pending {
+            poll()?;
+            self.empty_pending = false;
+            self.done = true;
+            return Ok(Some(Vec::new()));
+        }
+        if self.done {
+            return Ok(None);
+        }
+        poll()?;
+        let mut values = Vec::with_capacity(self.values.len());
+        for value in &self.values {
+            poll()?;
+            values.push(*value);
+        }
+        self.done = !self.advance_bounded(&mut poll)?;
+        Ok(Some(values))
+    }
+
+    fn advance_bounded<E>(&mut self, poll: &mut impl FnMut() -> Result<(), E>) -> Result<bool, E> {
+        let length = self.values.len();
+        for index in (0..length.saturating_sub(1)).rev() {
+            poll()?;
+            let mut prefix = 0_u64;
+            for value in &self.values[..index] {
+                poll()?;
+                prefix += *value;
+            }
+            let remaining_slots = u64::try_from(length - index - 1).unwrap_or(u64::MAX);
+            let maximum = self.total - prefix - remaining_slots;
+            if self.values[index] < maximum {
+                self.values[index] += 1;
+                let mut used = 0_u64;
+                for value in &self.values[..=index] {
+                    poll()?;
+                    used += *value;
+                }
+                let remaining = self.total - used;
+                let last = self.values.len() - 1;
+                for value in &mut self.values[index + 1..] {
+                    poll()?;
+                    *value = 1;
+                }
+                self.values[last] = remaining - (remaining_slots - 1);
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
+#[cfg(test)]
 impl Iterator for DwellVectors {
     type Item = Vec<u64>;
 
@@ -1459,12 +1720,21 @@ mod tests {
     #[test]
     fn dwell_vectors_are_lazy_and_keep_canonical_composition_order() {
         assert_eq!(
-            DwellVectors::new(2, 4).collect::<Vec<_>>(),
+            DwellVectors::new(2, 4, || Ok::<(), ()>(()))
+                .expect("the test poll never stops")
+                .collect::<Vec<_>>(),
             vec![vec![1, 3], vec![2, 2], vec![3, 1]]
         );
-        assert_eq!(DwellVectors::new(2, 1).next(), None);
         assert_eq!(
-            DwellVectors::new(0, 0).collect::<Vec<_>>(),
+            DwellVectors::new(2, 1, || Ok::<(), ()>(()))
+                .expect("the test poll never stops")
+                .next(),
+            None
+        );
+        assert_eq!(
+            DwellVectors::new(0, 0, || Ok::<(), ()>(()))
+                .expect("the test poll never stops")
+                .collect::<Vec<_>>(),
             vec![Vec::<u64>::new()]
         );
     }

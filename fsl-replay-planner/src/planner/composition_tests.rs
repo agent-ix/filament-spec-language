@@ -508,90 +508,6 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
         }
     }
 
-    let bytes = serde_json::to_vec(&request).expect("request bytes");
-    let admitted = read_declared_with_budget(
-        &declaration,
-        &bytes,
-        &ReadLimits::default(),
-        Budget { max_work: 16 },
-    )
-    .expect("four expected keys each compare the four-entry pool");
-    assert_eq!(admitted.fixed_point_comparisons, 16);
-    assert!(!admitted.fixed_point_exhausted);
-    let limited = settle_declared(&declaration, &admitted, Budget::default())
-        .expect("a larger settlement budget cannot enlarge the admission allowance");
-    assert_eq!(limited.value, PlannerValue::Incomplete);
-    assert!(limited.slots.is_empty());
-    assert_eq!(limited.to_wire().expect("wire")["cause"]["value"], 16);
-
-    let mut explicit = request;
-    explicit["limits"] = json!({"max_work": 100_000});
-    let zero_fallback = Budget { max_work: 0 };
-    let admitted = read_declared_with_budget(
-        &declaration,
-        &serde_json::to_vec(&explicit).expect("request bytes"),
-        &ReadLimits::default(),
-        zero_fallback,
-    )
-    .expect("an explicit request cap takes precedence during admission");
-    let explicit_result = settle_declared(&declaration, &admitted, zero_fallback)
-        .expect("an explicit request cap takes precedence during settlement");
-    assert_eq!(explicit_result.value, PlannerValue::Proved);
-}
-
-/// Pool-key admission stops at the caller's fallback budget when the request
-/// omits `limits.max_work`, and settlement reports that work as incomplete.
-#[trace("TC-1330", "FR-530-AC-13")]
-#[test]
-fn a_selected_cycle_stops_pool_key_admission_at_caller_budget() {
-    let (_fixture, declaration) = selected_cycle();
-    let base = declaration
-        .slots
-        .iter()
-        .find(|slot| slot.role == SlotRole::ComponentGuarantee)
-        .and_then(|slot| match &slot.key {
-            SlotKey::Item(key) => Some(key),
-            _ => None,
-        })
-        .expect("the selected cycle has a component guarantee");
-    let expected = with_assumptions(base, &[]);
-    let request = selected_cycle_request(
-        &declaration,
-        vec![
-            cycle_candidate(&expected, 900, "proved"),
-            cycle_candidate(&expected, 901, "proved"),
-        ],
-    );
-    let budget = Budget { max_work: 1 };
-    let admitted = read_declared_with_budget(
-        &declaration,
-        &serde_json::to_vec(&request).expect("bytes"),
-        &ReadLimits::default(),
-        budget,
-    )
-    .expect("the bounded request is admitted");
-    assert_eq!(admitted.fixed_point_comparisons, 1);
-    assert!(admitted.fixed_point_exhausted);
-    assert!(admitted
-        .fixed_point
-        .as_ref()
-        .and_then(|groups| groups.first())
-        .is_some_and(|group| group.rounds.is_empty()));
-
-    for settlement_budget in [budget, Budget::default()] {
-        let result = settle_declared(&declaration, &admitted, settlement_budget).expect("settles");
-        assert_eq!(result.value, PlannerValue::Incomplete);
-        assert!(result.slots.is_empty());
-        assert_eq!(
-            result.to_wire().expect("wire")["cause"],
-            json!({
-                "type": "limit-reached",
-                "limit": "max_work",
-                "value": 1,
-                "setting": "planner.max_work",
-            })
-        );
-    }
 }
 
 #[trace("TC-1330", "FR-530-AC-12")]
@@ -1160,17 +1076,16 @@ fn mismatch(premise: usize, reason: MismatchReason) -> InterfaceMismatch {
 }
 
 /// A declaration holding a mismatch settles `refuted` whatever the request
-/// supplies, when the work limit suffices: no cause, certification or
+/// supplies: no cause, certification or
 /// conclusion, the complete slot list, and the mismatch member.
 #[trace("TC-1330", "FR-530-AC-9")]
 #[test]
-fn a_mismatch_settles_refuted_with_every_slot_when_the_work_limit_suffices() {
+fn a_mismatch_settles_refuted_with_every_slot() {
     let mut declaration = declaration();
     declaration.mismatch = Some(mismatch(LIVENESS, MismatchReason::Weaker));
     // Every premise is supplied and proved: the declaration alone decides.
-    let mut tight = request(&declaration, &positive_pool());
-    tight["limits"] = json!({"max_work": 1000});
-    let result = settled(&declaration, &tight);
+    let request = request(&declaration, &positive_pool());
+    let result = settled(&declaration, &request);
     assert_eq!(result.value, PlannerValue::Refuted);
     assert!(result.cause.is_none() && result.certification.is_none());
     assert!(result.conclusion.is_none());
@@ -1187,26 +1102,6 @@ fn a_mismatch_settles_refuted_with_every_slot_when_the_work_limit_suffices() {
             .expect("wire")["type"],
         "interface-mismatch"
     );
-}
-
-/// FSpec FR-492 "Interface mismatch" relaxes none of the limits: the same
-/// declaration under a work limit below its slot count settles `incomplete`
-/// naming `max_work`, with the slots read so far, no mismatch and no
-/// refutation.
-#[trace("TC-1330", "FR-530-AC-9")]
-#[test]
-fn a_declaration_with_a_mismatch_honours_an_exhausted_work_limit() {
-    let mut declaration = declaration();
-    declaration.mismatch = Some(mismatch(LIVENESS, MismatchReason::Weaker));
-    let mut tight = request(&declaration, &positive_pool());
-    tight["limits"] = json!({"max_work": 1});
-    let result = settled(&declaration, &tight);
-    assert_eq!(result.value, PlannerValue::Incomplete);
-    assert!(result.mismatch.is_none());
-    assert!(result.slots.len() < declaration.slots.len());
-    let wire = result.to_wire().expect("wire");
-    assert_eq!(wire["cause"]["limit"], "max_work");
-    assert!(wire.get("mismatch").is_none());
 }
 
 // ---- FR-530-AC-6; FSpec TC-983 case 5; FR-489-AC-6, 8, 9, 11 ---------------
@@ -1239,7 +1134,7 @@ fn trusted_assumption_only_failed_check_and_exhausted_budget_keep_distinct_outco
         &limits(),
     )
     .expect("admitted");
-    let result = settle_declared(&declaration, &admitted, Budget::default()).expect("settles");
+    let result = settle_declared(&declaration, &admitted).expect("settles");
     assert_eq!(result.value, PlannerValue::Proved);
     assert_eq!(result.certification, Some(Certification::Trusted));
     let entry = entry_for(&result, LIVENESS);
@@ -1297,28 +1192,6 @@ fn trusted_assumption_only_failed_check_and_exhausted_budget_keep_distinct_outco
         ))
     );
 
-    // An exhausted budget is `incomplete` naming `max_work`; the slots read
-    // so far and their discharges are kept.
-    let mut exhausted = request(&declaration, &positive_pool());
-    exhausted["limits"] = json!({"max_work": 3});
-    let result = settled(&declaration, &exhausted);
-    assert_eq!(result.value, PlannerValue::Incomplete);
-    let wire = result.to_wire().expect("wire");
-    assert_eq!(wire["basis"], "unavailable");
-    assert_eq!(wire["cause"]["limit"], "max_work");
-    assert_eq!(wire["cause"]["value"], 3);
-    assert_eq!(result.slots.len(), 2);
-    // The budget counts the slot reads and the pool entries compared.
-    exhausted["limits"] = json!({"max_work": 6});
-    assert_eq!(
-        settled(&declaration, &exhausted).value,
-        PlannerValue::Incomplete
-    );
-    exhausted["limits"] = json!({"max_work": 9});
-    assert_eq!(
-        settled(&declaration, &exhausted).value,
-        PlannerValue::Proved
-    );
 }
 
 // ---- FR-530-AC-7; FSpec TC-983 case 6; FR-489-AC-10 ------------------------
@@ -1548,7 +1421,6 @@ fn require_certified_settles_proved_only_when_every_in_process_premise_is_certif
         settle_declared_under(
             &declaration,
             request,
-            Budget::default(),
             CertificationPolicy::RequireCertified,
         )
         .expect("settles")

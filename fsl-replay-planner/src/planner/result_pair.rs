@@ -12,7 +12,7 @@ use fsl_foundation::canonical_json::{encode_value, CanonicalJsonError};
 use fsl_package::CheckedPackage;
 
 use super::{
-    read_result_entry, read_settlement_request_with_budget, settle, Budget, DependencyGraphs,
+    read_result_entry, read_settlement_request, settle, DependencyGraphs,
     ProviderParty, ReadLimits, RequestRefusal, SettleRefusal, SettlementRequest, SlotValue,
 };
 use fsl_replay_base::outcome::label::ItemLabel;
@@ -115,19 +115,17 @@ impl PlannerResultPair {
         dependencies: &DependencyGraphs,
         request_bytes: &[u8],
         limits: &ReadLimits,
-        budget: Budget,
         policy: CertificationPolicy,
         exec: &Exec<'_>,
     ) -> Result<Self, PlannerResultPairError> {
-        let request = read_settlement_request_with_budget(
+        let request = read_settlement_request(
             package,
             dependencies,
             request_bytes,
             limits,
-            budget,
             exec,
         )?;
-        let result = settle(package, &request, budget, policy)?.to_wire()?;
+        let result = settle(package, &request, policy)?.to_wire()?;
         // The strict FR-492 reader above rejected duplicate members. Parsing
         // again retains the exact complete JSON value supplied by the caller.
         let request: Value = serde_json::from_slice(request_bytes)
@@ -208,12 +206,10 @@ impl PlannerResultPair {
         package: &CheckedPackage,
         dependencies: &DependencyGraphs,
         limits: &ReadLimits,
-        budget: Budget,
         exec: &Exec<'_>,
     ) -> Result<SettlementRequest, PlannerResultPairError> {
         let bytes = encode_value(&self.request)?;
-        let request =
-            read_settlement_request_with_budget(package, dependencies, &bytes, limits, budget, exec)?;
+        let request = read_settlement_request(package, dependencies, &bytes, limits, exec)?;
         validate_selected_guarantee_links(&request, &self.result)?;
         Ok(request)
     }

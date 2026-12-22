@@ -68,12 +68,24 @@ fn run(unit: &str, with_model: bool, member: (&str, Value)) -> (u8, Value) {
 }
 
 fn write_request(directory: &Path, request: &Value) -> (u8, Value) {
+    write_request_with_overrides(
+        directory,
+        request,
+        &fsl_command::command::RequestOverrides::default(),
+    )
+}
+
+fn write_request_with_overrides(
+    directory: &Path,
+    request: &Value,
+    overrides: &fsl_command::command::RequestOverrides<'_>,
+) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(&path, serde_json::to_vec(request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
-        &path,
-        &crate::negotiation::Fr290,
-    )) {
+    match fsl_command::command::run(&fsl_command::command::RunRequest {
+        overrides: *overrides,
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+    }) {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
@@ -113,6 +125,34 @@ fn plan(unit: &str, synthesis: Value) -> (u8, Value) {
     )
 }
 
+fn plan_with_value_limit(
+    unit: &str,
+    synthesis: Value,
+    setting: fsl_foundation::Setting,
+    value: u64,
+) -> (u8, Value) {
+    let directory = tempfile::tempdir().unwrap();
+    crate::support::plan_model::write(directory.path());
+    let mut member = json!({"declaration": "Reach", "initial": "planning-initial.json"});
+    for (key, value) in synthesis.as_object().into_iter().flatten() {
+        member[key] = value.clone();
+    }
+    let request = json!({"format": "native-run/1", "request": {
+        "models": [{"format": "semantic-ir/2.0.0", "source": source("planning-model.semantic-ir.json")}],
+        "program": {"source": source("unit.native")}, "synthesis": member
+    }});
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let limits = std::collections::BTreeMap::from([(setting, value)]);
+    write_request_with_overrides(
+        directory.path(),
+        &request,
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    )
+}
+
 /// Plan over the genuine corpus model without substituting its type domain.
 fn spine_plan(unit: &str, synthesis: Value) -> (u8, Value) {
     let directory = tempfile::tempdir().unwrap();
@@ -134,17 +174,36 @@ fn plan_in(
     initial: &str,
     synthesis: Value,
 ) -> (u8, Value) {
+    plan_in_with_overrides(
+        directory,
+        unit,
+        model,
+        initial,
+        synthesis,
+        &fsl_command::command::RequestOverrides::default(),
+    )
+}
+
+fn plan_in_with_overrides(
+    directory: &Path,
+    unit: &str,
+    model: &str,
+    initial: &str,
+    synthesis: Value,
+    overrides: &fsl_command::command::RequestOverrides<'_>,
+) -> (u8, Value) {
     std::fs::write(directory.join("unit.native"), unit).unwrap();
     let mut member = json!({"declaration": "Reach", "initial": initial});
     for (key, value) in synthesis.as_object().into_iter().flatten() {
         member[key] = value.clone();
     }
-    write_request(
+    write_request_with_overrides(
         directory,
         &json!({"format": "native-run/1", "request": {
             "models": [{"format": "semantic-ir/2.0.0", "source": source(model)}],
             "program": {"source": source("unit.native")}, "synthesis": member
         }}),
+        overrides,
     )
 }
 
@@ -219,23 +278,6 @@ synthesis Reach using v grammar M::Robot domain Lengths satisfies { forall(s in 
         json!({}),
     );
     assert_eq!(exit, 0, "{second}");
-    assert_eq!(first.to_string(), second.to_string());
-    let limited = json!({"limits":{"max_work":1}});
-    let (_, first) = plan_in(
-        directory.path(),
-        unit,
-        "finite-model.json",
-        "finite-start.json",
-        limited.clone(),
-    );
-    let (_, second) = plan_in(
-        directory.path(),
-        unit,
-        "finite-model.json",
-        "finite-start.json",
-        limited,
-    );
-    assert_eq!(first["synthesis"]["status"], "incomplete", "{first}");
     assert_eq!(first.to_string(), second.to_string());
 }
 
@@ -448,24 +490,22 @@ fn an_infeasible_plan_exits_ten_and_a_malformed_request_refuses() {
     names(&value, "/synthesis/strategy");
 }
 
-/// FR-1011-AC-1, FSpec FR-801-AC-1/AC-6: the plan search stops at its own
-/// named limits, distinct from the verification planner's.
+/// FR-1011-AC-1, FSpec FR-801-AC-1/AC-6: the plan search stops at its state
+/// limit, distinct from the verification planner's.
 #[test]
 #[trace("TC-2861", "FR-1011-AC-1")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-1")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-6")]
-fn the_plan_search_stops_at_its_named_limits() {
+fn the_plan_search_stops_at_its_state_limit() {
     let unit = plan_unit("Int[0, 3]", "", "Reach.length >= 3");
-    for (member, setting) in [
-        ("max_work", "plan_search.max_work"),
-        ("max_states", "plan_search.max_states"),
-    ] {
-        let (exit, value) = plan(&unit, json!({"limits": {member: 1}}));
-        let outcome = &value["synthesis"];
-        assert_eq!(outcome["status"], "incomplete", "{value}");
-        assert_eq!(outcome["cause"]["setting"], setting, "{value}");
-        assert_eq!(exit, 22, "{value}");
-    }
+    let (exit, value) = plan(&unit, json!({"limits": {"max_states": 1}}));
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "incomplete", "{value}");
+    assert_eq!(
+        outcome["cause"]["setting"], "plan_search.max_states",
+        "{value}"
+    );
+    assert_eq!(exit, 22, "{value}");
 }
 
 /// FSpec FR-801-AC-7: every plan search limit has its published default, a
@@ -478,9 +518,7 @@ fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
     let unit = plan_unit("Int[0, 3]", "", "Reach.length >= 1");
     let defaults = json!({
         "plan_search.max_states": 10_000_000_u64,
-        "plan_search.max_work": 100_000_000_u64,
         "plan_search.max_certificate_entries": 16_777_216_u64,
-        "plan_search.max_check_work": 100_000_000_u64,
         "plan_search.max_state_key_bytes": 1_048_576_u64,
     });
     let (_, value) = plan(&unit, json!({}));
@@ -491,41 +529,10 @@ fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
     overridden["plan_search.max_states"] = json!(500);
     assert_eq!(value["synthesis"]["limits"], overridden, "{value}");
 
-    for (limit, cause) in [
-        (json!(0), "invalid-value"),
-        (json!(-1), "invalid-value"),
-        (json!(1.5), "invalid-value"),
-        (
-            serde_json::from_str::<Value>("18446744073709551616").unwrap(),
-            "invalid-value",
-        ),
-        (json!("10"), "wrong-value-kind"),
-    ] {
-        let (exit, value) = plan(&unit, json!({"limits": {"max_work": limit}}));
-        assert_eq!(exit, 20, "{value}");
-        names(&value, cause);
-        names(&value, "/synthesis/limits/max_work");
-        assert!(value["synthesis"].get("status").is_none(), "{value}");
-    }
     let (exit, value) = plan(&unit, json!({"limits": {"max_steps": 1}}));
     assert_eq!(exit, 20, "{value}");
     names(&value, "unknown-member");
     names(&value, "/synthesis/limits/max_steps");
-}
-
-/// FR-1011-AC-2, FSpec FR-801-AC-2: bounded plan search returns an
-/// incomplete result naming the exhausted search limit.
-#[test]
-#[trace("TC-2861", "FR-1011-AC-2")]
-#[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
-fn a_bounded_plan_search_names_its_work_limit() {
-    let (_, value) = plan(
-        &plan_unit("Int[0, 3]", "", "Reach.length >= 3"),
-        json!({"limits": {"max_work": 1}}),
-    );
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(value["synthesis"]["cause"]["limit"], "max_work", "{value}");
-    assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
 }
 
 /// FR-1012-AC-1, FSpec FR-803-AC-2: a non-safety policy is evaluated on
@@ -667,6 +674,212 @@ fn a_converted_decimal_step_sum_preserves_cost_and_adds_one_typed_offset() {
 
 #[test]
 #[trace("FSpec-FR-802-AC-2")]
+fn a_step_sum_integer_intermediate_stops_at_the_value_bound() {
+    let unit = plan_unit(
+        "Int[0, 2]",
+        "minimize Reach.steps.sum(s => 100 * 100)",
+        "Reach.length = 2",
+    );
+    let (exit, value) = plan_with_value_limit(
+        &unit,
+        json!({}),
+        fsl_foundation::Setting::ValueIntegerBits,
+        12,
+    );
+    let outcome = &value["synthesis"];
+    assert_eq!(exit, 22, "{value}");
+    assert_eq!(outcome["status"], "incomplete", "{value}");
+    assert_eq!(
+        outcome["cause"],
+        json!({
+            "type": "limit-reached",
+            "limit": "value-limit",
+            "value": 12,
+            "setting": "value.integer_bits"
+        }),
+        "{value}"
+    );
+}
+
+/// A very large coefficient remains exact through step-sum evaluation and
+/// the independently checked potential certificate.
+#[test]
+#[trace("FSpec-FR-802-AC-2", "FSpec-FR-801-AC-2")]
+fn a_large_step_sum_coefficient_remains_exact() {
+    let coefficient = format!("9{}", "0".repeat(4095));
+    let upper = format!("1{}", "0".repeat(4098));
+    let unit = plan_unit(
+        "Int[0, 2]",
+        &format!("minimize Reach.steps.sum(s => convert<Cost>(decimal({coefficient},0)))"),
+        "Reach.length = 2",
+    )
+    .replace(
+        "type Lengths",
+        &format!("type Cost = Decimal[0,{upper};0,0;exact];\ntype Lengths"),
+    );
+    let (limited_exit, limited) = plan_with_value_limit(
+        &unit,
+        json!({}),
+        fsl_foundation::Setting::ValueDecimalDigits,
+        4096,
+    );
+    assert_eq!(limited_exit, 22, "{limited}");
+    assert_eq!(limited["synthesis"]["status"], "incomplete", "{limited}");
+    assert_eq!(
+        limited["synthesis"]["cause"],
+        json!({
+            "type": "limit-reached",
+            "limit": "value-limit",
+            "value": 4096,
+            "setting": "value.decimal_digits"
+        }),
+        "{limited}"
+    );
+    let (exit, value) = plan_with_value_limit(
+        &unit,
+        json!({}),
+        fsl_foundation::Setting::ValueDecimalDigits,
+        5000,
+    );
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    assert_eq!(
+        value["synthesis"]["objective"]["value"],
+        json!({"type": "decimal", "coefficient": format!("18{}", "0".repeat(4095)), "scale": "0"}),
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["certificate"]["type"], "potential", "{value}");
+}
+
+#[test]
+#[trace("FSpec-FR-804-AC-8")]
+fn a_native_outcome_value_limit_leaves_no_partial_plan() {
+    let directory = tempfile::tempdir().unwrap();
+    crate::support::plan_model::write(directory.path());
+    let model = r#"language "ix:native" edition "1-draft";
+domain "example/config-version";
+object ConfigVersion {
+  versionNumber: Int[0,1];
+  operation choose(): Boolean modifies self.versionNumber;
+}
+population config_history: ConfigVersion;
+"#;
+    std::fs::write(
+        directory
+            .path()
+            .join("retained-outcomes-model.semantic-ir.json"),
+        crate::support::plan_model::compile(model),
+    )
+    .unwrap();
+    let path = directory.path().join("planning-initial.json");
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let objects = snapshot["populations"][0]["objects"]
+        .as_array_mut()
+        .unwrap();
+    objects.truncate(1);
+    objects[0]["fields"] = json!({"versionNumber":{"integer":"0"}});
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.temporal.infinite-trace/v1";
+model Config = "example/config-version";
+type Lengths = Int[1,1];
+synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies { true };
+"#;
+    let limits = std::collections::BTreeMap::from([(
+        fsl_foundation::Setting::ValueValueOccurrences,
+        6,
+    )]);
+    let (exit, value) = plan_in_with_overrides(
+        directory.path(),
+        unit,
+        "retained-outcomes-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({}),
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    );
+    let outcome = &value["synthesis"];
+    assert_eq!(exit, 22, "{value}");
+    assert_eq!(outcome["status"], "incomplete", "{value}");
+    assert_eq!(
+        outcome["cause"],
+        json!({
+            "type": "limit-reached",
+            "limit": "value-limit",
+            "value": 6,
+            "setting": "value.value_occurrences"
+        }),
+        "{value}"
+    );
+    assert_eq!(outcome["explored"]["states"], 1, "{value}");
+    assert!(outcome["plan"].is_null(), "{value}");
+    assert!(outcome["certificate"].is_null(), "{value}");
+}
+
+#[test]
+#[trace("FSpec-FR-804-AC-8")]
+fn finite_native_result_value_limit_exposes_no_partial_plan() {
+    let directory = tempfile::tempdir().unwrap();
+    single_version_plan(directory.path());
+    let model_path = directory.path().join("planning-model.semantic-ir.json");
+    let mut model: Value = serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
+    let owner = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
+        .unwrap();
+    owner["operations"][0]["returns"]["typeRef"] = json!("ix://filament/native/Integer");
+    std::fs::write(&model_path, serde_json::to_vec(&model).unwrap()).unwrap();
+
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.temporal.infinite-trace/v1";
+profile g = "filament.model.complete/v1";
+model Config = "example/config-version";
+post TwoResults using g on Config::ConfigVersion::attemptUpdate {
+  (result = 1 or result = 2) and self.versionNumber = pre(self.versionNumber)
+}
+type Lengths = Int[1,1];
+synthesis Reach using v grammar Config::ConfigVersion domain Lengths
+  minimize Reach.length satisfies { Reach.final.versionNumber = 0 };
+"#;
+    let limits = std::collections::BTreeMap::from([(
+        fsl_foundation::Setting::ValueValueOccurrences,
+        6,
+    )]);
+    let (exit, value) = plan_in_with_overrides(
+        directory.path(),
+        unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({}),
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    );
+    let outcome = &value["synthesis"];
+    assert_eq!(exit, 22, "{value}");
+    assert_eq!(outcome["status"], "incomplete", "{value}");
+    assert_eq!(
+        outcome["cause"],
+        json!({
+            "type": "limit-reached",
+            "limit": "value-limit",
+            "value": 6,
+            "setting": "value.value_occurrences"
+        }),
+        "{value}"
+    );
+    assert_eq!(outcome["explored"]["states"], 1, "{value}");
+    assert!(outcome["plan"].is_null(), "{value}");
+    assert!(outcome["certificate"].is_null(), "{value}");
+}
+
+#[test]
+#[trace("FSpec-FR-802-AC-2")]
 fn a_rational_step_sum_and_its_offset_are_exact_and_certified() {
     for (offset, numerator, denominator) in [("", "1", "1"), (" + rational(1,3)", "4", "3")] {
         let unit = plan_unit(
@@ -691,25 +904,6 @@ fn a_rational_step_sum_and_its_offset_are_exact_and_certified() {
         );
         assert_eq!(outcome["certificate"]["type"], "potential", "{value}");
     }
-}
-
-#[test]
-#[trace("FSpec-FR-802-AC-2")]
-fn a_step_sum_integer_intermediate_obeys_its_accounting_limit() {
-    let (exit, value) = plan(
-        &plan_unit(
-            "Int[0, 2]",
-            "minimize Reach.steps.sum(s => 100 * 100)",
-            "Reach.length = 2",
-        ),
-        json!({"accounting": {"integer_bits": 12}}),
-    );
-    assert_eq!(exit, 22, "{value}");
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"]["setting"], "accounting.integer_bits",
-        "{value}"
-    );
 }
 
 #[test]
@@ -751,43 +945,6 @@ fn decimal_step_objectives_refuse_untyped_primaries_and_constructors() {
         assert_eq!(exit, 20, "{value}");
         names(&value, "ambiguous-literal");
     }
-}
-
-/// Coefficients beyond 10^4096 are governed by the declared decimal domain
-/// and the named evaluation budget, with no manufactured semantic ceiling.
-#[test]
-#[trace("FSpec-FR-802-AC-2", "FSpec-FR-801-AC-2")]
-fn a_large_step_sum_coefficient_obeys_the_named_decimal_budget() {
-    let coefficient = format!("9{}", "0".repeat(4095));
-    let upper = format!("1{}", "0".repeat(4098));
-    let unit = plan_unit(
-        "Int[0, 2]",
-        &format!("minimize Reach.steps.sum(s => convert<Cost>(decimal({coefficient},0)))"),
-        "Reach.length = 2",
-    )
-    .replace(
-        "type Lengths",
-        &format!("type Cost = Decimal[0,{upper};0,0;exact];\ntype Lengths"),
-    );
-    let (exit, value) = plan(&unit, json!({"accounting": {"decimal_digits": 4096}}));
-    assert_eq!(exit, 22, "{value}");
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"]["setting"], "accounting.decimal_digits",
-        "{value}"
-    );
-    let (exit, value) = plan(&unit, json!({"accounting": {"decimal_digits": 5000}}));
-    assert_eq!(exit, 0, "{value}");
-    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
-    assert_eq!(
-        value["synthesis"]["objective"]["value"],
-        json!({"type": "decimal", "coefficient": format!("18{}", "0".repeat(4095)), "scale": "0"}),
-        "{value}"
-    );
-    assert_eq!(
-        value["synthesis"]["certificate"]["type"], "potential",
-        "{value}"
-    );
 }
 
 #[test]
@@ -1090,70 +1247,6 @@ fn the_reference_rollout_plans_with_its_published_request() {
     }
 }
 
-/// The final request carries its explicit search work bound into the rollout,
-/// and completed plans retain their objective and certificate.
-#[test]
-#[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
-#[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
-fn a_rollout_request_uses_bounded_search_work_limits() {
-    let mut explored = Vec::new();
-    for bound in [1_u64, 1_000_001, 10_000_000] {
-        let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
-        let mut request: Value = serde_json::from_slice(include_bytes!(
-            "../../examples/planning/o1-rollout/request.json"
-        ))
-        .unwrap();
-        let synthesis = request["request"]["synthesis"]
-            .as_object_mut()
-            .expect("synthesis request");
-        synthesis.remove("accounting");
-        synthesis.insert("limits".to_owned(), json!({"max_work": bound}));
-        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-        let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(actual, request);
-        assert_eq!(request["request"]["synthesis"]["limits"]["max_work"], bound);
-        let (exit, value) = run_plan_path(&path);
-        let outcome = &value["synthesis"];
-        eprintln!(
-            "effective request: {request}; exit: {exit}; status: {}; cause: {}; explored: {}",
-            outcome["status"], outcome["cause"], outcome["explored"]
-        );
-        if bound == 1 {
-            assert_eq!(outcome["status"], "incomplete", "{value}");
-        }
-        match outcome["status"].as_str() {
-            Some("incomplete") => {
-                assert_eq!(exit, 22, "{value}");
-                assert_eq!(outcome["cause"]["limit"], "max_work", "{value}");
-                assert_eq!(
-                    outcome["cause"]["setting"], "plan_search.max_work",
-                    "{value}"
-                );
-            }
-            Some("optimal") => {
-                assert_eq!(exit, 0, "{value}");
-                assert_eq!(outcome["plan"]["length"], 15, "{value}");
-                assert_eq!(
-                    outcome["objective"]["value"],
-                    json!({"type": "integer", "value": "15"}),
-                    "{value}"
-                );
-                assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
-                assert_eq!(outcome["certification"], "certified", "{value}");
-            }
-            _ => panic!("the rollout either stops on its allowance or completes: {value}"),
-        }
-        explored.push((
-            outcome["explored"]["work"].as_u64().expect("planner work"),
-            outcome["status"] == "optimal",
-        ));
-    }
-    assert!(
-        explored[2].0 > explored[1].0 || explored[2].1,
-        "the larger evaluation allowance advances or completes the rollout: {explored:?}"
-    );
-}
-
 // ---- QSL-1979: TLA+ and Lean export -------------------------------------
 
 fn low_unit() -> String {
@@ -1352,58 +1445,6 @@ fn an_export_below_its_fidelity_floor_refuses_with_no_text() {
     assert_eq!(exit, 0, "{value}");
 }
 
-/// FR-1015-AC-2, FSpec FR-817-AC-4: a denied output-byte charge stops the
-/// export `incomplete` naming `export.output_bytes` and its bound, exit 22,
-/// whether the limit is in the member or the `--limit` override; a `limits`
-/// entry that is not an FR-255 setting name refuses, exit 20; a setting given
-/// in both refuses naming `limits`.
-#[test]
-#[trace("TC-2865", "FR-1015-AC-2")]
-#[trace("FSpec-TC-1976", "FSpec-FR-817-AC-4")]
-fn an_export_stops_at_its_output_byte_limit() {
-    use fsl_command::command::RequestOverrides;
-    let mut member = braking_member();
-    member["limits"] = json!({"export.output_bytes": 1});
-    let (exit, value) = export(BRAKING, false, member);
-    assert_eq!(value["export"]["status"], "incomplete", "{value}");
-    names(&value["export"], "export.output_bytes");
-    assert_eq!(
-        value["export"]["cause"],
-        json!({"type": "limit-reached", "limit": "output_bytes", "value": 1,
-            "setting": "export.output_bytes"}),
-        "{value}"
-    );
-    assert!(value["export"].get("target_text").is_none(), "{value}");
-    assert_eq!(exit, 22, "{value}");
-    let mut member = braking_member();
-    member["limits"] = json!({"output_bytes": 1});
-    let (exit, value) = export(BRAKING, false, member);
-    assert_eq!(exit, 20, "{value}");
-    names(&value, "invalid-request");
-    names(&value, "output_bytes");
-    assert!(value.get("export").is_none(), "{value}");
-    let directory = tempfile::tempdir().unwrap();
-    let path = braking_request(directory.path(), braking_member());
-    let limits =
-        std::collections::BTreeMap::from([(fsl_foundation::Setting::ExportOutputBytes, 1)]);
-    let overrides = RequestOverrides {
-        limits: Some(&limits),
-        ..RequestOverrides::default()
-    };
-    let (exit, value, _) = run_path(&path, &overrides);
-    assert_eq!(value["export"]["status"], "incomplete", "{value}");
-    names(&value["export"], "export.output_bytes");
-    assert_eq!(exit, 22, "{value}");
-    let mut member = braking_member();
-    member["limits"] = json!({"export.output_bytes": 9});
-    let doubled = tempfile::tempdir().unwrap();
-    let path = braking_request(doubled.path(), member);
-    let (exit, value, _) = run_path(&path, &overrides);
-    assert_eq!(exit, 20, "{value}");
-    names(&value, "limits");
-    names(&value, "export.output_bytes");
-}
-
 /// FR-1015-AC-3, FSpec FR-817-AC-1/AC-2: FSL writes the target file named
 /// by `export.output` or by the `output` request override, byte-identically,
 /// never over an existing path, and refuses the two together.
@@ -1473,8 +1514,8 @@ fn an_export_writes_its_target_file_from_the_member_or_the_override() {
 }
 
 /// FR-1015-AC-4, FSpec FR-817-AC-6: an assembled export carries FSpec
-/// FR-299's package key apart from its records, with the three export
-/// limits at their compile-lifecycle defaults.
+/// FR-299's package key apart from its records, with the node limit at its
+/// compile-lifecycle default.
 #[test]
 #[trace("TC-2992", "FR-1015-AC-4")]
 #[trace("FSpec-TC-2020", "FSpec-FR-817-AC-6")]
@@ -1529,6 +1570,58 @@ fn the_export_settings_include_output_bytes_and_nodes() {
     let parsed = parse_operands(["export.nodes=7"]).expect("export.nodes parses");
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].1, 7);
+}
+
+/// FR-1015-AC-2, FSpec FR-817-AC-4: a denied output-byte charge stops the
+/// export `incomplete` naming `export.output_bytes` and its bound, exit 22,
+/// whether the limit is in the member or the `--limit` override; a `limits`
+/// entry that is not an FR-255 setting name refuses, exit 20; a setting given
+/// in both refuses naming `limits`.
+#[test]
+#[trace("TC-2865", "FR-1015-AC-2")]
+#[trace("FSpec-TC-1976", "FSpec-FR-817-AC-4")]
+fn an_export_stops_at_its_output_byte_limit() {
+    use fsl_command::command::RequestOverrides;
+    let mut member = braking_member();
+    member["limits"] = json!({"export.output_bytes": 1});
+    let (exit, value) = export(BRAKING, false, member);
+    assert_eq!(value["export"]["status"], "incomplete", "{value}");
+    names(&value["export"], "export.output_bytes");
+    assert_eq!(
+        value["export"]["cause"],
+        json!({"type": "limit-reached", "limit": "output_bytes", "value": 1,
+            "setting": "export.output_bytes"}),
+        "{value}"
+    );
+    assert!(value["export"].get("target_text").is_none(), "{value}");
+    assert_eq!(exit, 22, "{value}");
+    let mut member = braking_member();
+    member["limits"] = json!({"output_bytes": 1});
+    let (exit, value) = export(BRAKING, false, member);
+    assert_eq!(exit, 20, "{value}");
+    names(&value, "invalid-request");
+    names(&value, "output_bytes");
+    assert!(value.get("export").is_none(), "{value}");
+    let directory = tempfile::tempdir().unwrap();
+    let path = braking_request(directory.path(), braking_member());
+    let limits =
+        std::collections::BTreeMap::from([(fsl_foundation::Setting::ExportOutputBytes, 1)]);
+    let overrides = RequestOverrides {
+        limits: Some(&limits),
+        ..RequestOverrides::default()
+    };
+    let (exit, value, _) = run_path(&path, &overrides);
+    assert_eq!(value["export"]["status"], "incomplete", "{value}");
+    names(&value["export"], "export.output_bytes");
+    assert_eq!(exit, 22, "{value}");
+    let mut member = braking_member();
+    member["limits"] = json!({"export.output_bytes": 9});
+    let doubled = tempfile::tempdir().unwrap();
+    let path = braking_request(doubled.path(), member);
+    let (exit, value, _) = run_path(&path, &overrides);
+    assert_eq!(exit, 20, "{value}");
+    names(&value, "limits");
+    names(&value, "export.output_bytes");
 }
 
 /// FR-286-AC-22: the export's FR-286 document has operation `export`, the
@@ -1933,7 +2026,7 @@ fn a_hybrid_model_plans_through_its_provider() {
 /// states and candidate evaluations to the request's named limits.
 #[test]
 #[trace("FR-1011-AC-1", "FR-1021-AC-1")]
-fn hybrid_plan_search_enforces_actual_state_and_work_limits() {
+fn hybrid_plan_search_enforces_its_state_limit() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
 
     let mut member = tank_member(Some(rational("1", "1")));
@@ -1949,22 +2042,6 @@ fn hybrid_plan_search_enforces_actual_state_and_work_limits() {
         "{value}"
     );
     assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
-    assert_eq!(
-        value["synthesis"]["explored"]["work"], 2,
-        "path extension is metered: {value}"
-    );
-
-    let mut member = tank_member(Some(rational("1", "1")));
-    member["limits"] = json!({"max_work": 1});
-    let (_, value) = run_with_providers(&unit, member, reference_hybrid_providers());
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(value["synthesis"]["cause"]["limit"], "max_work", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"]["setting"], "plan_search.max_work",
-        "{value}"
-    );
-    assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
-    assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
 }
 
 /// FR-1021-AC-1: finite grid exhaustion has its own stop cause when neither
@@ -2290,21 +2367,17 @@ fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
 }
 
 /// FR-1012-AC-6, FSpec FR-801-AC-8: the canonical exploration pins the
-/// counts of a stopped counter search.
+/// stopped counter search's state count.
 #[test]
 #[trace("TC-2862", "FR-1012-AC-6")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-8")]
 fn the_canonical_exploration_pins_stopped_counts() {
-    for (limits, states, work) in [
-        (json!({"max_states": 2}), 2, 6),
-        (json!({"max_work": 1}), 1, 1),
-    ] {
+    for (limits, states) in [(json!({"max_states": 2}), 2)] {
         let first = fixture("counter", &|unit| unit, json!({"limits": limits}));
         let second = fixture("counter", &|unit| unit, json!({"limits": limits}));
         let outcome = &first.1["synthesis"];
         assert_eq!(outcome["status"], "incomplete", "{}", first.1);
         assert_eq!(outcome["explored"]["states"], states, "{}", first.1);
-        assert_eq!(outcome["explored"]["work"], work, "{}", first.1);
         assert!(outcome["plan"].is_null(), "{}", first.1);
         assert_eq!(first.1.to_string(), second.1.to_string());
     }
@@ -2377,7 +2450,7 @@ fn timed_objectives_admit_only_supported_continuous_extrema() {
         let (exit, value) = fixture(
             "timed-go",
             &|unit| unit.replace("minimize Reach.elapsed", objective),
-            json!({"limits":{"max_work":1}}),
+            json!({}),
         );
         assert_eq!(exit, 21, "{value}");
         assert_eq!(value["code"], "unsupported_construct", "{value}");
@@ -3113,7 +3186,8 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     let subject_limits = limits.subject;
     let fixture = FixtureContext::new();
     let wire_exec = fixture.exec();
-    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
+    let bounds =
+        fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
     let route_exec = || fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         package,
@@ -3158,8 +3232,8 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                 .request_item_wire(subject, &bounds, &wire_storage)
                 .unwrap_or_else(|stop| panic!("bounded request item wire: {stop:?}")),
         )
-            .unwrap()
-            .key
+        .unwrap()
+        .key
     };
     let refinement_key = key(&resolved[0], concrete);
     let claim_key = key(&resolved_claim[0], abstract_subject);
@@ -3193,7 +3267,9 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     )
     .unwrap();
     let supply = fsl_package::source_supply(&read, fixture.bounds(), fixture.storage()).unwrap();
-    let bare = supply.bare(&read, fixture.bounds(), fixture.storage()).unwrap();
+    let bare = supply
+        .bare(&read, fixture.bounds(), fixture.storage())
+        .unwrap();
     let equality = supply
         .equality_bytes(&read, fixture.bounds(), fixture.storage())
         .unwrap();
@@ -4767,7 +4843,8 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
     let limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
+    let bounds =
+        fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
     let mut exec = fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         checked.package(),
@@ -5756,11 +5833,6 @@ fn malformed_plan_members_refuse_before_source_compilation() {
             "unknown-member",
         ),
         (
-            json!({"limits":{"max_work":0}}),
-            "/request/synthesis/limits/max_work",
-            "invalid-value",
-        ),
-        (
             json!({"policy":7}),
             "/request/synthesis/policy",
             "wrong-value-kind",
@@ -6081,8 +6153,7 @@ fn a_plan_policy_with_no_admitted_instance_is_inconclusive() {
         "spine-model.semantic-ir.json",
         "spine-initial.json",
         json!({"policy":["SomeTime"], "limits":{
-            "max_states":1, "max_work":1, "max_certificate_entries":1,
-            "max_check_work":1, "max_state_key_bytes":1
+            "max_states":1, "max_certificate_entries":1, "max_state_key_bytes":1
         }}),
     );
 
@@ -6100,12 +6171,10 @@ fn a_plan_policy_with_no_admitted_instance_is_inconclusive() {
             "certificate":null,
             "certification":null,
             "bound":null,
-            "explored":{"states":0, "work":0, "nan_objectives":0, "undefined_objectives":0},
+            "explored":{"states":0, "nan_objectives":0, "undefined_objectives":0},
             "limits":{
                 "plan_search.max_states":1,
-                "plan_search.max_work":1,
                 "plan_search.max_certificate_entries":1,
-                "plan_search.max_check_work":1,
                 "plan_search.max_state_key_bytes":1
             },
             "cause":{"type":"no-instance"}
@@ -6167,102 +6236,6 @@ fn an_unknown_later_policy_refuses_before_no_instance() {
     assert!(value.get("synthesis").is_none(), "{value}");
 }
 
-/// Policy instances follow snapshot order, and a low max_work bound retains
-/// its explored prefix when the second instance would decide the result.
-#[test]
-#[trace("TC-2862", "FR-1012-AC-10", "FSpec-TC-1953", "FSpec-FR-803-AC-8")]
-fn policy_work_limit_preserves_ordered_instance_visits() {
-    let directory = tempfile::tempdir().unwrap();
-    spine::write(directory.path(), Case::Healthy).unwrap();
-    const MODEL: &str = r#"language "ix:native" edition "1-draft";
-domain "example/config-version";
-type VersionNumber = Int[0,5];
-object ConfigVersion {
-  versionNumber: VersionNumber;
-  operation attemptUpdate(): Boolean modifies self.versionNumber;
-}
-population config_history: ConfigVersion;
-"#;
-    std::fs::write(
-        directory.path().join("spine-model.semantic-ir.json"),
-        crate::support::plan_model::compile(MODEL),
-    )
-    .unwrap();
-    crate::support::plan_model::write_initial(directory.path(), "spine-initial.json");
-    let path = directory.path().join("spine-initial.json");
-    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let (first, second) = {
-        let population = snapshot["populations"]
-            .as_array_mut()
-            .expect("population records")
-            .iter_mut()
-            .find(|row| {
-                row["population"] == format!("ix://{}/config_history", spine::PACKAGE_IDENTITY)
-            })
-            .expect("config_history population");
-        let objects = population["objects"].as_array_mut().expect("objects");
-        assert!(objects.len() >= 2, "the fixture starts with two objects");
-        let mut first = objects[0].clone();
-        let mut second = objects[1].clone();
-        first["fields"].as_object_mut().unwrap().remove("parent");
-        second["fields"].as_object_mut().unwrap().remove("parent");
-        first["key"] = json!("b");
-        first["fields"]["versionNumber"] = json!({"integer":"0"});
-        second["key"] = json!("a");
-        second["fields"]["versionNumber"] = json!({"integer":"0"});
-        *objects = vec![first.clone(), second.clone()];
-        (first, second)
-    };
-
-    let unit = r#"language "ix:native" edition "1-draft";
-profile v = "filament.temporal.infinite-trace/v1";
-profile g = "filament.model.complete/v1";
-model Config = "example/config-version";
-post VersionAdvances using g on Config::ConfigVersion::attemptUpdate { result implies self.versionNumber = pre(self.versionNumber) }
-type Lengths = Int[0,0];
-pre NeverUpdate using v on Config::ConfigVersion::attemptUpdate { false }
-temporal NeverFour using v over (c: Config::ConfigVersion) clock "model-steps" on origin { always holds(c.versionNumber < 4) }
-synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies { true };
-"#;
-    for (second_value, settings, status, exit_expected, states, work) in [
-        (0, json!({"policy":["NeverFour"]}), "optimal", 0, 1, 3),
-        (4, json!({"policy":["NeverFour"]}), "infeasible", 10, 1, 1),
-        (
-            0,
-            json!({"policy":["NeverFour"], "limits":{"max_work":1}}),
-            "incomplete",
-            22,
-            1,
-            1,
-        ),
-    ] {
-        let mut current = snapshot.clone();
-        let population = current["populations"]
-            .as_array_mut()
-            .expect("population records")
-            .iter_mut()
-            .find(|row| {
-                row["population"] == format!("ix://{}/config_history", spine::PACKAGE_IDENTITY)
-            })
-            .expect("config_history population");
-        let mut current_second = second.clone();
-        current_second["fields"]["versionNumber"] = json!({"integer":second_value.to_string()});
-        population["objects"] = json!([first.clone(), current_second]);
-        std::fs::write(&path, serde_json::to_vec(&current).unwrap()).unwrap();
-        let (exit, value) = plan_in(
-            directory.path(),
-            unit,
-            "spine-model.semantic-ir.json",
-            "spine-initial.json",
-            settings,
-        );
-        assert_eq!(exit, exit_expected, "{value}");
-        assert_eq!(value["synthesis"]["status"], status, "{value}");
-        assert_eq!(value["synthesis"]["explored"]["states"], states, "{value}");
-        assert_eq!(value["synthesis"]["explored"]["work"], work, "{value}");
-    }
-}
-
 /// An ambiguous multi-object inline projection is a capability refusal,
 /// never a certified no-goal verdict caused by a fabricated undefined value.
 #[test]
@@ -6272,10 +6245,7 @@ fn ambiguous_multi_object_plan_projections_refuse_before_search() {
         ("", "Reach.final.versionNumber = 3"),
         ("minimize Reach.final.versionNumber", "true"),
     ] {
-        let (exit, value) = plan(
-            &plan_unit("Int[0,1]", objective, goal),
-            json!({"limits":{"max_work":1}}),
-        );
+        let (exit, value) = plan(&plan_unit("Int[0,1]", objective, goal), json!({}));
         assert_eq!(exit, 21, "{value}");
         assert_eq!(value["code"], "unsupported_construct", "{value}");
         assert_eq!(value["cause"], "not-yet-implemented", "{value}");
@@ -6301,98 +6271,6 @@ fn an_unbounded_plan_domain_names_its_unbounded_extent() {
         at + "Lengths".len(),
         "{value}"
     );
-}
-
-/// A runtime's internal argument/frame enumeration cannot preempt the
-/// canonical apply/admit/goal charge order or discard its admitted prefix.
-#[test]
-#[trace("FR-1011-AC-1", "FSpec-FR-801", "FSpec-FR-804-AC-4")]
-fn source_step_expansion_preserves_the_canonical_work_prefix() {
-    let unit = plan_unit("Int[1,1]", "", "true");
-    for (work, states, expected_plan) in [(1, 2, false), (3, 3, true)] {
-        let (exit, value) = plan(&unit, json!({"limits":{"max_work":work}}));
-        let (repeat_exit, repeat) = plan(&unit, json!({"limits":{"max_work":work}}));
-        assert_eq!(repeat_exit, exit, "{repeat}");
-        assert_eq!(
-            repeat.to_string(),
-            value.to_string(),
-            "canonical prefix outcomes are deterministic"
-        );
-        assert_eq!(exit, 22, "{value}");
-        let outcome = &value["synthesis"];
-        assert_eq!(outcome["status"], "incomplete", "{value}");
-        assert_eq!(
-            outcome["cause"]["setting"], "plan_search.max_work",
-            "{value}"
-        );
-        assert_eq!(outcome["explored"]["work"], work, "{value}");
-        assert_eq!(outcome["explored"]["states"], states, "{value}");
-        assert_eq!(!outcome["plan"].is_null(), expected_plan, "{value}");
-        if expected_plan {
-            assert_eq!(
-                outcome["objective"]["value"],
-                json!({"type":"integer","value":"1"}),
-                "{value}"
-            );
-            assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
-        }
-    }
-}
-
-/// The retained native outcome sequence has its own per-value size bound;
-/// it is denied before a partial invocation can admit search nodes.
-#[test]
-#[trace("FR-1011-AC-2", "FSpec-FR-801-AC-2")]
-fn a_native_outcome_collection_stop_names_its_evaluation_limit() {
-    let directory = tempfile::tempdir().unwrap();
-    crate::support::plan_model::write(directory.path());
-    let model = r#"language "ix:native" edition "1-draft";
-domain "example/config-version";
-object ConfigVersion {
-  versionNumber: Int[0,1];
-  operation choose(): Boolean modifies self.versionNumber;
-}
-population config_history: ConfigVersion;
-"#;
-    std::fs::write(
-        directory
-            .path()
-            .join("retained-outcomes-model.semantic-ir.json"),
-        crate::support::plan_model::compile(model),
-    )
-    .unwrap();
-    let path = directory.path().join("planning-initial.json");
-    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    let objects = snapshot["populations"][0]["objects"]
-        .as_array_mut()
-        .unwrap();
-    objects.truncate(1);
-    objects[0]["fields"] = json!({"versionNumber":{"integer":"0"}});
-    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
-    let unit = r#"language "ix:native" edition "1-draft";
-profile v = "filament.temporal.infinite-trace/v1";
-model Config = "example/config-version";
-type Lengths = Int[1,1];
-synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies { true };
-"#;
-    let (exit, value) = plan_in(
-        directory.path(),
-        unit,
-        "retained-outcomes-model.semantic-ir.json",
-        "planning-initial.json",
-        json!({"accounting":{"value_occurrences":6}}),
-    );
-    assert_eq!(exit, 22, "{value}");
-    let outcome = &value["synthesis"];
-    assert_eq!(outcome["status"], "incomplete", "{value}");
-    assert_eq!(
-        outcome["cause"],
-        json!({"type":"limit-reached", "limit":"value_occurrences", "value":6, "setting":"accounting.value_occurrences"}),
-        "{value}"
-    );
-    assert_eq!(outcome["explored"]["states"], 1, "{value}");
-    assert_eq!(outcome["explored"]["work"], 1, "{value}");
-    assert!(outcome["plan"].is_null(), "{value}");
 }
 
 /// An unbounded result constrained only by a lower bound is refused before
@@ -6432,7 +6310,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         unit,
         "numeric-result-model.semantic-ir.json",
         "planning-initial.json",
-        json!({"limits":{"max_work":1}}),
+        json!({}),
     );
     assert_eq!(exit, 21, "{value}");
     assert_eq!(value["code"], "unsupported_construct", "{value}");
@@ -6518,7 +6396,7 @@ fn unsupported_native_result_domains_refuse_before_plan_search() {
             NUMERIC_RESULT_PLAN,
             "numeric-result-model.semantic-ir.json",
             "planning-initial.json",
-            json!({"limits":{"max_work":1}}),
+            json!({}),
         );
         assert_eq!(exit, 21, "{value}");
         assert_eq!(value["code"], "unsupported_construct", "{value}");
@@ -6589,7 +6467,7 @@ fn a_result_outside_the_producer_vocabulary_refuses_before_planning() {
         NUMERIC_RESULT_PLAN,
         "numeric-result-model.semantic-ir.json",
         "planning-initial.json",
-        json!({"limits":{"max_work":1}}),
+        json!({}),
     );
     assert_eq!(exit, 20, "{value}");
     assert_eq!(value["code"], "invalid-request", "{value}");
@@ -6827,61 +6705,6 @@ fn float32_and_float64_native_result_order_uses_bit_identity() {
     }
 }
 
-/// Exhaustion partway through a finite native result set exposes no partial
-/// outcome ordinal, plan, or completeness certificate.
-#[test]
-#[trace("FSpec-FR-804-AC-8")]
-fn finite_native_result_enumeration_exhaustion_exposes_no_partial_plan() {
-    let directory = tempfile::tempdir().unwrap();
-    single_version_plan(directory.path());
-    let model_path = directory.path().join("planning-model.semantic-ir.json");
-    let mut model: Value = serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
-    let owner = model["types"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
-        .unwrap();
-    owner["operations"][0]["returns"]["typeRef"] = json!("ix://filament/native/Integer");
-    std::fs::write(&model_path, serde_json::to_vec(&model).unwrap()).unwrap();
-
-    let unit = r#"language "ix:native" edition "1-draft";
-profile v = "filament.temporal.infinite-trace/v1";
-profile g = "filament.model.complete/v1";
-model Config = "example/config-version";
-post TwoResults using g on Config::ConfigVersion::attemptUpdate {
-  (result = 1 or result = 2) and self.versionNumber = pre(self.versionNumber)
-}
-type Lengths = Int[1,1];
-synthesis Reach using v grammar Config::ConfigVersion domain Lengths
-  minimize Reach.length satisfies { Reach.final.versionNumber = 0 };
-"#;
-    let (exit, value) = plan_in(
-        directory.path(),
-        unit,
-        "planning-model.semantic-ir.json",
-        "planning-initial.json",
-        json!({"accounting":{"value_occurrences":6}}),
-    );
-    assert_eq!(exit, 22, "{value}");
-    let outcome = &value["synthesis"];
-    assert_eq!(outcome["status"], "incomplete", "{value}");
-    assert_eq!(
-        outcome["cause"],
-        json!({
-            "type":"limit-reached",
-            "limit":"value_occurrences",
-            "value":6,
-            "setting":"accounting.value_occurrences"
-        }),
-        "{value}"
-    );
-    assert_eq!(outcome["explored"]["states"], 1, "{value}");
-    assert_eq!(outcome["explored"]["work"], 1, "{value}");
-    assert!(outcome["plan"].is_null(), "{value}");
-    assert!(outcome["certificate"].is_null(), "{value}");
-}
-
 /// The real host request enables a canonical bounded policy at positive
 /// lengths, reports actual replayed states and repeats its result bytes.
 #[test]
@@ -6968,16 +6791,14 @@ fn autoscaling_reads_step_arguments_at_their_own_type() {
 #[test]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
 fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
-    for (i2, pointer, cause) in [(
-        json!({"nodes": 1}),
-        "/request/synthesis/i2/nodes",
-        "unknown-member",
-    )] {
-        let (exit, value) = fixture("o3-production-schedule", &|unit| unit, json!({"i2": i2}));
-        assert_eq!(exit, 20, "{value}");
-        names(&value, pointer);
-        names(&value, cause);
-    }
+    let (exit, value) = fixture(
+        "o3-production-schedule",
+        &|unit| unit,
+        json!({"i2": {"nodes": 1}}),
+    );
+    assert_eq!(exit, 20, "{value}");
+    names(&value, "/request/synthesis/i2/nodes");
+    names(&value, "unknown-member");
 }
 
 /// FSpec FR-810-AC-2 and FR-120-AC-43 (FR-120 "Directly solved assignments"): an operation

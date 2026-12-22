@@ -37,7 +37,6 @@ use super::json::{
 };
 use super::key::{read_node, ItemKey, KeyWireError, SlotKey};
 use super::result_pair::retain_original;
-use super::settle::Budget;
 use fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES;
 use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{child, Certification, TerminalValue};
@@ -45,9 +44,6 @@ use fsl_replay_settle::TerminalRecord;
 
 /// The request format.
 pub const FORMAT: &str = "filament.planner-settlement/v1";
-
-/// The planner's published default of `planner.max_work` (FSpec FR-461).
-pub const DEFAULT_MAX_WORK: u64 = 100_000;
 
 /// The reader's limits.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -284,16 +280,8 @@ pub struct SettlementRequest {
     pub(crate) guarantees: Vec<PremiseResult>,
     /// SCC groups in deterministic dependency-first order.
     pub(crate) fixed_point: Option<Vec<FixedPointGroup>>,
-    /// Pool entries compared while admitting the exact SCC result keys.
-    pub(crate) fixed_point_comparisons: u64,
-    /// Admission reached the request work limit before resolving every SCC key.
-    pub(crate) fixed_point_exhausted: bool,
     /// The explicit discharge claims (composition only).
     pub(crate) discharges: Vec<Discharge>,
-    /// `limits.max_work`, when the request sets it.
-    pub(crate) max_work: Option<u64>,
-    /// The caller's fallback work budget used during request admission.
-    pub(crate) admission_budget: u64,
     /// The run digest and `documents` entries (FSpec FR-492 step 8).
     pub(crate) run: super::ag1::RunBinding,
 }
@@ -311,7 +299,6 @@ impl SettlementRequest {
         declaration: PlannerDeclaration,
         bytes: &[u8],
         limits: &ReadLimits,
-        budget: Budget,
         accounting: AccountingContext,
     ) -> Result<Self, RequestRefusal> {
         let context = accounting;
@@ -333,7 +320,6 @@ impl SettlementRequest {
             top,
             Some(&scope),
             Some(dependencies),
-            budget,
             Some(&context),
             &exec,
         )
@@ -352,7 +338,6 @@ impl SettlementRequest {
         declaration: PlannerDeclaration,
         bytes: &[u8],
         limits: &ReadLimits,
-        budget: Budget,
         accounting: AccountingContext,
     ) -> Result<Self, RequestRefusal> {
         let context = accounting;
@@ -367,7 +352,6 @@ impl SettlementRequest {
         let mut top = object(&document, "")?.clone();
         admit_header(true, &top, &declaration.package)?;
         admit_item(&declaration, &top)?;
-        admit_limits(&top)?;
         let slots = array(require(&top, "slots", "")?, "/slots")?;
         context.json(slots, "planner_slot_copy")?;
         let mut resolved = slots.clone();
@@ -403,7 +387,6 @@ impl SettlementRequest {
             &top,
             None,
             Some(dependencies),
-            budget,
             Some(&context),
             &exec,
         )?
@@ -418,7 +401,6 @@ impl SettlementRequest {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub fn settle_bound(
         &self,
-        budget: Budget,
         policy: fsl_replay_base::proof_result::CertificationPolicy,
     ) -> Result<super::PlannerResult, super::SettleRefusal> {
         self.account_step("planner_settle_entry")?;
@@ -445,13 +427,13 @@ impl SettlementRequest {
                 }
             }
         }
-        super::settle::settle_declared_under(&self.declaration, self, budget, policy)
+        super::settle::settle_declared_under(&self.declaration, self, policy)
     }
 
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    pub(super) fn account_step(&self, form: &'static str) -> Result<(), super::SettleRefusal> {
+    pub(super) fn account_step(&self, _form: &'static str) -> Result<(), super::SettleRefusal> {
         if let Some(context) = &self.context {
-            context.charge(1, 0, form)?;
+            context.poll()?;
         }
         Ok(())
     }
@@ -459,11 +441,7 @@ impl SettlementRequest {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn account_buffer<T>(&self, count: usize) -> Result<(), super::SettleRefusal> {
         if let Some(context) = &self.context {
-            context.charge(
-                count as u128,
-                (count as u128) * std::mem::size_of::<T>() as u128,
-                "planner_settlement_buffer",
-            )?;
+            context.reserve((count as u128) * std::mem::size_of::<T>() as u128, "planner_settlement_buffer")?;
         }
         Ok(())
     }
@@ -480,11 +458,6 @@ impl SettlementRequest {
         Ok(())
     }
 
-    #[implements("FR-530-AC-13")]
-    pub(super) fn effective_max_work(&self, budget: Budget) -> u64 {
-        self.max_work
-            .unwrap_or(budget.max_work.min(self.admission_budget))
-    }
 }
 
 /// Inspect an original JSON value without allocating a serialized copy:
@@ -574,6 +547,7 @@ impl PlannerDeclaration {
         }
         let mut originals = BTreeMap::new();
         for (index, slot) in self.slots.iter_mut().enumerate() {
+            bounds.poll()?;
             if slot.role != SlotRole::ComponentGuarantee {
                 continue;
             }
@@ -608,6 +582,7 @@ impl PlannerDeclaration {
             slot.key = SlotKey::Item(item.key);
         }
         for slot in &mut self.slots {
+            bounds.poll()?;
             let Some(occurrence) = &slot.peer_occurrence else {
                 continue;
             };
@@ -820,7 +795,7 @@ pub(crate) struct FixedPointResult {
 /// written.
 #[derive(Debug, thiserror::Error)]
 pub enum RequestRefusal {
-    /// The original operation stopped before another work unit.
+    /// The original operation stopped at a cooperative execution poll.
     #[error("contextual planner stopped: {0:?}")]
     Cancelled(filament_exact::CancelCause),
     /// The original native accounting owner is unavailable.
@@ -947,10 +922,6 @@ type Refusal = RequestRefusal;
 /// revision, and the declaration the request settles, are the checked
 /// package's own; the request names the declaration by its item node.
 ///
-/// This default reader uses [`Budget::default`]. Use
-/// [`read_settlement_request_with_budget`] when settlement will use a
-/// non-default caller budget.
-///
 /// # Errors
 ///
 /// [`RequestRefusal`] naming the first defect in FSpec FR-492's admission
@@ -962,30 +933,6 @@ pub fn read_settlement_request(
     dependencies: &DependencyGraphs,
     bytes: &[u8],
     limits: &ReadLimits,
-    exec: &Exec<'_>,
-) -> Result<SettlementRequest, RequestRefusal> {
-    read_settlement_request_with_budget(
-        package,
-        dependencies,
-        bytes,
-        limits,
-        Budget::default(),
-        exec,
-    )
-}
-
-/// Read and admit one settlement request under the caller's fallback planner
-/// budget. Pass the same budget to [`super::settle`] so admission comparisons
-/// and settlement work share one `planner.max_work` cap. A request's explicit
-/// `limits.max_work` takes precedence over this fallback.
-#[ix_trace_rs::string_edge]
-#[implements("FR-530-AC-13")]
-pub fn read_settlement_request_with_budget(
-    package: &CheckedPackage,
-    dependencies: &DependencyGraphs,
-    bytes: &[u8],
-    limits: &ReadLimits,
-    budget: Budget,
     exec: &Exec<'_>,
 ) -> Result<SettlementRequest, RequestRefusal> {
     exec.bounds()
@@ -1004,7 +951,7 @@ pub fn read_settlement_request_with_budget(
     admit_header(composition, top, package.checked().package_name())?;
     let declaration = declare(package, top)?;
     let scope = held_scope(package, &declaration, dependencies);
-    admit_parsed(declaration, top, scope.as_ref(), None, budget, None, exec)
+    admit_parsed(declaration, top, scope.as_ref(), None, None, exec)
 }
 
 /// Read and admit one settlement request for `declaration`.
@@ -1015,23 +962,13 @@ pub(crate) fn read_declared(
     bytes: &[u8],
     limits: &ReadLimits,
 ) -> Result<SettlementRequest, RequestRefusal> {
-    read_declared_with_budget(declaration, bytes, limits, Budget::default())
-}
-
-#[cfg(test)]
-pub(crate) fn read_declared_with_budget(
-    declaration: &PlannerDeclaration,
-    bytes: &[u8],
-    limits: &ReadLimits,
-    budget: Budget,
-) -> Result<SettlementRequest, RequestRefusal> {
     let document = parse_document(bytes, limits)?;
     let Value::Object(top) = &document else {
         return Err(Fault::new(Cause::MalformedJson, "").into());
     };
     let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
-    admit_parsed(declaration.clone(), top, None, None, budget, None, &exec)
+    admit_parsed(declaration.clone(), top, None, None, None, &exec)
 }
 
 #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
@@ -1065,9 +1002,9 @@ fn parse_document(bytes: &[u8], limits: &ReadLimits) -> Result<Value, Refusal> {
 #[ix_trace_rs::string_edge]
 fn admit_header(composition: bool, top: &Map<String, Value>, package: &str) -> Result<(), Fault> {
     let optional: &[&str] = if composition {
-        &["discharges", "guarantees", "limits"]
+        &["discharges", "guarantees"]
     } else {
-        &["limits"]
+        &[]
     };
     check_members(top, "", super::ag1::required_members(composition), optional)?;
     check_shapes(top)?;
@@ -1102,7 +1039,6 @@ fn admit_parsed(
     top: &Map<String, Value>,
     held: Option<&HeldScope<'_>>,
     bound_graphs: Option<&DependencyGraphs>,
-    budget: Budget,
     context: Option<&super::accounting::AccountingContext>,
     exec: &Exec<'_>,
 ) -> Result<SettlementRequest, RequestRefusal> {
@@ -1122,7 +1058,6 @@ fn admit_parsed(
         &declaration.package,
     )?;
     let item = admit_item(declaration, top)?;
-    let max_work = admit_limits(top)?;
     if !declaration.original_requests.is_empty() && bound_graphs.is_none() {
         return Err(Fault::invalid("/item/node".to_owned()).into());
     }
@@ -1220,12 +1155,7 @@ fn admit_parsed(
     let discharges = admit_discharges(declaration, top, &request_slots, &guarantees)?;
     super::ag1::admit_peer_discharges(declaration, top)?;
     let run = super::ag1::admit_documents(declaration, top, context)?; // Step 8: `documents`.
-    let (fixed_point, fixed_point_comparisons, fixed_point_exhausted) = admit_fixed_point(
-        declaration,
-        &guarantees,
-        max_work.unwrap_or(budget.max_work),
-        context,
-    )?;
+    let fixed_point = admit_fixed_point(declaration, &guarantees, context)?;
     Ok(SettlementRequest {
         context: context.cloned(),
         held_scope: held.map(|scope| {
@@ -1240,12 +1170,8 @@ fn admit_parsed(
         item,
         slots: request_slots,
         fixed_point,
-        fixed_point_comparisons,
-        fixed_point_exhausted,
         guarantees,
         discharges,
-        max_work,
-        admission_budget: budget.max_work,
         run,
         declaration: owned_declaration,
     })
@@ -1266,14 +1192,6 @@ fn check_shapes(top: &Map<String, Value>) -> Result<(), Fault> {
                 string(value, &pointer)?;
             }
             "item" => check_item_shape(value)?,
-            "limits" => {
-                let limits = object(value, &pointer)?;
-                check_members(limits, &pointer, &["max_work"], &[])?;
-                let max_work = require(limits, "max_work", &pointer)?;
-                if !(max_work.is_u64() || max_work.is_i64()) {
-                    return Err(Fault::wrong_kind(child(&pointer, "max_work")));
-                }
-            }
             "slots" => {
                 for (index, slot) in array(value, &pointer)?.iter().enumerate() {
                     check_slot_shape(slot, &format!("{pointer}/{index}"))?;
@@ -1419,14 +1337,6 @@ fn admit_item(
     Ok(ItemRef { role, node })
 }
 
-fn admit_limits(top: &Map<String, Value>) -> Result<Option<u64>, Fault> {
-    let Some(limits) = top.get("limits") else {
-        return Ok(None);
-    };
-    let members = object(limits, "/limits")?;
-    count(require(members, "max_work", "/limits")?, "/limits/max_work").map(Some)
-}
-
 #[implements("FSpec-FR-492-AC-2")]
 fn admit_slot_keys(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<(), Fault> {
     for (index, (slot, derived)) in slots.iter().zip(&declaration.slots).enumerate() {
@@ -1500,11 +1410,10 @@ fn admit_fill(declaration: &PlannerDeclaration, slots: &[Value]) -> Result<(), F
 fn admit_fixed_point(
     declaration: &PlannerDeclaration,
     guarantees: &[PremiseResult],
-    max_comparisons: u64,
     context: Option<&super::accounting::AccountingContext>,
-) -> Result<(Option<Vec<FixedPointGroup>>, u64, bool), RequestRefusal> {
+) -> Result<Option<Vec<FixedPointGroup>>, RequestRefusal> {
     if !declaration.cyclic {
-        return Ok((None, 0, false));
+        return Ok(None);
     }
     let Some(profile) = declaration.composition_profile.as_ref() else {
         return Err(Fault::invalid("/item/node".to_owned()).into());
@@ -1515,7 +1424,7 @@ fn admit_fixed_point(
         return Err(Fault::invalid("/item/node".to_owned()).into());
     }
     if declaration.mismatch.is_some() {
-        return Ok((Some(Vec::new()), 0, false));
+        return Ok(Some(Vec::new()));
     }
 
     let layout = source_sccs(declaration, context)?;
@@ -1541,12 +1450,9 @@ fn admit_fixed_point(
         )?;
     let mut global_proved = BTreeSet::new();
     let mut groups = Vec::with_capacity(layout.len());
-    let mut comparisons = 0u64;
-    let mut exhausted = false;
     for (scc, layout) in layout.into_iter().enumerate() {
         if let Some(context) = context {
-            context.charge(
-                1,
+            context.reserve(
                 (layout.slots.len() * std::mem::size_of::<usize>()) as u128,
                 "planner_scc_group",
             )?;
@@ -1566,8 +1472,7 @@ fn admit_fixed_point(
         let mut group_terminal = false;
         for round in 0..max_rounds {
             if let Some(context) = context {
-                context.charge(
-                    layout.slots.len() as u128 + 1,
+                context.reserve(
                     ((layout.slots.len() + local_prior.len()) * 128) as u128,
                     "planner_fixed_point_round",
                 )?;
@@ -1597,16 +1502,9 @@ fn admit_fixed_point(
                     &expected,
                     guarantees,
                     &candidate_sources,
-                    &mut comparisons,
-                    max_comparisons,
                     context,
                 )? {
                     PoolResultSearch::Found(pool_index) => pool_index,
-                    PoolResultSearch::WorkLimit => {
-                        group_terminal = true;
-                        exhausted = true;
-                        break;
-                    }
                 };
                 let result = guarantees
                     .get(pool_index)
@@ -1619,9 +1517,6 @@ fn admit_fixed_point(
                 if ItemLabel::of(result.record.value()) == ItemLabel::Proved {
                     next.insert(*slot_index);
                 }
-            }
-            if exhausted {
-                break;
             }
             group.rounds.push(FixedPointRound {
                 round,
@@ -1639,7 +1534,12 @@ fn admit_fixed_point(
                 .filter_map(|result| guarantees.get(result.pool_index))
                 .map(|result| ItemLabel::of(result.record.value()))
                 .collect::<Vec<_>>();
-            let refuted = super::compose::real_round(declaration, group.rounds.last(), guarantees);
+            let refuted = super::compose::real_round(
+                declaration,
+                group.rounds.last(),
+                guarantees,
+                context,
+            )?;
             let typed_terminal = round_labels
                 .iter()
                 .any(|label| matches!(label, ItemLabel::Unsupported | ItemLabel::Incomplete));
@@ -1665,7 +1565,7 @@ fn admit_fixed_point(
             }
             local_prior = next;
         }
-        if group.rounds.is_empty() && !exhausted {
+        if group.rounds.is_empty() {
             return Err(Fault::invalid("/guarantees".to_owned()).into());
         }
         groups.push(group);
@@ -1673,7 +1573,7 @@ fn admit_fixed_point(
             break;
         }
     }
-    Ok((Some(groups), comparisons, exhausted))
+    Ok(Some(groups))
 }
 
 struct SourceScc {
@@ -1688,8 +1588,7 @@ fn source_sccs(
     context: Option<&super::accounting::AccountingContext>,
 ) -> Result<Vec<SourceScc>, RequestRefusal> {
     if let Some(context) = context {
-        context.charge(
-            declaration.slots.len() as u128,
+        context.reserve(
             (declaration.slots.len() * 256) as u128,
             "planner_scc_layout",
         )?;
@@ -1721,7 +1620,7 @@ fn source_sccs(
             .ok_or_else(|| Fault::invalid("/item/node".to_owned()))?;
         for assumption in assumptions {
             if let Some(context) = context {
-                context.charge(1, 64, "planner_scc_edge")?;
+                context.reserve(64, "planner_scc_edge")?;
             }
             let peer_row = slot_to_row
                 .get(&assumption)
@@ -1782,11 +1681,7 @@ fn source_sccs(
     let mut emitted = BTreeSet::new();
     while ordered.len() < groups.len() {
         if let Some(context) = context {
-            context.charge(
-                groups.len() as u128,
-                (groups.len() * 64) as u128,
-                "planner_scc_order",
-            )?;
+            context.reserve((groups.len() * 64) as u128, "planner_scc_order")?;
         }
         let ready = groups
             .iter()
@@ -1821,7 +1716,6 @@ fn source_assumptions(base: &ItemKey) -> Result<Vec<usize>, KeyWireError> {
 
 enum PoolResultSearch {
     Found(usize),
-    WorkLimit,
 }
 
 #[implements("FR-530-AC-12", "FR-530-AC-13")]
@@ -1831,24 +1725,16 @@ fn find_fixed_point_result(
     expected: &ItemKey,
     guarantees: &[PremiseResult],
     candidate_sources: &BTreeMap<String, Vec<BTreeSet<u64>>>,
-    comparisons: &mut u64,
-    max_comparisons: u64,
     context: Option<&super::accounting::AccountingContext>,
 ) -> Result<PoolResultSearch, RequestRefusal> {
     let mut matched = None;
     for (pool_index, result) in guarantees.iter().enumerate() {
-        if *comparisons >= max_comparisons {
-            return Ok(PoolResultSearch::WorkLimit);
-        }
         if let Some(context) = context {
-            context.charge(1, 0, "planner_pool_comparison")?;
+            context.poll()?;
             if let Some(wire) = &result.wire {
                 context.json(wire, "planner_pool_comparison")?;
             }
         }
-        *comparisons = (*comparisons)
-            .checked_add(1)
-            .ok_or_else(|| Fault::invalid("/guarantees".to_owned()))?;
         validate_fixed_point_candidate(base, result.key(), candidate_sources, pool_index)?;
         if result.key() == expected && matched.replace(pool_index).is_some() {
             return Err(Fault::invalid(format!("/guarantees/{pool_index}")).into());
@@ -2565,7 +2451,6 @@ mod original_context_tests {
                 source.clone(),
                 bytes,
                 &ReadLimits::default(),
-                Budget::default(),
                 AccountingContext::new(native.bounds(), native.storage(), IdentityLimits::default()),
             )
             .expect("source bound admission");
@@ -2575,13 +2460,12 @@ mod original_context_tests {
                 admitted.clone(),
                 bytes,
                 &ReadLimits::default(),
-                Budget::default(),
                 AccountingContext::new(native.bounds(), native.storage(), IdentityLimits::default()),
             )
             .expect("package bound admission");
             for request in [&source_request, &admitted_request] {
                 let result = request
-                    .settle_bound(Budget::default(), CertificationPolicy::AdmitAny)
+                    .settle_bound(CertificationPolicy::AdmitAny)
                     .expect("retained declaration settlement");
                 assert_eq!(result.value, PlannerValue::Proved);
                 assert!(result
@@ -2626,7 +2510,6 @@ mod original_context_tests {
                 declaration.clone(),
                 &serde_json::to_vec(value).expect("bytes"),
                 &ReadLimits::default(),
-                Budget::default(),
                 AccountingContext::new(native.bounds(), native.storage(), IdentityLimits::default()),
             )
         };
@@ -2745,7 +2628,6 @@ mod original_context_tests {
             declaration.clone(),
             &serde_json::to_vec(&request).unwrap(),
             &ReadLimits::default(),
-            Budget::default(),
             AccountingContext::new(native.bounds(), native.storage(), IdentityLimits::default()),
         )
         .expect_err(
@@ -3015,7 +2897,6 @@ mod held_slot_tests {
             top,
             Some(&scope(graphs)),
             None,
-            Budget::default(),
             None,
             &exec,
         )
@@ -3084,7 +2965,6 @@ mod held_slot_tests {
                 top,
                 Some(&owner),
                 None,
-                Budget::default(),
                 None,
                 &exec,
             )

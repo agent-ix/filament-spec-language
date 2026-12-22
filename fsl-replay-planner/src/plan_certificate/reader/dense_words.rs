@@ -33,7 +33,6 @@ pub(super) fn timed_plan_negation_words<'state, E>(
     negation: &TimedClaim,
     maximum: u64,
     exec: &mut EvalContext<'_>,
-    check_work: u64,
 ) -> Result<Vec<Vec<Letter>>, E>
 where
     E: From<AtomStop>
@@ -47,7 +46,7 @@ where
     let letters = prepared.reader();
     let mut environments = Vec::new();
     for (index, state) in states.clone().enumerate() {
-        admit_visit(exec, check_work)?;
+        admit_visit(exec)?;
         original_letter::<_, E>(&letters, letters.begin_position(state, exec))?;
         let position = TemporalPosition::new(index as u64);
         let active = match clause.activation() {
@@ -84,11 +83,12 @@ where
         let mut word = Vec::new();
         grow_policy_storage(&mut word, states.len(), exec)?;
         for (index, state) in states.clone().enumerate() {
+            admit_visit(exec)?;
             original_letter::<_, E>(&letters, letters.begin_position(state, exec))?;
             let position = TemporalPosition::new(index as u64);
             let mut letter = Letter::default();
             for (at, &atom) in negation.atoms().iter().enumerate() {
-                admit_visit(exec, check_work)?;
+                admit_visit(exec)?;
                 let reading = original_letter::<_, E>(
                     &letters,
                     letters.atom_under(atom, instance, state, &captures, exec),
@@ -164,10 +164,10 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
         let mut programs = Vec::new();
         grow_policy_storage(&mut programs, self.policies.len(), exec)?;
         for (ordinal, policy) in self.policies.iter().enumerate() {
-            admit_visit(exec, self.check_work)?;
+            admit_visit(exec)?;
             let clause = policy.clause();
             let program = if clause.profile() == TemporalProfile::Timed {
-                super::timed_admission::admit_timed_policy(clause, clock.source(), exec, self.check_work)
+                super::timed_admission::admit_timed_policy(clause, clock.source(), exec)
                     .map_err(|original| named_timed_form(ordinal, original))?
             } else {
                 None
@@ -280,7 +280,6 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 negation,
                 maximum,
                 exec,
-                self.check_work,
             );
             self.policy_letters[policy] = Some(letters);
             match result {

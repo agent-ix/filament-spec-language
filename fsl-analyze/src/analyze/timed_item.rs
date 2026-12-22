@@ -361,16 +361,12 @@ pub(super) fn zone_limits(bounds: &EngineBounds) -> ZoneCheckLimits {
     ZoneCheckLimits::from_settings(bounds)
 }
 
-/// The certificate checker's limits under `bounds`: its work is
-/// `zone_check.max_check_work`, its edges and bytes are
+/// The certificate checker's structural limits under `bounds`: its edges and bytes are
 /// `certificate_check.max_certificate_edges` and `.max_certificate_bytes`.
 #[implements("FR-255-AC-49")]
 pub(super) fn certificate_limits(bounds: &EngineBounds) -> CertificateCheckLimits {
     let default = CertificateCheckLimits::default();
     CertificateCheckLimits {
-        max_check_work: bounds
-            .get(Setting::ZoneCheckMaxCheckWork)
-            .unwrap_or(default.max_check_work),
         max_certificate_edges: bounds
             .get(Setting::CertificateCheckMaxCertificateEdges)
             .unwrap_or(default.max_certificate_edges),
@@ -671,7 +667,6 @@ mod tests {
         };
         let silent = zone_bounds(&form, EngineBounds::default());
         assert_eq!(zone_limits(&silent), published);
-        assert_eq!(certificate_limits(&silent).max_check_work, 100_000);
 
         let mut caller = EngineBounds::default();
         assert!(caller.set(Setting::ZoneCheckMaxSymbolicStates, 2));
@@ -688,12 +683,10 @@ mod tests {
                 ..published
             }
         );
-        assert_eq!(certificate_limits(&bounds).max_check_work, 3);
 
         form.max_check_work = std::num::NonZeroU64::new(7);
         let bounds = zone_bounds(&form, EngineBounds::default());
         assert_eq!(zone_limits(&bounds).max_check_work, Some(7));
-        assert_eq!(certificate_limits(&bounds).max_check_work, 7);
     }
 
     /// An analyze caller's four distinct `zone_check.*` values reach the EN-6

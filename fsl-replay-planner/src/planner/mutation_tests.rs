@@ -388,7 +388,7 @@ fn a_single_mutation_of_a_source_bound_reference_cannot_prove_the_item() {
                     refusal
                 ),
                 Ok(admitted) => {
-                    let result = settle_declared(&declaration, &admitted, Budget::default())
+                    let result = settle_declared(&declaration, &admitted)
                         .expect("an admitted mutation settles");
                     if name == "composition"
                         && mutant.pointer.starts_with("/guarantees/")

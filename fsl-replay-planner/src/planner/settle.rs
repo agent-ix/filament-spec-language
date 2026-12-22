@@ -35,31 +35,12 @@ use fsl_replay_base::result::terminal_data::IncompleteCause;
 use super::compose::{settle_composition, DischargeRecord};
 use super::entry::LimitFacts;
 use super::{InterfaceMismatch, InterfaceMismatchWire};
-use super::request::DEFAULT_MAX_WORK;
-
-/// The planner's work budget (FSpec FR-492 `limits.max_work`, FR-461 setting
-/// `planner.max_work`): one unit per slot read, per pool entry compared and
-/// per fixed-point iteration checked.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Budget {
-    /// The units the planner may spend when the request sets none.
-    pub max_work: u64,
-}
-
-impl Default for Budget {
-    fn default() -> Self {
-        Self {
-            max_work: DEFAULT_MAX_WORK,
-        }
-    }
-}
-
 /// Why a settlement could not run. These are caller defects, not requests
 /// the planner refuses: a request from [`super::read_settlement_request`]
 /// against the same declaration never hits [`Self::Mismatch`].
 #[derive(Debug, thiserror::Error)]
 pub enum SettleRefusal {
-    /// The original admitted operation stopped or denied cumulative native work.
+    /// The original admitted operation stopped or exceeded a storage limit.
     #[error(transparent)]
     Contextual(Box<super::RequestRefusal>),
     /// The request does not belong to the declaration (slot count, roles or
@@ -97,7 +78,7 @@ pub enum PlannerValue {
     Inconclusive,
     /// The deciding slot is `unsupported`.
     Unsupported,
-    /// The deciding slot is `incomplete`, or the planner's budget ran out.
+    /// The deciding slot is `incomplete`.
     Incomplete,
     /// A composition's declared interface is absent or weaker than a premise
     /// needs.
@@ -145,12 +126,6 @@ pub enum PlannerCause {
         cause: IncompleteCause,
         /// The limit a `limit-reached` cause names.
         limit: Option<LimitFacts>,
-    },
-    /// The planner's own work budget stopped it: `limit-reached{limit:
-    /// max_work, value, setting: planner.max_work}`.
-    WorkLimit {
-        /// The budget.
-        value: u64,
     },
     /// A cause encoded by the canonical terminal-record writer.
     Wire {
@@ -351,7 +326,6 @@ pub(super) fn under_policy(
 pub fn settle(
     package: &CheckedPackage,
     request: &SettlementRequest,
-    budget: Budget,
     policy: CertificationPolicy,
 ) -> Result<PlannerResult, SettleRefusal> {
     if request.package != package.checked().package_name() {
@@ -370,7 +344,7 @@ pub fn settle(
     {
         return Err(SettleRefusal::Mismatch);
     }
-    request.settle_bound(budget, policy)
+    request.settle_bound(policy)
 }
 
 /// [`settle_declared`] admitting as `proved` what `policy` admits: the part
@@ -379,11 +353,10 @@ pub fn settle(
 pub(crate) fn settle_declared_under(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
-    budget: Budget,
     policy: CertificationPolicy,
 ) -> Result<PlannerResult, SettleRefusal> {
     request.account_step("planner_settlement")?;
-    let mut result = settle_declared(declaration, request, budget)?;
+    let mut result = settle_declared(declaration, request)?;
     let (value, cause, certification) = under_policy(
         policy,
         result.value,
@@ -405,22 +378,22 @@ pub(crate) fn settle_declared_under(
 pub(crate) fn settle_declared(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
-    budget: Budget,
 ) -> Result<PlannerResult, SettleRefusal> {
     request.account_buffer::<SlotOutcome>(request.slots.len())?;
     if request.slots.len() != declaration.slots.len()
         || request.item.node != declaration.node
         || request.item.role != declaration.role
-        || request
-            .slots
-            .iter()
-            .zip(&declaration.slots)
-            .any(|(slot, derived)| slot.role != derived.role)
     {
         return Err(SettleRefusal::Mismatch);
     }
+    for (slot, derived) in request.slots.iter().zip(&declaration.slots) {
+        request.account_step("planner_slot_role_check")?;
+        if slot.role != derived.role {
+            return Err(SettleRefusal::Mismatch);
+        }
+    }
     if declaration.role == ItemRole::Composition {
-        return settle_composition(declaration, request, budget);
+        return settle_composition(declaration, request);
     }
     let item = (declaration.role, declaration.node.clone());
     // Before any slot: a clause outside the stuttering-invariant fragment.
@@ -448,27 +421,11 @@ pub(crate) fn settle_declared(
         });
     }
 
-    let max_work = request.effective_max_work(budget);
-    let supplied = supplied_names(request);
+    let supplied = supplied_names(request)?;
     let mut slots = Vec::with_capacity(declaration.slots.len());
     for (index, (derived, request_slot)) in declaration.slots.iter().zip(&request.slots).enumerate()
     {
         request.account_step("planner_slot_settlement")?;
-        // One work unit per slot read.
-        if u64::try_from(index).unwrap_or(u64::MAX) >= max_work {
-            return Ok(PlannerResult {
-                item,
-                request: request.result_request()?,
-                value: PlannerValue::Incomplete,
-                cause: Some(PlannerCause::WorkLimit { value: max_work }.into()),
-                certification: None,
-                slots,
-                conclusion: None,
-                discharge: None,
-                mismatch: None,
-                counterexamples: None,
-            });
-        }
         slots.push(slot_outcome(
             declaration,
             request,
@@ -481,8 +438,11 @@ pub(crate) fn settle_declared(
 
     let (value, cause) = decide(&slots);
     let certification = (value == PlannerValue::Proved).then(|| fold_certification(&slots));
-    let conclusion =
-        (value == PlannerValue::Proved).then(|| conclusion(declaration, request, &slots));
+    let conclusion = if value == PlannerValue::Proved {
+        Some(conclusion(declaration, request, &slots)?)
+    } else {
+        None
+    };
     Ok(PlannerResult {
         item,
         request: request.result_request()?,
@@ -525,15 +485,15 @@ pub(super) fn decide(slots: &[SlotOutcome]) -> (PlannerValue, Option<Arc<Planner
 }
 
 /// The names of the filled environment records.
-fn supplied_names(request: &SettlementRequest) -> BTreeSet<&str> {
-    request
-        .slots
-        .iter()
-        .filter_map(|slot| match &slot.fill {
-            SlotFill::Record(record) => Some(record.name.as_str()),
-            _ => None,
-        })
-        .collect()
+fn supplied_names(request: &SettlementRequest) -> Result<BTreeSet<&str>, SettleRefusal> {
+    let mut supplied = BTreeSet::new();
+    for slot in &request.slots {
+        request.account_step("planner_supplied_names")?;
+        if let SlotFill::Record(record) = &slot.fill {
+            supplied.insert(record.name.as_str());
+        }
+    }
+    Ok(supplied)
 }
 
 /// `trusted` when any deciding premise is `trusted`, else `uncertified` when
@@ -592,7 +552,7 @@ fn slot_outcome(
                 .constraint
                 .as_ref()
                 .ok_or(SettleRefusal::SlotWithoutConstraint { index })?;
-            if fairness_implied(declaration, request, derived) {
+            if fairness_implied(declaration, request, derived)? {
                 let mut outcome = bare(
                     SlotValue::Label(ItemLabel::Proved),
                     Some(Certification::Certified),
@@ -644,7 +604,9 @@ pub(super) fn item_outcome(
     }
     let proved = label == ItemLabel::Proved;
     let cause = match value {
-        TerminalValue::Inconclusive(_) => result.record.cause_value()
+        TerminalValue::Inconclusive(_) => result
+            .record
+            .cause_value()
             .map(|value| PlannerCause::Wire {
                 member: "cause",
                 value: Arc::new(value),
@@ -658,11 +620,9 @@ pub(super) fn item_outcome(
                 value: Arc::new(diagnostic.clone()),
             })
             .or_else(|| {
-                result.record.cause_value().map(|value| {
-                    PlannerCause::Wire {
-                        member: "cause",
-                        value: Arc::new(value),
-                    }
+                result.record.cause_value().map(|value| PlannerCause::Wire {
+                    member: "cause",
+                    value: Arc::new(value),
                 })
             })
             .map(Arc::new),
@@ -671,11 +631,9 @@ pub(super) fn item_outcome(
             .as_ref()
             .map_or_else(
                 || {
-                    result.record.cause_value().map(|value| {
-                        PlannerCause::Wire {
-                            member: "cause",
-                            value: Arc::new(value),
-                        }
+                    result.record.cause_value().map(|value| PlannerCause::Wire {
+                        member: "cause",
+                        value: Arc::new(value),
                     })
                 },
                 |limit| {
@@ -718,69 +676,83 @@ fn fairness_implied(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
     derived: &DerivedSlot,
-) -> bool {
+) -> Result<bool, SettleRefusal> {
     let (Some(constraint), Some(operation)) = (&derived.constraint, &derived.operation) else {
-        return false;
+        return Ok(false);
     };
-    let framed = declaration
-        .slots
-        .iter()
-        .any(|slot| slot.role == SlotRole::Frame && slot.operation.as_ref() == Some(operation));
-    framed
-        && declaration
-            .slots
-            .iter()
-            .zip(&request.slots)
-            .filter(|(_, filled)| matches!(filled.fill, SlotFill::Record(_)))
-            .filter_map(|(slot, _)| match &slot.backing {
-                SlotBacking::Environment { member: Some(name) } => Some(name),
-                _ => None,
-            })
-            .filter_map(|name| {
-                declaration
-                    .environment
-                    .iter()
-                    .find(|member| member.name == *name)
-            })
-            .any(|member| member.supplies.implies(operation, constraint))
+    let mut framed = false;
+    for slot in &declaration.slots {
+        request.account_step("planner_fairness_frame")?;
+        if slot.role == SlotRole::Frame && slot.operation.as_ref() == Some(operation) {
+            framed = true;
+            break;
+        }
+    }
+    if !framed {
+        return Ok(false);
+    }
+    for (slot, filled) in declaration.slots.iter().zip(&request.slots) {
+        request.account_step("planner_fairness_environment_slot")?;
+        if !matches!(filled.fill, SlotFill::Record(_)) {
+            continue;
+        }
+        let SlotBacking::Environment { member: Some(name) } = &slot.backing else {
+            continue;
+        };
+        for member in &declaration.environment {
+            request.account_step("planner_fairness_environment_member")?;
+            if member.name == *name && member.supplies.implies(operation, constraint) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn conclusion(
     declaration: &PlannerDeclaration,
     request: &SettlementRequest,
     slots: &[SlotOutcome],
-) -> Conclusion {
-    let assumptions = request
-        .slots
-        .iter()
-        .filter_map(|slot| match &slot.fill {
-            SlotFill::Record(record) => Some(record.clone()),
-            _ => None,
-        })
-        .collect();
-    let bounded: Vec<(usize, Vec<Value>)> = slots
-        .iter()
-        .filter(|slot| slot.extent == Some(ExtentClass::Bounded))
-        .map(|slot| (slot.slot, slot.bounds.clone()))
-        .collect();
-    Conclusion {
+) -> Result<Conclusion, SettleRefusal> {
+    request.account_buffer::<super::request::EnvironmentRecord>(request.slots.len())?;
+    request.account_buffer::<(usize, Vec<Value>)>(slots.len())?;
+    request.account_buffer::<SlotOutcome>(slots.len())?;
+    let mut assumptions = Vec::new();
+    for slot in &request.slots {
+        request.account_step("planner_conclusion_assumptions")?;
+        if let SlotFill::Record(record) = &slot.fill {
+            assumptions.push(record.clone());
+        }
+    }
+    let mut bounded = Vec::new();
+    let mut copied_slots = Vec::new();
+    let mut certifications = Vec::new();
+    for slot in slots {
+        request.account_step("planner_conclusion_slots")?;
+        if slot.extent == Some(ExtentClass::Bounded) {
+            request.account_buffer::<Value>(slot.bounds.len())?;
+            bounded.push((slot.slot, slot.bounds.clone()));
+        }
+        copied_slots.push(slot.clone());
+        if let Some(certification) = slot.certification {
+            certifications.push((slot.slot, certification));
+        }
+    }
+    Ok(Conclusion {
         package: declaration.package.clone(),
         declaration: declaration.node.clone(),
         relation: declaration.relation_node.clone(),
         sources: declaration.relation_sources.clone(),
         clause: declaration.clause.clone(),
-        slots: slots.to_vec(),
+        slots: copied_slots,
         assumptions,
         extent: if bounded.is_empty() {
             ConclusionExtent::Unbounded
         } else {
             ConclusionExtent::Bounded(bounded)
         },
-        certifications: slots
-            .iter()
-            .filter_map(|slot| slot.certification.map(|cert| (slot.slot, cert)))
-            .collect(),
-    }
+        certifications,
+    })
 }
 
 // ---- Wire --------------------------------------------------------------
@@ -899,15 +871,6 @@ impl PlannerCause {
                 ("cause", cause)
             }
             Self::Incomplete { limit: None, .. } => return Err(KeyWireError),
-            Self::WorkLimit { value } => (
-                "cause",
-                json!({
-                    "type": "limit-reached",
-                    "limit": "max_work",
-                    "value": value,
-                    "setting": "planner.max_work",
-                }),
-            ),
             Self::Wire { .. } => return Err(KeyWireError),
         })
     }

@@ -13,8 +13,7 @@ use fsl_package::{
     V2ReadLimits,
 };
 use fsl_replay::planner::{
-    dependency_graphs, read_settlement_request_with_budget, settle, Budget, PlannerResultPair,
-    PlannerResultPairError, ReadLimits, RequestRefusal, SettleRefusal, FORMAT,
+    dependency_graphs, read_settlement_request, settle, PlannerResultPair, ReadLimits, FORMAT,
 };
 use fsl_replay::CertificationPolicy;
 use fsl_replay_base::test_support::FixtureContext;
@@ -446,18 +445,16 @@ pub fn produce_with_reference() -> Result<(Value, Value), Box<dyn std::error::Er
     let context = FixtureContext::new();
     let exec = context.exec();
     let (package, request_bytes, dependencies) = producer_input(true, MEMBERS, &exec)?;
-    let admitted = read_settlement_request_with_budget(
+    let admitted = read_settlement_request(
         &package,
         &dependencies,
         &request_bytes,
         &ReadLimits::default(),
-        Budget::default(),
         &exec,
     )?;
     let reference = settle(
         &package,
         &admitted,
-        Budget::default(),
         CertificationPolicy::AdmitAny,
     )?
     .to_wire()?;
@@ -466,7 +463,6 @@ pub fn produce_with_reference() -> Result<(Value, Value), Box<dyn std::error::Er
         &dependencies,
         &request_bytes,
         &ReadLimits::default(),
-        Budget::default(),
         CertificationPolicy::AdmitAny,
         &exec,
     )?;
@@ -484,71 +480,10 @@ pub fn produce_unsupported() -> Result<Value, Box<dyn std::error::Error>> {
         &dependencies,
         &request_bytes,
         &ReadLimits::default(),
-        Budget::default(),
         CertificationPolicy::AdmitAny,
         &exec,
     )?;
     Ok(pair.to_wire())
-}
-
-/// Emit a genuine work-limited result with a nonempty visited-slot prefix.
-pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>> {
-    let context = FixtureContext::new();
-    let exec = context.exec();
-    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS, &exec)?;
-    let original: Value = serde_json::from_slice(&request_bytes)?;
-    let request_slot_count = original["slots"]
-        .as_array()
-        .map(Vec::len)
-        .ok_or("planner request has no slots array")?;
-    for max_work in 1..=64 {
-        let mut request = original.clone();
-        request["limits"] = json!({"max_work": max_work});
-        let request_bytes = serde_json::to_vec(&request)?;
-        let pair = match PlannerResultPair::settle_pair(
-            &package,
-            &dependencies,
-            &request_bytes,
-            &ReadLimits::default(),
-            Budget::default(),
-            CertificationPolicy::AdmitAny,
-            &exec,
-        ) {
-            Ok(pair) => pair,
-            Err(error) => {
-                let refusal = match &error {
-                    PlannerResultPairError::Request(refusal) => Some(refusal.as_ref()),
-                    PlannerResultPairError::Settlement(settlement) => match settlement.as_ref() {
-                        SettleRefusal::Contextual(refusal) => Some(refusal.as_ref()),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                if matches!(
-                    refusal,
-                    Some(RequestRefusal::Cancelled(_) | RequestRefusal::Stopped { .. })
-                ) {
-                    return Err(error.into());
-                }
-                continue;
-            }
-        };
-        let document = pair.to_wire();
-        let slots = document["result"]["slots"]
-            .as_array()
-            .map(Vec::len)
-            .unwrap_or_default();
-        let has_discharge_rows = document["result"]["discharge"]["discharges"]
-            .as_array()
-            .is_some_and(|rows| !rows.is_empty());
-        if document["result"]["value"] == "incomplete"
-            && slots < request_slot_count
-            && has_discharge_rows
-        {
-            return Ok(document);
-        }
-    }
-    Err("no work limit produced a nonempty incomplete prefix with discharges".into())
 }
 
 /// Emit a real proof result downgraded by the `RequireCertified` policy.
@@ -575,7 +510,6 @@ pub fn produce_require_certified_pair() -> Result<Value, Box<dyn std::error::Err
         &dependencies,
         &request_bytes,
         &ReadLimits::default(),
-        Budget::default(),
         CertificationPolicy::RequireCertified,
         &exec,
     )?;
@@ -588,18 +522,16 @@ pub fn produce_refuted_with_reference() -> Result<(Value, Value), Box<dyn std::e
     let context = FixtureContext::new();
     let exec = context.exec();
     let (package, request_bytes, dependencies) = producer_input(false, ABSENT_MEMBERS, &exec)?;
-    let admitted = read_settlement_request_with_budget(
+    let admitted = read_settlement_request(
         &package,
         &dependencies,
         &request_bytes,
         &ReadLimits::default(),
-        Budget::default(),
         &exec,
     )?;
     let reference = settle(
         &package,
         &admitted,
-        Budget::default(),
         CertificationPolicy::AdmitAny,
     )?
     .to_wire()?;
@@ -608,7 +540,6 @@ pub fn produce_refuted_with_reference() -> Result<(Value, Value), Box<dyn std::e
         &dependencies,
         &request_bytes,
         &ReadLimits::default(),
-        Budget::default(),
         CertificationPolicy::AdmitAny,
         &exec,
     )?;
@@ -648,7 +579,6 @@ pub fn produce_with_reordered_members(
             &dependencies,
             bytes,
             &ReadLimits::default(),
-            Budget::default(),
             CertificationPolicy::AdmitAny,
             &exec,
         )
@@ -673,7 +603,6 @@ pub fn produce_bounded_pool_entry() -> Result<Value, Box<dyn std::error::Error>>
         &dependencies,
         &serde_json::to_vec(&request)?,
         &ReadLimits::default(),
-        Budget::default(),
         CertificationPolicy::AdmitAny,
         &exec,
     )?;
@@ -691,7 +620,6 @@ pub fn validate_pair(document: Value) -> Result<(), Box<dyn std::error::Error>> 
         &package,
         &dependencies,
         &ReadLimits::default(),
-        Budget::default(),
         &exec,
     )?;
     Ok(())

@@ -346,7 +346,9 @@ fn model_wire(
     wire["kind"] = serde_json::to_value(CounterexampleKindRead::Undefined(UndefinedEnvelope {
         envelope: EnvelopeTag::UndefinedEvaluation,
         point: UndefinedPoint::Model {
-            position: evaluation.site.position,
+            position: counterexample
+                .behaviour
+                .written_position(evaluation.site.position),
             state_key: StateLocus::from(&evaluation.site.state_key),
             locus,
         },

@@ -19,7 +19,7 @@ use super::declaration::{ItemRole, PlannerDeclaration, SlotBacking};
 use super::item::PremiseItem;
 use super::key::SlotKey;
 use super::request::{ItemRef, PremiseRecord, PremiseResult, RequestSlot, SettlementRequest, SlotFill};
-use super::settle::{settle_declared_under, Budget, PlannerResult, SettleRefusal};
+use super::settle::{settle_declared_under, PlannerResult, SettleRefusal};
 
 /// The backend that answers an `assume-guarantee` composition item natively.
 pub const NATIVE_COMPOSITION_BACKEND: &str = "fsl-composition";
@@ -146,15 +146,11 @@ pub fn settle_native(
         slots,
         guarantees: Vec::new(),
         fixed_point: None,
-        fixed_point_comparisons: 0,
-        fixed_point_exhausted: false,
         discharges: Vec::new(),
-        max_work: None,
-        admission_budget: Budget::default().max_work,
         run,
         declaration,
     };
-    let result = settle_declared_under(&request.declaration, &request, Budget::default(), policy)?;
+    let result = settle_declared_under(&request.declaration, &request, policy)?;
     let records = request
         .slots
         .into_iter()

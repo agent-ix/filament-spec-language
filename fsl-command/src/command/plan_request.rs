@@ -532,7 +532,7 @@ pub fn plan_outcome(
     let explored: &fsl_analyze::plan_search::PlanExplored = &result.explored;
     document.insert(
         "explored".to_owned(),
-        json!({"states": explored.states, "work": explored.work,
+        json!({"states": explored.states,
             "nan_objectives": explored.nan_objectives,
             "undefined_objectives": explored.undefined_objectives}),
     );
@@ -559,7 +559,7 @@ pub fn unsupported_outcome(header: OutcomeHeader<'_>, cause: Value) -> Value {
     }
     document.insert(
         "explored".to_owned(),
-        json!({"states": 0, "work": 0, "nan_objectives": 0, "undefined_objectives": 0}),
+        json!({"states": 0, "nan_objectives": 0, "undefined_objectives": 0}),
     );
     document.insert("limits".to_owned(), limits_member(header.limits));
     document.insert("cause".to_owned(), cause);
@@ -775,24 +775,9 @@ mod tests {
                 "wrong-value-kind",
             ),
             (
-                json!({"limits": {"max_work": 0}}),
+                json!({"limits": {"max_work": 10}}),
                 "/request/synthesis/limits/max_work",
-                "invalid-value",
-            ),
-            (
-                json!({"limits": {"max_work": -1}}),
-                "/request/synthesis/limits/max_work",
-                "invalid-value",
-            ),
-            (
-                json!({"limits": {"max_work": 1.5}}),
-                "/request/synthesis/limits/max_work",
-                "invalid-value",
-            ),
-            (
-                json!({"limits": {"max_work": "10"}}),
-                "/request/synthesis/limits/max_work",
-                "wrong-value-kind",
+                "unknown-member",
             ),
             (
                 json!({"limits": {"max_steps": 1}}),
@@ -821,17 +806,6 @@ mod tests {
                 "{extra}"
             );
         }
-        let above: Value = serde_json::from_str(
-            r#"{"declaration": "Reach", "initial": "s.json", "limits": {"max_work": 18446744073709551616}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            refusal(above),
-            (
-                "/request/synthesis/limits/max_work".to_owned(),
-                "invalid-value"
-            )
-        );
         assert_eq!(refusal(json!([])).1, PlanRequestCause::MalformedJson.name());
     }
 
@@ -959,9 +933,7 @@ mod tests {
         .unwrap();
         let limits = request.limits.by_setting();
         assert_eq!(limits["plan_search.max_states"], 500);
-        assert_eq!(limits["plan_search.max_work"], 100_000_000);
         assert_eq!(limits["plan_search.max_certificate_entries"], 16_777_216);
-        assert_eq!(limits["plan_search.max_check_work"], 100_000_000);
         assert_eq!(limits["plan_search.max_state_key_bytes"], 1_048_576);
     }
 

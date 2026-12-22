@@ -57,18 +57,11 @@ use super::types::{
 };
 use super::exact_ops;
 
-/// Admit one discrete visit of the plan checker against `check_work`, the
-/// `plan_search.max_check_work` bound. Cancellation and the deadline are
-/// observed first, so a stop is never taken for a refused visit.
+/// Cooperatively observe caller cancellation or deadline while checking.
 pub(super) fn admit_visit(
     exec: &EvalContext<'_>,
-    check_work: u64,
 ) -> Result<(), Box<fsl_foundation::stop_record::StopRecord>> {
-    exec.poll()?;
-    exec.route().visit(
-        fsl_foundation::setting::Setting::PlanSearchMaxCheckWork.name(),
-        check_work,
-    )
+    exec.poll()
 }
 
 /// Why a checked synthesis cannot be judged as a plan.
@@ -250,8 +243,6 @@ pub struct CheckedPlanReader<
     random_parameters: Cow<'a, [Vec<usize>]>,
     /// The model over which these original terms are evaluated.
     system: &'a ModelSystem<'a>,
-    /// The `plan_search.max_check_work` bound on this checker's visits.
-    check_work: u64,
     /// The index in the plan value's operation list of each operation text a
     /// transition carries.
     operations: BTreeMap<String, usize>,
@@ -301,32 +292,42 @@ impl<'a> CheckedPlanReader<'a> {
         clause: &filament_checked::model::temporal::CheckedTemporalClause,
         positive: bool,
         time_source: Option<&CheckedTimeSourceRef>,
-    ) -> bool {
+        exec: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
         match clause.profile() {
             TemporalProfile::Timed => {
-                clause.clock() == "model-time" && clause.fairness().is_empty() && time_source.is_some()
+                Ok(clause.clock() == "model-time" && clause.fairness().is_empty() && time_source.is_some())
             }
-            TemporalProfile::InfiniteTrace => !positive || clause.clock() == "model-steps",
+            TemporalProfile::InfiniteTrace => Ok(!positive || clause.clock() == "model-steps"),
             TemporalProfile::EventPositionFalseExtension => {
-                clause.clock() == "model-steps" && {
+                if clause.clock() != "model-steps" || !clause.fairness().is_empty() {
+                    return Ok(false);
+                }
+                {
                     use filament_checked::model::temporal::{CheckedInterval, FormulaNode};
                     use filament_semantic_value::bound::TemporalUpper;
-                    clause.fairness().is_empty() && clause.formula().nodes().iter().all(|node| match node {
-                        FormulaNode::Aggregate => false,
-                        FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
-                            matches!(interval, Some(CheckedInterval::Steps(window)) if matches!(window.upper(), TemporalUpper::Finite(_)))
+                    for node in clause.formula().nodes() {
+                        exec.bounds().poll()?;
+                        let supported = match node {
+                            FormulaNode::Aggregate => false,
+                            FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
+                                matches!(interval, Some(CheckedInterval::Steps(window)) if matches!(window.upper(), TemporalUpper::Finite(_)))
+                            }
+                            _ => true,
+                        };
+                        if !supported {
+                            return Ok(false);
                         }
-                        _ => true,
-                    })
+                    }
+                    Ok(true)
                 }
             }
-            _ => !positive,
+            _ => Ok(!positive),
         }
     }
 
-    /// The rules of `synthesis` over `system`, evaluating under `exec`. The
-    /// checker counts its discrete visits (model candidates and temporal
-    /// positions) against `check_work`, the `plan_search.max_check_work` bound.
+    /// The rules of `synthesis` over `system`, evaluating under `exec` and
+    /// polling the caller route during candidate and temporal scans.
     ///
     /// # Errors
     /// [`PlanReaderError`] when the declaration is not a plan synthesis,
@@ -354,7 +355,6 @@ impl<'a> CheckedPlanReader<'a> {
         system: &'a ModelSystem<'a>,
         policies: Vec<&'a CheckedTemporalClauseNode>,
         exec: &mut EvalContext<'_>,
-        check_work: u64,
     ) -> Result<Self, PlanReaderError> {
         exec.bounds().poll()?;
         let plan = synthesis
@@ -368,7 +368,7 @@ impl<'a> CheckedPlanReader<'a> {
         let mut positive_policies = true;
         for node in &policies {
             exec.bounds().poll()?;
-            if !Self::admits_policy(node.clause(), true, facts.time_source()) {
+            if !Self::admits_policy(node.clause(), true, facts.time_source(), exec)? {
                 positive_policies = false;
                 break;
             }
@@ -385,7 +385,7 @@ impl<'a> CheckedPlanReader<'a> {
         }
         for node in &policies {
             exec.bounds().poll()?;
-            if !Self::admits_policy(node.clause(), positive_length, facts.time_source()) {
+            if !Self::admits_policy(node.clause(), positive_length, facts.time_source(), exec)? {
                 return Err(PlanReaderError::UnsupportedForm {
                     form: "positive-length policy requires a supported clock and plan profile"
                         .to_owned(),
@@ -444,14 +444,20 @@ impl<'a> CheckedPlanReader<'a> {
                 || synthesis
                     .objective()
                     .is_none_or(|body| !reads_field(body, &plan_key, "steps")));
-        let attributes = |body: &CheckedBody| {
-            shape
-                .inline()
-                .iter()
-                .any(|name| reads_field(body, shape.state(), name))
+        let attributes = |body: &CheckedBody| -> Result<bool, PlanReaderError> {
+            for name in shape.inline() {
+                exec.bounds().poll()?;
+                if reads_field(body, shape.state(), name) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
         };
-        let goal_reads_final_attributes = attributes(synthesis.satisfies());
-        let objective_reads_final_attributes = synthesis.objective().is_some_and(attributes);
+        let goal_reads_final_attributes = attributes(synthesis.satisfies())?;
+        let objective_reads_final_attributes = match synthesis.objective() {
+            Some(body) => attributes(body)?,
+            None => false,
+        };
         let objective_reads_probability = synthesis
             .objective()
             .is_some_and(|body| reads_field(body, &plan_key, "probability"));
@@ -597,7 +603,6 @@ impl<'a> CheckedPlanReader<'a> {
             synthesis: (synthesis.satisfies(), synthesis.objective()),
             plan: PlanHandle::Borrowed(plan),
             system,
-            check_work,
             operations,
             native_operations,
             native_timed_guards,
@@ -639,7 +644,6 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
         policies: Vec<ClauseSource<'a>>,
         time_source: Option<&'a CheckedTimeSourceRef>,
         exec: &mut EvalContext<'_>,
-        check_work: u64,
     ) -> Result<Self, PlanReaderError> {
         exec.bounds().poll()?;
         if !synthesis.belongs_to(input.package()) {
@@ -649,7 +653,7 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
         let mut positive_policies = true;
         for policy in &policies {
             exec.bounds().poll()?;
-            if !CheckedPlanReader::admits_policy(policy.clause(), true, time_source) {
+            if !CheckedPlanReader::admits_policy(policy.clause(), true, time_source, exec)? {
                 positive_policies = false;
                 break;
             }
@@ -657,7 +661,7 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
         let positive_length = !synthesis.domain().upper().is_zero();
         for policy in &policies {
             exec.bounds().poll()?;
-            if !CheckedPlanReader::admits_policy(policy.clause(), positive_length, time_source) {
+            if !CheckedPlanReader::admits_policy(policy.clause(), positive_length, time_source, exec)? {
                 return Err(unsupported("positive-length policy requires a supported clock and plan profile"));
             }
         }
@@ -737,10 +741,20 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
         };
         let goal = synthesis.goal_node();
         let objective = synthesis.objective_node();
-        let attributes = |node| shape.inline().iter()
-            .any(|name| plan_nodes::reads_field(node, shape.state(), name));
-        let goal_reads_final_attributes = attributes(goal);
-        let objective_reads_final_attributes = objective.is_some_and(attributes);
+        let attributes = |node| -> Result<bool, PlanReaderError> {
+            for name in shape.inline() {
+                exec.bounds().poll()?;
+                if plan_nodes::reads_field(node, shape.state(), name) {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        };
+        let goal_reads_final_attributes = attributes(goal)?;
+        let objective_reads_final_attributes = match objective {
+            Some(node) => attributes(node)?,
+            None => false,
+        };
         if goal_reads_final_attributes || objective_reads_final_attributes {
             let unique = one_grammar_object(system, types, shape.grammar(), exec)?;
             if !unique || deletes {
@@ -817,7 +831,6 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
             has_probability,
             random_parameters: Cow::Owned(random_parameters),
             system,
-            check_work,
             kind,
             merges,
             objective_is_elapsed,
@@ -876,6 +889,7 @@ fn one_grammar_object(
     use fsl_eval::simulation::TransitionSystem;
     let initial = system.try_initial(exec).map_err(PlanReaderError::Native)?;
     for state in initial.iter() {
+        exec.bounds().poll()?;
         let mut count = 0_usize;
         for object in state
             .state()
@@ -883,6 +897,7 @@ fn one_grammar_object(
             .values()
             .flat_map(|objects| objects.values())
         {
+            exec.bounds().poll()?;
             let Some(identity) = system.type_identity(&object.type_identity) else {
                 continue;
             };
@@ -1794,11 +1809,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         }
     }
 
-    /// Count one discrete visit of this checker against `plan_search.max_check_work`,
-    /// observing cancellation and the deadline first.
+    /// Poll the caller route before reading this policy step.
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn policy_visit(&self, exec: &EvalContext<'_>) -> Result<(), RuleStop> {
-        admit_visit(exec, self.check_work).map_err(RuleStop::from)
+        admit_visit(exec).map_err(RuleStop::from)
     }
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]

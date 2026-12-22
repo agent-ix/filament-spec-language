@@ -75,7 +75,6 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "zone_check.max_automaton_states",
     "zone_check.max_zone_bytes",
     "zone_check.max_check_work",
-    "task_product.max_work",
     "analysis.retained_bytes",
     "certificate_check.max_certificate_edges",
     "certificate_check.max_certificate_bytes",
@@ -93,8 +92,6 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "smt.max_solver_steps",
     "smt.max_solver_time",
     "plan_search.max_states",
-    "plan_search.max_work",
     "plan_search.max_certificate_entries",
-    "plan_search.max_check_work",
     "plan_search.max_state_key_bytes",
 ];

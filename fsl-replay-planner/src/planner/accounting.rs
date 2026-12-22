@@ -71,21 +71,14 @@ impl AccountingContext {
         self.bounds.poll().map_err(|stop| RequestRefusal::stopped(stop, None))
     }
 
-    /// One unit of planner work of `_work` steps that processes `storage`
-    /// bytes: cancellation and the deadline are observed, and the bytes are
-    /// leased from the original storage owner before the step.
+    /// Reserve retained storage after observing cancellation and the deadline.
     ///
     /// # Errors
     ///
     /// [`RequestRefusal::Cancelled`] for an observed cancellation and
     /// [`RequestRefusal::Stopped`] when the storage owner refuses the bytes.
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    pub(super) fn charge(
-        &self,
-        _work: u128,
-        storage: u128,
-        form: &'static str,
-    ) -> Result<(), RequestRefusal> {
+    pub(super) fn reserve(&self, storage: u128, form: &'static str) -> Result<(), RequestRefusal> {
         self.poll()?;
         if storage > 0 {
             let locus = NativeJoinLocus {
@@ -117,7 +110,7 @@ impl AccountingContext {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     pub(super) fn bytes(&self, bytes: &[u8], form: &'static str) -> Result<(), RequestRefusal> {
         for chunk in bytes.chunks(4096) {
-            self.charge(chunk.len() as u128, chunk.len() as u128, form)?;
+            self.reserve(chunk.len() as u128, form)?;
         }
         self.poll()
     }
@@ -137,7 +130,7 @@ impl AccountingContext {
             #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
                 if let Err(error) = self.context
-                    .charge(bytes.len() as u128, bytes.len() as u128, self.form)
+                    .reserve(bytes.len() as u128, self.form)
                 {
                     self.failure = Some(error);
                     return Err(std::io::Error::other("original planner allowance stopped"));

@@ -73,7 +73,7 @@ pub(crate) fn candidate_source(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Option<String>, filament_exact::Stop> {
-    let Some(start_mode) = initial_modes(model) else {
+    let Some(start_mode) = initial_modes(model, bounds)? else {
         return Ok(None);
     };
     if start_mode.len() != 1 {
@@ -84,6 +84,7 @@ pub(crate) fn candidate_source(
     };
     let mut mode = mut_mode;
     for step in schedule {
+        bounds.poll()?;
         if step.source_mode != mode || step.dwell.is_zero() || step.dwell.numerator().is_negative()
         {
             return Ok(None);
@@ -95,13 +96,16 @@ pub(crate) fn candidate_source(
         let Some(transition) = transition else {
             return Ok(None);
         };
-        let Some(target_mode) = adapter::mode_index(model, &transition.target.name) else {
+        let Some(target_mode) =
+            adapter::mode_index_with_bounds(model, &transition.target.name, bounds)?
+        else {
             return Ok(None);
         };
         mode = target_mode;
     }
     let terminal_mode = mode;
-    let (clock, elapsed, step_counter, goal_flag, layer_prefix) = adapter::fresh_names(source);
+    let (clock, elapsed, step_counter, goal_flag, layer_prefix) =
+        adapter::fresh_names(source, bounds)?;
     let Some(generated) = render_model(
         source,
         model,
@@ -126,7 +130,7 @@ pub(crate) fn candidate_source(
     let Some(mut output) = adapter::replace_model(source, model, &generated) else {
         return Ok(None);
     };
-    let name = adapter::fresh_claim_name(&output, &synthesis.name.name);
+    let name = adapter::fresh_claim_name(&output, &synthesis.name.name, bounds)?;
     let goal_text = match goal {
         HybridPlanGoal::FinalMode { .. } => format!("h.{goal_flag} >= 1"),
         HybridPlanGoal::Continuous(expression) => {
@@ -163,14 +167,17 @@ pub fn infeasibility_source(
     model: &HybridForm,
     synthesis: &SynthesisForm,
     goal: &HybridPlanGoal,
-) -> Option<String> {
-    let goal = match goal {
+    bounds: &filament_exact::Bounds,
+) -> Result<Option<String>, filament_exact::Stop> {
+    let claim = match goal {
         HybridPlanGoal::FinalMode {
             mode: target_mode,
             equal,
         } => {
-            let goal_flag = fresh_mode_goal_name(source);
-            let initials = adapter::initial_entries(source, model)?;
+            let goal_flag = fresh_mode_goal_name(source, bounds)?;
+            let Some(initials) = adapter::initial_entries(source, model, bounds)? else {
+                return Ok(None);
+            };
             let mut generated = format!(
                 "hybrid {} using {} {{\n  initial {{\n",
                 model.name.name, model.profile.alias
@@ -178,30 +185,54 @@ pub fn infeasibility_source(
             // The 2/0 margin survives outward-rounded intervals; zero flow
             // and transition resets keep the marker bound to the mode.
             for (mode, condition) in initials {
-                let marker = usize::from((mode == target_mode.get()) == *equal) * 2;
+                bounds.poll()?;
+                let mode_index = mode;
+                let Some(mode) = model.modes.get(mode_index) else {
+                    return Ok(None);
+                };
+                let marker = usize::from((mode_index == target_mode.get()) == *equal) * 2;
                 generated.push_str(&format!(
                     "    mode {} when {{ ({condition}) and {goal_flag} = {marker} }};\n",
-                    model.modes.get(mode)?.name.name
+                    mode.name.name
                 ));
             }
             generated.push_str("  }\n");
             for mode in &model.modes {
-                let invariant = adapter::source_expression(source, &mode.invariant)?;
+                bounds.poll()?;
+                let Some(invariant) = adapter::source_expression(source, &mode.invariant) else {
+                    return Ok(None);
+                };
                 generated.push_str(&format!(
                     "  mode {} invariant {{ {invariant} }} flow {{\n",
                     mode.name.name
                 ));
                 for equation in &mode.equations {
-                    generated.push_str(&format!(
-                        "    {}\n",
-                        adapter::source_slice(source, equation.span)?
-                    ));
+                    bounds.poll()?;
+                    let Some(equation) = adapter::source_slice(source, equation.span) else {
+                        return Ok(None);
+                    };
+                    generated.push_str(&format!("    {}\n", equation));
                 }
                 generated.push_str(&format!("    {goal_flag}' = 0;\n  }}\n"));
                 for transition in &mode.transitions {
-                    let guard = adapter::source_expression(source, &transition.guard)?;
-                    let reset = adapter::source_expression(source, &transition.reset)?;
-                    let target = adapter::mode_index(model, &transition.target.name)?;
+                    bounds.poll()?;
+                    let Some(guard) = adapter::source_expression(source, &transition.guard) else {
+                        return Ok(None);
+                    };
+                    let Some(reset) = adapter::source_expression(source, &transition.reset) else {
+                        return Ok(None);
+                    };
+                    let mut target = None;
+                    for (index, candidate) in model.modes.iter().enumerate() {
+                        bounds.poll()?;
+                        if candidate.name.name == transition.target.name {
+                            target = Some(index);
+                            break;
+                        }
+                    }
+                    let Some(target) = target else {
+                        return Ok(None);
+                    };
                     let marker = usize::from((target == target_mode.get()) == *equal) * 2;
                     generated.push_str(&format!(
                         "  transition to {} when {{ ({guard}) }} reset {{ ({reset}) and {goal_flag} = {marker} }};\n",
@@ -210,32 +241,45 @@ pub fn infeasibility_source(
                 }
             }
             generated.push_str("}\n");
-            let output = adapter::replace_model(source, model, &generated)?;
-            let claim = adapter::fresh_claim_name(&output, &synthesis.name.name);
+            let Some(output) = adapter::replace_model(source, model, &generated) else {
+                return Ok(None);
+            };
+            let claim = adapter::fresh_claim_name(&output, &synthesis.name.name, bounds)?;
             let output = format!(
                 "{output}\ntemporal {claim} using {} over (h: {}) clock \"model-time\" on origin {{ always holds(not (h.{goal_flag} >= 1)) }}\n",
                 model.profile.alias, model.name.name
             );
-            return Some(output);
+            return Ok(Some(output));
         }
         HybridPlanGoal::Continuous(_) => {
-            let expression = adapter::source_expression(source, &synthesis.satisfies)?;
-            expression.replace(&format!("{}.final.", synthesis.name.name), "h.")
+            let Some(expression) = adapter::source_expression(source, &synthesis.satisfies) else {
+                return Ok(None);
+            };
+            replace_bounded(
+                expression,
+                &format!("{}.final.", synthesis.name.name),
+                "h.",
+                bounds,
+            )?
         }
     };
-    let claim = adapter::fresh_claim_name(source, &synthesis.name.name);
-    Some(format!(
+    let claim = adapter::fresh_claim_name(source, &synthesis.name.name, bounds)?;
+    Ok(Some(format!(
         "{source}\ntemporal {claim} using {} over (h: {}) clock \"model-time\" on origin {{ always holds(not ({goal})) }}\n",
         model.profile.alias, model.name.name
-    ))
+    )))
 }
 
 #[implements("FSpec-FR-819-AC-2")]
-fn fresh_mode_goal_name(source: &str) -> String {
+fn fresh_mode_goal_name(
+    source: &str,
+    bounds: &filament_exact::Bounds,
+) -> Result<String, filament_exact::Stop> {
     for suffix in 0_u64.. {
+        bounds.poll()?;
         let name = format!("fslPlanInfeasibleModeGoal{suffix}");
-        if !source.contains(&name) {
-            return name;
+        if !adapter::source_contains_bounded(source, &name, bounds)? {
+            return Ok(name);
         }
     }
     unreachable!("a fresh generated identifier exists")
@@ -262,12 +306,13 @@ fn render_model(
         "hybrid {} using {} {{\n",
         model.name.name, model.profile.alias
     );
-    let Some(initials) = adapter::initial_entries(source, model) else {
+    let Some(initials) = adapter::initial_entries(source, model, bounds)? else {
         return Ok(None);
     };
     let initial_goal_marker = if schedule.is_empty() { goal_marker } else { 0 };
     output.push_str("  initial {\n");
     for (mode_index, condition) in initials {
+        bounds.poll()?;
         let Some(mode) = model.modes.get(mode_index) else {
             return Ok(None);
         };
@@ -282,21 +327,22 @@ fn render_model(
         ));
     }
     output.push_str("  }\n");
-    let variables = model
-        .modes
-        .iter()
-        .flat_map(|mode| {
-            mode.equations
-                .iter()
-                .map(|equation| equation.variable.name.as_str())
-        })
-        .collect::<std::collections::BTreeSet<_>>();
+    let mut variables = std::collections::BTreeSet::new();
+    for mode in &model.modes {
+        bounds.poll()?;
+        for equation in &mode.equations {
+            bounds.poll()?;
+            variables.insert(equation.variable.name.as_str());
+        }
+    }
     for (mode_position, mode) in model.modes.iter().enumerate() {
+        bounds.poll()?;
         let Some(original_invariant) = adapter::source_expression(source, &mode.invariant) else {
             return Ok(None);
         };
         let source_mode = mode.name.name.as_str();
         for position in 0..=schedule.len() {
+            bounds.poll()?;
             let layer_name =
                 candidate_mode_name(layer_prefix, position, schedule.len(), source_mode);
             let terminal = position == schedule.len();
@@ -316,6 +362,7 @@ fn render_model(
             ));
             if terminal {
                 for variable in &variables {
+                    bounds.poll()?;
                     output.push_str(&format!("    {variable}' = 0;\n"));
                 }
                 output.push_str(&format!(
@@ -324,6 +371,7 @@ fn render_model(
                 continue;
             }
             for equation in &mode.equations {
+                bounds.poll()?;
                 let Some(equation_text) = adapter::source_slice(source, equation.span) else {
                     return Ok(None);
                 };
@@ -369,6 +417,39 @@ fn render_model(
     Ok(Some(output))
 }
 
+/// Replace a source fragment while polling through its full byte span.
+fn replace_bounded(
+    source: &str,
+    needle: &str,
+    replacement: &str,
+    bounds: &filament_exact::Bounds,
+) -> Result<String, filament_exact::Stop> {
+    bounds.poll()?;
+    if needle.is_empty() {
+        return Ok(source.to_owned());
+    }
+
+    let source_bytes = source.as_bytes();
+    let needle_bytes = needle.as_bytes();
+    let mut output = String::with_capacity(source.len());
+    let mut copied_until = 0;
+    let mut cursor = 0;
+    while cursor + needle_bytes.len() <= source_bytes.len() {
+        bounds.poll()?;
+        if source_bytes[cursor..cursor + needle_bytes.len()] == *needle_bytes {
+            output.push_str(&source[copied_until..cursor]);
+            output.push_str(replacement);
+            cursor += needle_bytes.len();
+            copied_until = cursor;
+        } else {
+            cursor += 1;
+        }
+    }
+    bounds.poll()?;
+    output.push_str(&source[copied_until..]);
+    Ok(output)
+}
+
 #[implements("FSpec-FR-819-AC-1")]
 fn candidate_layer_name(prefix: &str, position: usize, mode: &str) -> String {
     format!("{prefix}Layer{position}{mode}")
@@ -384,15 +465,28 @@ fn candidate_mode_name(prefix: &str, position: usize, length: usize, mode: &str)
 }
 
 #[implements("FSpec-FR-819-AC-1")]
-fn initial_modes(model: &HybridForm) -> Option<Vec<usize>> {
+fn initial_modes(
+    model: &HybridForm,
+    bounds: &filament_exact::Bounds,
+) -> Result<Option<Vec<usize>>, filament_exact::Stop> {
     match &model.initial {
-        Some(initial) => initial
-            .entries
-            .iter()
-            .map(|entry| adapter::mode_index(model, &entry.mode.name))
-            .collect(),
-        None if model.modes.is_empty() => None,
-        None => Some(vec![0]),
+        Some(initial) => {
+            let mut modes = Vec::with_capacity(initial.entries.len());
+            for entry in &initial.entries {
+                bounds.poll()?;
+                let Some(mode) = adapter::mode_index_with_bounds(model, &entry.mode.name, bounds)?
+                else {
+                    return Ok(None);
+                };
+                modes.push(mode);
+            }
+            Ok(Some(modes))
+        }
+        None if model.modes.is_empty() => Ok(None),
+        None => {
+            bounds.poll()?;
+            Ok(Some(vec![0]))
+        }
     }
 }
 
@@ -404,6 +498,7 @@ fn checked_term_text(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Option<String>, filament_exact::Stop> {
+    bounds.poll()?;
     use fsl_semantics::check::{ArithmeticOp, CompareOp, HybridTerm, LogicOp};
 
     let binary = |operator: &str, left: &HybridTerm, right: &HybridTerm| {

@@ -1473,7 +1473,6 @@ fn read_task_search(value: &Value, exec: &Exec<'_>) -> Result<TaskSearchEvidence
                 | "transition-limit"
                 | "clock-limit"
                 | "depth-limit"
-                | "work-limit"
                 | "unresolved-choice"
         ) {
             return Err(Defect::invalid(format!("{base}/reason")));

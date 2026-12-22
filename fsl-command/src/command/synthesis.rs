@@ -20,14 +20,11 @@ use std::path::Path;
 use super::overrides::{admit, effective_limits, refuse_request_clocks, RequestLimits, RunRoute};
 
 const DEFAULT_MAX_CANDIDATES: u64 = 10_000_000;
-const DEFAULT_MAX_WORK: u64 = 100_000_000;
 
-/// The two independent limits applied while enumerating a bounded candidate
-/// domain. Each candidate consumes one unit from each counter.
+/// The candidate limit applied while enumerating a bounded domain.
 #[derive(Clone, Debug)]
 pub(super) struct SearchLimits {
     pub(super) max_candidates: Option<u64>,
-    pub(super) max_work: Option<u64>,
     cancel: Option<filament_exact::Cancel>,
 }
 
@@ -35,7 +32,6 @@ impl Default for SearchLimits {
     fn default() -> Self {
         Self {
             max_candidates: Some(DEFAULT_MAX_CANDIDATES),
-            max_work: Some(DEFAULT_MAX_WORK),
             cancel: None,
         }
     }
@@ -46,24 +42,15 @@ impl SearchLimits {
         self.cancel.as_ref().and_then(filament_exact::Cancel::cause)
     }
 
-    /// The limit that stops the run once `work` units are spent, before any
-    /// further evaluation.
-    fn work_stop(&self, work: u64) -> Option<StopCause> {
-        if let Some(maximum) = self.max_work.filter(|maximum| work >= *maximum) {
-            return Some(StopCause::Work(maximum));
-        }
-        None
-    }
-
     /// The limit that stops the search before the next candidate is evaluated.
-    fn stop_before(&self, visited: u64, work: u64) -> Option<StopCause> {
+    fn stop_before(&self, visited: u64) -> Option<StopCause> {
         if let Some(cause) = self.cancellation() {
             return Some(StopCause::Cancelled(cause));
         }
         if let Some(maximum) = self.max_candidates.filter(|maximum| visited >= *maximum) {
             return Some(StopCause::Candidates(maximum));
         }
-        self.work_stop(work)
+        None
     }
 }
 
@@ -72,8 +59,6 @@ impl SearchLimits {
 pub(super) enum StopCause {
     /// `synthesis.max_candidates` candidates were enumerated.
     Candidates(u64),
-    /// `synthesis.max_work` evaluations were spent.
-    Work(u64),
     /// The caller-owned route was cancelled.
     Cancelled(filament_exact::CancelCause),
     /// A value, storage or live-frame bound stopped an evaluation: the stop
@@ -102,7 +87,6 @@ impl StopCause {
                 value,
                 "synthesis.max_candidates".to_owned(),
             ),
-            Self::Work(value) => limit_reached("max_work", value, "synthesis.max_work".to_owned()),
             Self::Cancelled(cause) => serde_json::json!({
                 "kind": "cancelled",
                 "cause": super::cancel_cause_name(cause),
@@ -192,14 +176,12 @@ enum SearchDisposition {
 struct SearchResult {
     disposition: SearchDisposition,
     visited: u64,
-    work: u64,
 }
 
 /// The synthesis outcome's always-present `explored` object (FSpec FR-823).
 #[derive(Clone, Debug, Serialize)]
 struct Explored {
     visited: u64,
-    work: u64,
 }
 
 /// The synthesis outcome's always-present `limits` object (FSpec FR-823).
@@ -207,8 +189,6 @@ struct Explored {
 struct OutcomeLimits {
     #[serde(rename = "synthesis.max_candidates")]
     max_candidates: u64,
-    #[serde(rename = "synthesis.max_work")]
-    max_work: u64,
 }
 
 /// A lineage entry identifying one candidate and both in-process engines.
@@ -247,9 +227,7 @@ impl SynthesisOutcomeDocument {
         declaration: impl Into<String>,
         status: impl Into<String>,
         visited: u64,
-        work: u64,
         max_candidates: u64,
-        max_work: u64,
     ) -> Self {
         Self {
             format: "filament.synthesis-outcome/v1",
@@ -260,13 +238,10 @@ impl SynthesisOutcomeDocument {
             candidate: None,
             objective: None,
             optimal: None,
-            explored: Explored { visited, work },
+            explored: Explored { visited },
             lineage: None,
             counterexample: None,
-            limits: OutcomeLimits {
-                max_candidates,
-                max_work,
-            },
+            limits: OutcomeLimits { max_candidates },
             cause: None,
         }
     }
@@ -502,9 +477,8 @@ fn descending<'a>(
 }
 
 /// Visit `order` and evaluate each value once, stopping at the first value the
-/// caller's native checked-expression path accepts. `spent` is the work already
-/// consumed before the first candidate. Limits stop before the next candidate
-/// is evaluated.
+/// caller's native checked-expression path accepts. Candidate limits stop
+/// before the next candidate is evaluated.
 type Candidate = Result<(ExactValue, Option<Integer>), Halt>;
 type CandidateOrder<'a> = Box<dyn Iterator<Item = Candidate> + 'a>;
 
@@ -569,7 +543,6 @@ fn integer_domain_order<'a>(
 fn search_domain(
     mut order: impl Iterator<Item = Candidate>,
     limits: SearchLimits,
-    spent: u64,
     mut satisfies: impl FnMut(&ExactValue) -> Result<bool, Halt>,
 ) -> Result<SearchResult, super::RunCause> {
     let mut visited = 0_u64;
@@ -577,11 +550,10 @@ fn search_domain(
         Ok(SearchResult {
             disposition,
             visited,
-            work: spent.saturating_add(visited),
         })
     };
     loop {
-        let stop = limits.stop_before(visited, spent.saturating_add(visited));
+        let stop = limits.stop_before(visited);
         if let Some(cause) = stop.as_ref().filter(|_| order.size_hint().0 > 0) {
             return result(SearchDisposition::Incomplete(cause.clone()), visited);
         }
@@ -629,56 +601,53 @@ struct Ranked {
     key: Integer,
 }
 
-/// The domain in FSpec FR-194's cost order, or the limit that stopped the
-/// ranking after `work` objective evaluations.
+/// The domain in FSpec FR-194's cost order, or the candidate limit that
+/// stopped ranking.
 enum Ranking {
     Ordered(Vec<Ranked>),
-    Stopped { cause: StopCause, work: u64 },
+    Stopped { cause: StopCause },
 }
 
 /// Evaluate the objective on every domain value and order the values by it:
 /// nondecreasing for `minimize`, nonincreasing for `maximize`, ties by the
-/// canonical value order. Each evaluation is one unit of work and one
-/// enumerated candidate.
+/// canonical value order. The candidate limit applies during enumeration.
 fn rank_by_objective(
     mut domain: impl Iterator<Item = Candidate>,
     direction: Direction,
     limits: SearchLimits,
     evaluator: &mut impl CandidateEvaluator,
+    ctx: &RefCell<EvalContext<'_>>,
 ) -> Result<Ranking, super::RunCause> {
     let mut ranked = Vec::new();
     loop {
         let done = u64::try_from(ranked.len()).unwrap_or(u64::MAX);
-        let stop = limits.stop_before(done, done);
+        let stop = limits.stop_before(done);
         if let Some(cause) = stop.as_ref().filter(|_| domain.size_hint().0 > 0) {
             return Ok(Ranking::Stopped {
                 cause: cause.clone(),
-                work: done,
             });
         }
         let candidate = domain.next();
         if let Some(cause) = limits.cancellation() {
             return Ok(Ranking::Stopped {
                 cause: StopCause::Cancelled(cause),
-                work: done,
             });
         }
         let Some(candidate) = candidate else {
             break;
         };
         if let Some(cause) = stop {
-            return Ok(Ranking::Stopped { cause, work: done });
+            return Ok(Ranking::Stopped { cause });
         }
         let (candidate, _) = match candidate {
             Ok(candidate) => candidate,
-            Err(Halt::Stop(cause)) => return Ok(Ranking::Stopped { cause, work: done }),
+            Err(Halt::Stop(cause)) => return Ok(Ranking::Stopped { cause }),
             Err(Halt::Refuse(refusal)) => return Err(*refusal),
         };
         let evaluated = evaluator.objective(&candidate);
         if let Some(cause) = limits.cancellation() {
             return Ok(Ranking::Stopped {
                 cause: StopCause::Cancelled(cause),
-                work: done.saturating_add(1),
             });
         }
         match evaluated {
@@ -692,19 +661,83 @@ fn rank_by_objective(
                 ));
             }
             Err(Halt::Stop(cause)) => {
-                return Ok(Ranking::Stopped {
-                    cause,
-                    work: done.saturating_add(1),
-                });
+                return Ok(Ranking::Stopped { cause });
             }
             Err(Halt::Refuse(refusal)) => return Err(*refusal),
         }
     }
-    ranked.sort_by(|left, right| match direction {
-        Direction::Minimize => left.key.cmp(&right.key),
-        Direction::Maximize => right.key.cmp(&left.key),
-    });
+    ranked = match pollable_rank_sort(ranked, direction, ctx) {
+        Ok(ranked) => ranked,
+        Err(Halt::Stop(cause)) => return Ok(Ranking::Stopped { cause }),
+        Err(Halt::Refuse(refusal)) => return Err(*refusal),
+    };
     Ok(Ranking::Ordered(ranked))
+}
+
+fn poll_value_context(ctx: &RefCell<EvalContext<'_>>) -> Result<(), Halt> {
+    let ctx = ctx.borrow();
+    ctx.bounds().poll().map_err(|stop| halt(&ctx, stop, None))
+}
+
+fn pollable_rank_sort(
+    ranked: Vec<Ranked>,
+    direction: Direction,
+    ctx: &RefCell<EvalContext<'_>>,
+) -> Result<Vec<Ranked>, Halt> {
+    let len = ranked.len();
+    let mut source: Vec<Option<Ranked>> = ranked.into_iter().map(Some).collect();
+    let mut width = 1_usize;
+    while width < len {
+        let mut destination = Vec::with_capacity(len);
+        let mut start = 0_usize;
+        while start < len {
+            let middle = start.saturating_add(width).min(len);
+            let end = middle.saturating_add(width).min(len);
+            let (mut left, mut right) = (start, middle);
+            while left < middle && right < end {
+                poll_value_context(ctx)?;
+                let left_key = &source[left]
+                    .as_ref()
+                    .expect("each merge source is present")
+                    .key;
+                let right_key = &source[right]
+                    .as_ref()
+                    .expect("each merge source is present")
+                    .key;
+                let order = match direction {
+                    Direction::Minimize => left_key.cmp(right_key),
+                    Direction::Maximize => right_key.cmp(left_key),
+                };
+                poll_value_context(ctx)?;
+                if !order.is_gt() {
+                    destination.push(source[left].take());
+                    left += 1;
+                } else {
+                    destination.push(source[right].take());
+                    right += 1;
+                }
+            }
+            while left < middle {
+                poll_value_context(ctx)?;
+                destination.push(source[left].take());
+                left += 1;
+            }
+            while right < end {
+                poll_value_context(ctx)?;
+                destination.push(source[right].take());
+                right += 1;
+            }
+            start = end;
+        }
+        source = destination;
+        width = width.saturating_mul(2);
+    }
+    let mut sorted = Vec::with_capacity(len);
+    for ranked in source {
+        poll_value_context(ctx)?;
+        sorted.push(ranked.expect("the merge pass retains every ranked entry"));
+    }
+    Ok(sorted)
 }
 
 /// One value synthesis to run, whichever route read it.
@@ -809,11 +842,9 @@ fn run_value_synthesis(
         run.declaration,
         "",
         0,
-        0,
         limits.max_candidates.unwrap_or(DEFAULT_MAX_CANDIDATES),
-        limits.max_work.unwrap_or(DEFAULT_MAX_WORK),
     );
-    if let Some(cause) = limits.stop_before(0, 0) {
+    if let Some(cause) = limits.stop_before(0) {
         match cause {
             StopCause::Cancelled(cause) => {
                 let ctx = run.ctx.borrow();
@@ -838,23 +869,26 @@ fn run_value_synthesis(
         }
         Err(Halt::Refuse(refusal)) => return Err(*refusal),
     };
-    let (order, spent): (CandidateOrder<'_>, _) = match &run.objective {
+    let order: CandidateOrder<'_> = match &run.objective {
         Some(objective) if objective.needs_ranking() => {
-            match rank_by_objective(candidates, objective.direction, limits.clone(), searcher)? {
-                Ranking::Ordered(ranked) => {
-                    let spent = u64::try_from(ranked.len()).unwrap_or(u64::MAX);
-                    let order = ranked
+            match rank_by_objective(
+                candidates,
+                objective.direction,
+                limits.clone(),
+                searcher,
+                run.ctx,
+            )? {
+                Ranking::Ordered(ranked) => Box::new(
+                    ranked
                         .into_iter()
-                        .map(|entry| Ok((entry.candidate, Some(entry.key))));
-                    (Box::new(order), spent)
-                }
-                Ranking::Stopped { cause, work } => match cause {
+                        .map(|entry| Ok((entry.candidate, Some(entry.key)))),
+                ),
+                Ranking::Stopped { cause } => match cause {
                     StopCause::Cancelled(cause) => {
                         let ctx = run.ctx.borrow();
                         return Err(cancellation_failure(&ctx, cause));
                     }
                     cause => {
-                        document.explored.work = work;
                         document.status = "incomplete".to_owned();
                         document = document.with_cause(cause.into_value());
                         return Ok((document, 22));
@@ -862,9 +896,9 @@ fn run_value_synthesis(
                 },
             }
         }
-        _ => (candidates, 0),
+        _ => candidates,
     };
-    let result = search_domain(order, limits.clone(), spent, |candidate| {
+    let result = search_domain(order, limits.clone(), |candidate| {
         match searcher.block(candidate)? {
             filament_exact::Value::Boolean(holds) => Ok(holds),
             other => Err(Halt::from(refused(
@@ -874,7 +908,6 @@ fn run_value_synthesis(
         }
     })?;
     document.explored.visited = result.visited;
-    document.explored.work = result.work;
     let (value, ranked_key) = match result.disposition {
         SearchDisposition::NoCandidate => {
             document.status = "no-candidate".to_owned();
@@ -1383,7 +1416,11 @@ pub(super) fn run_bytes(
             })?;
         return Ok(Some(result));
     }
-    let claim = select_claim(&admitted, requested.declaration.as_deref())?;
+    let claim = select_claim(
+        &admitted,
+        requested.declaration.as_deref(),
+        &request_context,
+    )?;
     let checked = graph
         .syntheses()
         .iter()
@@ -1466,18 +1503,24 @@ pub(super) fn run_bytes(
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
     let emission = compiled.emitted.emission();
     let (bounds, storage) = (request_context.bounds(), request_context.builder());
-    let identities = fsl_package::identity_rows(emission, &admitted, bounds, storage)
-        .map_err(|failure| match failure {
-            fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
-                Ok(stop) => super::RunCause::NativeStop(stop),
-                Err(rows) => refused("/request/synthesis", format!("identity rows: {rows:?}")),
-            },
-            failure => refused("/request/synthesis", format!("identity rows: {failure:?}")),
+    let identities =
+        fsl_package::identity_rows(emission, &admitted, bounds, storage).map_err(|failure| {
+            match failure {
+                fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
+                    Ok(stop) => super::RunCause::NativeStop(stop),
+                    Err(rows) => refused("/request/synthesis", format!("identity rows: {rows:?}")),
+                },
+                failure => refused("/request/synthesis", format!("identity rows: {failure:?}")),
+            }
         })?;
-    let equality = fsl_package::equality_witness(emission, &admitted, bounds, storage)
-        .map_err(|failure| match failure.into_stop() {
-            Ok(stop) => super::RunCause::NativeStop(stop),
-            Err(failure) => refused("/request/synthesis", format!("equality rows: {failure:?}")),
+    let equality =
+        fsl_package::equality_witness(emission, &admitted, bounds, storage).map_err(|failure| {
+            match failure.into_stop() {
+                Ok(stop) => super::RunCause::NativeStop(stop),
+                Err(failure) => {
+                    refused("/request/synthesis", format!("equality rows: {failure:?}"))
+                }
+            }
         })?;
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_canonical_bytes(emission.package().bytes())
@@ -1553,9 +1596,12 @@ impl SourceEvaluator<'_, '_> {
         body: &filament_checked::CheckedBody,
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
-        let candidate = candidate
-            .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())
-            .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?;
+        let candidate = {
+            let ctx = self.ctx.borrow();
+            candidate
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?
+        };
         let evaluation = fsl_eval::value::evaluate_protocol_slot(
             self.package,
             body,
@@ -1649,7 +1695,7 @@ fn run_package_synthesis(
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
         .map_err(super::analyze::dependency_join_cause)?;
-    let claim = select_claim(&admitted.package, requested.declaration.as_deref())?;
+    let claim = select_claim(&admitted.package, requested.declaration.as_deref(), &ctx)?;
     if fsl_package::is_plan_synthesis(&admitted.package, &claim.declaration) {
         let (exit_code, document) = super::plan_synthesis::run_package(
             &bare,
@@ -1772,11 +1818,13 @@ impl PackageEvaluator<'_, '_> {
         let mut frame = std::iter::repeat_with(|| None)
             .take(expression.frame_slots().max(slot.saturating_add(1)))
             .collect::<Vec<_>>();
-        frame[slot] = Some(
+        let candidate = {
+            let ctx = self.ctx.borrow();
             candidate
-                .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())
-                .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?,
-        );
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?
+        };
+        frame[slot] = Some(candidate);
         let evaluation = {
             let mut ctx = self.ctx.borrow_mut();
             fsl_eval::bare::evaluate_bare_expression(self.world, expression, frame, &mut ctx)
@@ -1832,7 +1880,7 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
         };
         if let Some(key) = object
             .keys()
-            .find(|key| !["max_candidates", "max_work"].contains(&key.as_str()))
+            .find(|key| !["max_candidates"].contains(&key.as_str()))
         {
             return Err(unknown_member(&format!("/request/synthesis/limits/{key}")));
         }
@@ -1841,7 +1889,6 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
             "max_candidates",
             DEFAULT_MAX_CANDIDATES,
         )?);
-        limits.max_work = Some(read_limit(object, "max_work", DEFAULT_MAX_WORK)?);
     }
     let deadline_ms = match object.get("deadline_ms") {
         None => None,
@@ -1881,26 +1928,33 @@ fn read_limit(
 fn select_claim<'p>(
     package: &'p filament_contract_model::CheckedPackageV2,
     requested: Option<&str>,
+    ctx: &EvalContext<'_>,
 ) -> super::Result<&'p filament_contract_model::ClaimNameRow> {
     let rows = package.claim_names().unwrap_or_default();
     let graph = package.resolved_graph();
-    let declarations: std::collections::BTreeSet<_> = graph
-        .nodes
-        .iter()
-        .filter(|node| {
-            package.node_kind(&node.node_id)
-                == Some(filament_contract_model::CheckedNodeKind::Claim(
-                    filament_contract_model::ClaimForm::SynthesisRequest,
-                ))
-        })
-        .map(|node| &node.node_id)
-        .collect();
-    select_claim_rows(
-        rows.iter()
-            .filter(|row| declarations.contains(&row.declaration)),
-        requested,
-    )
-    .map_err(after_package_read)
+    let mut declarations = std::collections::BTreeSet::new();
+    for node in &graph.nodes {
+        ctx.bounds()
+            .poll()
+            .map_err(|stop| super::ctx_stop(ctx, stop))?;
+        if package.node_kind(&node.node_id)
+            == Some(filament_contract_model::CheckedNodeKind::Claim(
+                filament_contract_model::ClaimForm::SynthesisRequest,
+            ))
+        {
+            declarations.insert(&node.node_id);
+        }
+    }
+    let mut eligible = Vec::new();
+    for row in rows {
+        ctx.bounds()
+            .poll()
+            .map_err(|stop| super::ctx_stop(ctx, stop))?;
+        if declarations.contains(&row.declaration) {
+            eligible.push(row);
+        }
+    }
+    select_claim_rows(&eligible, requested, ctx).map_err(after_package_read)
 }
 
 /// Attach the completed strict read to an immediate synthesis admission refusal.
@@ -1913,45 +1967,79 @@ pub(super) fn after_package_read(mut refusal: super::RunCause) -> super::RunCaus
 }
 
 fn select_claim_rows<'p>(
-    rows: impl Iterator<Item = &'p filament_contract_model::ClaimNameRow>,
+    rows: &[&'p filament_contract_model::ClaimNameRow],
     requested: Option<&str>,
+    ctx: &EvalContext<'_>,
 ) -> super::Result<&'p filament_contract_model::ClaimNameRow> {
-    let rows: Vec<_> = rows.collect();
     let unique_declarations = |matching: &[&'p filament_contract_model::ClaimNameRow]| {
         let mut declarations = Vec::new();
         for row in matching {
-            if !declarations
-                .iter()
-                .any(|known: &&filament_contract_model::ClaimNameRow| {
-                    known.declaration == row.declaration
-                })
-            {
+            ctx.bounds()
+                .poll()
+                .map_err(|stop| super::ctx_stop(ctx, stop))?;
+            let mut known_declaration = false;
+            for known in &declarations {
+                ctx.bounds()
+                    .poll()
+                    .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                if known.declaration == row.declaration {
+                    known_declaration = true;
+                    break;
+                }
+            }
+            if !known_declaration {
                 declarations.push(*row);
             }
         }
-        declarations
+        Ok::<_, super::RunCause>(declarations)
     };
     let selected = match requested {
         Some(name) => {
-            let path: Vec<_> = name.split("::").collect();
-            if path.iter().any(|segment| segment.is_empty()) {
-                return Err(missing_name("the declaration name has an empty segment"));
+            let mut path = Vec::new();
+            for segment in name.split("::") {
+                ctx.bounds()
+                    .poll()
+                    .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                path.push(segment);
             }
-            let matching: Vec<_> = rows
-                .iter()
-                .copied()
-                .filter(|row| {
-                    if path.len() == 1 {
-                        row.name.as_ref() == name
-                    } else {
-                        row.qualified_name
-                            .iter()
-                            .map(|segment| segment.as_ref())
-                            .eq(path.iter().copied())
+            for segment in &path {
+                ctx.bounds()
+                    .poll()
+                    .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                if segment.is_empty() {
+                    return Err(missing_name("the declaration name has an empty segment"));
+                }
+            }
+            let mut matching = Vec::new();
+            for row in rows {
+                ctx.bounds()
+                    .poll()
+                    .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                let matches = if path.len() == 1 {
+                    row.name.as_ref() == name
+                } else {
+                    let mut same_path = true;
+                    let mut segments = row.qualified_name.iter();
+                    for requested_segment in &path {
+                        ctx.bounds()
+                            .poll()
+                            .map_err(|stop| super::ctx_stop(ctx, stop))?;
+                        let Some(segment) = segments.next() else {
+                            same_path = false;
+                            break;
+                        };
+                        if segment.as_ref() != *requested_segment {
+                            same_path = false;
+                            break;
+                        }
                     }
-                })
-                .collect();
-            match unique_declarations(&matching).as_slice() {
+                    same_path && segments.next().is_none()
+                };
+                if matches {
+                    matching.push(*row);
+                }
+            }
+            match unique_declarations(&matching)?.as_slice() {
                 [row] => *row,
                 [] => return Err(missing_name("no synthesis declaration has this name")),
                 _ => {
@@ -1964,7 +2052,7 @@ fn select_claim_rows<'p>(
                 }
             }
         }
-        None => match unique_declarations(&rows).as_slice() {
+        None => match unique_declarations(rows)?.as_slice() {
             [row] => *row,
             [] => return Err(missing_name("the package holds no synthesis declaration")),
             _ => {
@@ -2105,7 +2193,7 @@ mod tests {
             fixture.bounds(),
             fixture.storage(),
         )
-            .expect("digit range")
+        .expect("digit range")
     }
 
     fn claim_row(scope: &str) -> filament_contract_model::ClaimNameRow {
@@ -2135,12 +2223,18 @@ mod tests {
     fn claim_selection_refuses_ambiguous_bare_names_and_accepts_qualified_names() {
         let a = claim_row("A");
         let b = claim_row("B");
-        let ambiguous = select_claim_rows([&a, &b].into_iter(), Some("Pick"))
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let ctx = route_ctx(&bounds);
+        let ambiguous = select_claim_rows(&[&a, &b], Some("Pick"), &ctx)
             .expect_err("two matching declarations are ambiguous");
         assert_eq!(ambiguous.code(), fsl_foundation::Code::AmbiguousDeclaration);
         assert!(format!("{ambiguous:?}").contains("ambiguous-name"));
 
-        let selected = select_claim_rows([&a, &b].into_iter(), Some("A::Pick"))
+        let selected = select_claim_rows(&[&a, &b], Some("A::Pick"), &ctx)
             .expect("qualified name selects one declaration");
         assert_eq!(
             selected
@@ -2189,7 +2283,6 @@ mod tests {
         let result = search(
             SearchLimits {
                 max_candidates: Some(3),
-                max_work: None,
                 cancel: None,
                 ..SearchLimits::default()
             },
@@ -2585,9 +2678,7 @@ mod tests {
     #[trace("TC-3017", "FR-1037-AC-1")]
     #[trace("FSpec-FR-823-AC-1")]
     fn candidate_outcome_serializes_every_fr823_member() {
-        let outcome = SynthesisOutcomeDocument::new(
-            "pkg", "Pick", "candidate", 8, 12, 10_000_000, 20_000_000,
-        )
+        let outcome = SynthesisOutcomeDocument::new("pkg", "Pick", "candidate", 8, 10_000_000)
             .with_candidate(
                 serde_json::json!({"type": "integer", "value": "7"}),
                 "validated",
@@ -2623,12 +2714,11 @@ mod tests {
             ]
         );
         assert_eq!(outcome["format"], "filament.synthesis-outcome/v1");
-        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8, "work": 12}));
+        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8}));
         assert_eq!(
             outcome["limits"],
             serde_json::json!({
-                "synthesis.max_candidates": 10_000_000,
-                "synthesis.max_work": 20_000_000
+                "synthesis.max_candidates": 10_000_000
             })
         );
         assert_eq!(outcome["lineage"]["symmetry"], "identity");

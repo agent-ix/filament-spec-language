@@ -46,7 +46,7 @@ mod step_for_step;
 mod transfer;
 
 #[cfg(test)]
-use request::{read_declared, read_declared_with_budget};
+use request::read_declared;
 #[cfg(test)]
 use settle::settle_declared;
 
@@ -101,14 +101,13 @@ pub use mismatch_wire::InterfaceMismatchWire;
 pub use native::{settle_native, NativePremise, NATIVE_COMPOSITION_BACKEND};
 pub use request::{
     charge_original_json, dependency_graphs, read_context_dependency_graph,
-    read_settlement_request, read_settlement_request_with_budget, DependencyGraphs,
-    DependencyGraphsRefusal, Discharge, Discharger, EnvironmentRecord, ItemRef, PremiseResult,
-    ReadLimits, RecordSupplies, RequestRefusal, RequestSlot, SettlementRequest, SlotFill,
-    DEFAULT_MAX_WORK, FORMAT,
+    read_settlement_request, DependencyGraphs, DependencyGraphsRefusal, Discharge, Discharger,
+    EnvironmentRecord, ItemRef, PremiseResult, ReadLimits, RecordSupplies, RequestRefusal,
+    RequestSlot, SettlementRequest, SlotFill, FORMAT,
 };
 pub use result_pair::{PairFreshness, PlannerResultPair, PlannerResultPairError, PAIR_FORMAT};
 pub use settle::{
-    settle, Budget, Conclusion, ConclusionExtent, PlannerCause, PlannerResult, PlannerValue,
+    settle, Conclusion, ConclusionExtent, PlannerCause, PlannerResult, PlannerValue,
     SettleRefusal, SlotOutcome, SlotValue,
 };
 pub use step_for_step::StepForStep;

@@ -18,6 +18,7 @@ description = "The analyze operation and the facade over the fsl-engine-* engine
 [dependencies]
 fsl-eval = { path = "../fsl-eval" }
 fsl-model-intake = { path = "../fsl-model-intake" }
+fsl-forms = { path = "../fsl-forms" }
 # ADR-040 D-1: shared producer-side engine machinery.
 fsl-engine-kernel = { path = "../fsl-engine-kernel" }
 # ADR-040 D-2: value-validity and operation-contract producer arms.
@@ -92,7 +93,6 @@ engine-probe = ["fsl-eval/engine-probe", "fsl-engine-explicit/engine-probe"]
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 # Unit tests exercise the shared producer kernel's scripted test seam.
 fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }
-fsl-forms = { path = "../fsl-forms" }
 fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "track/bounded-exec" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"

@@ -14,13 +14,12 @@ use super::admit_visit;
 use crate::plan_certificate::RuleStop;
 
 /// Admit one selected timed clause: its dense negation program, or for a
-/// sampled clock only its shape. Each formula node counts one checker visit
-/// against `check_work`.
+/// sampled clock only its shape. Formula and operand scans poll the caller's
+/// route.
 pub(super) fn admit_timed_policy(
     clause: &CheckedTemporalClause,
     clock: &TimeSourceKind,
     exec: &EvalContext<'_>,
-    check_work: u64,
 ) -> Result<Option<TimedClaim>, RuleStop> {
     match clock {
         TimeSourceKind::Dense => Ok(Some(
@@ -28,7 +27,7 @@ pub(super) fn admit_timed_policy(
                 .map_err(PolicyStateError::from)?,
         )),
         TimeSourceKind::Tick { .. } => {
-            sampled_shape(clause, exec, check_work)?;
+            sampled_shape(clause, exec)?;
             Ok(None)
         }
     }
@@ -37,7 +36,6 @@ pub(super) fn admit_timed_policy(
 fn sampled_shape(
     clause: &CheckedTemporalClause,
     exec: &EvalContext<'_>,
-    check_work: u64,
 ) -> Result<(), RuleStop> {
     let nodes = clause.formula().nodes();
     let mut only_past = Vec::new();
@@ -45,7 +43,7 @@ fn sampled_shape(
     only_past.resize(nodes.len(), false);
     let mut atoms = 0;
     for (index, node) in nodes.iter().enumerate().rev() {
-        admit_visit(exec, check_work)?;
+        admit_visit(exec)?;
         let (future, past, interval) = match node {
             FormulaNode::Holds => {
                 Atom::new(atoms)?;
@@ -78,7 +76,11 @@ fn sampled_shape(
             }
             .into());
         }
-        let past_operands = node.operands().all(|child| only_past[child.index()]);
+        let mut past_operands = true;
+        for child in node.operands() {
+            admit_visit(exec)?;
+            past_operands &= only_past[child.index()];
+        }
         if past && !past_operands {
             return Err(AutomatonError::PastOverFuture.into());
         }

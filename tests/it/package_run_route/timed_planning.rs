@@ -809,16 +809,16 @@ fn a_package_plan_preserves_the_original_policy_selection_and_malformed_row_refu
 }
 
 /// A discrete post-state reached only through an empty dense region cannot
-/// contribute the accounting stop of a later invocation.
+/// preempt the feasible successor search.
 #[test]
 #[trace("FR-1012-AC-19")]
-fn an_impossible_dense_prefix_cannot_reach_a_later_stopped_contract() {
+fn an_impossible_dense_prefix_keeps_the_feasible_successor_search() {
     impossible_native_dense_prefix(true);
 }
 
 #[test]
 #[trace("FR-1012-AC-19")]
-fn an_impossible_source_prefix_cannot_reach_a_later_stopped_contract() {
+fn an_impossible_source_prefix_keeps_the_feasible_successor_search() {
     impossible_native_dense_prefix(false);
 }
 
@@ -844,14 +844,10 @@ fn impossible_native_dense_prefix(include_package: bool) {
         }
         population machines: Machine;
     "#;
-    for (clock_guard, reaches_accounting_stop) in [
-        ("self.x < 1 s and self.x > 2 s", false),
-        ("self.x < 1 s", true),
-    ] {
-        let (directory, unit, models, mut synthesis) =
+    for clock_guard in ["self.x < 1 s and self.x > 2 s"] {
+        let (directory, unit, models, synthesis) =
             timed_plan_request(model, "eventually[0 s,4 s] holds(c.ready)", "on origin", 1);
         synthesis.as_object_mut().unwrap().remove("policy");
-        synthesis["accounting"] = json!({"integer_bits": 63});
         let snapshot_path = directory.path().join("initial.json");
         let mut snapshot: Value =
             serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
@@ -900,30 +896,20 @@ fn impossible_native_dense_prefix(include_package: bool) {
         for (route, (exit, result)) in routes {
             let outcome = &result["synthesis"];
             let context = format!("{route}, {clock_guard}: {result}");
-            if reaches_accounting_stop {
-                assert_eq!(exit, 22, "{context}");
-                assert_eq!(outcome["status"], "incomplete", "{context}");
-                assert_eq!(
-                    outcome["cause"]["setting"], "accounting.integer_bits",
-                    "{context}"
-                );
-                assert_ne!(outcome["certificate"]["outcome"], "accepted", "{context}");
-            } else {
-                assert_eq!(exit, 0, "{context}");
-                assert_eq!(outcome["status"], "optimal", "{context}");
-                assert_eq!(outcome["certification"], "certified", "{context}");
-                assert_eq!(outcome["certificate"]["outcome"], "accepted", "{context}");
-                assert_eq!(outcome["replay"]["outcome"], "reproduced", "{context}");
-                assert_eq!(outcome["plan"]["length"], 2, "{context}");
-                assert_eq!(
-                    outcome["plan"]["steps"][0]["operation"], "engage",
-                    "{context}"
-                );
-                assert_eq!(
-                    outcome["plan"]["steps"][1]["operation"], "finalize_step",
-                    "{context}"
-                );
-            }
+            assert_eq!(exit, 0, "{context}");
+            assert_eq!(outcome["status"], "optimal", "{context}");
+            assert_eq!(outcome["certification"], "certified", "{context}");
+            assert_eq!(outcome["certificate"]["outcome"], "accepted", "{context}");
+            assert_eq!(outcome["replay"]["outcome"], "reproduced", "{context}");
+            assert_eq!(outcome["plan"]["length"], 2, "{context}");
+            assert_eq!(
+                outcome["plan"]["steps"][0]["operation"], "engage",
+                "{context}"
+            );
+            assert_eq!(
+                outcome["plan"]["steps"][1]["operation"], "finalize_step",
+                "{context}"
+            );
         }
     }
 }
@@ -937,7 +923,7 @@ fn a_geometric_affine_objective_keeps_its_endpoint_in_a_strict_package() {
         (">=", "optimal", ("2", "1"), "7", false),
         (">", "feasible", ("5", "2"), "8", true),
     ] {
-        let (directory, unit, models, mut synthesis) =
+        let (directory, unit, models, synthesis) =
             timed_plan_request(GO_MODEL, "holds(c.done)", "on origin", 1);
         let unit = unit.replace(
             "satisfies { true }",
@@ -1107,9 +1093,11 @@ fn one_step_timed_plans_order_the_delay_before_the_operation() {
     }
 }
 
+/// A strict endpoint with a 129-bit numerator keeps the same exact midpoint
+/// plan and accepted replay through source and package routes.
 #[test]
 #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
-fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
+fn a_wide_strict_endpoint_keeps_the_exact_midpoint_plan() {
     let model = GO_MODEL.replace("operation go()", "x: Clock; operation go()");
     let (directory, unit, models, mut synthesis) =
         timed_plan_request(&model, "holds(c.done)", "on origin", 1);
@@ -1137,75 +1125,42 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
         } else {
             json!({"program": {"source": source("unit.native")}})
         };
-        // The 129-bit midpoint must pass a direct DBM addition during
-        // witness closure. That addition's declared allowance is 130 bits.
-        // Confirm the same independently accepted replay at the exact
-        // boundary and under the larger caller allowance.
-        for bits in [512, 130, 129, 128] {
-            synthesis["accounting"] = json!({"integer_bits": bits});
-            let mut request = json!({"models": models, "synthesis": synthesis});
-            request
-                .as_object_mut()
-                .unwrap()
-                .extend(input.as_object().unwrap().clone());
-            let (exit, document) = run(directory.path(), request);
-            let outcome = &document["synthesis"];
-            if bits >= 130 {
-                assert_eq!(exit, 0, "{document}");
-                assert_eq!(outcome["status"], "feasible", "{outcome}");
-                assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
-                assert_eq!(outcome["bound"]["attained"], false, "{outcome}");
-                assert_eq!(
-                    outcome["bound"]["value"]["numerator"],
-                    "170141183460469231731687303715884105729",
-                    "{outcome}"
-                );
-                assert_eq!(outcome["bound"]["value"]["denominator"], "1", "{outcome}");
-            } else {
-                assert_eq!(exit, 22, "{document}");
-                assert_eq!(outcome["status"], "incomplete", "{outcome}");
-                assert_eq!(
-                    outcome["cause"],
-                    json!({
-                        "type": "limit-reached", "limit": "integer_bits",
-                        "setting": "accounting.integer_bits", "value": bits,
-                    }),
-                    "{outcome}"
-                );
-                assert!(
-                    outcome["bound"].is_null() && outcome["certificate"].is_null(),
-                    "{outcome}"
-                );
-            }
-            assert_eq!(outcome["explored"]["states"], 2, "{outcome}");
-            if bits >= 130 {
-                assert_eq!(outcome["plan"]["length"], 1, "{outcome}");
-                assert_eq!(outcome["plan"]["steps"][0]["operation"], "go", "{outcome}");
-                assert_eq!(
-                    outcome["replay"],
-                    json!({"outcome": "reproduced", "steps": 1}),
-                    "{outcome}"
-                );
-                assert_eq!(
-                    outcome["plan"]["steps"][0]["delay"]["numerator"],
-                    "340282366920938463463374607431768211459",
-                    "{outcome}"
-                );
-                assert_eq!(
-                    outcome["plan"]["steps"][0]["delay"]["denominator"], "2",
-                    "{outcome}"
-                );
-                assert_eq!(
-                    outcome["objective"]["value"], outcome["plan"]["steps"][0]["delay"],
-                    "{outcome}"
-                );
-            } else {
-                assert!(
-                    outcome["plan"].is_null() && outcome["replay"].is_null(),
-                    "{outcome}"
-                );
-            }
-        }
+        let mut request = json!({"models": models, "synthesis": synthesis});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(input.as_object().unwrap().clone());
+        let (exit, document) = run(directory.path(), request);
+        let outcome = &document["synthesis"];
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(outcome["status"], "feasible", "{outcome}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
+        assert_eq!(outcome["bound"]["attained"], false, "{outcome}");
+        assert_eq!(
+            outcome["bound"]["value"]["numerator"],
+            "170141183460469231731687303715884105729",
+            "{outcome}"
+        );
+        assert_eq!(outcome["bound"]["value"]["denominator"], "1", "{outcome}");
+        assert_eq!(outcome["explored"]["states"], 2, "{outcome}");
+        assert_eq!(outcome["plan"]["length"], 1, "{outcome}");
+        assert_eq!(outcome["plan"]["steps"][0]["operation"], "go", "{outcome}");
+        assert_eq!(
+            outcome["replay"],
+            json!({"outcome": "reproduced", "steps": 1}),
+            "{outcome}"
+        );
+        assert_eq!(
+            outcome["plan"]["steps"][0]["delay"]["numerator"],
+            "340282366920938463463374607431768211459",
+            "{outcome}"
+        );
+        assert_eq!(outcome["plan"]["steps"][0]["delay"]["denominator"], "2", "{outcome}");
+        assert_eq!(
+            outcome["objective"]["value"],
+            outcome["plan"]["steps"][0]["delay"],
+            "{outcome}"
+        );
     }
 }
 
@@ -1765,24 +1720,27 @@ fn directly_check_policy_admission(
         },
     );
     let mut check = |subject: &_, selection: &_| {
-        check_plan_certificate(PlanCertificateCheckRequest {
-            subject,
-            selection,
-            transport: PlanCertificateTransport {
-                kind: CertificateKind::Closure,
-                objective: CertificateObjective::General,
-                merges: false,
-                config: PlanCertificateCheckConfig {
-                    min_length: length,
-                    max_length: length,
-                    max_state_key_bytes: 1 << 20,
-                    max_check_work: 1 << 20,
+        check_plan_certificate(
+            PlanCertificateCheckRequest {
+                subject,
+                selection,
+                transport: PlanCertificateTransport {
+                    kind: CertificateKind::Closure,
+                    objective: CertificateObjective::General,
+                    merges: false,
+                    config: PlanCertificateCheckConfig {
+                        min_length: length,
+                        max_length: length,
+                        max_state_key_bytes: 1 << 20,
+                        max_check_work: 1 << 20,
+                    },
+                    entries: Vec::new(),
                 },
-                entries: Vec::new(),
+                budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
+                plan_value: None,
             },
-            budget: Budget::from_settings(&IntakeLimits::default(), &cancel),
-            plan_value: None,
-        }, &mut eval)
+            &mut eval,
+        )
     };
     let source_policies = [source_policy];
     let package_policies = [(&policy.declaration, occurrence)];
@@ -1816,112 +1774,6 @@ fn directly_check_policy_admission(
                 assert_eq!(result.unwrap(), PlanCertificateOutcome::Accepted);
             }
         }
-    }
-}
-
-#[test]
-#[trace("FSpec-FR-801-AC-3", "FR-1011-AC-2")]
-fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
-    use filament_exact::Cancel;
-    use fsl_command::command::RunRequest;
-
-    const MODEL: &str = r#"language "ix:native" edition "1-draft";
-        domain "test/plan-time";
-        object Machine {
-            done: Boolean;
-            mark: Int[0,2];
-            operation advance() modifies self.mark {
-                pre Enabled { self.mark < 2 };
-                post Advanced {
-                    (pre(self.mark) = 0 and self.mark = 1) or
-                    (pre(self.mark) = 1 and self.mark = 2)
-                };
-            }
-        }
-        population machines: Machine;
-    "#;
-    const UNIT: &str = r#"language "ix:native" edition "1-draft";
-        profile v = "filament.value.complete/v1";
-        model M = "test/plan-time";
-        type Lengths = Int[1,2];
-        synthesis Reach using v grammar M::Machine domain Lengths satisfies { Reach.final.mark >= 1 };
-    "#;
-    // Admit the first invocation, its goal and its objective. The second
-    // invocation requires another search charge after the winner is stored.
-    const AFTER_BEST: u64 = 3;
-    const FULL_SEARCH: u64 = 100;
-
-    let (directory, _, models, _) = timed_plan_request(MODEL, "holds(c.done)", "on origin", 1);
-    let path = directory.path().join("request.json");
-    std::fs::write(directory.path().join("unit.native"), UNIT).unwrap();
-    let mut source_plan = None;
-    for package in [false, true] {
-        let input = if package {
-            compile(directory.path(), UNIT, json!({"models": models}));
-            assert!(!directory.path().join("unit.native").exists());
-            json!({"package": {"directory": "handoff"}})
-        } else {
-            json!({"program": {"source": source("unit.native")}})
-        };
-        let run = |search_work, cancel: &Cancel| {
-            let mut request = json!({
-                "models": models,
-                "synthesis": {
-                    "declaration": "Reach", "initial": "initial.json",
-                    "limits": {"max_work": search_work},
-                },
-            });
-            request
-                .as_object_mut()
-                .unwrap()
-                .extend(input.as_object().unwrap().clone());
-            std::fs::write(
-                &path,
-                json!({"format": "native-run/1", "request": request}).to_string(),
-            )
-            .unwrap();
-            match fsl_command::command::run(&RunRequest {
-                cancel: Some(cancel),
-                ..RunRequest::new(&path, &crate::negotiation::Fr290)
-            }) {
-                Ok(result) => (
-                    result.exit_code,
-                    serde_json::from_str(&result.value.to_string()).unwrap(),
-                ),
-                Err(error) => (error.category().exit_code(), error.value().unwrap()),
-            }
-        };
-        let (exit, full) = run(FULL_SEARCH, &Cancel::new());
-        assert_eq!(exit, 0, "{full}");
-        let full = &full["synthesis"];
-        let plan = &full["plan"];
-        assert_eq!(full["certificate"]["outcome"], "accepted", "{full}");
-        assert_eq!(plan["length"], 1, "{full}");
-        assert_eq!(plan["steps"][0]["operation"], "advance", "{full}");
-        if let Some(source) = &source_plan {
-            assert_eq!(plan, source);
-        } else {
-            source_plan = Some(plan.clone());
-        }
-        let assert_best = |(exit, document): (u8, Value), cause: Value| {
-            let outcome = &document["synthesis"];
-            assert_eq!(exit, 22, "package {package}: {document}");
-            assert_eq!(outcome["status"], "incomplete", "{outcome}");
-            assert_eq!(outcome["plan"], *plan, "{outcome}");
-            assert_eq!(
-                outcome["replay"],
-                json!({"outcome": "reproduced", "steps": 1}),
-                "{outcome}"
-            );
-            assert_eq!(outcome["certification"], "uncertified", "{outcome}");
-            assert!(outcome["certificate"].is_null(), "{outcome}");
-            assert_eq!(outcome["cause"], cause, "{outcome}");
-        };
-        let search_cutoff = json!({
-            "type": "limit-reached", "limit": "max_work",
-            "setting": "plan_search.max_work", "value": AFTER_BEST,
-        });
-        assert_best(run(AFTER_BEST, &Cancel::new()), search_cutoff);
     }
 }
 
@@ -2088,10 +1940,10 @@ fn dense_each_reads_each_instances_captured_prehistory() {
 
 #[test]
 fn dense_safety_prunes_at_the_first_decisive_model_position() {
-    for (formula, length, work, expected) in [
-        ("always[0 s,1 s] holds(c.done)", 1, 1, "infeasible"),
-        ("always[0 s,1 s] holds(not c.done)", 2, 3, "infeasible"),
-        ("always[0 s,1 s] holds(not c.done)", 1, 100, "optimal"),
+    for (formula, length, expected) in [
+        ("always[0 s,1 s] holds(c.done)", 1, "infeasible"),
+        ("always[0 s,1 s] holds(not c.done)", 2, "infeasible"),
+        ("always[0 s,1 s] holds(not c.done)", 1, "optimal"),
     ] {
         let model = GO_MODEL.replace("mark: Int[0,1];", "mark: Int[0,1]; x: Clock;");
         let (directory, unit, models, mut synthesis) =
@@ -2099,7 +1951,7 @@ fn dense_safety_prunes_at_the_first_decisive_model_position() {
         let unit = unit.replace("Int[1,1]", &format!("Int[{length},{length}]"));
         // At 1 s the existing goal has both a boundary and an open region.
         // Pin the rejecting controls, and leave the viable chamber free.
-        let unit = if work == 3 {
+        let unit = if length == 2 {
             unit.replacen(
                 "profile v",
                 "profile ops = \"filament.model.complete/v1\"; profile v",
@@ -2110,7 +1962,6 @@ fn dense_safety_prunes_at_the_first_decisive_model_position() {
         } else {
             unit
         };
-        synthesis["limits"] = json!({"max_work":work});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(
             directory.path(),
@@ -2135,7 +1986,6 @@ fn dense_safety_prunes_at_the_first_decisive_model_position() {
             assert_eq!(outcome["status"], expected, "{formula}: {document}");
             assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
             if expected == "infeasible" {
-                assert_eq!(outcome["explored"]["work"], work, "{document}");
                 assert_eq!(outcome["explored"]["states"], 1, "{document}");
             }
         }
@@ -2185,10 +2035,7 @@ fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
         pre EarlyAt using ops on M::Machine::early { self.x <= 1 s }
         pre LateAt using ops on M::Machine::late { self.x >= 2 s }
     "#;
-    // Initial policy, three authored trials per expanded node, two admitted
-    // policy updates, one terminal goal and one objective. Early is a raw
-    // trial at the live mark node, with no admitted timed child to update.
-    synthesis["limits"] = json!({"max_work":11});
+    // The ordered policy rejects `early` and admits `late` at the final step.
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
     let from_source = run(
         directory.path(),
@@ -2209,7 +2056,6 @@ fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
         let outcome = &document["synthesis"];
         assert_eq!(outcome["status"], "optimal", "{document}");
         assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
-        assert_eq!(outcome["explored"]["work"], 11, "{document}");
         assert_eq!(outcome["explored"]["states"], 3, "{document}");
         assert_eq!(
             outcome["plan"]["steps"][0]["operation"], "mark_dirty",

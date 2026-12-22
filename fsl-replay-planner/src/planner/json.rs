@@ -165,8 +165,7 @@ impl<'de> DeserializeSeed<'de> for Seed<'_> {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
         if let Some(context) = self.context {
-            if let Err(error) = context.charge(
-                1,
+            if let Err(error) = context.reserve(
                 std::mem::size_of::<Value>() as u128,
                 "planner_json_value",
             ) {
@@ -228,7 +227,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
             if let Some(context) = self.context {
                 // A separator and at most 20 decimal digits for a u64 index.
                 let path_bytes = self.path.len() as u128 + 21;
-                if let Err(error) = context.charge(path_bytes, path_bytes, "planner_json_pointer") {
+                if let Err(error) = context.reserve(path_bytes, "planner_json_pointer") {
                     *self.failure.borrow_mut() = Some(error);
                     return Err(serde::de::Error::custom(
                         "original planner allowance stopped",
@@ -256,8 +255,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
                 // Escaping can double the member name. Both the visitor's
                 // pointer and its child's retained path must be paid first.
                 let path_bytes = self.path.len() as u128 + 1 + 2 * name.len() as u128;
-                if let Err(error) = context.charge(
-                    1 + path_bytes,
+                if let Err(error) = context.reserve(
                     (std::mem::size_of::<String>() + name.len()) as u128 + 2 * path_bytes,
                     "planner_json_member",
                 ) {

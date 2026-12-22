@@ -319,7 +319,7 @@ fn without_package_name(mut value: Value) -> Value {
 
 /// FR-1039-AC-2: the outcome over a package equals the outcome of the same
 /// request over the source the package was compiled from, with and without
-/// an objective, and over a limit that stops the search.
+/// an objective, and under the candidate limit.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-2")]
 fn a_package_synthesis_outcome_equals_the_source_outcome() {
@@ -349,10 +349,6 @@ fn a_package_synthesis_outcome_equals_the_source_outcome() {
         (
             pick("Pick * Pick = 50", ""),
             json!({"declaration": "Pick", "limits": {"max_candidates": 3}}),
-        ),
-        (
-            pick("Pick >= 3", "minimize Pick"),
-            json!({"declaration": "Pick", "limits": {"max_work": 2}}),
         ),
     ] {
         let from_source = tempfile::tempdir().unwrap();

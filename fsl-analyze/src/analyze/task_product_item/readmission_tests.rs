@@ -100,7 +100,6 @@ fn candidate(
     let mut check_exec = check_root.exec();
     let outcome = crate::zone_check::check_task_product(
         &product,
-        crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
         &mut check_exec,
     )
     .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -273,7 +272,6 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
         let mut check_exec = check_root.exec();
         let outcome = crate::zone_check::check_task_product(
             &product,
-            crate::zone_check::TaskProductSearchLimits { max_work: 4096 },
             &mut check_exec,
         )
         .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -292,38 +290,6 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
             outcome,
             &mut output_owner(),
         )
-    };
-    let pre_entry = || {
-        let check_root = TestRoot::new();
-        let mut check_exec = check_root.exec();
-        let outcome = crate::zone_check::check_task_product(
-            &product,
-            crate::zone_check::TaskProductSearchLimits { max_work: 0 },
-            &mut check_exec,
-        )
-        .unwrap_or_else(|error| std::panic::panic_any(error));
-        assert!(matches!(
-            outcome,
-            crate::zone_check::TaskProductSearchOutcome::Stopped { .. }
-        ));
-        let root = TestRoot::new();
-        let mut exec = root.exec();
-        let report = readmitted_report(
-            RequestIndex::new(0),
-            &product,
-            &subject,
-            &claim,
-            None,
-            &mut fsl_replay::TaskReplayResources {
-                exec: &mut exec,
-                identity: system.identity_limits(),
-            },
-            outcome,
-            &mut output_owner(),
-        )
-        .unwrap_or_else(|error| std::panic::panic_any(error));
-        assert!(!report.readmission_entered && report.readmission_stop.is_none());
-        report
     };
     let emit = |report: TaskProductReport, sibling: Option<TaskProductReport>| {
         let stop_address = report.readmission_stop.as_deref().map(std::ptr::from_ref);
@@ -435,12 +401,6 @@ fn a_readmission_bound_stop_keeps_the_index_native_limit_and_entered_stage() {
     assert_eq!(sibling["result"], "incomplete");
     assert!(sibling.get("counterexample").is_none() && sibling.get("replay").is_none());
 
-    let before = emit(pre_entry(), None);
-    assert_eq!(before["last_stage"], "S6c");
-    let item = &before["items"][0];
-    assert_eq!(item["request_index"], 7);
-    assert_eq!(item["result"], "incomplete");
-    assert!(item.get("counterexample").is_none() && item.get("replay").is_none());
 }
 
 #[trace("FR-237-AC-16", "FSpec-FR-272-AC-16", "FSpec-FR-272-AC-19")]

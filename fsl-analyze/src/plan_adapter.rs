@@ -296,8 +296,9 @@ pub fn select_plan_policies<'a>(
     synthesis: &CheckedSynthesis,
     lengths: PlanLengths,
     names: &[String],
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<&'a CheckedTemporalClauseNode>, PlanExecutionError> {
-    select_plan_policies_with(package, synthesis, lengths, names, None)
+    select_plan_policies_with(package, synthesis, lengths, names, exec)
 }
 
 #[implements("FR-1011-AC-2", "FR-1012-AC-15")]
@@ -306,10 +307,10 @@ fn select_plan_policies_with<'a>(
     synthesis: &CheckedSynthesis,
     lengths: PlanLengths,
     names: &[String],
-    exec: Option<&EvalContext<'_>>,
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<&'a CheckedTemporalClauseNode>, PlanExecutionError> {
     let mut policies = Vec::new();
-    if let Some(exec) = exec.filter(|_| !names.is_empty()) {
+    if !names.is_empty() {
         poll_policy_selection(exec)?;
         fsl_eval::automaton::grow_policy_storage(&mut policies, names.len(), exec)
             .map_err(policy_selection_stop)?;
@@ -324,9 +325,7 @@ fn select_plan_policies_with<'a>(
         };
         let mut selected = None;
         for node in package.checked().temporal_clauses() {
-            if let Some(exec) = exec {
-                poll_policy_selection(exec)?;
-            }
+            poll_policy_selection(exec)?;
             if node.clause().name() == name {
                 selected = Some(node);
                 break;
@@ -361,7 +360,10 @@ fn select_plan_policies_with<'a>(
             node.clause(),
             lengths.max() > 0,
             synthesis.plan_facts().and_then(|facts| facts.time_source()),
-        ) {
+            exec,
+        )
+        .map_err(|stop| kernel_stop(exec, stop))?
+        {
             return Err(refuse(
                 fsl_foundation::Code::UnsupportedConstruct,
                 "not-yet-implemented",
@@ -631,7 +633,6 @@ fn search_plan<'a>(
         system,
         policies,
         exec,
-        search_limits.get(plan_search::PlanLimit::MaxCheckWork),
     )?;
     let result = search_with_reader(
         system,
@@ -802,7 +803,7 @@ pub fn execute_plan_with<T, E>(
         admit_plan_model(package, synthesis, model, exec).map_err(PlanRenderFailure::analysis)?;
     let (policies, reader_policies) = (|| {
         let policies =
-            select_plan_policies_with(package, synthesis, lengths, policy_names, Some(&*exec))?;
+            select_plan_policies_with(package, synthesis, lengths, policy_names, exec)?;
         check_plan_policy_populations(&system, &policies, exec)?;
         let mut reader_policies = Vec::new();
         fsl_eval::automaton::grow_policy_storage(&mut reader_policies, policies.len(), exec)
@@ -982,7 +983,9 @@ pub fn execute_package_plan_with<'a, T, E>(
                 ),
             }));
         }
-        if !CheckedPlanReader::admits_policy(&clause, request.lengths.max() > 0, time) {
+        if !CheckedPlanReader::admits_policy(&clause, request.lengths.max() > 0, time, exec)
+            .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?
+        {
             return Err(PlanRenderFailure::analysis(PlanExecutionError::Policy {
                 position,
                 name: name.clone(),
@@ -1020,9 +1023,8 @@ pub fn execute_package_plan_with<'a, T, E>(
                 parameter: Some(parameter),
             }),
     );
-    let check_work = request.limits.get(plan_search::PlanLimit::MaxCheckWork);
     let mut rules = CheckedPlanReader::in_package(
-        owner, projected, name, plan, &system, policies, time, exec, check_work,
+        owner, projected, name, plan, &system, policies, time, exec,
     )
     .map_err(|original| PlanRenderFailure::analysis(PlanAdapterError::Source(original)))?;
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(

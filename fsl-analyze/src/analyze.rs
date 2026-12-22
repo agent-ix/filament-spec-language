@@ -8090,13 +8090,13 @@ mod proof_value_tests {
     }
 
     /// The concrete search's outcome: closed (`RegionClosureRequired`), or
-    /// stopped at its work limit.
+    /// stopped by cancellation.
     fn outcome(closed: bool) -> TaskProductSearchOutcome {
         TaskProductSearchOutcome::Stopped {
             cause: if closed {
                 TaskProductSearchStop::RegionClosureRequired
             } else {
-                TaskProductSearchStop::WorkLimit(5)
+                TaskProductSearchStop::Cancelled(CancelCause::Deadline)
             },
             frontier: Vec::new(),
             expanded: 0,

@@ -35,7 +35,7 @@ pub use semantic::replay_resources::{TaskReplayResourceRefusal, TaskReplayResour
 
 use semantic::{Funding, Stop as SemanticStop, TaskKernel};
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
@@ -78,13 +78,8 @@ impl Lent for LentRoute<'_, '_> {
     }
 }
 
-/// The check's own work count: one unit per elementary step, observing the
-/// route's cancellation and deadline through its context. Retained bytes are
-/// reserved against the route's storage owner and released when the check's
-/// work ends.
+/// The check's route poll and retained-storage owner.
 struct Work<'c> {
-    used: Cell<u64>,
-    limit: u64,
     exec: &'c (dyn Lent + 'c),
     stopped: RefCell<Option<Box<StopRecord>>>,
     /// A refused reservation's stop when the route has no record of it.
@@ -93,10 +88,8 @@ struct Work<'c> {
 }
 
 impl<'c> Work<'c> {
-    fn new(limit: u64, exec: &'c (dyn Lent + 'c)) -> Self {
+    fn new(exec: &'c (dyn Lent + 'c)) -> Self {
         Self {
-            used: Cell::new(0),
-            limit,
             exec,
             stopped: RefCell::new(None),
             refused: RefCell::new(None),
@@ -115,14 +108,9 @@ impl<'c> Work<'c> {
         }
     }
 
-    /// Counts one unit; `false` when the limit or a stop ended the check.
+    /// Polls the route; `false` when its stop ended the check.
     fn visit(&self) -> bool {
-        if !self.observe() {
-            return false;
-        }
-        let used = self.used.get().saturating_add(1);
-        self.used.set(used);
-        used <= self.limit
+        self.observe()
     }
 
     /// Reserve `bytes` against the storage owner; `false` when it refuses.
@@ -169,15 +157,6 @@ impl<'c> Work<'c> {
         if let Some(stop) = self.refused.borrow().as_ref() {
             return Halt::Kernel(stop.clone());
         }
-        if self.used.get() > self.limit {
-            return Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ZoneMaxCheckWork,
-                    value: self.limit,
-                    required: None,
-                },
-            ));
-        }
         Halt::Verdict(ZoneCertificateVerdict::Stopped(
             IncompleteCause::ResourceExhausted,
         ))
@@ -194,7 +173,7 @@ impl Funding for Work<'_> {
     }
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn poll(&self) -> bool {
-        self.observe() && self.used.get() <= self.limit
+        self.observe()
     }
 
     fn route(&self) -> &dyn crate::certificate::exact_ops::Route {
@@ -249,8 +228,8 @@ fn semantic_halt<O>(stop: SemanticStop, work: &Work<'_>) -> Halt<O> {
 /// Why the exploration stopped.
 #[derive(Debug)]
 pub enum QuotientStop {
-    /// The work limit or a cancel stopped it.
-    Work,
+    /// A cooperative route poll stopped it.
+    Stopped,
     /// An allocator refused the bounded working storage.
     Resource,
     /// A constant of the model is not an integer at the certificate's scale.
@@ -532,7 +511,7 @@ impl Explorer<'_, '_, '_, '_> {
             &mut || self.work.visit(),
             self.work.exec,
         )?
-        .ok_or(QuotientStop::Work)
+        .ok_or(QuotientStop::Stopped)
     }
 
     #[implements("FR-249-AC-3")]
@@ -616,7 +595,7 @@ impl Explorer<'_, '_, '_, '_> {
         let mut queue = VecDeque::new();
         for (location, valuation) in self.automaton.initial()? {
             if !self.work.visit() {
-                return Err(QuotientStop::Work);
+                return Err(QuotientStop::Stopped);
             }
             let (key, data) = self.data(&location)?;
             let mut zone = Zone::zero(self.dim, self.work.exec)?;
@@ -649,7 +628,7 @@ impl Explorer<'_, '_, '_, '_> {
 
     fn expand(&mut self, at: usize, queue: &mut VecDeque<usize>) -> Explored<()> {
         if !self.work.visit() {
-            return Err(QuotientStop::Work);
+            return Err(QuotientStop::Stopped);
         }
         let location = self.locations[at].clone();
         let zone = self.quotient.vertices[at].zone.copy(self.work.exec)?;
@@ -663,7 +642,7 @@ impl Explorer<'_, '_, '_, '_> {
             let identity = self.identity(identity_of(edge));
             for alternative in edge.guard.alternatives() {
                 if !self.work.visit() {
-                    return Err(QuotientStop::Work);
+                    return Err(QuotientStop::Stopped);
                 }
                 let mut post = zone.copy(self.work.exec)?;
                 self.atoms(&mut post, alternative)?;
@@ -784,7 +763,7 @@ impl Explorer<'_, '_, '_, '_> {
     fn rows(&mut self, edge: &TaskEdge) -> Explored<()> {
         for subtraction in &edge.subtractions {
             if !self.work.visit() {
-                return Err(QuotientStop::Work);
+                return Err(QuotientStop::Stopped);
             }
             let row = TaskSubtraction {
                 transition: template_of(&subtraction.template),
@@ -829,7 +808,7 @@ impl Explorer<'_, '_, '_, '_> {
             let mut rest = Vec::new();
             for piece in &free {
                 if !self.work.visit() {
-                    return Err(QuotientStop::Work);
+                    return Err(QuotientStop::Stopped);
                 }
                 rest.extend(piece.minus(&urgent, self.work.exec)?);
             }
@@ -881,7 +860,7 @@ impl Explorer<'_, '_, '_, '_> {
 ///
 /// # Errors
 ///
-/// [`QuotientStop`] when the work limit or a cancel stops it, a constant is
+/// [`QuotientStop`] when a route stop ends it, a constant is
 /// not exact at `scale`, the set cannot be certified, or a lowering step is
 /// refused.
 fn explore(
@@ -968,7 +947,7 @@ fn expected_clock_metadata(
 
 fn quotient_halt<O>(stop: QuotientStop, work: &Work<'_>) -> Halt<O> {
     match stop {
-        QuotientStop::Work => work.stop(),
+        QuotientStop::Stopped => work.stop(),
         QuotientStop::Resource => Halt::Verdict(ZoneCertificateVerdict::Stopped(
             IncompleteCause::ResourceExhausted,
         )),
@@ -1791,7 +1770,7 @@ pub(super) fn schedulability<'s, 'a, O: Clone + Eq>(
     snapshot: &mut Option<TaskProductQuotient>,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
     let lent = LentRoute::new(exec);
-    let work = Work::new(limits.max_check_work, &lent);
+    let work = Work::new(&lent);
     let checked = (|| -> Step<(), O> {
         budgets(certificate, limits, &lent)?;
         let plan =
@@ -1848,7 +1827,7 @@ pub(super) fn route<O>(
         TaskClosureMethod::ClosedFiniteProduct => Ok(Route::FiniteProduct),
         TaskClosureMethod::ClosedNoReleaseProduct => {
             let lent = LentRoute::new(exec);
-            let work = Work::new(limits.max_check_work, &lent);
+            let work = Work::new(&lent);
             let routed = (|| -> Step<Route, O> {
                 budgets(certificate, limits, &lent)?;
                 let plan = semantic::select(timed, claim, &work)
@@ -1898,7 +1877,7 @@ mod tests {
         let root = Root::new().with_retained_bytes(64);
         let mut context = root.ctx();
         let lent = LentRoute::new(&mut context);
-        let work = Work::new(1_000, &lent);
+        let work = Work::new(&lent);
         let mut values = Vec::<u64>::new();
         let refused = semantic::funding::reserve(&work, &mut values, 100);
         assert!(matches!(refused, Err(SemanticStop::Work)), "{refused:?}");
@@ -1998,7 +1977,7 @@ mod tests {
         let root = crate::exec_fixture::Root::new();
         let mut context = root.ctx();
         let lent = LentRoute::new(&mut context);
-        let work = Work::new(8, &lent);
+        let work = Work::new(&lent);
         let stop: Halt<()> = source_halt(
             ModelKeyError::TransitionIdentity(
                 filament_semantic_value::semantic_node::IdentityRefusal::Allocation {

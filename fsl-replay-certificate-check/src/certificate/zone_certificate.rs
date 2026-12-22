@@ -1893,10 +1893,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         refinement_failures: BTreeMap::new(),
         read: Cell::new(0),
         max_edges: limits.max_certificate_edges,
-        work: LivenessWork {
-            used: Cell::new(0),
-            limit: limits.max_check_work,
-        },
+        work: LivenessWork,
         max_automaton_states: limits.max_automaton_states,
     };
     match checker.verify(limits, decision) {
@@ -2280,30 +2277,11 @@ struct StateGraphClaim<'a> {
     over: Option<&'a filament_exact::ObjectReference>,
 }
 
-struct LivenessWork {
-    used: Cell<u64>,
-    limit: u64,
-}
+struct LivenessWork;
 
 impl LivenessWork {
-    fn count<O>(&self, count: u64, exec: &(impl Settle + ?Sized)) -> Step<(), O> {
-        poll_checker(exec)?;
-        let Some(work) = self
-            .used
-            .get()
-            .checked_add(count)
-            .filter(|&work| work <= self.limit)
-        else {
-            return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ZoneMaxCheckWork,
-                    value: self.limit,
-                    required: None,
-                },
-            )));
-        };
-        self.used.set(work);
-        Ok(())
+    fn poll<O>(&self, exec: &(impl Settle + ?Sized)) -> Step<(), O> {
+        poll_checker(exec)
     }
 }
 
@@ -2431,7 +2409,7 @@ impl<O> Checker<'_, '_, '_, '_, O> {
         if self.live.is_none() {
             return Ok(());
         }
-        self.work.count(count, self.exec)
+        self.work.poll(self.exec)
     }
 
     fn poll(&self) -> Step<(), O> {
