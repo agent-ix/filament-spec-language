@@ -1733,12 +1733,9 @@ fn the_limits_and_cancellation_stop_the_run() {
     let run = world
         .run_single(unsampled(), None, fixture.bounds().cancel())
         .expect("not refused");
-    let ExistentialOutcome::NoDecision {
-        end: RunEnd::StoppedShared { cause, limit: None },
-        open,
-    } = &run.instances[0].outcome
-    else {
-        panic!("expected shared cancellation, got {:?}", run.instances);
+    assert!(run.instances.is_empty());
+    let Some(RunEnd::StoppedShared { cause, limit: None }) = &run.run_end else {
+        panic!("expected a run-level shared cancellation, got {run:?}");
     };
     assert!(matches!(
         &**cause.as_ref(),
@@ -1746,7 +1743,6 @@ fn the_limits_and_cancellation_stop_the_run() {
             source: CancelCause::Requested
         }
     ));
-    assert!(open.is_empty());
 }
 
 /// The walks `max_walk_steps` stopped are counted (FR-166): with one step per
