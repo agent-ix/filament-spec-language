@@ -62,9 +62,9 @@ mod operation_contract;
 mod recording_activation;
 use recording_activation::recording_activation;
 mod resolution_helpers;
+pub(crate) use operation_contract::PackageSimulationInput;
 #[cfg(feature = "test-support")]
 pub use operation_contract::{simulation_extents, SimulationExtentsError};
-pub(crate) use operation_contract::PackageSimulationInput;
 pub use resolution_helpers::PendingPackageItem;
 use resolution_helpers::{declaration_pending_family, pending_refinement, protocol_parallel_name};
 mod claim_resolution;
@@ -934,9 +934,9 @@ fn with_package_settlement<R>(
     // Component packages below are the already joined views authenticated by
     // the request's own dependency closure; none is joined again.
     drop(selected_tasks);
-    let reference_budget = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-        exec.bounds(), exec.builder(),
-    ));
+    let reference_budget = std::sync::Arc::new(
+        fsl_eval::simulation::model::ReferenceExecution::new(exec.bounds(), exec.builder()),
+    );
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
         .map(|input| input.with_reference_budget(reference_budget.clone(), reference_identity));
@@ -1711,11 +1711,10 @@ fn is_state_graph(
     for candidate in &view.package().resolved_graph().nodes {
         poll_package(exec)?;
         if candidate.node_id == *node {
-            return Ok(
-            &*candidate.node_tag == filament_contract_model::CheckedNodeTag::Claim.as_wire()
+            return Ok(&*candidate.node_tag
+                == filament_contract_model::CheckedNodeTag::Claim.as_wire()
                 && candidate.semantic_form.as_ref()
-                    == filament_contract_model::ClaimForm::StateGraph.as_wire(),
-            );
+                    == filament_contract_model::ClaimForm::StateGraph.as_wire());
         }
     }
     Ok(false)
@@ -1811,7 +1810,7 @@ fn resolve_names<'s>(
                 let Some(name) = selection.claim.as_deref() else {
                     return Ok(Named::Settled(unknown_claim(index, "")));
                 };
-                if let Some(protocol) = protocol_proof_repeat_name(view, name) {
+                if let Some(protocol) = protocol_proof_repeat_name(view, name, exec)? {
                     return Ok(Named::ProtocolFreedom {
                         index,
                         name,
@@ -2263,32 +2262,61 @@ fn selection_on_each(
 fn protocol_member<'a>(
     term: &'a fsl_package::CheckedTerm,
     selected: &str,
-) -> Option<&'a fsl_package::CheckedTerm> {
+    exec: &EvalContext<'_>,
+) -> Result<Option<&'a fsl_package::CheckedTerm>, PackageRunError> {
     use fsl_package::CheckedTerm;
     let terms = match term {
         CheckedTerm::Application { arguments, .. } => arguments,
         CheckedTerm::Aggregate { members, .. } => members,
-        _ => return None,
+        _ => return Ok(None),
     };
-    terms.iter().find_map(|term| match term {
-        CheckedTerm::Binding { name, value, .. } if &**name == selected => Some(&**value),
-        _ => None,
-    })
+    for term in terms {
+        poll_package(exec)?;
+        if let CheckedTerm::Binding { name, value, .. } = term {
+            if &**name == selected {
+                return Ok(Some(&**value));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Resolve an admitted repeat with checker premises, independently of their value form.
 #[implements("FR-1048-AC-4")]
-fn protocol_proof_repeat_name(view: &dyn AnalysisView, name: &str) -> Option<String> {
-    let (protocol, path) = name.split_once("::")?;
-    let form = view.protocol_execution_named(protocol).ok().flatten()?;
-    let repeat = form.controls.iter().find(|control| {
-        control.operation == fsl_package::protocol_view::ControlOperation::Repeat
+fn protocol_proof_repeat_name(
+    view: &dyn AnalysisView,
+    name: &str,
+    exec: &EvalContext<'_>,
+) -> Result<Option<String>, PackageRunError> {
+    let Some((protocol, path)) = name.split_once("::") else {
+        return Ok(None);
+    };
+    let Some(form) = view.protocol_execution_named(protocol).ok().flatten() else {
+        return Ok(None);
+    };
+    let mut repeat = None;
+    for control in &form.controls {
+        poll_package(exec)?;
+        if control.operation == fsl_package::protocol_view::ControlOperation::Repeat
             && control.path.join("::") == path
-    })?;
-    let proof = protocol_member(&repeat.node.body, "proof")?;
-    protocol_member(proof, "invariant")?;
-    protocol_member(proof, "variant")?;
-    Some(protocol.to_owned())
+        {
+            repeat = Some(control);
+            break;
+        }
+    }
+    let Some(repeat) = repeat else {
+        return Ok(None);
+    };
+    let Some(proof) = protocol_member(&repeat.node.body, "proof", exec)? else {
+        return Ok(None);
+    };
+    let Some(invariant) = protocol_member(proof, "invariant", exec)? else {
+        return Ok(None);
+    };
+    if protocol_member(invariant, "variant", exec)?.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(protocol.to_owned()))
 }
 
 /// The checked protocol binding carried by an item subject, if it is a
@@ -2385,10 +2413,8 @@ fn is_state_clause(
     for candidate in &view.package().resolved_graph().nodes {
         poll_package(exec)?;
         if candidate.node_id == *node {
-            return Ok(
-            candidate.semantic_form.as_ref()
-                == filament_contract_model::StateForm::StateClause.as_wire(),
-            );
+            return Ok(candidate.semantic_form.as_ref()
+                == filament_contract_model::StateForm::StateClause.as_wire());
         }
     }
     Ok(false)
@@ -5124,9 +5150,16 @@ fn package_operation_contract_unbounded_name(
     (bounds, storage): (&filament_exact::Bounds, &filament_exact::StorageBudget),
 ) -> Result<Option<String>, Stop> {
     use filament_contract_model::{CapabilityKind, DomainKey, DomainKind, RequirementExtent};
+    use fsl_package::BareSelectionFailure;
+
+    let selection_stop = |failure: BareSelectionFailure| match failure {
+        BareSelectionFailure::NativeJoin(error) => (*error).into_stop().ok(),
+        _ => None,
+    };
 
     let mut found = None;
     for row in package.package().requirement_items().iter() {
+        bounds.poll()?;
         if row.kind == CapabilityKind::OperationContract
             && row.occurrence.ordinal == claim.origin().ordinal()
             && package.node_key(&row.claim, bounds, storage)?.as_ref() == Some(claim.node())
@@ -5136,33 +5169,43 @@ fn package_operation_contract_unbounded_name(
         }
     }
     let Some(row) = found else { return Ok(None) };
-    let integer_domains: Vec<_> = match &row.extent {
-        RequirementExtent::Bounded => Vec::new(),
-        RequirementExtent::Unbounded(domains) => domains
-            .iter()
-            .filter_map(|(domain, kind)| {
-                if *kind != DomainKind::Integer {
-                    return None;
-                }
-                Some(domain.clone())
-            })
-            .collect(),
+    let mut integer_domains = Vec::new();
+    if let RequirementExtent::Unbounded(domains) = &row.extent {
+        for (domain, kind) in domains {
+            bounds.poll()?;
+            if *kind == DomainKind::Integer {
+                integer_domains.push(domain.clone());
+            }
+        }
+    }
+    let declarations = match package.state_clause_declarations(bounds, storage) {
+        Ok(declarations) => declarations,
+        Err(failure) => return selection_stop(failure).map_or(Ok(None), Err),
     };
-    let Ok(declarations) = package.state_clause_declarations(bounds, storage) else {
+    let mut declaration = None;
+    for candidate in &declarations {
+        bounds.poll()?;
+        if candidate.identity == *claim.node() && candidate.claim == *claim.origin() {
+            declaration = Some(candidate);
+            break;
+        }
+    }
+    let Some(declaration) = declaration else {
         return Ok(None);
     };
-    let Some(declaration) = declarations.iter().find(|declaration| {
-        declaration.identity == *claim.node() && declaration.claim == *claim.origin()
-    }) else {
-        return Ok(None);
-    };
-    let Ok(clause) =
-        package.project_state_clause(&declaration.identity, &declaration.name, bounds, storage)
-    else {
-        return Ok(None);
+    let clause = match package.project_state_clause(
+        &declaration.identity,
+        &declaration.name,
+        bounds,
+        storage,
+    ) {
+        Ok(clause) => clause,
+        Err(failure) => return selection_stop(failure).map_or(Ok(None), Err),
     };
     for (binder, (name, _)) in clause.binders().iter().zip(clause.parameters()) {
+        bounds.poll()?;
         for domain in &integer_domains {
+            bounds.poll()?;
             let DomainKey::Node { node, path } = domain else {
                 continue;
             };
@@ -5181,6 +5224,7 @@ fn package_operation_contract_unbounded_name(
     let receiver = &declaration.context;
     let mut effective_declarations = Vec::new();
     for candidate in &declarations {
+        bounds.poll()?;
         let selected =
             candidate.identity == declaration.identity && candidate.claim == declaration.claim;
         let invariant =
@@ -5202,15 +5246,25 @@ fn package_operation_contract_unbounded_name(
         }
     }
     for effective in effective_declarations {
-        let Ok(projected) =
-            package.project_state_clause(&effective.identity, &effective.name, bounds, storage)
-        else {
-            return Ok(None);
+        bounds.poll()?;
+        let projected = match package.project_state_clause(
+            &effective.identity,
+            &effective.name,
+            bounds,
+            storage,
+        ) {
+            Ok(projected) => projected,
+            Err(failure) => return selection_stop(failure).map_or(Ok(None), Err),
         };
         let projection = projected.projection();
-        let mut pending = (0..projection.nodes.len()).collect::<Vec<_>>();
+        let mut pending = Vec::with_capacity(projection.nodes.len());
+        for index in 0..projection.nodes.len() {
+            bounds.poll()?;
+            pending.push(index);
+        }
         let mut visited_functions = std::collections::BTreeSet::new();
         while let Some(index) = pending.pop() {
+            bounds.poll()?;
             let Some(kind) = projection.kind(index) else {
                 continue;
             };
@@ -5224,10 +5278,17 @@ fn package_operation_contract_unbounded_name(
                     if value_type == Some(&filament_exact::ValueType::Integer) =>
                 {
                     if let Some(object_type) = types.object_type(field.owner.clone()) {
-                        if object_type.attributes().iter().any(|attribute| {
-                            attribute.name() == field.name
+                        let mut integer_attribute = false;
+                        for attribute in object_type.attributes() {
+                            bounds.poll()?;
+                            if attribute.name() == field.name
                                 && attribute.value_type() == &filament_exact::ValueType::Integer
-                        }) {
+                            {
+                                integer_attribute = true;
+                                break;
+                            }
+                        }
+                        if integer_attribute {
                             let segment = fsl_semantics::model::intake::type_identity_segment(
                                 field.owner.original().package(),
                                 field.owner.original().node(),
@@ -5253,13 +5314,12 @@ fn package_operation_contract_unbounded_name(
                 }
                 _ => {}
             }
-            pending.extend(
-                projection
-                    .children(index)
-                    .unwrap_or_default()
-                    .iter()
-                    .copied(),
-            );
+            if let Some(children) = projection.children(index) {
+                for child in children {
+                    bounds.poll()?;
+                    pending.push(*child);
+                }
+            }
         }
     }
     Ok(None)
@@ -5726,7 +5786,7 @@ fn append_protocol_defaults(
     repeats.sort_by_key(|repeat| repeat.id.index());
     for repeat in repeats {
         let name = format!("{protocol}::{}", repeat.path.join("::"));
-        if protocol_proof_repeat_name(view, &name).is_none() {
+        if protocol_proof_repeat_name(view, &name, exec)?.is_none() {
             continue;
         }
         items.push(derived(
@@ -5822,11 +5882,10 @@ fn is_schedulability(
     for candidate in &view.package().resolved_graph().nodes {
         poll_package(exec)?;
         if candidate.node_id == *node {
-            return Ok(
-            &*candidate.node_tag == filament_contract_model::CheckedNodeTag::Claim.as_wire()
+            return Ok(&*candidate.node_tag
+                == filament_contract_model::CheckedNodeTag::Claim.as_wire()
                 && candidate.semantic_form.as_ref()
-                    == filament_contract_model::ClaimForm::Schedulability.as_wire(),
-            );
+                    == filament_contract_model::ClaimForm::Schedulability.as_wire());
         }
     }
     Ok(false)

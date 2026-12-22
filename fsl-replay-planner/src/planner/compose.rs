@@ -307,6 +307,9 @@ pub(super) fn selected_guarantee(
         .copied()
         .chain((0..request.guarantees.len()).filter(|index| !named.contains(index)))
     {
+        if let Some(context) = request.context.as_ref() {
+            context.poll()?;
+        }
         let Some(guarantee) = request.guarantees.get(index) else {
             continue;
         };
