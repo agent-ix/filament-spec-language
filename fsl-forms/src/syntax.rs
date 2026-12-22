@@ -1594,37 +1594,6 @@ impl<'a> ExprRef<'a> {
         }
         true
     }
-
-    /// Whether these subtrees are structurally equal, polling `bounds` while
-    /// comparing nodes so an exact comparison remains interruptible.
-    pub fn same_tree_bounded(
-        self,
-        other: ExprRef<'_>,
-        bounds: &filament_exact::Bounds,
-    ) -> Result<bool, filament_exact::Stop> {
-        let mut pending = vec![(self, other)];
-        while let Some((left, right)) = pending.pop() {
-            bounds.poll()?;
-            let (mut left_node, mut right_node) = (left.node.clone(), right.node.clone());
-            left_node.shift_children(|_| ExprId(0));
-            right_node.shift_children(|_| ExprId(0));
-            if let ExprNode::Field { member_span, .. } = &mut left_node {
-                *member_span = None;
-            }
-            if let ExprNode::Field { member_span, .. } = &mut right_node {
-                *member_span = None;
-            }
-            if left_node != right_node {
-                return Ok(false);
-            }
-            let (left_children, right_children) = (left.children(), right.children());
-            if left_children.len() != right_children.len() {
-                return Ok(false);
-            }
-            pending.extend(left_children.into_iter().zip(right_children));
-        }
-        Ok(true)
-    }
 }
 
 impl fmt::Debug for ExprRef<'_> {
