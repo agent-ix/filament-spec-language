@@ -49,6 +49,19 @@ pub(crate) fn check_bounds(cancel: &Cancel) -> HybridCheckBounds {
     )
 }
 
+#[cfg(test)]
+mod timeout_tests {
+    use super::*;
+
+    #[test]
+    fn hybrid_solver_time_is_clipped_to_the_root_deadline() {
+        let clipped = clip_budget(Some(60), Some(1_500))
+            .expect("the solver row and the root deadline are finite");
+        assert_eq!(clipped.limit(), Duration::from_millis(1_500));
+        assert!(clipped.deadline_stop().is_some());
+    }
+}
+
 /// Why a run ended without an answer of its own.
 #[derive(Debug)]
 pub(crate) enum Halt {
@@ -183,12 +196,16 @@ pub(crate) fn stopped(stop: SolverStop) -> HybridAnswer {
 /// route's root deadline has left (`None` when the request has no row bound
 /// and no deadline).
 fn clip(request: &HybridSolveRequest<'_>) -> Option<ClippedTimeout> {
-    let remaining = request.deadline_ms.map(Duration::from_millis);
-    match request.budget.time_seconds() {
-        Some(seconds) => Some(Timeout::new(Setting::HybridMaxSolverTime, seconds).clip(remaining)),
-        None => remaining
-            .map(|left| Timeout::new(Setting::HybridMaxSolverTime, u64::MAX).clip(Some(left))),
-    }
+    clip_budget(request.budget.time_seconds(), request.deadline_ms)
+}
+
+fn clip_budget(time_seconds: Option<u64>, deadline_ms: Option<u64>) -> Option<ClippedTimeout> {
+    let remaining = deadline_ms.map(Duration::from_millis);
+    Timeout::clip_optional(
+        Setting::HybridMaxSolverTime,
+        time_seconds,
+        remaining,
+    )
 }
 
 /// The existing request budget produces one absolute solver deadline.

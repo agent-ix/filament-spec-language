@@ -144,7 +144,7 @@ fn run(
         invocation,
     } = *read;
     let simulation = ModelSimulationRequest {
-        input: input.clone(),
+        input: input.clone().with_session_limits(limits.evaluation),
         packages: binding.packages,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
@@ -388,7 +388,7 @@ pub(super) fn certificate_simulation<'a>(
     form: &TemporalItem,
 ) -> ModelSimulationRequest<'a> {
     ModelSimulationRequest {
-        input: input.clone(),
+        input: input.clone().with_session_limits(limits.evaluation),
         packages: binding.packages,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),

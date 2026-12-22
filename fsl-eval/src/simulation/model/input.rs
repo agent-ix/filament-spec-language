@@ -309,6 +309,8 @@ pub struct ModelCheckInput<'a> {
     /// The run's `storage.cache_bytes` owner, shared by every clone of this
     /// input and every model system built from one.
     cache: filament_exact::StorageBudget,
+    /// The request's live-evaluation ceiling for model-check state clauses.
+    pub(crate) session_limits: filament_eval::SessionLimits,
     #[cfg(feature = "engine-probe")]
     pub(super) work_observer: Option<std::sync::Arc<dyn super::probe::ModelWorkObserver>>,
 }
@@ -357,6 +359,19 @@ pub type ReferenceBudget = (
 );
 
 impl<'a> ModelCheckInput<'a> {
+    /// Use the caller's live-occurrence ceiling for state-clause evaluation.
+    #[must_use]
+    pub fn with_session_limits(mut self, limits: filament_eval::SessionLimits) -> Self {
+        self.session_limits = limits;
+        self
+    }
+
+    /// The live-occurrence ceiling used by state-clause evaluation.
+    #[must_use]
+    pub const fn session_limits(&self) -> filament_eval::SessionLimits {
+        self.session_limits
+    }
+
     /// Resolve an authored model alias on the source route or an admitted
     /// model identity on either route. Package hyper aliases are resolved by
     /// their clause's authenticated subject mapping before this lookup.
@@ -506,6 +521,7 @@ impl<'a> ModelCheckInput<'a> {
             reference_budget: None,
             package_owner: None,
             cache: fsl_foundation::cache::default_cache_owner(),
+            session_limits: filament_eval::SessionLimits::default(),
             #[cfg(feature = "engine-probe")]
             work_observer: None,
         }
@@ -2805,6 +2821,7 @@ impl<'p> PackageModelInput<'p> {
             reference_budget: self.reference_budget.clone(),
             package_owner: Some(self),
             cache: fsl_foundation::cache::default_cache_owner(),
+            session_limits: filament_eval::SessionLimits::default(),
             #[cfg(feature = "engine-probe")]
             work_observer: None,
         }
@@ -2916,6 +2933,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
         clause: &QualifiedName,
         observations: &AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
+        session: filament_eval::SessionLimits,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure>;
 
@@ -4035,6 +4053,7 @@ impl ModelEvaluator for CheckedPackage {
         clause: &QualifiedName,
         observations: &AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
+        session: filament_eval::SessionLimits,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
         crate::value::evaluate_source_clause_with_observation(
@@ -4042,7 +4061,7 @@ impl ModelEvaluator for CheckedPackage {
             clause,
             observations,
             Some(types),
-            filament_eval::SessionLimits::default(),
+            session,
             ctx,
             None,
         )
@@ -5059,13 +5078,15 @@ impl ModelEvaluator for BarePackage<'_> {
         clause: &QualifiedName,
         observations: &AdmittedObservations,
         types: &filament_semantic_value::declaration::TypeEnvironment,
+        session: filament_eval::SessionLimits,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        crate::value::evaluate_bare_state_clause_with_types(
+        crate::value::evaluate_bare_state_clause_with_session(
             self,
             clause,
             observations,
             types,
+            session,
             ctx,
         )
     }

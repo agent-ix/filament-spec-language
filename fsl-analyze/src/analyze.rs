@@ -1701,6 +1701,8 @@ pub struct AnalyzeLimits {
     pub subject: SubjectRunLimits,
     /// The eight value limits every route of the request evaluates under.
     pub value: ValueLimits,
+    /// The live evaluation occurrence ceiling for model-check clauses.
+    pub evaluation: filament_eval::SessionLimits,
     /// The state exploration and trace length of a `model_based_test` plan
     /// step; an `analyze` item's own `simulation` member keeps its settings.
     pub simulation: SimulationLimits,
@@ -1806,6 +1808,7 @@ impl AnalyzeLimits {
             protocol_selection_bound: None,
             diagnostics: None,
             value: fsl_foundation::default_value_limits(),
+            evaluation: filament_eval::SessionLimits::default(),
             subject: SubjectRunLimits {
                 observation: ObservationLimits::default(),
                 normalization: ModelNormalizationLimits::default(),

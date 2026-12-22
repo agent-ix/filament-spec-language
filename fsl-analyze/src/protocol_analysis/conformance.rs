@@ -1987,7 +1987,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                     });
                 let mut remaining_limits = temporal.limits;
                 let simulation = fsl_eval::simulation::model::ModelSimulationRequest {
-                    input: input.clone(),
+                    input: input.clone().with_session_limits(limits.evaluation),
                     packages: binding.packages,
                     snapshots: binding.snapshots,
                     initial: binding.initial.clone(),
@@ -2573,7 +2573,7 @@ fn package_subject<'a>(
     fsl_eval::model_subject::ProtocolSubject {
         model: fsl_eval::model_subject::ModelSubject {
             simulation: fsl_eval::simulation::model::ModelSimulationRequest {
-                input: input.clone(),
+                input: input.clone().with_session_limits(limits.evaluation),
                 packages: binding.packages,
                 snapshots: binding.snapshots,
                 initial: binding.initial.clone(),
