@@ -1674,7 +1674,8 @@ pub struct ModelSystem<'a> {
     #[cfg(feature = "test-support")]
     generated_initial: std::sync::atomic::AtomicU64,
     /// The generated initial states, built by the first caller that needs a
-    /// slice or an index; [`TransitionSystem::initial_iter`] never builds it.
+    /// complete set or an index; [`TransitionSystem::initial_iter`] never
+    /// builds it.
     initial_all: std::sync::OnceLock<Vec<ModelSimState>>,
     /// Serializes fallible cache construction; only complete states enter
     /// `initial_all`, so a native allocation failure can be retried.
@@ -6431,6 +6432,17 @@ impl TransitionSystem for ModelSystem<'_> {
 
     fn initial_iter(&self) -> impl InitialStream<Self::State, Self::InitialError> + '_ {
         self.generated_initial()
+    }
+
+    /// Complete initial-state enumeration is reused once admitted. A later
+    /// caller may ask for the same states after a frontier stop; regenerating
+    /// them under the now-stopped context would replace that retained stop
+    /// with a construction refusal.
+    fn try_initial(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<Self::State>, Self::InitialError> {
+        self.initial_states(ctx).map(<[ModelSimState]>::to_vec)
     }
 
     #[implements("FR-120-AC-4")]

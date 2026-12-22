@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
 #[cfg(test)]
+use crate::model_check::state_graph::RunEnd;
+#[cfg(test)]
 use crate::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
 
 #[test]
@@ -69,6 +71,60 @@ fn retained_raw_kernel_stop_keeps_its_exact_cause() {
         IncompleteCause::KernelStopped(actual) if actual == &stop
     ));
     assert_eq!(retained.as_str(), "stopped");
+}
+
+#[test]
+#[trace("FR-169-AC-8", "FSpec-FR-331-AC-87")]
+fn run_end_retains_observed_cancellation_and_propagates_storage_stop() {
+    use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
+
+    let context = crate::test_support::FixtureContext::new().with_deadline();
+    let end = RunEnd::Stopped {
+        cause: IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Deadline,
+        },
+        limit: None,
+    };
+    let retained = end
+        .try_into_shared(context.bounds(), context.storage())
+        .expect("the already-observed cancellation can be retained");
+    let RunEnd::StoppedShared { cause, limit: None } = retained else {
+        panic!("expected the original cancellation to be shared");
+    };
+    assert!(matches!(
+        cause.as_ref().as_ref(),
+        IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Deadline
+        }
+    ));
+
+    let storage = StorageBudget::new(StorageClass::Builder, 0);
+    let end = RunEnd::Stopped {
+        cause: IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Deadline,
+        },
+        limit: None,
+    };
+    let (returned, failure) = end
+        .try_into_shared(context.bounds(), &storage)
+        .expect_err("the storage ceiling still refuses retention");
+    assert!(matches!(
+        returned,
+        RunEnd::Stopped {
+            cause: IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Deadline
+            },
+            limit: None
+        }
+    ));
+    assert_eq!(
+        failure,
+        Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Builder,
+            bound: 0,
+            requested: Needed::Exact(u64::try_from(RunEnd::shared_stop_bytes()).unwrap()),
+        })
+    );
 }
 
 #[test]

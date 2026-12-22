@@ -1730,23 +1730,20 @@ fn the_limits_and_cancellation_stop_the_run() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancel);
-    let run = world
+    let refusal = world
         .run_single(unsampled(), None, fixture.bounds().cancel())
-        .expect("not refused");
-    let ExistentialOutcome::NoDecision {
-        end: RunEnd::StoppedShared { cause, limit: None },
-        open,
-    } = &run.instances[0].outcome
-    else {
-        panic!("expected shared cancellation, got {:?}", run.instances);
+        .expect_err("cancellation before parameter admission is a stop");
+    let ModelCheckRefusal::Admission(failure) = refusal else {
+        panic!("expected an admission stop, got {refusal:?}");
     };
     assert!(matches!(
-        &**cause.as_ref(),
-        IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        }
+        *failure,
+        fsl_replay::AdmissionFailure::Stopped(
+            filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            }
+        )
     ));
-    assert!(open.is_empty());
 }
 
 /// The walks `max_walk_steps` stopped are counted (FR-166): with one step per

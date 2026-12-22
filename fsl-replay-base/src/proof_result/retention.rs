@@ -167,6 +167,20 @@ impl<T> RetainedOutput<T> {
             Err(stop) => Err((value, stop)),
         }
     }
+
+    /// Retain a stop cause after the caller has already observed that same
+    /// stop. Reserve the shared storage without polling the bounds again, so
+    /// a cancellation is not raised a second time in place of the cause being
+    /// retained.
+    pub(crate) fn admit_observed_stop(
+        value: T,
+        storage: &StorageBudget,
+    ) -> Result<SharedOutput<T>, (T, Stop)> {
+        match storage.reserve(filament_exact::length_amount(shared_storage_bytes::<Self>())) {
+            Ok(lease) => Ok(Self::from_reserved(value, lease)),
+            Err(stop) => Err((value, stop)),
+        }
+    }
 }
 
 type SharedValueResult<T> = Result<(T, SharedOutput<TerminalValue>), Box<(T, Stop)>>;
