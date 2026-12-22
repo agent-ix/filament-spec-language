@@ -862,7 +862,21 @@ fn judge_closed_body(
             | TemporalOutcome::MissingFairnessPremise { .. },
         ) => closed_fault("a-closed-body-evaluates-to-a-truth-value"),
         Err(crate::temporal::TemporalRefusal::NativeConstruction(outcome)) => {
-            ClosedVerdict::NativeConstruction(outcome)
+            if outcome.allocation_stop().is_some() {
+                ClosedVerdict::NativeConstruction(outcome)
+            } else {
+                match *outcome {
+                    crate::simulation::model::ClauseOutcome::KernelStopped(stop) => {
+                        match ctx.portable_stop(stop.clone(), None) {
+                            Ok(record) => ClosedVerdict::Incomplete(record),
+                            Err(_) => ClosedVerdict::NativeConstruction(Box::new(
+                                crate::simulation::model::ClauseOutcome::KernelStopped(stop),
+                            )),
+                        }
+                    }
+                    outcome => ClosedVerdict::NativeConstruction(Box::new(outcome)),
+                }
+            }
         }
         Err(_) => closed_fault("the-evaluator-reads-the-closed-tuple"),
     }
