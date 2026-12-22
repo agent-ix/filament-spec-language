@@ -262,7 +262,7 @@ mod tests {
     use filament_contract_model::source_obligation::SourceInventoryCompleteness;
     use filament_contract_model::{SourceDocumentId, SourceRevision};
     use filament_exact::Cancel;
-    use fsl_foundation::diagnostic::{LimitKind, StageFailure};
+    use fsl_foundation::diagnostic::{LimitKind, Locus, StageFailure};
     use fsl_foundation::{Setting, SourceIdentity as NativeIdentity};
     use ix_trace_rs::trace;
 
