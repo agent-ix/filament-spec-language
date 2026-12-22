@@ -8,7 +8,6 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Stop;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -289,11 +288,10 @@ impl<'r, 's> Joint<'r, 's> {
                     self.record(HyperProductHalt::Atom(AtomStop::Refused(Box::new(outcome))))
                 )
             }
-            Err(MatchIncomplete {
-                stop: stop @ Stop::Cancelled { .. },
-                ..
-            }) => return Err(self.record(HyperProductHalt::from(stop))),
-            Ok(MatchReading::Refused { .. }) | Err(_) => Matched::Refused,
+            Err(MatchIncomplete { stop, .. }) => {
+                return Err(self.record(HyperProductHalt::from(stop)))
+            }
+            Ok(MatchReading::Refused { .. }) => Matched::Refused,
         })
     }
 
