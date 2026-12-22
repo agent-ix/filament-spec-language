@@ -330,7 +330,7 @@ fn evaluate<R>(
         max_input_bytes,
         max_members,
         max_arithmetic_steps,
-        max_steps,
+        max_work: max_steps,
         max_state_bytes,
         max_output_bytes,
     };
