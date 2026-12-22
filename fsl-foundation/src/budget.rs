@@ -2,9 +2,9 @@
 //! One allowance of the FR-255 limits, shared by every clone.
 //!
 //! A `Budget` holds a bound and a consumed total for every [`crate::setting::Setting`]
-//! except `i2.work_units` and `i2.native_join_storage`, which the caller's
-//! `NativeJoinBudget` owns, and
-//! kernel value bounds, which `filament_exact::Bounds` owns. A caller charges before the step it pays
+//! except `i2.work_units` and `i2.native_join_storage`, which the request's
+//! bounded execution context enforces through `filament_exact::Bounds` and
+//! `filament_exact::StorageBudget`. A caller charges before the step it pays
 //! for; a charge the bound cannot cover returns a [`BudgetStop`] and changes
 //! nothing, so the step is never taken.
 //!
@@ -46,11 +46,11 @@ pub enum BudgetStop {
     /// The caller's handle was cancelled, or its deadline passed.
     Cancelled(CancelCause),
     /// The budget holds no row for the setting: `i2.work_units` and
-    /// `i2.native_join_storage` belong to `NativeJoinBudget`. Production never
-    /// reaches this: every production charge names a fixed setting the budget
-    /// holds. The plan search and plan certificate meters map it to their
-    /// `limit_reached` arm with their other stops; every other caller maps it
-    /// to its internal-fault path.
+    /// `i2.native_join_storage` are enforced by the request's bounded
+    /// execution context. Production never reaches this: every production
+    /// charge names a fixed setting the budget holds. The plan search and plan
+    /// certificate meters map it to their `limit_reached` arm with their other
+    /// stops; every other caller maps it to its internal-fault path.
     NotHeld(crate::setting::Setting),
 }
 
@@ -91,14 +91,14 @@ struct Counters {
 }
 
 /// How many settings a `Budget` holds a row for: every setting but the two
-/// that `NativeJoinBudget` owns.
+/// I2 execution limits enforced by the bounded execution context.
 #[cfg(target_has_atomic = "64")]
 const ROWS: usize = Setting::COUNT - 2;
 
 /// The `Budget` row of `setting`, or `None` for `i2.work_units` and
-/// `i2.native_join_storage`. The caller's `NativeJoinBudget` owns the I2
-/// native-join work and storage allowance, configured from those two
-/// settings; a `Budget` holds no row for them.
+/// `i2.native_join_storage`. The request's bounded execution context enforces
+/// the I2 work limit through `Bounds` and the storage limit through
+/// `StorageBudget`; a `Budget` holds no row for them.
 #[cfg(target_has_atomic = "64")]
 #[implements("FR-255-AC-66")]
 const fn row(setting: Setting) -> Option<usize> {
@@ -127,9 +127,9 @@ macro_rules! held_setting {
 }
 
 /// A setting a [`Budget`] holds a row for: every setting but `i2.work_units`
-/// and `i2.native_join_storage`. A caller whose setting is fixed names it
-/// with [`held_setting!`](crate::held_setting), which checks it at compile
-/// time.
+/// and `i2.native_join_storage`, which the request's bounded execution context
+/// enforces. A caller whose setting is fixed names it with
+/// [`held_setting!`](crate::held_setting), which checks it at compile time.
 ///
 /// ```
 /// use fsl_foundation::budget::HeldSetting;
@@ -202,8 +202,8 @@ impl Budget {
     }
 
     /// The bound in force for `setting`, or `None` when this budget holds no
-    /// row for it (`i2.work_units` and `i2.native_join_storage`, which
-    /// `NativeJoinBudget` owns).
+    /// row for it (`i2.work_units` and `i2.native_join_storage`, which the
+    /// request's bounded execution context enforces).
     #[must_use]
     #[implements("FR-255-AC-66")]
     pub fn bound(&self, setting: Setting) -> Option<u64> {

@@ -23,6 +23,8 @@ enum Seen<'id> {
 
 struct Admission<'a> {
     caller: Option<&'a mut dyn BinderBudget>,
+    bounds: Option<&'a filament_exact::Bounds>,
+    storage: Option<&'a filament_exact::StorageBudget>,
 }
 
 #[implements("FR-226-AC-13")]
@@ -112,7 +114,14 @@ impl Admission<'_> {
                 pending.extend(term.reference_targets());
                 Ok(())
             }
-            Some(caller) => references_into(*caller, term, pending),
+            Some(caller) => references_into(
+                *caller,
+                self.bounds.expect("bounded equality admission has bounds"),
+                self.storage
+                    .expect("bounded equality admission has storage"),
+                term,
+                pending,
+            ),
         }
     }
     /// A missing sibling table is a node refusal. Continue with the other
@@ -179,12 +188,14 @@ impl Admission<'_> {
 #[implements("FR-226-AC-13")]
 fn references_into<'term>(
     caller: &mut dyn BinderBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     term: &'term CheckedTerm,
     pending: &mut Vec<&'term CheckedNodeId>,
 ) -> Result<(), WireGraphPreparationError> {
-    visit_node_references_with(term, caller, &mut |id, budget| {
-        budget.step()?;
-        budget.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
+    visit_node_references_with(term, bounds, storage, &mut |id| {
+        caller.step()?;
+        caller.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
         pending.try_reserve_exact(1).map_err(|_| {
             filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
                 requested: filament_exact::Needed::Exact(
@@ -210,7 +221,15 @@ pub(in crate::reader_protocol_projection) fn refusal_existing(
     index: &WireIndex<'_>,
     root: &CheckedNodeId,
 ) -> Option<EqualityWitnessRefusal> {
-    refusal_using(index, root, &mut Admission { caller: None })
+    refusal_using(
+        index,
+        root,
+        &mut Admission {
+            caller: None,
+            bounds: None,
+            storage: None,
+        },
+    )
         .expect("the ordinary equality precheck has no caller-admission failure")
 }
 
@@ -219,12 +238,16 @@ pub(in crate::reader_protocol_projection) fn refusal_with(
     index: &WireIndex<'_>,
     root: &CheckedNodeId,
     caller: &mut dyn BinderBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Option<EqualityWitnessRefusal>, WireGraphPreparationError> {
     refusal_using(
         index,
         root,
         &mut Admission {
             caller: Some(caller),
+            bounds: Some(bounds),
+            storage: Some(storage),
         },
     )
 }
@@ -290,11 +313,15 @@ pub(in crate::reader_protocol_projection) fn refusal_native(
         native.storage_budget(),
         super::caller::reader_locus(),
     );
+    let bounds = input.bounds();
+    let storage = input.storage_owner();
     refusal_using(
         index,
         root,
         &mut Admission {
             caller: Some(&mut input),
+            bounds: Some(bounds),
+            storage: Some(storage),
         },
     )
     .map_err(|original| match original {
@@ -356,8 +383,10 @@ mod tests {
             let mut actual = Vec::new();
             for node in &nodes {
                 let mut found = Vec::new();
-                visit_node_references_with(&node.body, &mut caller, &mut |id, budget| {
-                    push(budget, &mut found, id).map_err(|error| match error {
+                let bounds = caller.bounds();
+                let storage = caller.storage_owner();
+                visit_node_references_with(&node.body, bounds, storage, &mut |id| {
+                    push(&mut caller, &mut found, id).map_err(|error| match error {
                         WireGraphPreparationError::Stopped(stop) => stop,
                         other => panic!("only a stop refuses the walk: {other:?}"),
                     })

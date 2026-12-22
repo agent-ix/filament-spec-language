@@ -195,10 +195,11 @@ fn ir_joins_the_emitted_tuple_rows_and_refuses_a_misdescribed_position_list() {
     let row = row_of(&package, &emission, "Triple").clone();
 
     let joined = SelectedExactIdentities::empty()
-        .with_source_tuple_rows(
+        .with_source_tuple_rows_bounded(
             &admitted,
             emission.selected_source_tuple_rows().to_vec(),
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            &bounds,
+            &storage,
         )
         .expect("IR joins the emitted tuple rows");
     let projected = admitted
@@ -240,13 +241,18 @@ fn ir_joins_the_emitted_tuple_rows_and_refuses_a_misdescribed_position_list() {
     let mut renumbered = row.clone();
     renumbered.positions[1].ordinal = 2;
     for bad in [misordered, short, extra, wrong_node, renumbered] {
-        let refusal = SelectedExactIdentities::empty()
-            .with_source_tuple_rows(
+        let error = SelectedExactIdentities::empty()
+            .with_source_tuple_rows_bounded(
                 &admitted,
                 [bad],
-                &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+                &bounds,
+                &storage,
             )
             .expect_err("a row that disagrees with the admitted tuple is refused");
+        let filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal) = error
+        else {
+            panic!("expected tuple row refusal, got {error:?}");
+        };
         assert_eq!(
             refusal.code,
             ExactTypeProjectionErrorCode::MismatchedIdentityWitness
@@ -378,10 +384,7 @@ fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
     let admitted = admit_bytes(&emission, &wire);
     let rows = crate::emit::selected_rows::selected_source_enum_rows(
         &emission,
-        &mut fsl_package_base::NativeLedger::of(&filament_contract_model::NativeJoinBudget::new(
-            10_000_000,
-            10_000_000,
-        ))
+        &mut fsl_package_base::NativeLedger::new(&bounds, &storage)
         .expect("an empty reservation is admitted"),
     )
     .expect("budgeted source enum rows");
@@ -415,10 +418,11 @@ fn a_source_enum_carries_its_checked_shape_and_ir_joins_it() {
         }
 
         let joined = SelectedExactIdentities::empty()
-            .with_source_enum_rows(
+            .with_source_enum_rows_bounded(
                 &admitted,
                 rows.clone(),
-                &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+                &bounds,
+                &storage,
             )
             .expect("IR joins the emitted enum rows");
         let projected = admitted
@@ -442,10 +446,7 @@ fn ir_refuses_an_enum_row_with_a_reordered_or_missing_variant_or_flipped_flag() 
     let admitted = admit_bytes(&emission, &wire);
     let level = crate::emit::selected_rows::selected_source_enum_rows(
         &emission,
-        &mut fsl_package_base::NativeLedger::of(&filament_contract_model::NativeJoinBudget::new(
-            10_000_000,
-            10_000_000,
-        ))
+        &mut fsl_package_base::NativeLedger::new(&bounds, &storage)
         .expect("an empty reservation is admitted"),
     )
     .expect("budgeted source enum rows")
@@ -480,13 +481,22 @@ fn ir_refuses_an_enum_row_with_a_reordered_or_missing_variant_or_flipped_flag() 
     )
     .expect("a well-formed shape");
     for bad in [reordered, missing, swapped_variants, flipped, short_shape] {
-        SelectedExactIdentities::empty()
-            .with_source_enum_rows(
+        let error = SelectedExactIdentities::empty()
+            .with_source_enum_rows_bounded(
                 &admitted,
                 [bad],
-                &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+                &bounds,
+                &storage,
             )
             .expect_err("a row that disagrees with the admitted enum is refused");
+        let filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal) = error
+        else {
+            panic!("expected enum row refusal, got {error:?}");
+        };
+        assert_eq!(
+            refusal.code,
+            ExactTypeProjectionErrorCode::MismatchedIdentityWitness
+        );
     }
     let refusal = admitted
         .project_exact_type_bounded(
@@ -537,13 +547,11 @@ const NESTED: &str = "enum Color { RED, BLUE }\n\
 #[trace("FR-092-AC-22", "FR-092-AC-23", "FR-092-AC-24", "TC-1021")]
 #[test]
 fn nested_enum_tuple_and_collection_elements_are_paired_with_their_final_nodes() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (package, emission, wire) = emitted(NESTED);
     let enum_row = &crate::emit::selected_rows::selected_source_enum_rows(
         &emission,
-        &mut fsl_package_base::NativeLedger::of(&filament_contract_model::NativeJoinBudget::new(
-            10_000_000,
-            10_000_000,
-        ))
+        &mut fsl_package_base::NativeLedger::new(&bounds, &storage)
         .expect("an empty reservation is admitted"),
     )
     .expect("budgeted source enum rows")[0];

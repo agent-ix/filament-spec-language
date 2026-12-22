@@ -1468,6 +1468,7 @@ pub(super) fn run_bytes(
     let (bounds, storage) = (request_context.bounds(), request_context.builder());
     let identities = fsl_package::identity_rows(emission, &admitted, bounds, storage)
         .map_err(|failure| match failure {
+            fsl_package::IdentityFileRefusal::Stopped(stop) => super::RunCause::NativeStop(stop),
             fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
                 Ok(stop) => super::RunCause::NativeStop(stop),
                 Err(rows) => refused("/request/synthesis", format!("identity rows: {rows:?}")),

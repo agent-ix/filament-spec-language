@@ -752,7 +752,6 @@ fn a_100000_node_v2_read_clones_compares_formats_and_drops_on_a_small_stack() {
         nodes: 2 * NODES as u64,
         edges: 2 * NODES as u64,
         occurrences: 4 * NODES as u64,
-        work: 1 << 40,
         read_storage_bytes: 1 << 30,
         ..V2ReadLimits::fixture()
     };

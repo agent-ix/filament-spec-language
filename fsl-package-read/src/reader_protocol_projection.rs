@@ -39,7 +39,8 @@ use filament_contract_model::{
     ModelForm, OperationModeKind, ScalarTypeForm, ValueForm,
 };
 use filament_exact::{
-    ArithmeticOperator, NodeKey, OrderingOperator, Timestamp, Uuid, Value, ValueType,
+    ArithmeticOperator, Bounds, NodeKey, OrderingOperator, StorageBudget, Timestamp, Uuid, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{
@@ -1934,8 +1935,10 @@ impl<'wire> WireIndex<'wire> {
         &self,
         root: &CheckedNodeId,
         caller: &mut dyn crate::introduced_binders::BinderBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<EqualityWitnessRefusal>, crate::wire_id::WireGraphPreparationError> {
-        preparation::equality::refusal_with(self, root, caller)
+        preparation::equality::refusal_with(self, root, caller, bounds, storage)
     }
 
     /// The type a print walk gives node `id` when its exact type is not
@@ -8636,7 +8639,7 @@ mod order_tests {
             RouteTypesRefusal::Fault(actual) if actual == internal_fault
         ));
         let exhausted = fsl_package_base::NativeJoinFailure::UnitDefinitions {
-            setting: fsl_foundation::Setting::I2WorkUnits,
+            setting: fsl_foundation::Setting::I2NativeJoinStorage,
         };
         assert!(matches!(
             RouteTypesRefusal::from(PackageRefusal::Exhausted(exhausted.clone())),

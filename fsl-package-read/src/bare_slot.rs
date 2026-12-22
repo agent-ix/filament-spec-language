@@ -792,21 +792,26 @@ impl<'p> BarePackage<'p> {
                 SlotSelectionFailure::MalformedNode(anchor_key.clone()).into(),
             )
         };
-        let selected_work_limit = supply
-            .identities
-            .source_operation_validation_work_limit(package)
-            .map_err(stopped)?;
-        bounds.poll().map_err(stopped)?;
         let selected = supply
             .identities
-            .selected_source_operations(package, selected_work_limit);
+            .selected_source_operations(package, bounds, storage);
         bounds.poll().map_err(stopped)?;
-        let selected = selected.map_err(|_| malformed())?;
-        // The callable read is a finite walk of the admitted package; the caller
-        // holds no work counter to cap it with (S1).
-        let read = package.source_operation_callable(&selected, anchor, u64::MAX);
+        let selected = selected.map_err(|error| match error {
+            filament_contract_model::SelectedSourceOperationBoundedError::Refused(_) => malformed(),
+            filament_contract_model::SelectedSourceOperationBoundedError::Stopped(stop) => {
+                stopped(stop)
+            }
+        })?;
+        let read = package.source_operation_callable_bounded(&selected, anchor, bounds, storage);
         bounds.poll().map_err(stopped)?;
-        let read = read.map_err(|_| malformed())?;
+        let read = read.map_err(|error| match error {
+            filament_contract_model::CheckedSourceOperationCallableBoundedError::Refused(_) => {
+                malformed()
+            }
+            filament_contract_model::CheckedSourceOperationCallableBoundedError::Stopped(stop) => {
+                stopped(stop)
+            }
+        })?;
         let Some(callable) = read.callable() else {
             return Err(SlotSelectionFailure::MalformedNode(anchor_key.clone()).into());
         };

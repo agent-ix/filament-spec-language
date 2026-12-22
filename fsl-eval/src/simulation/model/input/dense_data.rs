@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use filament_exact::UnitId;
 use fsl_package_read::{BareSelectionFailure, BareStateObjectFailure, BareWorld};
-use fsl_semantics::source::ModelTimeSource;
 use fsl_semantics::model::state::StateModel;
+use fsl_semantics::source::ModelTimeSource;
 #[cfg(test)]
 use ix_trace_rs::implements;
 
@@ -21,22 +21,17 @@ pub(super) fn restore(
     model: &mut StateModel,
     sources: &[ModelTimeSource],
     units: &BTreeMap<String, UnitId>,
-    budget: &filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     #[cfg(test)] observer: Option<&mut Observer<'_>>,
 ) -> Result<(), PendingPackageForm> {
     #[cfg(test)]
     let mut observer = observer;
     #[cfg(test)]
     if let Some(observer) = observer.as_deref_mut() {
-        observer(Stage::Before, model, sources, budget);
+        observer(Stage::Before, model, sources, bounds, storage);
     }
-    let result = world.read_dense_model_data_bounded(
-        model,
-        sources,
-        units,
-        budget.bounds(),
-        budget.storage(),
-    );
+    let result = world.read_dense_model_data_bounded(model, sources, units, bounds, storage);
     #[cfg(test)]
     if let Some(observer) = observer {
         let stage = if result.is_ok() {
@@ -44,12 +39,12 @@ pub(super) fn restore(
         } else {
             Stage::Refused
         };
-        observer(stage, model, sources, budget);
+        observer(stage, model, sources, bounds, storage);
     }
     result.map_err(|failure| match failure {
-        BareStateObjectFailure::Native(failure) => {
-            PendingPackageForm::World(Box::new(BareSelectionFailure::NativeJoin(Box::new(failure))))
-        }
+        BareStateObjectFailure::Native(failure) => PendingPackageForm::World(Box::new(
+            BareSelectionFailure::NativeJoin(Box::new(failure)),
+        )),
         BareStateObjectFailure::Stopped(stop) => stop.into(),
         BareStateObjectFailure::Admission(failure) => PendingPackageForm::Model(failure),
         BareStateObjectFailure::Assembly(refusal) => PendingPackageForm::Operations(refusal),

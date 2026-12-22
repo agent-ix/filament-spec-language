@@ -142,17 +142,13 @@ pub struct HybridOccurrenceCount {
 }
 
 impl HybridReadError {
-    /// The I2 reader's original first refused visit, when its work bound was reached.
-    /// The reader stops at its first visit beyond this bound.
+    /// The setting-backed limit payload for this error, when one exists.
+    /// Selected-item node limits have no setting mapping.
     #[implements("FR-255-AC-19")]
     pub fn limit_exceeded(&self) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
         match self {
-            Self::Limit { limit, actual } => Some(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::I2WorkUnits,
-                *limit,
-                u128::from(*actual),
-            )),
-            Self::Fault(_)
+            Self::Limit { .. }
+            | Self::Fault(_)
             | Self::CaptureTypeNotCarried { .. }
             | Self::Callable { .. }
             | Self::OccurrenceCount(_) => None,
@@ -190,8 +186,8 @@ fn wire_refusal(error: fsl_package_base::wire_id::WireIdError) -> HybridReadErro
     }
 }
 
-/// Read every hybrid model and claim of `package`, visiting at most `limit`
-/// term and formula nodes and building values under `bounds` and `storage`.
+/// Read every hybrid model and claim of `package`, building values under the
+/// caller's bounds and storage owner.
 ///
 /// # Errors
 ///
@@ -199,12 +195,12 @@ fn wire_refusal(error: fsl_package_base::wire_id::WireIdError) -> HybridReadErro
 /// `bounds` or `storage`.
 pub fn read_hybrids(
     package: &CheckedPackageV2,
-    limit: u64,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<HybridRead, HybridReadError> {
+    bounds.poll().map_err(HybridReadError::Stopped)?;
     let graph = super::wire_graph(package, bounds, storage).map_err(wire_refusal)?;
-    let reader = Reader::new(package, limit, &graph, bounds, storage);
+    let reader = Reader::new(package, None, &graph, bounds, storage);
     let nodes = &package.resolved_graph().nodes;
     let kinds = package.node_kinds();
     let mut models = Vec::new();
@@ -273,7 +269,8 @@ pub fn read_hybrid_items(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<HybridRead, HybridReadError> {
-    let reader = Reader::new(package, limit, wire, bounds, storage);
+    bounds.poll().map_err(HybridReadError::Stopped)?;
+    let reader = Reader::new(package, Some(limit), wire, bounds, storage);
     let mut models: Vec<ReadHybridModel> = Vec::new();
     let mut facts: Vec<ModelFacts<'_>> = Vec::new();
     let mut claims = Vec::with_capacity(selected.len());
@@ -468,7 +465,9 @@ struct Reader<'p, 'i> {
     positions: BTreeMap<&'p CheckedNodeId, usize>,
     functions: Option<Vec<&'p CheckedNodeId>>,
     route: Route<'p, 'i>,
-    limit: u64,
+    /// Optional domain visit limit for a selected hybrid-item read. The
+    /// package-wide I2 projection uses kernel bounds and does not meter visits.
+    limit: Option<u64>,
     used: std::cell::Cell<u64>,
 }
 
@@ -477,8 +476,8 @@ struct Reader<'p, 'i> {
 enum Route<'p, 'i> {
     /// A selected read's native preparation, which also funds its work.
     Native(&'p NativeTypePreparation<'i>),
-    /// The caller's bounds and storage owner; work is counted against the
-    /// read's own limit.
+    /// The caller's bounds and storage owner; an item-scoped read may also
+    /// enforce its domain node limit.
     Plain(&'p filament_exact::Bounds, &'p filament_exact::StorageBudget),
 }
 
@@ -493,7 +492,7 @@ impl<'p, 'i> Reader<'p, 'i> {
 
     fn new(
         package: &'p CheckedPackageV2,
-        limit: u64,
+        limit: Option<u64>,
         graph: &'p WireGraph,
         bounds: &'p filament_exact::Bounds,
         storage: &'p filament_exact::StorageBudget,
@@ -533,8 +532,9 @@ pub fn value_type_of(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<ValueType, HybridReadError> {
+    bounds.poll().map_err(HybridReadError::Stopped)?;
     let graph = super::wire_graph(package, bounds, storage).map_err(wire_refusal)?;
-    Reader::new(package, 100_000, &graph, bounds, storage).value_type(id)
+    Reader::new(package, None, &graph, bounds, storage).value_type(id)
 }
 
 /// A term operation by its identity.
@@ -746,13 +746,15 @@ impl Reader<'_, '_> {
         if let Route::Native(_) = self.route {
             return self.work(1);
         }
-        let used = self.used.get().saturating_add(1);
-        self.used.set(used);
-        if used > self.limit {
-            return Err(HybridReadError::Limit {
-                limit: self.limit,
-                actual: used,
-            });
+        if let Route::Plain(bounds, _) = self.route {
+            bounds.poll().map_err(HybridReadError::Stopped)?;
+        }
+        if let Some(limit) = self.limit {
+            let used = self.used.get().saturating_add(1);
+            self.used.set(used);
+            if used > limit {
+                return Err(HybridReadError::Limit { limit, actual: used });
+            }
         }
         Ok(())
     }

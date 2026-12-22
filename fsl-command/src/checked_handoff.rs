@@ -925,11 +925,12 @@ fn emission_identity_file(
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
     let refuse = |refused| match refused {
-            fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
-                Ok(stop) => Error::Stopped(stop),
-                Err(rows) => unnameable(format!("identity file: {rows}")),
-            },
-            other => unnameable(format!("identity file: {other}")),
+        fsl_package::IdentityFileRefusal::Stopped(stop) => Error::Stopped(stop),
+        fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
+            Ok(stop) => Error::Stopped(stop),
+            Err(rows) => unnameable(format!("identity file: {rows}")),
+        },
+        other => unnameable(format!("identity file: {other}")),
     };
     let (bounds, storage) = (exec.bounds(), exec.storage().budget());
     fsl_package::identity_rows(emission, package, bounds, storage)

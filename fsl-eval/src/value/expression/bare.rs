@@ -4232,17 +4232,11 @@ mod tests {
         .expect("source package emits and is admitted");
         let cancel = filament_exact::Cancel::new();
         let (bounds, storage) = limits.execution_resources(&cancel);
-        let native_budget = filament_contract_model::NativeJoinBudget::new(
-            limits.work,
-            limits.storage,
-        )
-        .with_execution(&bounds, &storage);
-        let mut wire = fsl_package_base::wire_id::resolved_package_value(
+        let mut wire: serde_json::Value = serde_json::from_slice(
             original.emission().package().bytes(),
-            &native_budget,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &cancel,
         )
+        .expect("emitted package is valid JSON");
+        fsl_package_base::wire_id::resolve_operand_slots_bounded(&mut wire, &bounds, &storage)
         .expect("emitted package resolves to its node ids");
         let nodes = wire["semantic_graph"]["nodes"]
             .as_array_mut()

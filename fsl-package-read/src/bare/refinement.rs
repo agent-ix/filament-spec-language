@@ -53,17 +53,31 @@ impl BarePackage<'_> {
     ) -> Result<bool, NativeRowError> {
         let stopped = |stop| crate::row_ledger::stopped("refinement-source-rows")(stop);
         budget.bounds().poll().map_err(stopped)?;
-        let objects = rows.selected_source_objects(self.package);
+        let objects = rows.selected_source_objects(self.package, budget.bounds(), budget.owner());
         budget.bounds().poll().map_err(stopped)?;
-        let Ok(objects) = objects else {
-            return Ok(false);
+        let objects = match objects {
+            Ok(objects) => objects,
+            Err(error)
+                if error.code
+                    == filament_contract_model::SelectedSourceObjectErrorCode::Stopped =>
+            {
+                if let Some(stop) = error.stop {
+                    return Err(stopped(stop));
+                }
+                return Ok(false);
+            }
+            Err(_) => return Ok(false),
         };
-        let work_limit = rows.source_operation_validation_work_limit(self.package)
-            .map_err(stopped)?;
-        let index = rows.selected_source_operations(self.package, work_limit);
+        let index = rows.selected_source_operations(self.package, budget.bounds(), budget.owner());
         budget.bounds().poll().map_err(stopped)?;
-        let Ok(index) = index else {
-            return Ok(false);
+        let index = match index {
+            Ok(index) => index,
+            Err(filament_contract_model::SelectedSourceOperationBoundedError::Stopped(stop)) => {
+                return Err(stopped(stop));
+            }
+            Err(filament_contract_model::SelectedSourceOperationBoundedError::Refused(_)) => {
+                return Ok(false);
+            }
         };
         if rows.source_object_member_facts().len() != objects.rows().len()
             || rows.source_object_operations().len() != objects.rows().len()
