@@ -37,7 +37,7 @@ fn write(directory: &Path, name: &str, request: &Value) -> std::path::PathBuf {
 /// Deliberately never inspect RunResult.value, which is the private native view.
 fn printed(directory: &Path, name: &str, request: &Value) -> (u8, Value) {
     let path = write(directory, name, request);
-    let result = command::run(&RunRequest::new(&path, &crate::negotiation::Fr290))
+    let result = command::run(&mut RunRequest::new(&path, &mut crate::negotiation::Fr290))
         .expect("the timestamped request evaluates");
     let bytes = fsl_command::outcome_format::outcome_document_bytes(
         &result.outcome.expect("a public lifecycle outcome"),
@@ -118,7 +118,7 @@ fn repair_is_admitted_from_only_printed_predecessor_values() {
     repair["request"]["clause"]["selection"]["temporal"]["relation"] =
         json!({"superseding": "wrong-predecessor"});
     let path = write(directory.path(), "wrong.json", &repair);
-    let refusal = command::run(&RunRequest::new(&path, &crate::negotiation::Fr290))
+    let refusal = command::run(&mut RunRequest::new(&path, &mut crate::negotiation::Fr290))
         .err()
         .expect("a wrong predecessor is refused");
     assert_eq!(refusal.category().exit_code(), 20);
@@ -205,7 +205,7 @@ fn late_repair_uses_printed_predecessor_without_changing_observations() {
         "unchanged-without-admission.json",
         &repair,
     );
-    let refusal = command::run(&RunRequest::new(&path, &crate::negotiation::Fr290))
+    let refusal = command::run(&mut RunRequest::new(&path, &mut crate::negotiation::Fr290))
         .err()
         .expect("unchanged input refuses");
     assert_eq!(refusal.category().exit_code(), 20);

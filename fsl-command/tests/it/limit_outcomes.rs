@@ -250,12 +250,12 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                     &cancel,
                 )
                 .unwrap();
-                command::run(&command::RunRequest {
+                command::run(&mut command::RunRequest {
                     execution: Some(selected.execution()),
                     ..request
                 })
             } else {
-                command::run(&request)
+                command::run(&mut request)
             };
             if phase == Phase::During {
                 assert_eq!(
@@ -333,13 +333,13 @@ fn assert_injected_deadline_route_stop(path: &Path) {
             _ => false,
         }
     }
-    let control = command::run(&command::RunRequest::new(path, &Fr290)).unwrap();
+    let control = command::run(&mut command::RunRequest::new(path, &mut Fr290)).unwrap();
     assert_eq!(control.exit_code, 0, "{}", control.value);
     let fixture = FixtureContext::new().with_deadline();
     let cancel = fixture.bounds().cancel().clone();
-    let result = command::run(&command::RunRequest {
+    let result = command::run(&mut command::RunRequest {
         cancel: Some(&cancel),
-        ..command::RunRequest::new(path, &Fr290)
+        ..command::RunRequest::new(path, &mut Fr290)
     });
     assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
     let document = match result {

@@ -462,7 +462,7 @@ fn malformed_target_objects_refuse_before_driver_handoff() {
             std::io::Cursor::new(records(&[2], true)).split(b'\n'),
             &mut |_| {},
             fsl_command::command::MonitorProviders {
-                negotiate: &crate::negotiation::Fr290,
+                negotiate: &mut crate::negotiation::Fr290,
                 providers: Vec::new(),
                 options: &options,
             },
@@ -520,7 +520,7 @@ fn accepted_target_and_activation_bound_reach_driver_preparer() {
         std::io::Cursor::new(records(&[2], true)).split(b'\n'),
         &mut |event| events.push(event.as_value().clone()),
         fsl_command::command::MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &options,
         },
@@ -583,7 +583,7 @@ fn timed_target_reaches_driver_preparer_before_clause_trace_kind_refusal() {
         records,
         &mut |_| {},
         fsl_command::command::MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &options,
         },
@@ -655,10 +655,10 @@ fn batch(file: &[u8]) -> (Vec<Value>, Value) {
     document["request"]["records"] = json!("records.jsonl");
     let (case, path) = case_with(SOURCE.as_bytes(), &document);
     case.write("records.jsonl", file);
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         limits: fsl_command::command::RunLimits::default(),
         overrides: fsl_command::command::RequestOverrides::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect("the batch run completes");
     let run = result.value.as_value().clone();
@@ -933,10 +933,10 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin { eve
             "trace":{"kind":"finite"},"observations":{"s0":"run-002-s0.json","s1":"run-002-s1.json","s2":"run-002-s2.json"},"records":"run-002-records.jsonl"
         }});
         let path = case.json("monitor-batch.json", &request);
-        let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
             limits: fsl_command::command::RunLimits::default(),
             overrides: fsl_command::command::RequestOverrides::default(),
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
         .expect("records-backed native monitor runs");
         let document = result.value.as_value();

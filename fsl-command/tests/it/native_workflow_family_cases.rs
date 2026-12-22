@@ -63,7 +63,7 @@ fn write(directory: &Path, request: &Value) -> PathBuf {
 fn run(path: &Path) -> command::RunResult {
     command::run(&mut fsl_command::command::RunRequest::new(
         path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap_or_else(|error| panic!("{}", error.value().expect("error document")))
 }
@@ -351,7 +351,7 @@ fn an_absent_extracted_selection_and_a_formal_fence_never_become_native_truth() 
     let mut missing = request();
     missing["request"]["program"]["clauses"][0]["clause"] = json!("absent");
     let error = command::run(&mut fsl_command::command::RunRequest::new(
-        &write(directory.path(), &missing),
+        &write(directory.path(), &mut missing),
         &crate::negotiation::Fr290,
     ))
     .expect_err("selection fails before absent model and observation files are read");

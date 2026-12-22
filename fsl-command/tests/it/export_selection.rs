@@ -12,7 +12,7 @@ fn exported(path: &Path, selection: ExportSelection, limits: RunLimits) -> Value
         export: Some(selection),
         limits,
         overrides: RequestOverrides::default(),
-        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (
             result.exit_code,
@@ -230,7 +230,7 @@ fn deeply_nested_requests_refuse_at_every_entry_on_a_small_stack() {
                 let export = exported(path, ExportSelection::Ordinary, RunLimits::default());
                 let error = run(&fsl_command::command::RunRequest {
                     limits: RunLimits::default(),
-                    ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+                    ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
                 })
                 .expect_err("run refuses");
                 let observed = json!({

@@ -107,7 +107,7 @@ fn original_effective_identity_reaches_native_requests() {
     let run_path = directory.path().join("run.json");
     let native_run = command::run(&mut fsl_command::command::RunRequest::new(
         &run_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the authored correspondence example executes");
     assert_eq!(native_run.exit_code, 0, "{:?}", native_run.value);
@@ -121,7 +121,7 @@ fn original_effective_identity_reaches_native_requests() {
     std::fs::write(&run_path, serde_json::to_vec(&request).unwrap()).unwrap();
     let document_run = command::run(&mut fsl_command::command::RunRequest::new(
         &run_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap();
     assert_eq!(document_run.exit_code, 0);
@@ -146,7 +146,7 @@ fn original_effective_identity_reaches_native_requests() {
     std::fs::write(&run_path, serde_json::to_vec(&request).unwrap()).unwrap();
     let violated = command::run(&mut fsl_command::command::RunRequest::new(
         &run_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap();
     assert_eq!(violated.exit_code, 10);
@@ -165,7 +165,7 @@ fn original_effective_identity_reaches_native_requests() {
     std::fs::write(directory.path().join("model.fsl"), conflict).unwrap();
     let refused = command::run(&mut fsl_command::command::RunRequest::new(
         &run_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("a clause refusal is a completed report");
     assert_eq!(refused.exit_code, 20, "{:?}", refused.value);
@@ -978,13 +978,13 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
     );
     let from_unit = command::run(&mut fsl_command::command::RunRequest::new(
         &unit_run,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the native model-unit run completes");
     let document_run = run_request(directory.path(), &[], "program.fsl", document_entry.clone());
     let from_document = command::run(&mut fsl_command::command::RunRequest::new(
         &document_run,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the semantic document run completes");
     assert_eq!(
@@ -2003,7 +2003,7 @@ fn graph_clause_holds(directory: &Path, name: &str, key: &str) -> bool {
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     let (exit, value) = match command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
@@ -2099,7 +2099,7 @@ fn run_instances(snapshot: &Value) -> (u8, Value) {
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     match command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (
@@ -2279,7 +2279,7 @@ fn model_unit_file_with_parent_segment_inside_root() {
     if let Some(path) = std::env::var_os(CHILD_REQUEST) {
         let result = command::run(&mut command::RunRequest::new(
             Path::new(&path),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .expect("the parent-relative model runs from the child's working directory");
         assert_eq!(result.exit_code, 0, "{:?}", result.value);

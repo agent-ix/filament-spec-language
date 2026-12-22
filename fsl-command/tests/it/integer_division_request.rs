@@ -116,7 +116,7 @@ fn refusal(error: &command::RunError) -> (String, String, String) {
 fn returned(path: &Path) -> String {
     let result = command::run(&mut fsl_command::command::RunRequest::new(
         path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the run completes");
     assert_eq!(result.exit_code, 0);
@@ -222,7 +222,7 @@ fn program_and_library_laws_are_selected_independently_during_run() {
     let missing_library_law = request(directory.path(), None, "native-run/1", body);
     let error = command::run(&mut fsl_command::command::RunRequest::new(
         &missing_library_law,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("the program law does not supply an imported library's law");
     let (code, cause, _) = refusal(&error);
@@ -250,7 +250,7 @@ fn malformed_or_unknown_run_law_refuses_before_reading_the_program() {
         );
         let error = command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .expect_err("the malformed member refuses before the missing source is read");
         let document = error.value().expect("a refusal document");
@@ -432,7 +432,7 @@ fn library_entry_takes_its_own_law() {
     let path = request(directory.path(), None, "native-run/1", body(None, "q"));
     let error = command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("the library has no law");
     let (code, cause, _) = refusal(&error);
