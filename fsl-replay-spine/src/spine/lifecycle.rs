@@ -4461,7 +4461,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         let original = graph.source_use_identity();
         let package = source_use
             .link(graph, links, self.limits.package.emit())
-            .map_err(|refusal| Box::new(CompileRefusal::Link(*refusal)))?;
+            .map_err(|refusal| Box::new(CompileRefusal::Link(refusal)))?;
         if !original.matches(package.checker_record())
             || !retains_source_owner(&package, &expected_owner)
         {

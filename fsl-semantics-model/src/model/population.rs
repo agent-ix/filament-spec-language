@@ -420,7 +420,7 @@ impl AdmissionSteps {
         &self,
         kind: AdmissionLimitKind,
         next: u64,
-        stage: AdmissionStage,
+        _stage: AdmissionStage,
     ) -> AdmissionStepLimit {
         AdmissionStepLimit {
             limit_kind: kind,
