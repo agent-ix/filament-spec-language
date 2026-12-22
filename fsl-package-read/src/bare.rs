@@ -65,8 +65,8 @@ pub const IDENTITIES_FORMAT: &str =
 /// ```
 ///
 /// The package joins its supply's identity rows once, at
-/// [`Self::with_supply`], under the caller's one native budget (FR-531,
-/// FR-358). It owns the joined identities and every later selection,
+/// [`Self::with_supply`], under the caller's bounds and storage owner
+/// (FR-531, FR-358). It owns the joined identities and every later selection,
 /// world and projection call borrows them, so it is not `Copy` and not
 /// `Clone`: an unbudgeted copy of the joined identities cannot be made.
 #[derive(Debug)]
@@ -1360,6 +1360,9 @@ pub enum IdentityFileRefusal {
     /// IR refused the source-operation rows against the admitted graph.
     #[error("the identity file has invalid source-operation rows: {0}")]
     SourceOperation(#[from] filament_contract_model::SelectedOperationMemberError),
+    /// Kernel bounds or storage stopped validation of the source rows.
+    #[error("identity-file source-row validation stopped: {0:?}")]
+    Stopped(Stop),
     /// An allocation-free producer adapter denial with the original budget locus.
     #[error(transparent)]
     Rows(#[from] crate::NativeRowError),
@@ -2209,20 +2212,6 @@ enum IdentityRowsJoinError {
 }
 
 impl ReadIdentityRows {
-    /// The admitted row and effect counts bound the legacy IR traversal.
-    pub(crate) fn source_operation_validation_work_limit(
-        &self,
-        package: &CheckedPackageV2,
-    ) -> Result<u64, Stop> {
-        let effects = package.operation_effect_rows().map_or(0, <[_]>::len) as u128;
-        let rows = self.source_operations.len() as u128;
-        u64::try_from(rows.saturating_mul(effects.saturating_add(1))).map_err(|_| {
-            Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                requested: filament_exact::Needed::Unrepresentable,
-            })
-        })
-    }
-
     /// Whether the selected model enumeration declared at `node` has its
     /// complete shape row: the declaration is a payload-free enumeration
     /// whose declaration and cases the package reads (FR-531).
@@ -2440,15 +2429,18 @@ impl ReadIdentityRows {
         &self.source_operations
     }
 
-    /// Validate source-object rows against this package's admitted nodes.
+    /// Validate source-object rows against this package's admitted nodes under
+    /// the caller's bounds and storage owner.
     pub fn selected_source_objects<'a>(
         &self,
         package: &'a CheckedPackageV2,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         SelectedSourceObjects<'a>,
         Box<filament_contract_model::SelectedSourceObjectError>,
     > {
-        SelectedSourceObjects::from_stage_rows(
+        SelectedSourceObjects::from_stage_rows_bounded(
             package,
             self.source_objects.iter().cloned(),
             filament_contract_model::SelectedSourceClockRows {
@@ -2456,21 +2448,29 @@ impl ReadIdentityRows {
                 tuples: &self.source_tuples,
                 unions: &self.source_unions,
             },
+            bounds,
+            storage,
         )
         .map_err(Box::new)
     }
 
-    /// Validate source-operation rows against this package under `work_limit`.
+    /// Validate source-operation rows against this package under caller bounds
+    /// and retain the request's storage lease.
     pub fn selected_source_operations<'a>(
         &self,
         package: &'a CheckedPackageV2,
-        work_limit: u64,
-    ) -> Result<SelectedSourceOperations<'a>, filament_contract_model::SelectedOperationMemberError>
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<
+        filament_contract_model::SelectedSourceOperationsBounded<'a>,
+        filament_contract_model::SelectedSourceOperationBoundedError,
+    >
     {
-        SelectedSourceOperations::from_stage_rows(
+        SelectedSourceOperations::from_stage_rows_bounded(
             package,
             self.source_operations.iter().cloned(),
-            work_limit,
+            bounds,
+            storage,
         )
     }
 
@@ -2514,7 +2514,7 @@ impl ReadIdentityRows {
         let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
             .map_err(crate::row_ledger::stopped("identity-model-aliases"))?;
         rows.validate_model_aliases(package, &mut ledger)?;
-        rows.validate_source_inventory(package, bounds)?;
+        rows.validate_source_inventory(package, bounds, storage)?;
         Ok(rows)
     }
 
@@ -2522,17 +2522,35 @@ impl ReadIdentityRows {
         &self,
         package: &CheckedPackageV2,
         bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(), IdentityFileRefusal> {
         let poll = || bounds.poll().map_err(identity_stopped("identity-file-source-rows"));
         poll()?;
-        let objects = self.selected_source_objects(package);
+        let objects = self.selected_source_objects(package, bounds, storage);
         poll()?;
-        objects?;
-        let work_limit = self.source_operation_validation_work_limit(package)
-            .map_err(identity_stopped("identity-file-source-operations"))?;
-        let operations = self.selected_source_operations(package, work_limit);
+        match objects {
+            Ok(_) => {}
+            Err(error)
+                if error.code == filament_contract_model::SelectedSourceObjectErrorCode::Stopped =>
+            {
+                if let Some(stop) = error.stop.clone() {
+                    return Err(IdentityFileRefusal::Stopped(stop));
+                }
+                return Err(IdentityFileRefusal::SourceObject(error));
+            }
+            Err(error) => return Err(IdentityFileRefusal::SourceObject(error)),
+        }
+        let operations = self.selected_source_operations(package, bounds, storage);
         poll()?;
-        operations?;
+        match operations {
+            Ok(_) => {}
+            Err(filament_contract_model::SelectedSourceOperationBoundedError::Stopped(stop)) => {
+                return Err(IdentityFileRefusal::Stopped(stop));
+            }
+            Err(filament_contract_model::SelectedSourceOperationBoundedError::Refused(error)) => {
+                return Err(IdentityFileRefusal::SourceOperation(error));
+            }
+        }
         Ok(())
     }
 
@@ -2858,7 +2876,7 @@ impl ReadIdentityRows {
         storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<u8>, IdentityFileRefusal> {
         let malformed = |member: IdentityMember| IdentityFileRefusal::Malformed { member };
-        self.validate_source_inventory(package, bounds)?;
+        self.validate_source_inventory(package, bounds, storage)?;
         let references = node_references(package, bounds, storage)
             .map_err(identity_stopped("identity-file-references"))?
             .ok_or_else(|| malformed(IdentityMember::File))?;

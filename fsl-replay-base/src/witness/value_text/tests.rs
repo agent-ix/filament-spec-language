@@ -542,7 +542,7 @@ fn work_of(value: &WitnessValue) -> Result<(u64, usize), filament_exact::Stop> {
     };
     let mut chunks = super::Chunks::new(&arena, 0);
     let mut length = 0;
-    while let Some(chunk) = chunks.next(&fixture_bounds())? {
+    while let Some(chunk) = super::Chunks::next(&mut chunks, &fixture_bounds())? {
         length += chunk.len();
     }
     Ok((work.written + work.compared, length))

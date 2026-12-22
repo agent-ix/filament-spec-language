@@ -12,7 +12,6 @@
 //! | `payload_bytes`, `output_bytes` | `i2.input_bytes` ([`V2ReadLimits::artifact_bytes`]) over the emitted canonical bytes |
 //! | `entries`, `declarations`, `models`, `definitions`, `sources` | `i2.nodes` and `i2.occurrences` (every table record is a graph node or a source-map entry) |
 //! | `references`, `dependencies` | `i2.edges` |
-//! | `byte_work`, `content_bytes` | `i2.work_units` here and `s3.work_units` / `s3.input_bytes` at S3 |
 //! | `depth` | no ceiling exists (FR-264); the 100,000-deep reads are the successor |
 
 use super::*;
@@ -92,11 +91,11 @@ fn zero_exact_one_short(bytes: &[u8], ceiling: &Ceiling) {
 }
 
 /// FR-096-AC-10, FR-255-AC-1, FR-255-AC-4, FR-521-AC-5 (TC-1316): the node,
-/// edge, occurrence and work ceilings of the I2 reader each admit exactly
-/// their measured usage and refuse zero and one short, with the setting that
-/// raises them. These are the successors of the legacy `entries`,
-/// `declarations`, `models`, `definitions`, `sources`, `references`,
-/// `dependencies` and `byte_work` dimensions.
+/// edge, occurrence and diagnostic ceilings of the I2 reader each admit
+/// exactly their measured usage and refuse zero and one short, with the
+/// setting that raises them. These are the successors of the legacy `entries`,
+/// `declarations`, `models`, `definitions`, `sources`, `references` and
+/// `dependencies` dimensions.
 #[trace("TC-1316", "FR-521-AC-5", "FR-096-AC-10", "FR-255-AC-1")]
 #[trace("FR-255-AC-4")]
 #[test]
@@ -148,37 +147,6 @@ fn each_counted_i2_ceiling_admits_its_exact_usage_and_refuses_zero_and_one_short
     ] {
         zero_exact_one_short(&jcs(envelope), ceiling);
     }
-}
-
-/// The measured `i2.work_units` of the one-node package, found by raising the
-/// bound from zero until the read is admitted. The cost is a property of the
-/// package, so the exact bound is asserted as a value.
-#[trace("TC-1316", "FR-521-AC-5", "FR-096-AC-10", "FR-255-AC-1")]
-#[test]
-fn the_i2_work_ceiling_admits_its_measured_usage_and_refuses_zero_and_one_short() {
-    let bytes = jcs(&valid_envelope(&base_lock(vec![])));
-    let base = V2ReadLimits::fixture();
-    let measured = (0..64_u64)
-        .find(|bound| {
-            matches!(
-                read_under(&bytes, base.with_work(*bound)),
-                Read::Verified { .. }
-            )
-        })
-        .expect("a small bound admits the one-node package");
-    // Strict temporal admission pays once to initialize the node's row index
-    // and once to visit the node for coverage, even without temporal rows.
-    assert_eq!(measured, 9, "the one-node package costs nine work units");
-    zero_exact_one_short(
-        &bytes,
-        &Ceiling {
-            setting: Setting::I2WorkUnits,
-            with: |limits, bound| limits.with_work(bound),
-            usage: measured,
-            zero_actual: 1,
-            verifies: true,
-        },
-    );
 }
 
 /// FR-096-AC-10, FR-255-AC-1, FR-513-AC-10, FR-521-AC-5 (TC-1316): the

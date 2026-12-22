@@ -537,7 +537,6 @@ fn composition_view_refuses_an_ambiguous_owning_clause_occurrence() {
 fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     let (bounds, storage) = crate::emit::tests::execution();
     use crate::{BareFairnessRefusal, BareSupply, NativeRowErrorCode};
-    use filament_contract_model::NativeJoinBudget;
     let dependency = dependency(
         "test/producer",
         "temporal Fair using t over (p: M::Producer) clock \"model-steps\" on origin { fair strong whole M::Producer::send; fair weak each M::Producer::send; fair strong each M::Producer::send; fair weak whole M::Producer::send; fair strong whole M::Producer::send; always eventually holds(p.sent) }\ntemporal Calm using t over (p: M::Producer) clock \"model-steps\" on origin { always holds(p.sent) }\n",
@@ -623,9 +622,10 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     };
     assert_eq!(refusal.code(), crate::NativeRowErrorCode::Stopped);
     let calm = read.claim_name("Calm").expect("a second genuine clause");
-    let batch_owner = NativeJoinBudget::new(1_000_000, 1_000_000);
-    let mut batch_budget =
-        fsl_package_base::NativeLedger::of(&batch_owner).expect("an empty reservation");
+    let batch_owner =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1_000_000);
+    let mut batch_budget = fsl_package_base::NativeLedger::new(&bounds, &batch_owner)
+        .expect("an empty reservation");
     let bodies = crate::checked_views::ClauseBodies::new(read.admitted(), &mut batch_budget)
         .expect("one owner index");
     assert_eq!(
@@ -641,9 +641,10 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     let second = bodies
         .body(&calm.declaration, &mut batch_budget)
         .expect("second body reuses the owner index");
-    let separate_owner = NativeJoinBudget::new(1_000_000, 1_000_000);
-    let mut separate_budget =
-        fsl_package_base::NativeLedger::of(&separate_owner).expect("an empty reservation");
+    let separate_owner =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1_000_000);
+    let mut separate_budget = fsl_package_base::NativeLedger::new(&bounds, &separate_owner)
+        .expect("an empty reservation");
     let separate = crate::checked_views::ClauseBodies::new(read.admitted(), &mut separate_budget)
         .expect("separate owner index")
         .body(&calm.declaration, &mut separate_budget)

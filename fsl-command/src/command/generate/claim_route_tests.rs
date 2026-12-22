@@ -73,7 +73,6 @@ impl GenerateExecutor for Recorder {
         let context = FixtureContext::new().with_cancel(cancel.clone());
         let (bounds, storage) = (context.bounds(), context.storage());
         let subject = package.subject().clone();
-        let read_limit = package.limits().read.work;
         let mut selections = Vec::new();
         for (index, item) in items.iter().enumerate() {
             if self.settle_all {
@@ -102,7 +101,7 @@ impl GenerateExecutor for Recorder {
                 ),
                 Ok(route) => {
                     let (_, _, parts) = match package
-                        .route_context_for(&route, index, &subject, read_limit, bounds, storage)
+                        .route_context_for(&route, index, &subject, bounds, storage)
                     {
                         Ok(context) => context,
                         Err(error) => {
@@ -315,13 +314,12 @@ fn function_claim_join_preserves_its_storage_stop() {
             )
             .expect("the function claim resolves before storage is exhausted");
         let subject = inputs.subject().clone();
-        let read_limit = inputs.limits().read.work;
         let owner = context.storage();
         let _reserved = owner
             .reserve(owner.bound() - owner.live())
             .expect("the fixture can reserve the remaining live storage");
         let failure = inputs
-            .route_context_for(&route, 0, &subject, read_limit, context.bounds(), owner)
+            .route_context_for(&route, 0, &subject, context.bounds(), owner)
             .expect_err("the function identity join requires more storage");
         assert!(
             matches!(
@@ -1188,13 +1186,11 @@ fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
             semantic_type: None,
         };
         let subject = inputs.subject().clone();
-        let read_limit = inputs.limits().read.work;
         let error = inputs
             .route_context_for(
                 &ClaimRoute::FunctionClause(forced),
                 0,
                 &subject,
-                read_limit,
                 bounds,
                 storage,
             )

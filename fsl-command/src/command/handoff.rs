@@ -196,6 +196,7 @@ fn identities(
 ) -> Result<fsl_package::ReadIdentityRows> {
     fsl_package::ReadIdentityRows::read(bytes, package, bounds, storage).map_err(|error| {
         let stop = match &error {
+            fsl_package::IdentityFileRefusal::Stopped(stop) => Some(stop),
             fsl_package::IdentityFileRefusal::Native(native) => native.stop.as_ref(),
             fsl_package::IdentityFileRefusal::Rows(rows) => rows.stop(),
             _ => None,
@@ -208,6 +209,7 @@ fn identities(
             fsl_package::IdentityFileRefusal::Format(_) => "unknown-format",
             fsl_package::IdentityFileRefusal::Unjoined { .. } => "unjoined-row",
             fsl_package::IdentityFileRefusal::Native(_)
+            | fsl_package::IdentityFileRefusal::Stopped(_)
             | fsl_package::IdentityFileRefusal::Rows(_)
             | fsl_package::IdentityFileRefusal::SourceObject(_)
             | fsl_package::IdentityFileRefusal::SourceOperation(_) => "native-witness",

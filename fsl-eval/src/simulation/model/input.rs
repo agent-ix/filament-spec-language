@@ -1119,8 +1119,6 @@ impl<'p> ProbabilisticParts<'p> {
     ) -> Result<Self, PendingPackageForm> {
         let ProbabilisticPackageInputs { package, packages } = inputs;
         let (bounds, storage) = match owner {
-            #[cfg(test)]
-            InputBudget::Native(budget) => (budget.bounds(), budget.storage()),
             InputBudget::Bounded(bounds, storage) => (*bounds, *storage),
         };
         let mut world = if source_objects {
@@ -1408,8 +1406,6 @@ struct TraceInputRequest<'package, 'request> {
 }
 
 enum InputBudget<'a> {
-    #[cfg(test)]
-    Native(&'a filament_contract_model::NativeJoinBudget),
     Bounded(&'a Bounds, &'a StorageBudget),
 }
 
@@ -1942,8 +1938,6 @@ impl<'p> PackageModelInput<'p> {
             ordinary_item_scope,
         } = request;
         let (bounds, storage) = match &owner {
-            #[cfg(test)]
-            InputBudget::Native(budget) => (budget.bounds(), budget.storage()),
             InputBudget::Bounded(bounds, storage) => (*bounds, *storage),
         };
         source_objects |= package
@@ -2082,21 +2076,14 @@ impl<'p> PackageModelInput<'p> {
         };
         #[cfg(test)]
         match &owner {
-            InputBudget::Native(budget) => dense_data::restore(
-                &mut world,
-                &mut model,
-                &time_sources,
-                &unit_names,
-                budget,
-                dense_observer,
-            )?,
-            InputBudget::Bounded(bounds, storage) => dense_data::restore_bounded(
+            InputBudget::Bounded(bounds, storage) => dense_data::restore(
                 &mut world,
                 &mut model,
                 &time_sources,
                 &unit_names,
                 bounds,
                 storage,
+                dense_observer,
             )?,
         }
         #[cfg(not(test))]
@@ -4055,6 +4042,7 @@ impl ModelEvaluator for CheckedPackage {
             clause,
             observations,
             Some(types),
+            filament_eval::SessionLimits::default(),
             ctx,
             None,
         )

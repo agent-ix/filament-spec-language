@@ -317,6 +317,11 @@ fn admit_handoff_package_with_reader(
             storage,
         )
         .map_err(|refusal| match refusal {
+            fsl_package_read::bare::IdentityFileRefusal::Stopped(stop) => {
+                handoff_identities_refusal(
+                    fsl_package_read::bare::IdentityFileRefusal::Stopped(stop),
+                )
+            }
             fsl_package_read::bare::IdentityFileRefusal::Native(error) if error.stop.is_some() => {
                 handoff_identities_refusal(fsl_package_read::bare::IdentityFileRefusal::Native(
                     error,
@@ -414,6 +419,9 @@ pub(crate) fn handoff_identities_refusal(
     refusal: fsl_package_read::bare::IdentityFileRefusal,
 ) -> ReplayRefusal {
     match refusal {
+        fsl_package_read::bare::IdentityFileRefusal::Stopped(stop) => {
+            ReplayRefusal::ValueMaterialization(stop)
+        }
         fsl_package_read::bare::IdentityFileRefusal::Native(error) => native_join_refusal(
             fsl_package_base::NativeJoinFailure::from(error),
             "handoff-identities-admit",

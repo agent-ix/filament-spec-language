@@ -126,7 +126,7 @@ pub(super) fn replay(
         };
         let mut storage = 0;
         let workload = claim_workload(system, claim)?;
-        let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?;
+        let binding = super::claim_binding_with_meter(system, claim, meter)?;
         if binding.as_ref().map(|binding| &binding.reference) != evidence.binding.as_ref() {
             return Err(ProbabilityWitnessError::Refused);
         }
@@ -1495,7 +1495,7 @@ fn key_matches_timed_state(
         )
         .map_err(|stop| refused_or_stop(stop, meter))?
     ]);
-    let binding = claim_binding(system, claim, meter.bounds(), meter.storage())?
+    let binding = super::claim_binding_with_meter(system, claim, meter)?
         .map(|binding| {
             let text = fsl_eval::simulation::model::reference_canonical_text(&binding.reference)
                 .map_err(|_| ProbabilityWitnessError::Refused)?;
@@ -1936,7 +1936,7 @@ fn undefined_read_matches(
         _ => None,
     }
     .ok_or(ProbabilityWitnessError::Refused)?;
-    let binding = claim_binding(timed.system(), claim, meter.bounds(), meter.storage())?;
+    let binding = super::claim_binding_with_meter(timed.system(), claim, meter)?;
     match read_predicate(
         timed,
         state,

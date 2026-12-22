@@ -164,9 +164,6 @@ impl UseSourceRefusal {
             return (stop_code(stop), stop_cause(stop));
         }
         match self {
-            Self::Source(OccurrenceSourceRefusal::Use(
-                filament_contract_model::CheckedUseLocationReadError::VisitLimit { .. },
-            )) => (Code::StageLimitExceeded, "exhausted_work"),
             Self::Key(Key::Allocation(_)) | Self::Allocation { .. } => {
                 (Code::ResourceExhausted, "allocation-failed")
             }

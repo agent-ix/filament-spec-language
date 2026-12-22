@@ -2,21 +2,9 @@
 //! Fund every original reference occurrence before computing source availability.
 
 use super::*;
-use filament_contract_model::CheckedTraversalBudget;
 use filament_contract_model::{CheckedNodeComparisonError, CheckedReferenceTraversalError};
 use fsl_package_base::wire_id::{WireGraph, WireGraphPreparationError};
 use std::collections::HashMap;
-
-struct Traversal<'a, 'b>(&'a mut InputPreparation<'b>);
-impl CheckedTraversalBudget for Traversal<'_, '_> {
-    type Error = SourceModelInputReadError;
-    fn bounds(&self) -> &filament_exact::Bounds {
-        CheckedTraversalBudget::bounds(&*self.0)
-    }
-    fn storage(&self) -> &filament_exact::StorageBudget {
-        CheckedTraversalBudget::storage(&*self.0)
-    }
-}
 
 struct Positions<'a, 'package> {
     package: &'a BarePackage<'package>,
@@ -114,21 +102,42 @@ fn graph_edges(
         .iter()
         .enumerate()
     {
-        let mut traversal = Traversal(preparation);
-        node.body
-            .visit_reference_targets_with_budget(&mut traversal, locus(row), |target, owner| {
-                edge(positions, reverse, row, target, owner.0)
-            })
-            .map_err(|error| match error {
-                CheckedReferenceTraversalError::Budget(original) => original,
-                CheckedReferenceTraversalError::Allocation { requested } => {
-                    SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(
-                        WireGraphPreparationError::References(
-                            CheckedReferenceTraversalError::Allocation { requested },
-                        ),
-                    ))
+        let bounds = preparation.bounds();
+        let storage = preparation.storage_owner();
+        let mut callback_failure = None;
+        let walked = node
+            .body
+            .visit_reference_targets_bounded(bounds, storage, |target| {
+                match edge(positions, reverse, row, target, preparation) {
+                    Ok(()) => Ok(()),
+                    Err(SourceModelInputReadError::Preparation(InputPreparationFailure::Stop(
+                        stop,
+                    ))) => Err(stop),
+                    Err(error) => {
+                        callback_failure = Some(error);
+                        Err(filament_exact::Stop::Physical(
+                            filament_exact::PhysicalStop::Capacity {
+                                requested: filament_exact::Needed::Unrepresentable,
+                            },
+                        ))
+                    }
                 }
-            })?;
+            });
+        if let Some(error) = callback_failure {
+            return Err(error);
+        }
+        walked.map_err(|error| match error {
+            CheckedReferenceTraversalError::Budget(stop) => {
+                SourceModelInputReadError::Preparation(stop.into())
+            }
+            CheckedReferenceTraversalError::Allocation { requested } => {
+                SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(
+                    WireGraphPreparationError::References(
+                        CheckedReferenceTraversalError::Allocation { requested },
+                    ),
+                ))
+            }
+        })?;
         edge(positions, reverse, row, &node.semantic_type, preparation)?;
     }
     Ok(())

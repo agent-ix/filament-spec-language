@@ -3,24 +3,9 @@
 
 use super::{normal, BareClauseRefusal, CheckedNodeId};
 use filament_contract_model::{
-    CheckedReferenceTraversalError, CheckedTerm, CheckedTraversalBudget, NativeJoinLocus,
-    NativeJoinLocusSource,
+    CheckedReferenceTraversalError, CheckedTerm,
 };
 use ix_trace_rs::implements;
-
-struct Traversal<'a, 'b>(&'a mut normal::Budget<'b>);
-
-impl CheckedTraversalBudget for Traversal<'_, '_> {
-    type Error = BareClauseRefusal;
-
-    fn bounds(&self) -> &filament_exact::Bounds {
-        self.0.bounds
-    }
-
-    fn storage(&self) -> &filament_exact::StorageBudget {
-        self.0.owner
-    }
-}
 
 /// The SDK yields original term order. Reverse only this parent's children
 /// for a left-to-right depth-first visit, preserving pending siblings.
@@ -31,28 +16,41 @@ pub(super) fn push_children<'p>(
     budget: &mut normal::Budget<'_>,
 ) -> Result<(), BareClauseRefusal> {
     let start = work.len();
-    let locus = NativeJoinLocus {
-        source: NativeJoinLocusSource::Package,
-        form: "hyper-match",
-    };
-    term.visit_reference_targets_with_budget(&mut Traversal(budget), locus, |next, owner| {
-        owner.0.retain(size_of::<&CheckedNodeId>())?;
+    let bounds = budget.bounds;
+    let storage = budget.owner;
+    term.visit_reference_targets_bounded(bounds, storage, |next| {
+        budget
+            .retain(size_of::<&CheckedNodeId>())
+            .map_err(|error| match error {
+                BareClauseRefusal::Stopped(stop) => stop,
+                _ => unreachable!("retaining visitor output only stops on the caller"),
+            })?;
         if work.len() == work.capacity() {
             let extra = work.capacity().max(1);
             let bytes = work
                 .len()
                 .checked_add(extra)
                 .and_then(|count| count.checked_mul(size_of::<&CheckedNodeId>()))
-                .ok_or_else(normal::unrepresentable)?;
-            owner.0.retain(bytes)?;
-            work.try_reserve_exact(extra)
-                .map_err(|_| normal::allocation(bytes))?;
+                .ok_or_else(|| {
+                    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                        requested: filament_exact::Needed::Unrepresentable,
+                    })
+                })?;
+            budget.retain(bytes).map_err(|error| match error {
+                BareClauseRefusal::Stopped(stop) => stop,
+                _ => unreachable!("retaining visitor output only stops on the caller"),
+            })?;
+            work.try_reserve_exact(extra).map_err(|_| {
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: bytes,
+                })
+            })?;
         }
         work.push(next);
         Ok(())
     })
     .map_err(|stop| match stop {
-        CheckedReferenceTraversalError::Budget(original) => original,
+        CheckedReferenceTraversalError::Budget(original) => BareClauseRefusal::from(original),
         CheckedReferenceTraversalError::Allocation { requested } => normal::allocation(requested),
     })?;
     budget.poll()?;

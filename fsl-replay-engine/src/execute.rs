@@ -124,6 +124,7 @@ fn producer_handoff_identities_refusal(
     ctx: &EvalContext<'_>,
 ) -> ReplayRefusal {
     match refusal {
+        fsl_package::IdentityFileRefusal::Stopped(stop) => stop_refusal(ctx, stop),
         fsl_package::IdentityFileRefusal::Native(error) => producer_native_join_refusal(
             fsl_package_base::NativeJoinFailure::from(error),
             ctx,

@@ -1873,6 +1873,7 @@ fn execute_inner(
             let identity_bytes = identities
                 .to_bytes(bare.package(), budget.bounds(), budget.storage())
                 .map_err(|original| match original {
+                    fsl_package::IdentityFileRefusal::Stopped(stop) => route_stop(&route_ctx, stop),
                     fsl_package::IdentityFileRefusal::Rows(rows) => rows
                         .stop()
                         .cloned()
@@ -2372,6 +2373,7 @@ fn settle_value_call(
     let identity_bytes = identities
         .to_bytes(bare.package(), bounds, storage)
         .map_err(|refusal| match refusal {
+            fsl_package::IdentityFileRefusal::Stopped(stop) => route_stop(context, stop),
             fsl_package::IdentityFileRefusal::Rows(rows) => rows
                 .stop()
                 .cloned()

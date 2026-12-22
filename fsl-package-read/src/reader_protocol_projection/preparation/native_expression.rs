@@ -449,8 +449,10 @@ impl ReaderProvision for NativeExpressionCaller<'_, '_, '_> {
         root: &CheckedNodeId,
     ) -> Result<Option<crate::equality_file::EqualityWitnessRefusal>, AdmissionStopped> {
         self.native(|input| {
+            let bounds = input.bounds();
+            let storage = input.storage_owner();
             index
-                .equality_refusal_with(root, input)
+                .equality_refusal_with(root, input, bounds, storage)
                 .map_err(InputPreparationFailure::Codec)
         })
     }

@@ -17,9 +17,6 @@ pub fn catalog_error_code(
         }
         ReferenceCatalogError::Denied(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
         ReferenceCatalogError::Projection(error) => match error.code {
-            filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedWork => {
-                Code::StageLimitExceeded
-            }
             filament_contract_model::ExactTypeProjectionErrorCode::Stopped => error
                 .stop
                 .as_ref()

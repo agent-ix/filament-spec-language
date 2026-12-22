@@ -91,16 +91,13 @@ pub fn compare_node_ids_with<B: CheckedTraversalBudget + ?Sized>(
 /// carrier, including the native owner's declared overflow representation.
 #[implements("FR-226-AC-13")]
 #[doc(hidden)]
-pub fn visit_node_references_with<'term, B: CheckedTraversalBudget + ?Sized>(
+pub fn visit_node_references_with<'term>(
     term: &'term filament_contract_model::CheckedTerm,
-    budget: &mut B,
-    visitor: &mut impl FnMut(&'term CheckedNodeId, &mut B) -> Result<(), B::Error>,
-) -> Result<(), filament_contract_model::CheckedReferenceTraversalError<B::Error>> {
-    let locus = NativeJoinLocus {
-        source: NativeJoinLocusSource::Package,
-        form: "reader_preparation",
-    };
-    term.visit_reference_targets_with_budget(budget, locus, |id, budget| visitor(id, budget))
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+    visitor: &mut impl FnMut(&'term CheckedNodeId) -> Result<(), Stop>,
+) -> Result<(), filament_contract_model::CheckedReferenceTraversalError<Stop>> {
+    term.visit_reference_targets_bounded(bounds, storage, |id| visitor(id))
 }
 
 /// Original graph-conversion and storage failures under an explicit caller.

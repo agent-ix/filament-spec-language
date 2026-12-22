@@ -136,12 +136,12 @@ impl BarePackage<'_> {
                 BTreeMap::from([("reason", "missing-type-representation".to_owned())]),
             )))
         };
-        let declarations = self
-            .clock_declarations(bounds, storage)
-            .map_err(|failure| match failure.stop() {
-                Some(stop) => AdmissionFailure::Stopped(stop.clone()),
-                None => unsupported(),
-            })?;
+        let declarations =
+            self.clock_declarations(bounds, storage)
+                .map_err(|failure| match failure.stop() {
+                    Some(stop) => AdmissionFailure::Stopped(stop.clone()),
+                    None => unsupported(),
+                })?;
         let models = crate::TimedModelNodes::from_admitted(self.package(), bounds, storage)
             .map_err(|failure| match failure {
                 crate::TimedModelReadFailure::Stopped(stop) => AdmissionFailure::Stopped(stop),
@@ -151,36 +151,38 @@ impl BarePackage<'_> {
                 },
                 crate::TimedModelReadFailure::Shape(_) => unsupported(),
             })?;
-        declarations.table(&models, bounds, storage).map_err(|failure| {
-            let (catalog, first, second) = match failure {
-                crate::ClockDeclarationTableError::Resolution(
-                    ClockDeclarationResolutionError::Fault(fault),
-                ) => {
-                    return AdmissionFailure::Fault(fault);
-                }
-                crate::ClockDeclarationTableError::Resolution(
-                    ClockDeclarationResolutionError::Stopped(stop),
-                ) => {
-                    return AdmissionFailure::Stopped(stop);
-                }
-                crate::ClockDeclarationTableError::Resolution(
-                    ClockDeclarationResolutionError::Ambiguous(origins),
-                ) => (
-                    CatalogCode::new("ambiguous_declaration", "ambiguous-name"),
-                    format!("{:?}", origins.first),
-                    format!("{:?}", origins.second),
-                ),
-                crate::ClockDeclarationTableError::Collision(origins) => (
-                    CatalogCode::new("conflicting_declaration", "duplicate-declaration"),
-                    format!("{:?}", origins.first),
-                    format!("{:?}", origins.second),
-                ),
-            };
-            AdmissionFailure::Refused(Box::new(refused(
-                catalog,
-                BTreeMap::from([("first", first), ("second", second)]),
-            )))
-        })
+        declarations
+            .table(&models, bounds, storage)
+            .map_err(|failure| {
+                let (catalog, first, second) = match failure {
+                    crate::ClockDeclarationTableError::Resolution(
+                        ClockDeclarationResolutionError::Fault(fault),
+                    ) => {
+                        return AdmissionFailure::Fault(fault);
+                    }
+                    crate::ClockDeclarationTableError::Resolution(
+                        ClockDeclarationResolutionError::Stopped(stop),
+                    ) => {
+                        return AdmissionFailure::Stopped(stop);
+                    }
+                    crate::ClockDeclarationTableError::Resolution(
+                        ClockDeclarationResolutionError::Ambiguous(origins),
+                    ) => (
+                        CatalogCode::new("ambiguous_declaration", "ambiguous-name"),
+                        format!("{:?}", origins.first),
+                        format!("{:?}", origins.second),
+                    ),
+                    crate::ClockDeclarationTableError::Collision(origins) => (
+                        CatalogCode::new("conflicting_declaration", "duplicate-declaration"),
+                        format!("{:?}", origins.first),
+                        format!("{:?}", origins.second),
+                    ),
+                };
+                AdmissionFailure::Refused(Box::new(refused(
+                    catalog,
+                    BTreeMap::from([("first", first), ("second", second)]),
+                )))
+            })
     }
     /// Prepare the native model once, before execution, using the original
     /// authenticated world retained by the package's model input. In particular,
@@ -464,9 +466,7 @@ impl BarePackage<'_> {
                     storage,
                 )
             })
-            .and_then(|model| {
-                model.protocol_observation(state, identity.clone(), bounds, storage)
-            });
+            .and_then(|model| model.protocol_observation(state, identity.clone(), bounds, storage));
         match observed {
             Ok(observation) => Ok(ObservationAdmission::Admitted(
                 AdmittedProtocolObservation::admitted_by_bare(
@@ -854,8 +854,13 @@ fn call_object_declaration(
         let Some(name) = field.key.node.rsplit('/').next() else {
             continue;
         };
-        let Some(value_type) =
-            model_field_type(domain, &field.value_type, field.multiplicity, bounds, storage)?
+        let Some(value_type) = model_field_type(
+            domain,
+            &field.value_type,
+            field.multiplicity,
+            bounds,
+            storage,
+        )?
         else {
             continue;
         };
@@ -865,7 +870,11 @@ fn call_object_declaration(
         return Ok(None);
     }
     fields.sort_by(|left, right| left.name().cmp(right.name()));
-    Ok(Some(ObjectTypeDeclaration::new(effective_id, "Call", fields)))
+    Ok(Some(ObjectTypeDeclaration::new(
+        effective_id,
+        "Call",
+        fields,
+    )))
 }
 
 fn native_value_type(
@@ -907,8 +916,7 @@ fn alias_free_type(
             }
             ValueTypeRef::Native(native) => return Ok(native_value_type(*native)),
             ValueTypeRef::Package(key) => {
-                let Some(record) = domain.records.iter().find(|record| record.key() == key)
-                else {
+                let Some(record) = domain.records.iter().find(|record| record.key() == key) else {
                     return Ok(None);
                 };
                 match record {
@@ -973,7 +981,12 @@ fn model_field_type(
         None if multiplicity.lower == 0 => None,
         None => return Ok(None),
     };
-    ValueType::collection(CollectionType::new(kind, value_type, bound), bounds, storage).map(Some)
+    ValueType::collection(
+        CollectionType::new(kind, value_type, bound),
+        bounds,
+        storage,
+    )
+    .map(Some)
 }
 
 #[cfg(test)]

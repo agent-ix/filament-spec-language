@@ -364,10 +364,11 @@ fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() 
     };
 
     let identities = SelectedExactIdentities::empty()
-        .with_source_union_rows(
+        .with_source_union_rows_bounded(
             &admitted,
             [row.clone()],
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            &bounds,
+            &storage,
         )
         .expect("IR joins the emitted union row");
     let projected = admitted
@@ -405,13 +406,18 @@ fn ir_projects_a_union_type_through_the_emitted_rows_and_refuses_without_them() 
     let mut truncated = row.clone();
     truncated.members[2].payload_nodes.pop();
     for bad in [reordered, truncated] {
-        let refusal = SelectedExactIdentities::empty()
-            .with_source_union_rows(
+        let error = SelectedExactIdentities::empty()
+            .with_source_union_rows_bounded(
                 &admitted,
                 [bad],
-                &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+                &bounds,
+                &storage,
             )
             .expect_err("a row that disagrees with the admitted union is refused");
+        let filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal) = error
+        else {
+            panic!("expected union row refusal, got {error:?}");
+        };
         assert_eq!(
             refusal.code,
             ExactTypeProjectionErrorCode::MismatchedIdentityWitness
