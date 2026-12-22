@@ -104,7 +104,7 @@ pub use request::{
     read_settlement_request, read_settlement_request_with_budget, DependencyGraphs,
     DependencyGraphsRefusal, Discharge, Discharger, EnvironmentRecord, ItemRef, PremiseResult,
     ReadLimits, RecordSupplies, RequestRefusal, RequestSlot, SettlementRequest, SlotFill,
-    DEFAULT_MAX_WORK, FORMAT,
+    DEFAULT_MAX_STEPS, FORMAT,
 };
 pub use result_pair::{PairFreshness, PlannerResultPair, PlannerResultPairError, PAIR_FORMAT};
 pub use settle::{

@@ -10230,6 +10230,7 @@ fn walked_operands(
 /// An owned key equal to the one `view` borrows, admitted under `exact`'s
 /// bounds. Each nested key open on the way down is a frame on a heap stack,
 /// so the copy's call stack does not grow with the key's nesting depth.
+#[cfg(test)]
 fn owned_key(
     view: filament_exact::NodeKeyView<'_>,
     exact: super::exact_ops::Exact<'_>,

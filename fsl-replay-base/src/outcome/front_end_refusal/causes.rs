@@ -109,7 +109,7 @@ impl CompileRefusal {
                             SyntaxLimit::Nodes { bound } => {
                                 ReachedLimit::of_setting(Setting::S1Nodes, widen(bound))
                             }
-                            SyntaxLimit::Work { bound } => {
+                            SyntaxLimit::Steps { bound } => {
                                 ReachedLimit::of_setting(Setting::S1Steps, widen(bound))
                             }
                             SyntaxLimit::SourceBytes { bound } => {

@@ -47,7 +47,7 @@ use fsl_replay_settle::TerminalRecord;
 pub const FORMAT: &str = "filament.planner-settlement/v1";
 
 /// The planner's published default of `planner.max_steps` (FSpec FR-461).
-pub const DEFAULT_MAX_WORK: u64 = 100_000;
+pub const DEFAULT_MAX_STEPS: u64 = 100_000;
 
 /// The reader's limits.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -286,13 +286,13 @@ pub struct SettlementRequest {
     pub(crate) fixed_point: Option<Vec<FixedPointGroup>>,
     /// Pool entries compared while admitting the exact SCC result keys.
     pub(crate) fixed_point_comparisons: u64,
-    /// Admission reached the request work limit before resolving every SCC key.
+    /// Admission reached `planner.max_steps` before resolving every SCC key.
     pub(crate) fixed_point_exhausted: bool,
     /// The explicit discharge claims (composition only).
     pub(crate) discharges: Vec<Discharge>,
     /// `limits.max_steps`, when the request sets it.
     pub(crate) max_steps: Option<u64>,
-    /// The caller's fallback work budget used during request admission.
+    /// The caller's fallback `planner.max_steps` bound used during admission.
     pub(crate) admission_budget: u64,
     /// The run digest and `documents` entries (FSpec FR-492 step 8).
     pub(crate) run: super::ag1::RunBinding,
@@ -820,7 +820,7 @@ pub(crate) struct FixedPointResult {
 /// written.
 #[derive(Debug, thiserror::Error)]
 pub enum RequestRefusal {
-    /// The original operation stopped before another work unit.
+    /// The original operation stopped before another search-step visit.
     #[error("contextual planner stopped: {0:?}")]
     Cancelled(filament_exact::CancelCause),
     /// The original native accounting owner is unavailable.
@@ -976,7 +976,7 @@ pub fn read_settlement_request(
 
 /// Read and admit one settlement request under the caller's fallback planner
 /// budget. Pass the same budget to [`super::settle`] so admission comparisons
-/// and settlement work share one `planner.max_steps` cap. A request's explicit
+    /// and settlement steps share one `planner.max_steps` cap. A request's explicit
 /// `limits.max_steps` takes precedence over this fallback.
 #[ix_trace_rs::string_edge]
 #[implements("FR-530-AC-13")]

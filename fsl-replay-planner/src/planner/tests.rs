@@ -937,7 +937,7 @@ fn trust_is_the_weakest_deciding_premise_and_certified_is_never_read_from_bytes(
 #[trace("FSpec-TC-986", "FSpec-FR-492-AC-9")]
 #[trace("TC-1329", "FR-529-AC-4")]
 #[test]
-fn a_work_budget_below_the_slot_count_settles_incomplete_naming_max_steps() {
+fn a_search_step_bound_below_the_slot_count_settles_incomplete_naming_max_steps() {
     let declaration = declaration();
     let mut request = request_for(&declaration);
     request["limits"] = json!({"max_steps": 2});

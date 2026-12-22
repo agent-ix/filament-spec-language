@@ -158,7 +158,7 @@ fn transfer_settlement_checks_premise_form_then_premise_values() {
 
 #[test]
 #[ix_trace_rs::trace("FSpec-TC-2000", "FSpec-FR-820-AC-5")]
-fn transfer_work_limit_keeps_the_complete_transfer_record() {
+fn transfer_step_limit_keeps_the_complete_transfer_record() {
     let result = settle_transfer(
         &request(true, None),
         Budget { max_steps: 0 },
