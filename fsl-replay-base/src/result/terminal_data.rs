@@ -106,8 +106,7 @@ pub enum ModelCheckLimit {
     ZoneMaxAutomatonStates,
     /// EN-6's `max_zone_bytes`; setting `zone_check.max_zone_bytes`.
     ZoneMaxZoneBytes,
-    /// FSpec FR-418's checker work limit `max_check_work`; setting
-    /// `zone_check.max_check_work`.
+    /// A zone-check work limit; setting `zone_check.max_check_work`.
     ZoneMaxCheckWork,
     /// The retained-byte allowance of one analysis item; setting
     /// `analysis.retained_bytes`.
@@ -115,9 +114,6 @@ pub enum ModelCheckLimit {
     /// FR-255-AC-74: the certificate checker's retained and working bytes;
     /// setting `storage.checker_bytes`.
     StorageCheckerBytes,
-    /// FSpec FR-415's `max_task_product_work`: product nodes a bounded
-    /// task-product search expands; setting `temporal.limits.max_task_product_work`.
-    TaskProductWork,
     /// FSpec FR-415's bound on the live clocks of a timed state; setting
     /// `model_check.max_clocks`.
     MaxClocks,
