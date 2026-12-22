@@ -2,7 +2,7 @@
 //! Capture native item accounting from original reports before output projection.
 
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
-use fsl_replay_base::result::terminal_data::{IncompleteCause, ReachedLimit};
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 /// Apply a fallible change to an accounting record while preserving its first error.
@@ -18,14 +18,16 @@ pub fn update(
 }
 
 #[implements("FR-621-AC-37")]
-/// Record a non-meter limit and mark it as reached when one was reported.
+/// Record a bounded stop and mark its setting as reached when it was reported.
 pub fn reached(
     accounting: &mut ItemAccounting,
-    reached: Option<ReachedLimit>,
+    reached: Option<StopRecord>,
 ) -> Result<(), AccountingError> {
     if let Some(reached) = reached {
-        accounting.set_limit(reached.limit.as_str(), reached.value)?;
-        accounting.mark_reached(reached.limit.as_str())?;
+        if let (Some(setting), Some(bound)) = (reached.setting, reached.bound) {
+            accounting.set_limit(setting, bound)?;
+            accounting.mark_reached(setting)?;
+        }
     }
     Ok(())
 }
@@ -47,19 +49,10 @@ pub fn zone_checker(
 }
 
 #[implements("FR-621-AC-37")]
-/// Record a limit reached by an incomplete stop, if the cause names one.
+/// Record a typed stop's named bound, if it has one.
 pub fn incomplete_stop(
     accounting: &mut ItemAccounting,
-    cause: &IncompleteCause,
+    stop: &StopRecord,
 ) -> Result<(), AccountingError> {
-    if let IncompleteCause::LimitReached { limit, value, .. } = cause {
-        reached(
-            accounting,
-            Some(ReachedLimit {
-                limit: *limit,
-                value: *value,
-            }),
-        )?;
-    }
-    Ok(())
+    reached(accounting, Some(stop.clone()))
 }

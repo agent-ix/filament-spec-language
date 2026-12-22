@@ -7107,10 +7107,9 @@ fn claim_terminal(
         Ok(Outcome::WindowLimitReached(reached)) => TerminalRecord::incomplete(
             index,
             backend,
-            IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxWindowValues,
-                value: reached.limit,
-                required: None,
+            IncompleteCause::Stopped {
+                stop: Box::new(ModelCheckLimit::MaxWindowValues
+                    .stop_record(reached.limit, None)),
             },
         ),
         Ok(Outcome::FamilyIncomplete(_)) => {
@@ -8108,10 +8107,8 @@ mod proof_value_tests {
     }
 
     fn limit() -> IncompleteCause {
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ZoneMaxCheckWork,
-            value: 7,
-            required: None,
+        IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::ZoneMaxCheckWork.stop_record(7, None)),
         }
     }
 
@@ -8158,11 +8155,9 @@ mod proof_value_tests {
             assert!(Arc::ptr_eq(proof_source, &terminal_source));
             assert!(matches!(
                 proof_source.as_ref().as_ref(),
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ZoneMaxCheckWork,
-                    value: 7,
-                    required: None,
-                }
+                IncompleteCause::Stopped { stop }
+                    if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
+                        && stop.bound == Some(7)
             ));
             assert_eq!(
                 retained
@@ -8218,17 +8213,13 @@ mod proof_value_tests {
             );
             match original.verdict {
                 ProofVerdict::Checked(ZoneCertificateVerdict::Stopped(
-                    IncompleteCause::LimitReached {
-                        limit: ModelCheckLimit::ZoneMaxCheckWork,
-                        value: 7,
-                        required: None,
-                    },
-                )) if checked => {}
-                ProofVerdict::Stopped(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ZoneMaxCheckWork,
-                    value: 7,
-                    required: None,
-                }) if !checked => {}
+                    IncompleteCause::Stopped { stop },
+                )) if checked
+                    && stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
+                    && stop.bound == Some(7) => {}
+                ProofVerdict::Stopped(IncompleteCause::Stopped { stop }) if !checked
+                    && stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
+                    && stop.bound == Some(7) => {}
                 other => panic!("admission changed the original native stop: {other:?}"),
             }
         }
@@ -8246,11 +8237,9 @@ mod proof_value_tests {
         assert!(value.is_none());
         assert!(matches!(
             original.verdict,
-            ProofVerdict::Stopped(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ZoneMaxCheckWork,
-                value: 7,
-                required: None
-            })
+            ProofVerdict::Stopped(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
+                    && stop.bound == Some(7)
         ));
     }
 
@@ -8311,11 +8300,9 @@ mod proof_value_tests {
             .expect("a checker stop settles at either search extent");
             assert!(matches!(
                 value.incomplete_cause(),
-                Some(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ZoneMaxCheckWork,
-                    value: 7,
-                    required: None,
-                })
+                Some(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
+                        && stop.bound == Some(7)
             ));
         }
     }
@@ -8335,13 +8322,11 @@ mod proof_value_tests {
             let settled = proof_value(proof(ProofVerdict::Stopped(make())), &outcome(true), &ctx)
                 .expect("a pass stop settles only after closure");
             match make() {
-                IncompleteCause::LimitReached { .. } => assert!(matches!(
+                IncompleteCause::Stopped { .. } => assert!(matches!(
                     settled.incomplete_cause(),
-                    Some(IncompleteCause::LimitReached {
-                        limit: ModelCheckLimit::ZoneMaxCheckWork,
-                        value: 7,
-                        required: None
-                    })
+                    Some(IncompleteCause::Stopped { stop })
+                        if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
+                            && stop.bound == Some(7)
                 )),
                 IncompleteCause::Cancelled { .. } => assert!(matches!(
                     settled.incomplete_cause(),

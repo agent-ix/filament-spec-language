@@ -256,11 +256,9 @@ mod tests {
         .expect("a reached budget settles");
         assert!(matches!(
             product_limit.value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxStates,
-                value: 1_000,
-                required: None,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                    && stop.bound == Some(1_000)
         ));
 
         let expansion = settle_product_refusal(
@@ -276,11 +274,9 @@ mod tests {
         .expect("a named expansion budget settles");
         assert!(matches!(
             expansion.value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: 2,
-                required: None,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::MaxCandidates.setting())
+                    && stop.bound == Some(2)
         ));
     }
 

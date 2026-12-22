@@ -522,7 +522,7 @@ fn adapter_budget_exhaustion_keeps_incomplete_without_evidence() {
             assert!(
                 matches!(
                     record.terminal().unwrap().value(),
-                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached { .. })
+                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { .. })
                 ),
                 "{budget}: {:?}",
                 record.terminal().unwrap().value()

@@ -42,14 +42,9 @@ fn the_twentieth_stored_state_completes_the_constrained_cube() {
             assert!(
                 matches!(
                     &actual,
-                    ModelCheckOutcome::Stopped {
-                        cause: IncompleteCause::ResourceExhausted,
-                        limit: Some(ReachedLimit {
-                            limit: ModelCheckLimit::MaxStates,
-                            value,
-                        }),
-                        ..
-                    } if *value == u64::try_from(maximum).expect("small budget")
+                    ModelCheckOutcome::Stopped { stop, .. }
+                        if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                            && stop.bound == Some(u64::try_from(maximum).expect("small budget"))
                 ),
                 "budget={maximum}: {actual:?}"
             );

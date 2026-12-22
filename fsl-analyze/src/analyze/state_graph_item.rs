@@ -613,10 +613,9 @@ fn run_digital(
         }
         Err(R::SpillMemory(value)) => {
             return EngineReport::Refused(Refusal::Incomplete(
-                fsl_replay::IncompleteCause::LimitReached {
-                    limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
-                    value,
-                    required: None,
+                fsl_replay::IncompleteCause::Stopped {
+                    stop: Box::new(fsl_replay::ModelCheckLimit::SpillMemoryBytes
+                        .stop_record(value, None)),
                 },
             ))
         }
@@ -1326,10 +1325,8 @@ fn stopped(refusal: ZoneCheckRefusal, read: &Run<'_, '_>, cancel: &Cancel) -> En
                 }
                 ZoneCheckLimit::MaxClocks(value) => (fsl_replay::ModelCheckLimit::MaxClocks, value),
             };
-            incomplete(fsl_replay::IncompleteCause::LimitReached {
-                limit,
-                value,
-                required: None,
+            incomplete(fsl_replay::IncompleteCause::Stopped {
+                stop: Box::new(limit.stop_record(value, None)),
             })
         }
         ZoneCheckRefusal::Stopped(ZoneStop::Cancelled) => match cancel.cause() {
@@ -1950,13 +1947,9 @@ fn graph_limit_refusal(
     exec: &EvalContext<'_>,
 ) -> EngineReport {
     use fsl_replay::{DigitalGraphLimit, IncompleteCause, ModelCheckLimit};
-    let limit_reached = |limit, value| {
-        EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
-        }))
-    };
+    let limit_reached = |limit, value| EngineReport::Refused(Refusal::Incomplete(
+        IncompleteCause::Stopped { stop: Box::new(limit.stop_record(value, None)) },
+    ));
     match limit {
         DigitalGraphLimit::NativeConstruction(stop) => {
             EngineReport::Refused(super::items::native_construction(stop))

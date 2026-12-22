@@ -452,10 +452,12 @@ fn cancelled(
     let terminal = crate::settling::checked_record_value(
         index,
         backend,
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: cancellation
-                .cause()
-                .expect("the captured native decision was cancelled"),
+        TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(
+                cancellation
+                    .cause()
+                    .expect("the captured native decision was cancelled"),
+            )),
         }),
     );
     crate::settling::record_provenance(

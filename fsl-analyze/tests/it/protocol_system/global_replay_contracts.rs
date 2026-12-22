@@ -831,7 +831,7 @@ fn global_settlement_retains_requested_cancellation_on_both_routes() {
 #[trace("FR-896-AC-13", "FR-1051-AC-43", "FSpec-FR-331-AC-87")]
 fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_routes() {
     use fsl_foundation::budget::OutputAdmissionFailure;
-    use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+    use fsl_replay::{IncompleteCause, ModelCheckLimit};
 
     let case = pending_case();
     let selected = selection(&case);
@@ -882,13 +882,9 @@ fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_r
                 .expect("a state cut is an independent scan outcome");
                 assert!(matches!(
                     scan,
-                    GlobalConformanceScan::Stopped {
-                        cause: IncompleteCause::ResourceExhausted,
-                        limit: Some(ReachedLimit {
-                            limit: ModelCheckLimit::MaxStates,
-                            value: 1,
-                        }),
-                    }
+                    GlobalConformanceScan::Stopped { stop }
+                        if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                            && stop.bound == Some(1)
                 ));
                 assert_eq!(output.projected_nodes(), 1);
             }

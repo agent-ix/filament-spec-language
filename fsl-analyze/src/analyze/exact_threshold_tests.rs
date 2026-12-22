@@ -24,11 +24,9 @@ mod threshold_tests {
         );
         assert!(matches!(
             denied,
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                value: 37,
-                required: Some(ref required),
-            })) if required == &filament_exact::Integer::from(41_u64)
+            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped { stop }))
+                if stop.setting == Some(ModelCheckLimit::CertificateMaxWorkingBytes.setting())
+                    && stop.bound == Some(37)
         ));
         let cancelled = build_refusal(
             ProductRefusal::Document(Box::new(ProbabilityDocumentError::Cancelled(
@@ -296,11 +294,9 @@ mod threshold_tests {
         };
         assert!(matches!(
             record.value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: 1,
-                ..
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::MaxCandidates.setting())
+                    && stop.bound == Some(1)
         ), "the stopped expansion keeps its candidate bound: {:?}", record.value());
         for unwritable in [
             fsl_replay::ProductActionError::Schedule,

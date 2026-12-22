@@ -107,9 +107,8 @@ mod funded_population_tests {
         let result = populations_with_budget(&model, &FootprintAdmission::new(&bounds, &storage));
         assert!(matches!(
             result,
-            Err(FootprintDerivationError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            }))
+            Err(FootprintDerivationError::Stopped(stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
         assert_eq!(storage.live(), 0);
     }
@@ -125,13 +124,8 @@ mod funded_population_tests {
         let result = populations_with_budget(&model, &FootprintAdmission::new(&bounds, &storage));
         assert!(matches!(
             result,
-            Err(FootprintDerivationError::Stopped(Stop::Physical(
-                PhysicalStop::WorkspaceLimit {
-                    class: StorageClass::Builder,
-                    bound: 8,
-                    ..
-                }
-            )))
+            Err(FootprintDerivationError::Stopped(stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ));
         assert_eq!(storage.live(), 0);
     }

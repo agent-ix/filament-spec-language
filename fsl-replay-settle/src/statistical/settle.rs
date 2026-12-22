@@ -19,8 +19,6 @@ use ix_trace_rs::implements;
 
 use crate::settling::{settled_record, SettledEvidence};
 use crate::TerminalRecord;
-use fsl_replay_base::limits::statistical_limits::StatisticalLimit;
-use fsl_replay_base::model_check::bound::verdict::{Decision, UndecidedCause};
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
 use fsl_replay_base::proof_result::{
@@ -87,46 +85,15 @@ pub fn settle_statistical(
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     Ok(match outcome {
-        // FSpec FR-410 requires an `estimate` value of the verdict and of
-        // every test row. A test that counted no sample, or a regenerative
-        // run with no cycle of positive weight, has none (a test an
-        // undefined sample rejected, and one whose first sample reached an
-        // undecided successor, are the FR-409 rows without an estimate), so the run did not complete its method: it settles `incomplete`, naming
-        // `max_samples` and the samples it counted, and no verdict is
-        // written.
-        StatisticalOutcome::Completed(verdict)
-            if verdict.tests.iter().any(|test| {
-                test.estimate.is_none()
-                    && test.undefined.is_none()
-                    && test.decision != Decision::Undecided(UndecidedCause::UndecidedSuccessor)
-            }) =>
-        {
-            statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
-                value: verdict.basis.samples,
-                required: None,
-            }))
-        }
         StatisticalOutcome::Completed(verdict) => {
             statistical_record_of(TerminalValue::Measured(verdict))
         }
         StatisticalOutcome::Stopped { stop, .. } => match stop {
-            StatisticalStop::Limit { limit, value } => {
-                statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::Statistical(limit),
-                    value,
-                    required: None,
-                }))
-            }
-            StatisticalStop::PreflightLimit {
-                limit,
-                value,
-                required,
-            } => statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::Statistical(limit),
-                value,
-                required: Some(required),
-            })),
+            StatisticalStop::Stopped(stop) => statistical_record_of(
+                TerminalValue::Incomplete(IncompleteCause::Stopped {
+                    stop: Box::new(stop),
+                }),
+            ),
             StatisticalStop::FamilyIncomplete(cause) => statistical_record_of(
                 TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
             ),
@@ -137,18 +104,6 @@ pub fn settle_statistical(
             StatisticalStop::IdleTailUndecided(stop) => statistical_record_of(
                 TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop)),
             ),
-            StatisticalStop::AutomatonStates { value } => {
-                statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::MaxAutomatonStates,
-                    value,
-                    required: None,
-                }))
-            }
-            StatisticalStop::Cancelled(source) => {
-                statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                    source,
-                }))
-            }
         },
         StatisticalOutcome::Unsupported { cause, .. } => {
             statistical_record_of(TerminalValue::Unsupported(match cause {
@@ -183,10 +138,8 @@ fn expansion_stop(
         return native_construction(stop, exec);
     }
     let reached = |limit, value| {
-        statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
+        statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(limit.stop_record(value, None)),
         }))
     };
     Ok(match stop.limit {
@@ -207,7 +160,9 @@ fn expansion_stop(
 /// Settle a portable stop while retaining its native payload on refusal.
 fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<StatisticalRecord, Stop> {
     let cause = match stop {
-        Stop::Cancelled { cause } => IncompleteCause::Cancelled { source: cause },
+        Stop::Cancelled { cause } => IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(cause)),
+        },
         other => IncompleteCause::Stopped {
             stop: exec
                 .stop_record(other)
@@ -312,8 +267,8 @@ fn settle_on_each(
         ..statistical_record_of(TerminalValue::Unsupported(UnavailabilityCause::Disposition))
     };
     let cancelled = |source| {
-        statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source,
+        statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(source)),
         }))
     };
     Ok(match read {

@@ -1155,7 +1155,7 @@ fn link_causes(
                         operation: operation.clone(),
                         code: Code::AmbiguousDispatch,
                         catalog: CatalogCode::new("ambiguous_dispatch", cause),
-                        denial: None,
+                        stop: None,
                         subtype: Some(DispatchSubtypeFailure {
                             subtype: failure.subtype.clone(),
                             cause,
@@ -1174,12 +1174,14 @@ fn link_causes(
             }
             LinkCheckOutcome::Refused(model) => vec![model_cause(operation, model)],
             LinkCheckOutcome::Incomplete(incomplete) => {
-                let denial = incomplete.denial();
+                let stop = incomplete;
                 vec![DispatchLinkCause {
                     operation,
-                    code: denial.code(),
-                    catalog: denial.catalog_code(),
-                    denial: Some(denial),
+                    code: Code::StageLimitExceeded,
+                    catalog: filament_semantic_value::catalog::CatalogCode::new(
+                        Code::StageLimitExceeded.as_str(), "search-limit",
+                    ),
+                    stop: Some(stop.clone()),
                     subtype: None,
                 }]
             }
@@ -1189,7 +1191,7 @@ fn link_causes(
                 operation,
                 code: open.code,
                 catalog: open.cause.catalog_code(),
-                denial: None,
+                stop: None,
                 subtype: None,
             }],
         },
@@ -1210,7 +1212,7 @@ fn model_cause(operation: DeclarationKey, model: &ModelRefusal) -> DispatchLinkC
         operation,
         code: model.code,
         catalog: model.catalog_code(),
-        denial: model.cause.denial(),
+        stop: model.cause.stop_record(),
         subtype: None,
     }
 }
@@ -1222,7 +1224,7 @@ fn invariant(operation: DeclarationKey) -> DispatchLinkCause {
         operation,
         code: Code::RuntimeInvariant,
         catalog: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-        denial: None,
+        stop: None,
         subtype: None,
     }
 }

@@ -253,13 +253,19 @@ impl SolverResult {
     ) -> Result<TerminalValue, HybridReplayRefusal> {
         Ok(match &self.outcome {
             SolverOutcome::Stopped(SolverStop::Time) => {
-                TerminalValue::Incomplete(IncompleteCause::TimedOut)
+                TerminalValue::Incomplete(IncompleteCause::Stopped {
+                    stop: Box::new(fsl_foundation::stop_record::StopRecord::from_kernel(
+                        Stop::Cancelled {
+                            cause: filament_exact::CancelCause::Deadline,
+                        },
+                        "storage.workspace_bytes",
+                    )
+                    .expect("deadline is a common stop record")),
+                })
             }
             SolverOutcome::Stopped(SolverStop::Steps(value)) => {
-                TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::SolverSteps,
-                    value: *value,
-                    required: None,
+                TerminalValue::Incomplete(IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::SolverSteps.stop_record(*value, None)),
                 })
             }
             SolverOutcome::NoInitialState => {

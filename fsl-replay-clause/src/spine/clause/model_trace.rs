@@ -36,7 +36,7 @@ use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedSite,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceEnd, ModelTraceRefusal, ModelTraceRun,
 };
@@ -700,10 +700,9 @@ pub(super) fn expansion_stop(
     ctx: &EvalContext<'_>,
 ) -> ClauseDisposition {
     if let Some(ExpansionLimit::MaxCandidates) = stop.limit {
-        return ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: max_candidates,
-        }));
+        return ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(
+            ModelCheckLimit::MaxCandidates.stop_record(max_candidates, None),
+        ));
     }
     match stop.kernel {
         Some(kernel) => super::temporal::carried_stop(ctx, *kernel),
@@ -892,9 +891,9 @@ mod tests {
         else {
             panic!("a stop at the candidate bound is a limit");
         };
-        assert_eq!(reached.limit.as_str(), "max_candidates");
-        assert_eq!(reached.limit.setting(), "expansion.max_candidates");
-        assert_eq!(reached.value, 7);
+        assert_eq!(reached.setting, Some("expansion.max_candidates"));
+        assert_eq!(reached.bound, Some(7));
+        assert_eq!(reached.needed, None);
     }
 
     /// A stop that names no bound is a fault, never a completed run.

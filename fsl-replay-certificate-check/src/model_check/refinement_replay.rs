@@ -71,7 +71,8 @@ use crate::refinement::{
     RefinementSystems, RowClockStep, StepVerdict, Taken, Undetermined,
 };
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 mod subject;
 mod initial_hypotheses;
 mod concrete;
@@ -95,7 +96,7 @@ pub enum ProtocolAssumptionReplaySettlement {
     /// Replay disagreed with the typed witness.
     Inconclusive(DisagreementCause),
     /// A replay expansion reached a caller limit.
-    Stopped(ReachedLimit),
+    Stopped(StopRecord),
 }
 
 /// The contract-operation key a protocol-expansion `undecided_locus` names,
@@ -528,7 +529,7 @@ type InitialClosure = (
 /// Why the initial closure of an assumption witness ended without a path.
 enum InitialClosureStop {
     /// The replay's transition or retained-byte allowance ran out.
-    Limit(ReachedLimit),
+    Limit(StopRecord),
     /// A cancel or deadline stopped the run; it decides nothing. The
     /// route's cancel handle names the cause.
     Cancelled,
@@ -945,7 +946,7 @@ enum Found {
     /// A check could not decide.
     Undetermined,
     /// A budget stopped a check.
-    Stopped(ReachedLimit),
+    Stopped(StopRecord),
 }
 
 /// FR-145: replay `payload` against the checked declaration and subject
@@ -1435,15 +1436,9 @@ fn settle_timed_continuation(
             RefinementTraceSettlement::Inconclusive(disagreement(Category::Success))
         }
         Ok(Closure::Stopped { states, .. }) => RefinementTraceSettlement::Stopped(if states {
-            ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: widen(exploration.max_states),
-            }
+            ModelCheckLimit::MaxStates.stop_record(widen(exploration.max_states), None)
         } else {
-            ReachedLimit {
-                limit: ModelCheckLimit::MaxTransitions,
-                value: widen(exploration.max_transitions),
-            }
+            ModelCheckLimit::MaxTransitions.stop_record(widen(exploration.max_transitions), None)
         }),
         Err(_) => RefinementTraceSettlement::Inconclusive(no_value_cause()),
     })
@@ -2973,7 +2968,7 @@ enum Enabledness {
     /// A contract conjunction of the abstract model was undecided.
     Undecided,
     /// A budget stopped the expansion.
-    Stopped(ReachedLimit),
+    Stopped(StopRecord),
 }
 
 /// The abstract constraints a replayed candidate run must satisfy: the first

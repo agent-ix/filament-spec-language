@@ -9,6 +9,7 @@
 //! deterministic and says so through [`StopCause::class`].
 
 use alloc::{string::String, vec::Vec};
+use core::hash::{Hash, Hasher};
 
 use filament_exact::{CancelCause, LimitKind, Location, Needed, PhysicalStop, Stop};
 use ix_trace_rs::implements;
@@ -165,6 +166,17 @@ pub struct StopNeeded {
     pub unit: StopUnit,
 }
 
+impl Hash for StopNeeded {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self.amount {
+            Needed::Exact(amount) => (0_u8, amount).hash(state),
+            Needed::AtLeast(amount) => (1_u8, amount).hash(state),
+            Needed::Unrepresentable => 2_u8.hash(state),
+        }
+        self.unit.hash(state);
+    }
+}
+
 /// A named call frame of the evaluator at the moment of a stop.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct CallFrame {
@@ -225,6 +237,18 @@ impl PartialEq for StopRecord {
 
 impl Eq for StopRecord {}
 
+impl Hash for StopRecord {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.cause.hash(state);
+        self.setting.hash(state);
+        self.bound.hash(state);
+        self.needed.hash(state);
+        self.location.hash(state);
+        self.call_stack.hash(state);
+        self.position.hash(state);
+    }
+}
+
 /// A borrowed FR-286 wire view of a [`StopRecord`].
 ///
 /// `filament-exact::Location` has no generic Serde form. Supply the caller's
@@ -237,6 +261,42 @@ pub struct StopRecordWire<'a, Where, Project> {
 }
 
 impl StopRecord {
+    /// Construct the common record for a named discrete search bound.
+    ///
+    /// `needed` is the count that the refused visit would have reached. A
+    /// count larger than FR-286's `u64` wire range is represented as a lower
+    /// bound, since at least `u64::MAX` visits were needed.
+    #[must_use]
+    pub fn search_limit(setting: &'static str, bound: u64, needed: u128) -> Self {
+        Self::named_limit(StopCause::SearchLimit, setting, bound, needed, StopUnit::Count)
+    }
+
+    /// Construct the common record for a named bound with an explicit cause
+    /// and unit. `needed` is the measured size or attempted count at refusal.
+    #[must_use]
+    pub fn named_limit(
+        cause: StopCause,
+        setting: &'static str,
+        bound: u64,
+        needed: u128,
+        unit: StopUnit,
+    ) -> Self {
+        let amount = if needed <= u128::from(u64::MAX) {
+            Needed::Exact(needed as u64)
+        } else {
+            Needed::AtLeast(u64::MAX)
+        };
+        Self::limit(
+            cause,
+            setting,
+            bound,
+            StopNeeded {
+                amount,
+                unit,
+            },
+        )
+    }
+
     /// Project this record to its FR-286 JSON wire shape.
     ///
     /// The projection is applied to the primary location and every call-frame
@@ -357,6 +417,21 @@ mod wire_tests {
         assert_eq!(wire["position"]["index"], "3");
         assert_eq!(wire["steps"], "19");
     }
+
+    #[test]
+    fn named_search_limit_has_the_common_stop_shape() {
+        let record = StopRecord::search_limit("model.declaration_records", 1010, 1011);
+        assert_eq!(record.cause, StopCause::SearchLimit);
+        assert_eq!(record.setting, Some("model.declaration_records"));
+        assert_eq!(record.bound, Some(1010));
+        assert_eq!(
+            record.needed,
+            Some(StopNeeded {
+                amount: Needed::Exact(1011),
+                unit: StopUnit::Count,
+            })
+        );
+    }
 }
 
 /// The setting a stop names for the live-frame bound.
@@ -440,7 +515,7 @@ impl StopRecord {
     /// Returns [`NotAStop`] for `Semantic`, `Physical::Allocation` and
     /// `Physical::Capacity`.
     #[implements("FR-255-AC-1", "FR-286-AC-5")]
-    pub(crate) fn from_kernel(stop: Stop, storage_setting: &'static str) -> Result<Self, NotAStop> {
+    pub fn from_kernel(stop: Stop, storage_setting: &'static str) -> Result<Self, NotAStop> {
         match stop {
             Stop::ValueLimit {
                 limit,

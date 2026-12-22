@@ -34,7 +34,8 @@ use fsl_replay_base::model_check::hyper_smt_outcome::{
     HyperSmtOutcome, HyperSmtResult, ProductMember,
 };
 use fsl_replay_base::model_check::outcome::UndecidedCauseExt as _;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::witness::FamilyPayload;
 use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
 use fsl_replay_certificate_check::model_check::hyper_replay::{
@@ -125,7 +126,6 @@ pub struct HyperRecord {
     /// Each limit of the run, FR-126's and FR-184's, with the value it used.
     pub(crate) limits: [UsedLimit; 5],
     /// The limit the run reached, when one stopped it.
-    pub(crate) limit_reached: Option<ReachedLimit>,
     /// The count a counted budget reached (FR-184): one past its value.
     pub(crate) count: Option<u64>,
     /// The counterexample a `refuted` record carries.
@@ -181,8 +181,11 @@ impl HyperRecord {
         &self.limits
     }
     /// The original reached limit.
-    pub fn limit_reached(&self) -> Option<ReachedLimit> {
-        self.limit_reached
+    pub fn stop(&self) -> Option<&StopRecord> {
+        match &self.value {
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => Some(stop),
+            _ => None,
+        }
     }
     /// The counted budget's reached count.
     pub fn count(&self) -> Option<u64> {
@@ -325,7 +328,7 @@ pub enum HyperSettleRefusal {
     #[error("the limit {} does not bound an SMT query", .limit.as_str())]
     LimitNotApplicable {
         /// The non-applicable limit.
-        limit: ModelCheckLimit,
+        limit: StopRecord,
     },
     /// FR-315 refused an EN-2 query for an HP-2 item.
     #[error("an HP-2 item has no SMT query of kind `{kind}`")]
@@ -686,12 +689,7 @@ fn settle_hyper_check_with(
                         fsl_replay_certificate_check::certificate::product::ProductClosureCheck::Stopped { cause, tuple } => {
                             count = tuple.map(|detail| detail.count);
                             let reached = match &cause {
-                                IncompleteCause::LimitReached { limit, value, .. } => {
-                                    Some(ReachedLimit {
-                                        limit: *limit,
-                                        value: *value,
-                                    })
-                                }
+                                IncompleteCause::Stopped { stop } => Some((**stop).clone()),
                                 _ => None,
                             };
                             stopped = Some(row_stopped_run(cause, reached));
@@ -796,9 +794,7 @@ fn settle_hyper_check_with(
             HyperOutcome::Undecided { cause, .. } => row_inconclusive(cause.inconclusive()),
             HyperOutcome::Stopped { .. } => {
                 let HyperOutcome::Stopped {
-                    cause,
-                    limit,
-                    count: reached,
+                    stop,
                     ..
                 } = outcome
                     .take()
@@ -806,8 +802,14 @@ fn settle_hyper_check_with(
                 else {
                     unreachable!("the selected stopped outcome owns its cause")
                 };
-                count = reached;
-                row_stopped_run(cause, limit)
+                count = stop
+                    .needed
+                    .map(|needed| match needed.amount {
+                        filament_exact::Needed::Exact(value)
+                        | filament_exact::Needed::AtLeast(value) => value,
+                        filament_exact::Needed::Unrepresentable => u64::MAX,
+                    });
+                row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop))
             }
         })
     })();
@@ -858,7 +860,6 @@ fn settle_hyper_check_with(
             depth,
             covers,
             limits: used(limits, requested),
-            limit_reached: row.limit_reached,
             count,
             counterexample,
         },
@@ -1016,9 +1017,9 @@ pub fn settle_hyper_smt(
                         Ok(ModelTraceObservation::FamilyIncompleteShared(cause)) => {
                             shared_family_row(cause)
                         }
-                        Ok(ModelTraceObservation::Stopped { reached, count }) => {
+                        Ok(ModelTraceObservation::Stopped { stop, count }) => {
                             replay_count = count;
-                            row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
+                            row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop))
                         }
                         Err(refusal) => replay_refused_row(refusal, ctx)?,
                     }
@@ -1031,19 +1032,27 @@ pub fn settle_hyper_smt(
                 HyperSmtResult::Unknown { depth, .. } => {
                     row_inconclusive(InconclusiveCause::InductionNotClosed { depth: *depth })
                 }
-                HyperSmtResult::TimedOut { .. } => row_incomplete(IncompleteCause::TimedOut, None),
+                HyperSmtResult::TimedOut { .. } => row_incomplete(IncompleteCause::Stopped {
+                    stop: Box::new(crate::settling::cancellation_stop(
+                        filament_exact::CancelCause::Deadline,
+                    )),
+                }),
                 HyperSmtResult::LimitStopped { limit, .. } => {
-                    if !matches!(
-                        limit.limit,
-                        ModelCheckLimit::SmtMaxSolverSteps | ModelCheckLimit::SmtMaxSolverTime
-                    ) {
-                        return Err(HyperSettleRefusal::LimitNotApplicable { limit: limit.limit });
+                    if ![ModelCheckLimit::SmtMaxSolverSteps, ModelCheckLimit::SmtMaxSolverTime]
+                        .into_iter()
+                        .any(|kind| limit.setting == Some(kind.setting().name()))
+                    {
+                        return Err(HyperSettleRefusal::LimitNotApplicable {
+                            limit: limit.clone(),
+                        });
                     }
-                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(*limit))
+                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(limit))
                 }
                 HyperSmtResult::BackendFault { .. } => row_failed(),
                 HyperSmtResult::Cancelled { source, .. } => {
-                    row_incomplete(IncompleteCause::Cancelled { source: *source }, None)
+                    row_incomplete(IncompleteCause::Stopped {
+                        stop: Box::new(crate::settling::cancellation_stop(*source)),
+                    })
                 }
                 HyperSmtResult::EncodingRefused { refusal } => encoding_refusal(refusal, ctx)?,
             },
@@ -1060,7 +1069,6 @@ pub fn settle_hyper_smt(
         depth: depth_record,
         covers: covers_record,
         limits: used(&request.limits, request.requested),
-        limit_reached: row.limit_reached,
         count: replay_count,
         counterexample: row_counterexample,
     })
@@ -1141,10 +1149,7 @@ fn encoding_refusal(
                 Measure::Candidates => ModelCheckLimit::SmtEncodingMaxCandidates,
                 Measure::ScriptBytes => ModelCheckLimit::SmtEncodingMaxScriptBytes,
             };
-            let reached = ReachedLimit {
-                limit: limit_kind,
-                value: *limit,
-            };
+            let reached = limit_kind.stop_record(*limit, None);
             Ok(row_stopped_run(
                 IncompleteCause::ResourceExhausted,
                 Some(reached),
@@ -1388,7 +1393,6 @@ mod shared_family_tests {
         assert_eq!(Arc::strong_count(&cause), 1);
         let row = shared_family_row(cause);
         assert_eq!(row.execution, Execution::ResourceIncomplete);
-        assert_eq!(row.limit_reached, None);
         let TerminalValue::Incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause)) =
             row.value.native_value()
         else {

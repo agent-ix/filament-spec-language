@@ -72,16 +72,20 @@ pub(super) fn settle_value_outcome(
             TerminalRecord::incomplete(
                 index,
                 backend,
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ValueCheckMaxCases,
-                    value,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::ValueCheckMaxCases.stop_record(value, None)),
                 },
             ),
             None,
         ),
         ValueOutcome::Stopped(Stop::Cancelled(source)) => (
-            TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::Stopped {
+                    stop: Box::new(crate::settling::cancellation_stop(source)),
+                },
+            ),
             None,
         ),
         ValueOutcome::Stopped(Stop::Stopped(stop)) => (
@@ -92,11 +96,12 @@ pub(super) fn settle_value_outcome(
             TerminalRecord::incomplete(
                 index,
                 backend,
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::from_setting(limit.setting())
-                        .unwrap_or(ModelCheckLimit::ValueCheckMaxCases),
-                    value: limit.configured_bound(),
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(
+                        ModelCheckLimit::from_setting(limit.setting())
+                            .unwrap_or(ModelCheckLimit::ValueCheckMaxCases)
+                            .stop_record(limit.configured_bound(), None),
+                    ),
                 },
             ),
             None,

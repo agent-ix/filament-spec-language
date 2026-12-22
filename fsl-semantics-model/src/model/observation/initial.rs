@@ -332,7 +332,7 @@ pub(crate) fn observe_state(
     observe_state_with_budget(views, types, state, identity, facts, bounds, storage).map_err(
         |error| match error {
             ObservationPreparationError::Native(failure) => failure,
-            ObservationPreparationError::Stopped(stop) => AdmissionFailure::Stopped(stop),
+            ObservationPreparationError::Stopped(stop) => AdmissionFailure::stopped(stop),
             ObservationPreparationError::ObjectClosure(refusal) => {
                 super::document::map_environment_refusal(refusal)
             }

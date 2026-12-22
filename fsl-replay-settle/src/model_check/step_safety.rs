@@ -188,7 +188,9 @@ pub fn certify_step_records<'r, 'p>(
         }
         Some(Ok(SmtProofCheck::Kernel(stop))) => {
             let cause = match stop {
-                Stop::Cancelled { cause } => IncompleteCause::Cancelled { source: cause },
+                Stop::Cancelled { cause } => IncompleteCause::Stopped {
+                    stop: Box::new(crate::settling::cancellation_stop(cause)),
+                },
                 stop => match ctx.portable_stop(stop, None) {
                     Ok(stop) => IncompleteCause::Stopped { stop },
                     Err(fsl_foundation::stop_record::NotAStop(stop)) => {

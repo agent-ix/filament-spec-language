@@ -483,10 +483,9 @@ fn a_native_integer_allocation_failure_stops_before_its_range_refusal() {
 
     assert!(
         matches!(
-            failed,
-            Err(RecordFailure::Stopped(Stop::Physical(
-                filament_exact::PhysicalStop::Allocation { .. }
-            )))
+            &failed,
+            Err(RecordFailure::Stopped(stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ),
         "an allocator denial stops admission: {failed:?}"
     );

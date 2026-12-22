@@ -198,18 +198,12 @@ fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
         },
         ..ModelCheckLimits::default()
     };
-    let SafetyOutcome::Stopped { cause, limit, .. } = run_with(&world, few, None, &Cancel::new())
+    let SafetyOutcome::Stopped { stop, .. } = run_with(&world, few, None, &Cancel::new())
     else {
         panic!("the run is stopped");
     };
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-    assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 5
-        })
-    );
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxStates.setting()));
+    assert_eq!(stop.bound, Some(5));
 
     let SafetyOutcome::BoundReached { depth, .. } =
         run_with(&world, ModelCheckLimits::default(), Some(2), &Cancel::new())

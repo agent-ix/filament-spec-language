@@ -286,11 +286,9 @@ fn a_partial_fair_product_settles_no_precision_budget() {
                     .expect("the fair claim settles")
                     .value()
                     .incomplete_cause(),
-                Some(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ExactProbMaxStates,
-                    value: 3,
-                    required: None
-                })
+                Some(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                        && stop.bound == Some(3)
             ),
             "{claim}: {record:#?}"
         );
@@ -316,11 +314,9 @@ fn a_fair_witness_past_the_rational_budget_stops_at_the_budget() {
                 .expect("the fair claim settles")
                 .value()
                 .incomplete_cause(),
-            Some(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxRationalBits,
-                value: 2,
-                required: None
-            })
+            Some(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxRationalBits.setting())
+                    && stop.bound == Some(2)
         ),
         "{record:#?}"
     );

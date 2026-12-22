@@ -639,11 +639,9 @@ fn the_provider_entry_keeps_each_items_index_and_settlement() {
     assert_eq!(limited.request_index(), RequestIndex::new(7));
     assert!(matches!(
         limited.value().native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
-            value: 10,
-            required: Some(required),
-        }) if required == &fixture_integer_value(23_026)
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(StatisticalLimit::MaxSamples.setting())
+                && stop.bound == Some(10)
     ));
     assert!(matches!(
         results[1],

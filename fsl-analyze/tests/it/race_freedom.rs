@@ -2291,11 +2291,9 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
     let one_state = DerivedLimits::from_settings([("max_states", 1)]).expect("a member");
     assert!(matches!(
         settled(&settle(&one_state)).1.native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(1)
     ));
 
     let bound = |record: &AnalyzeRecord| {

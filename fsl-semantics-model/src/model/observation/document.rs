@@ -1145,7 +1145,7 @@ fn find_population<'v>(
 fn node_key_fault(stop: Stop, invariant: &'static str) -> AdmissionFailure {
     match stop {
         Stop::Semantic(SemanticStop::NodeKey(_)) => fault(invariant),
-        stop => AdmissionFailure::Stopped(stop),
+        stop => AdmissionFailure::stopped(stop),
     }
 }
 
@@ -1382,7 +1382,7 @@ impl<'a> References<'a> {
                     storage,
                 ) {
                     Ok(reference) => reference,
-                    Err(AdmissionFailure::Stopped(stop)) => return Err(stop.into()),
+                    Err(AdmissionFailure::Stopped(_)) => return Err(fault("admission-stopped")),
                     Err(_) => continue,
                 };
                 admitted
@@ -1688,7 +1688,9 @@ impl<'a> References<'a> {
                             typed = Some(owner);
                             break;
                         }
-                        Err(AdmissionFailure::Stopped(stop)) => return Err(stop.into()),
+                        Err(AdmissionFailure::Stopped(stop)) => {
+                            return Err(RecordFailure::Stopped(stop))
+                        }
                         Err(_) => {}
                     }
                 }
@@ -1724,7 +1726,7 @@ impl<'a> References<'a> {
             storage,
         )
         .map_err(|error| match error {
-            IdentityError::Stopped(stop) => RecordFailure::Stopped(stop),
+            IdentityError::Stopped(stop) => RecordFailure::from(stop),
             _ => invalid().into(),
         })?;
         self.clock_references
@@ -1809,7 +1811,7 @@ fn native_integer(
         Stop::Semantic(SemanticStop::IntegerSpelling) => {
             admission_record(Code::InvalidRuntimeInput, "invalid-value").into()
         }
-        stop => RecordFailure::Stopped(stop),
+        stop => RecordFailure::from(stop),
     })
 }
 
@@ -1911,7 +1913,7 @@ fn admit_leaf(
                 Stop::Semantic(SemanticStop::Construction(_)) => {
                     admission_record(Code::InvalidRuntimeInput, "invalid-value").into()
                 }
-                stop => RecordFailure::Stopped(stop),
+                stop => RecordFailure::from(stop),
             })?;
             Ok(Value::ClockReference(place))
         }
@@ -2016,7 +2018,7 @@ pub(super) fn rational_payload(
                     .with("member", "denominator")
                     .into()
             }
-            stop => RecordFailure::Stopped(stop),
+            stop => RecordFailure::from(stop),
         },
     )
 }
@@ -2221,7 +2223,7 @@ fn admit_native(
                 Stop::Semantic(SemanticStop::Construction(refusal)) => {
                     invalid(refusal.cause, "nanoseconds").into()
                 }
-                stop => RecordFailure::Stopped(stop),
+                stop => RecordFailure::from(stop),
             })
         }
         (NativeKind::Bytes, filament_exact::ValueType::Bytes) => {
@@ -2259,7 +2261,7 @@ fn admit_native(
                             .with("member", "text")
                             .into()
                     }
-                    stop => RecordFailure::Stopped(stop),
+                    stop => RecordFailure::from(stop),
                 },
             )?;
             if value.canonical_text() != text {
@@ -4164,7 +4166,7 @@ impl<'t> PopulationValues<'t> {
                         admission_record(Code::InvalidRuntimeInput, "invalid-value")
                             .with("field", "identity"),
                     ),
-                    stop => AdmissionFailure::Stopped(stop),
+                    stop => AdmissionFailure::stopped(stop),
                 }
             })?;
         // FSpec FR-208 "Context universe key": the universe of a
@@ -4400,7 +4402,7 @@ fn object_field_values_match(
     right: &RawObject,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<bool, Stop> {
+) -> Result<bool, RecordFailure> {
     let Some(attributes) = types.attributes(effective_type.clone()) else {
         return Ok(false);
     };
@@ -4702,7 +4704,7 @@ fn admit_population_values_with_clock_shapes<'t>(
                     }
                     Ok(false) => {}
                     Err(refusal) => {
-                        return Err(match refusal.cause.denial() {
+                        return Err(match refusal.cause.stop_record() {
                             Some(denial) => super::caller_budget_refusal(&denial),
                             None => fault("conformance-walk-refused"),
                         });
@@ -6469,19 +6471,19 @@ pub(super) fn check_population_subsetting(
             },
             |left, right| {
                 super::population_document::elements_equal(left, right, bounds, storage)
-                    .map_err(AdmissionFailure::Stopped)
+                    .map_err(AdmissionFailure::stopped)
             },
             |value| {
                 fsl_foundation::diagnostic::Spelling::new(bounds, storage)
                     .value(value)
-                    .map_err(AdmissionFailure::Stopped)
+                    .map_err(AdmissionFailure::stopped)
             },
         )? {
             None => {}
             Some(AdmissionOutcome::Incomplete(incomplete)) => {
-                return Err(super::caller_budget_refusal(&incomplete.denial()));
+                return Err(super::caller_budget_refusal(&incomplete));
             }
-            Some(AdmissionOutcome::Stopped(stop)) => return Err(AdmissionFailure::Stopped(stop)),
+            Some(AdmissionOutcome::Stopped(stop)) => return Err(AdmissionFailure::stopped(stop)),
             Some(AdmissionOutcome::Refused(refusal)) => {
                 return Err(match &refusal.cause {
                     crate::model::refusal::ModelRefusalCause::SubsettingViolation {
@@ -6495,7 +6497,7 @@ pub(super) fn check_population_subsetting(
                             .with("field", subsetting.node.clone())
                             .with("subsetted", subsetted.node.clone()),
                     ),
-                    cause => match cause.denial() {
+                    cause => match cause.stop_record() {
                         Some(denial) => {
                             super::caller_budget_refusal(&denial)
                         }
@@ -6531,7 +6533,7 @@ pub(super) fn map_environment_refusal(error: ObjectClosureRefusal) -> AdmissionF
 pub(super) fn map_closure_error(error: ObjectClosureError) -> AdmissionFailure {
     match error {
         ObjectClosureError::Invalid(refusal) => map_environment_refusal(refusal),
-        ObjectClosureError::Stopped(stop) => AdmissionFailure::Stopped(stop),
+        ObjectClosureError::Stopped(stop) => AdmissionFailure::stopped(stop),
     }
 }
 

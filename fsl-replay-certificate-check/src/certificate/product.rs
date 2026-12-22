@@ -884,10 +884,8 @@ fn check(
 }
 
 fn stopped(limit: ModelCheckLimit, value: u64) -> TemporalCertificateCheck {
-    TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-        limit,
-        value,
-        required: None,
+    TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+        stop: Box::new(limit.stop_record(value, None)),
     })
 }
 
@@ -1002,10 +1000,8 @@ impl<'r, 's> Product<'r, 's> {
         };
         result.map_err(|error| match error {
             fsl_eval::automaton::AutomatonError::StateLimit { limit } => {
-                ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::MaxAutomatonStates,
-                    value: limit,
-                    required: None,
+                ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::MaxAutomatonStates.stop_record(limit, None)),
                 })
             }
             fsl_eval::automaton::AutomatonError::Cancelled(_) => match exec.poll() {
@@ -1061,10 +1057,8 @@ fn product_stop(
     use fsl_eval::hyper::HyperProductHalt;
     let clause = request.hyper_clause()?;
     let stopped = |limit, value| {
-        ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
+        ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(limit.stop_record(value, None)),
         })
     };
     Ok(
@@ -1099,7 +1093,13 @@ fn product_stop(
             }
             HyperProductHalt::Stopped(stop) => kernel_refusal(probe, stop),
             HyperProductHalt::Cancelled(source) => {
-                ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source })
+                ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+                    stop: Box::new(fsl_foundation::stop_record::StopRecord::from_kernel(
+                        filament_exact::Stop::Cancelled { cause: source },
+                        "storage.workspace_bytes",
+                    )
+                    .expect("cancellation is a common stop record")),
+                })
             }
             HyperProductHalt::Expansion { component, stop } => match (stop.kernel, stop.limit) {
                 (Some(kernel), _) => kernel_refusal(probe, *kernel),

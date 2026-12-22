@@ -895,11 +895,9 @@ fn merged_draws_expand_into_actual_vectors_with_a_witness_storage_limit() {
     .remove(0);
     assert!(matches!(
         &(record.terminal().unwrap().value()),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxWitnessPaths.setting())
+                && stop.bound == Some(1)
     ));
     assert!(record.probabilistic_counterexample.is_none());
 }
@@ -966,11 +964,9 @@ fn fix_round_producer_path_exhaustion_settles_incomplete_without_evidence() {
             .terminal()
             .expect("producer exhaustion must settle an incomplete terminal record")
             .value()),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
-            value: 0,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxWitnessPaths.setting())
+                && stop.bound == Some(0)
     ));
     assert!(record.probabilistic_counterexample.is_none());
     assert!(record.exact_probabilistic.is_none());

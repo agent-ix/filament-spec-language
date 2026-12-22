@@ -6,7 +6,8 @@ use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
 use crate::TerminalRecord;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::*;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::trace;
 
 fn storage(bytes: u64) -> filament_exact::StorageBudget {
@@ -29,7 +30,7 @@ fn report(value: TerminalValue) -> crate::model_check::graph_settle::StateGraphR
             (ModelCheckLimit::MaxTransitions, 13),
             (ModelCheckLimit::MaxAutomatonStates, 17),
         ],
-        limit_reached: Some(ReachedLimit {
+        limit_reached: Some(StopRecord {
             limit: ModelCheckLimit::MaxStates,
             value: 11,
         }),
@@ -59,7 +60,7 @@ fn assert_metadata(record: &crate::model_check::graph_settle::StateGraphRecord) 
     );
     assert!(matches!(
         record.limit_reached,
-        Some(ReachedLimit {
+        Some(StopRecord {
             limit: ModelCheckLimit::MaxStates,
             value: 11
         })

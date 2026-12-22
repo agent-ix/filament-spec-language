@@ -875,10 +875,8 @@ type Step<T, O> = Result<T, Halt<O>>;
 /// The verdict of a check whose rebuilt claim automaton reached
 /// `max_automaton_states`, `limit`.
 fn automaton_stop(limit: u64) -> ZoneCertificateVerdict {
-    ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
-        limit: ModelCheckLimit::MaxAutomatonStates,
-        value: limit,
-        required: None,
+    ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+        stop: Box::new(ModelCheckLimit::MaxAutomatonStates.stop_record(limit, None)),
     })
 }
 
@@ -937,10 +935,8 @@ fn timed_halt<O>(stop: TimedStop, exec: &(impl Settle + ?Sized)) -> Halt<O> {
     };
     match stop {
         TimedStop::MaxClocks { max_clocks } => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxClocks,
-                value: max_clocks,
-                required: None,
+            IncompleteCause::Stopped {
+                stop: Box::new(ModelCheckLimit::MaxClocks.stop_record(max_clocks, None)),
             },
         )),
         TimedStop::Expansion(stop) => match exec.poll_route() {
@@ -2295,10 +2291,14 @@ impl LivenessWork {
             .filter(|&work| work <= self.limit)
         else {
             return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ZoneMaxCheckWork,
-                    value: self.limit,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::ZoneMaxCheckWork.stop_record(
+                        self.limit,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(self.used as u64),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 },
             )));
         };
@@ -2415,10 +2415,14 @@ impl<O> Checker<'_, '_, '_, '_, O> {
         let read = self.read.get().saturating_add(count);
         if read > self.max_edges {
             return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::CertificateMaxEdges,
-                    value: self.max_edges,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::CertificateMaxEdges.stop_record(
+                        self.max_edges,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(read),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 },
             )));
         }
@@ -2443,10 +2447,8 @@ impl<O> Checker<'_, '_, '_, '_, O> {
     fn budgets(&self, limits: CertificateCheckLimits) -> Step<(), O> {
         let stop = |limit, value| {
             Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit,
-                    value,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(limit.stop_record(value, None)),
                 },
             )))
         };
@@ -4235,10 +4237,8 @@ impl<O> Checker<'_, '_, '_, '_, O> {
                 Err(stop) => stop.into(),
             }),
             StepVerdict::Stopped(reached) => Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: reached.limit,
-                    value: reached.value,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(reached),
                 },
             ))),
             StepVerdict::Fault(_) => Err(fault(CheckerFault::RefinementStep)),

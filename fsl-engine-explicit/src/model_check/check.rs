@@ -161,7 +161,8 @@ use fsl_replay_base::proof_result::proof_certificate::{
     ClosureCertificate, ProductStateRef, ProofCertificate,
 };
 use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
-use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -594,8 +595,16 @@ pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
 enum Finish {
     Violated(Box<Violation>),
     Undecided(UndecidedCause),
-    Stopped(Box<IncompleteCause>, Option<ReachedLimit>),
+    Incomplete(IncompleteCause),
+    Stopped(Box<StopRecord>),
     Memory(MemoryCause),
+}
+
+fn cancelled_stop(source: filament_exact::CancelCause) -> Box<StopRecord> {
+    Box::new(
+        StopRecord::from_kernel(Stop::Cancelled { cause: source }, "model.check")
+            .expect("a cancellation is a stop"),
+    )
 }
 
 /// A violation: its kind, the node it is at, and the `over` binding the
@@ -614,8 +623,8 @@ impl Finish {
     fn yields_to_refutation(&self) -> bool {
         match self {
             Self::Violated(_) => false,
-            Self::Stopped(cause, _) => !matches!(**cause, IncompleteCause::Cancelled { .. }),
-            Self::Undecided(_) | Self::Memory(_) => true,
+            Self::Stopped(stop) => stop.cause != fsl_foundation::stop_record::StopCause::Cancelled,
+            Self::Undecided(_) | Self::Incomplete(_) | Self::Memory(_) => true,
         }
     }
 
@@ -2545,9 +2554,8 @@ fn construction_refusal(
             stats: RunStats::default(),
         }),
         ProtocolRefusal::InitialStop(stop) => expansion_stopped(stop.clone(), ctx, max_candidates)?
-            .map(|(cause, limit)| ModelCheckOutcome::Stopped {
-                cause,
-                limit,
+            .map(|stop| ModelCheckOutcome::Stopped {
+                stop,
                 stats: RunStats::default(),
             })
             .ok_or(ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop))),
@@ -2736,7 +2744,7 @@ pub(super) fn expansion_stopped(
     stop: ExpansionStop,
     ctx: &EvalContext<'_>,
     max_candidates: u64,
-) -> Result<Option<(IncompleteCause, Option<ReachedLimit>)>, ModelCheckRefusal> {
+) -> Result<Option<StopRecord>, ModelCheckRefusal> {
     if let Some(requested) = stop.allocation_requested {
         return Err(EncodingRefusal::Allocation { requested }.into());
     }
@@ -2745,23 +2753,17 @@ pub(super) fn expansion_stopped(
         // route's own stop record; a semantic or physical kernel stop is
         // carried unchanged in the refusal.
         return match exec::record(ctx, kernel.clone()) {
-            Ok(record) => Ok(Some(exec::incomplete(record))),
+            Ok(record) => Ok(Some(*record)),
             Err(_) => Err(ModelCheckRefusal::StateUnobservable(stop)),
         };
     }
     match stop.limit {
-        Some(ExpansionLimit::MaxCandidates) => Ok(Some((
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: max_candidates,
-            }),
-        ))),
-        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
-            Ok(Some((IncompleteCause::ResourceExhausted, None)))
-        }
+        Some(ExpansionLimit::MaxCandidates) => Ok(Some(
+            ModelCheckLimit::MaxCandidates.stop_record(max_candidates, None),
+        )),
+        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => Ok(None),
         None if stop.is_internal_failure() => Ok(None),
-        None => Ok(Some((IncompleteCause::ResourceExhausted, None))),
+        None => Ok(None),
     }
 }
 
@@ -2809,10 +2811,8 @@ pub(super) fn settle_stop<T: SubjectTransition>(
     };
     match exec::record(ctx, stop) {
         Ok(record) => {
-            let (cause, limit) = exec::incomplete(record);
             Ok(ModelCheckOutcome::Stopped {
-                cause,
-                limit,
+                stop: *record,
                 stats: RunStats::default(),
             })
         }
@@ -3112,10 +3112,9 @@ fn check_reduced<'a>(
                             counterexample: Box::new(counterexample),
                             stats: total,
                         }),
-                        Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                        Err(Halt::Finish(Finish::Stopped(stop))) => {
                             Ok(ModelCheckOutcome::Stopped {
-                                cause: *cause,
-                                limit,
+                                stop: *stop,
                                 stats: total,
                             })
                         }
@@ -3124,6 +3123,9 @@ fn check_reduced<'a>(
                                 cause,
                                 stats: total,
                             })
+                        }
+                        Err(Halt::Finish(Finish::Incomplete(cause))) => {
+                            Ok(ModelCheckOutcome::Incomplete { cause, stats: total })
                         }
                         Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
                             cause,
@@ -3139,9 +3141,11 @@ fn check_reduced<'a>(
                     cause,
                     stats: total,
                 }),
-                Halt::Finish(Finish::Stopped(cause, limit)) => Ok(ModelCheckOutcome::Stopped {
-                    cause: *cause,
-                    limit,
+                Halt::Finish(Finish::Incomplete(cause)) => {
+                    Ok(ModelCheckOutcome::Incomplete { cause, stats: total })
+                }
+            Halt::Finish(Finish::Stopped(stop)) => Ok(ModelCheckOutcome::Stopped {
+                stop: *stop,
                     stats: total,
                 }),
                 Halt::Finish(Finish::Memory(cause)) => Ok(ModelCheckOutcome::Memory {
@@ -3157,10 +3161,9 @@ fn check_reduced<'a>(
                             counterexample: Box::new(counterexample),
                             stats: total,
                         }),
-                        Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                        Err(Halt::Finish(Finish::Stopped(stop))) => {
                             Ok(ModelCheckOutcome::Stopped {
-                                cause: *cause,
-                                limit,
+                                stop: *stop,
                                 stats: total,
                             })
                         }
@@ -3169,6 +3172,9 @@ fn check_reduced<'a>(
                                 cause,
                                 stats: total,
                             })
+                        }
+                        Err(Halt::Finish(Finish::Incomplete(cause))) => {
+                            Ok(ModelCheckOutcome::Incomplete { cause, stats: total })
                         }
                         Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
                             cause,
@@ -3801,20 +3807,15 @@ pub(super) fn precheck(
         Ok(closed) => closed,
         Err(reduce::ClosureRefusal::OverBudget) => {
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxStates,
-                    value: widen(max_states),
-                }),
+                stop: ModelCheckLimit::MaxStates.stop_record(widen(max_states), None),
                 stats: initial_admission_stats(system),
             }));
         }
         Err(reduce::ClosureRefusal::Stopped(stop)) => {
-            let (cause, limit) = expansion_stopped(stop, ctx, system.max_candidates())?
+            let stop = expansion_stopped(stop, ctx, system.max_candidates())?
                 .ok_or_else(|| fault("model-expansion-invariant"))?;
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
-                cause,
-                limit,
+                stop,
                 stats: initial_admission_stats(system),
             }));
         }
@@ -4817,27 +4818,20 @@ where
         let cancel = ctx.bounds().cancel();
         if cancel.poll() {
             if let Some(source) = cancel.cause() {
-                return Err(Finish::Stopped(
-                    Box::new(IncompleteCause::Cancelled { source }),
-                    None,
-                ));
+                return Err(Finish::Stopped(cancelled_stop(source)));
             }
         }
         Ok(())
     }
 
     fn stopped(limit: ModelCheckLimit, value: u64) -> Finish {
-        Finish::Stopped(
-            Box::new(IncompleteCause::ResourceExhausted),
-            Some(ReachedLimit { limit, value }),
-        )
+        Finish::Stopped(Box::new(limit.stop_record(value, None)))
     }
 
     /// The finish a stop record settles: an interruption, a named bound, or
     /// the route's own record of any other bound.
     fn stopped_by(record: Box<StopRecord>) -> Finish {
-        let (cause, limit) = exec::incomplete(record);
-        Finish::Stopped(Box::new(cause), limit)
+        Finish::Stopped(record)
     }
 
     /// The halt a kernel stop settles: the route's stop record for a bound or
@@ -4876,7 +4870,7 @@ where
             )
             .into()),
             Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
-                Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
+                Err(Finish::Stopped(cancelled_stop(source)).into())
             }
             // A kernel stop stays the stop it is; the entry settles it.
             Err(AtomReadingCacheStop::Budget(BudgetStop::Kernel(stop))) => {
@@ -4897,7 +4891,7 @@ where
                 Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit).into()
             }
             AutomatonError::Cancelled(source) => {
-                Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into()
+                Finish::Stopped(cancelled_stop(source)).into()
             }
             AutomatonError::AtomOutOfRange { .. }
             | AutomatonError::UnknownState { .. }
@@ -5000,10 +4994,9 @@ where
                     let counterexample = match self.counterexample(kind, at, binding, ctx) {
                         Ok(counterexample) => counterexample,
                         Err(Halt::Refusal(refusal)) => return Err(refusal),
-                        Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                        Err(Halt::Finish(Finish::Stopped(stop))) => {
                             return Ok(ModelCheckOutcome::Stopped {
-                                cause: *cause,
-                                limit,
+                                stop: *stop,
                                 stats: self.stats(),
                             });
                         }
@@ -5128,9 +5121,12 @@ where
                 cause,
                 stats: self.stats(),
             }),
-            Err(Halt::Finish(Finish::Stopped(cause, limit))) => Ok(ModelCheckOutcome::Stopped {
-                cause: *cause,
-                limit,
+            Err(Halt::Finish(Finish::Incomplete(cause))) => Ok(ModelCheckOutcome::Incomplete {
+                cause,
+                stats: self.stats(),
+            }),
+            Err(Halt::Finish(Finish::Stopped(stop))) => Ok(ModelCheckOutcome::Stopped {
+                stop: *stop,
                 stats: self.stats(),
             }),
             Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
@@ -5142,10 +5138,9 @@ where
                 let counterexample = match self.counterexample(kind, at, binding, ctx) {
                     Ok(counterexample) => counterexample,
                     Err(Halt::Refusal(refusal)) => return Err(refusal),
-                    Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                    Err(Halt::Finish(Finish::Stopped(stop))) => {
                         return Ok(ModelCheckOutcome::Stopped {
-                            cause: *cause,
-                            limit,
+                            stop: *stop,
                             stats: self.stats(),
                         });
                     }
@@ -5171,10 +5166,9 @@ where
         let counterexample = match self.counterexample(kind, at, binding, ctx) {
             Ok(counterexample) => counterexample,
             Err(Halt::Refusal(refusal)) => return Err(refusal),
-            Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+            Err(Halt::Finish(Finish::Stopped(stop))) => {
                 return Ok(ModelCheckOutcome::Stopped {
-                    cause: *cause,
-                    limit,
+                    stop: *stop,
                     stats: self.stats(),
                 });
             }
@@ -5392,11 +5386,10 @@ where
                         Failure::VariantDidNotDecrease => LoopProofFailure::VariantDidNotDecrease,
                         Failure::VariantBelowFloor => LoopProofFailure::VariantBelowFloor,
                         Failure::FamilyIncomplete(cause) => {
-                            return Err(Finish::Stopped(
-                                Box::new(IncompleteCause::SharedFamilySemanticIncomplete(
+                            return Err(Finish::Incomplete(
+                                IncompleteCause::SharedFamilySemanticIncomplete(
                                     std::sync::Arc::clone(cause),
-                                )),
-                                None,
+                                ),
                             )
                             .into());
                         }
@@ -5740,9 +5733,8 @@ where
                 stats: self.stats(),
             }),
             Err(Halt::Refusal(refusal)) => return Err(refusal),
-            Err(Halt::Finish(Finish::Stopped(cause, limit))) => Some(ModelCheckOutcome::Stopped {
-                cause: *cause,
-                limit,
+            Err(Halt::Finish(Finish::Stopped(stop))) => Some(ModelCheckOutcome::Stopped {
+                stop: *stop,
                 stats: self.stats(),
             }),
             Err(Halt::Finish(_)) => return Err(fault("a-zero-progress-search-stops-or-finds")),
@@ -5866,7 +5858,7 @@ where
             ZeroProgressError::Fairness(error) => ModelCheckRefusal::from(error).into(),
             ZeroProgressError::Cancelled => match ctx.bounds().cancel().cause() {
                 Some(source) => {
-                    Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into()
+                    Finish::Stopped(cancelled_stop(source)).into()
                 }
                 None => fault("a-cancelled-run-has-a-cause").into(),
             },
@@ -6206,11 +6198,7 @@ where
                         ));
                     }
                     Ok(ConstraintValue::FamilyIncomplete(cause)) => {
-                        return Err(Finish::Stopped(
-                            Box::new(IncompleteCause::FamilySemanticIncomplete(cause)),
-                            None,
-                        )
-                        .into());
+                        return Err(Finish::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)).into());
                     }
                     Err(stop) => return Err(self.expansion_stop(stop, ctx)),
                 }
@@ -6384,7 +6372,7 @@ where
             )
             .into()),
             Err(BudgetStop::Cancelled(source)) => {
-                Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
+                Err(Finish::Stopped(cancelled_stop(source)).into())
             }
             // A kernel stop stays the stop it is; the entry settles it.
             Err(BudgetStop::Kernel(stop)) => Err(stopped_refusal(stop).into()),
@@ -6882,11 +6870,7 @@ where
                 ))
             }
             Ok(ConstraintValue::FamilyIncomplete(cause)) => {
-                return Err(Finish::Stopped(
-                    Box::new(IncompleteCause::FamilySemanticIncomplete(cause)),
-                    None,
-                )
-                .into());
+                return Err(Finish::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)).into());
             }
             Err(stop) => return Err(self.expansion_stop(stop, ctx)),
         };
@@ -6976,7 +6960,7 @@ where
         #[cfg(test)]
         WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
         match expansion_stopped(stop, ctx, self.max_candidates) {
-            Ok(Some((cause, limit))) => Finish::Stopped(Box::new(cause), limit).into(),
+            Ok(Some(stop)) => Finish::Stopped(Box::new(stop)).into(),
             Ok(None) => fault("model-expansion-invariant").into(),
             Err(refusal) => refusal.into(),
         }

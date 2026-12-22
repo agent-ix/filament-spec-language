@@ -484,11 +484,9 @@ fn a_state_limit_leaves_both_loop_items_incomplete_naming_it() {
         assert!(
             matches!(
                 value,
-                TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::MaxStates,
-                    value: 1,
-                    required: None,
-                })
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                        && stop.bound == Some(1)
             ),
             "{kind:?}: {value:?}"
         );

@@ -58,12 +58,9 @@ fn dense_zeno_counts_late_clock_assignments_against_the_original_work_bound() {
     assert!(matches!(
         run(&short, &exec),
         Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ZoneMaxCheckWork,
-                value,
-                required: None,
-            }
-        ))) if value == bound
+            IncompleteCause::Stopped { stop }
+        ))) if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting().name())
+            && stop.bound == Some(bound)
     ));
 
     // Both states bound the clock, but the cycle assigns it.

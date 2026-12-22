@@ -1185,21 +1185,22 @@ impl ModelRefusalCause {
 
     /// The named caller limit, when this refusal is a reached walk ceiling
     /// or intake size limit.
-    pub fn denial(&self) -> Option<fsl_foundation::diagnostic::BudgetDenial> {
-        use fsl_foundation::diagnostic::BudgetDenial;
+    pub fn stop_record(&self) -> Option<fsl_foundation::stop_record::StopRecord> {
         match self {
             Self::AncestorSteps { limit, setting, .. }
-            | Self::FamilySteps { limit, setting, .. } => Some(BudgetDenial::size(
-                *setting,
-                *limit,
-                u128::from(*limit) + 1,
-            )),
+            | Self::FamilySteps { limit, setting, .. } => Some(
+                fsl_foundation::stop_record::StopRecord::search_limit(
+                    setting.name(),
+                    *limit,
+                    u128::from(*limit) + 1,
+                ),
+            ),
             Self::IntakeLimitExceeded {
                 limit,
                 bound,
                 actual,
-            } => Some(BudgetDenial::size(
-                limit.setting(),
+            } => Some(fsl_foundation::stop_record::StopRecord::search_limit(
+                limit.setting().name(),
                 *bound,
                 u128::from(*actual),
             )),
@@ -1227,12 +1228,10 @@ impl ModelRefusalCause {
                 ("supplied", supplied.clone()),
             ])),
             // A caller-budget ceiling (ADR-014 section 1): FR-255 Behavior 1's
-            // record, built once by `BudgetDenial`.
+            // common stop record.
             Self::AncestorSteps { .. }
             | Self::FamilySteps { .. }
-            | Self::IntakeLimitExceeded { .. } => {
-                self.denial().map(|denial| denial.catalog_fields())
-            }
+            | Self::IntakeLimitExceeded { .. } => None,
             Self::UnclosedMethodSet { .. }
             | Self::UnknownOriginal { .. }
             | Self::UnknownCandidate { .. }
@@ -1332,10 +1331,7 @@ impl ModelRefusalCause {
             }
             Self::AncestorSteps { .. }
             | Self::FamilySteps { .. }
-            | Self::IntakeLimitExceeded { .. } => match self.denial() {
-                Some(original) => original.project_catalog_fields(output),
-                None => Ok(None),
-            },
+            | Self::IntakeLimitExceeded { .. } => Ok(None),
             Self::UnclosedMethodSet { .. }
             | Self::UnknownOriginal { .. }
             | Self::UnknownCandidate { .. }

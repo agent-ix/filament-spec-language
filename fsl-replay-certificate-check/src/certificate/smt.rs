@@ -240,10 +240,14 @@ impl Budget<'_, '_> {
         let total = counter.get().saturating_add(count);
         if total > value {
             return Err(Halt::Check(SmtProofCheck::Stopped(
-                IncompleteCause::LimitReached {
-                    limit,
-                    value,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(limit.stop_record(
+                        value,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(total),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 },
             )));
         }

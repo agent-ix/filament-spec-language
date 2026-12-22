@@ -61,13 +61,9 @@ fn finite_replay_report_fault(
     use super::finite_replay::ReplayFault;
     use fsl_eval::simulation::ExpansionLimit;
     use fsl_replay::ModelCheckLimit;
-    let reached = |limit, value| {
-        EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
-        }))
-    };
+    let reached = |limit, value| EngineReport::Refused(Refusal::Incomplete(
+        IncompleteCause::Stopped { stop: Box::new(limit.stop_record(value, None)) },
+    ));
     match error {
         ReplayFault::ExpansionLimit {
             limit: ExpansionLimit::MaxCandidates,

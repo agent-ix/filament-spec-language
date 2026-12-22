@@ -7200,10 +7200,8 @@ fn build_refusal(
                 limit,
                 bound,
                 actual,
-            } => EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
-                limit: limit.model_limit(),
-                value: bound,
-                required: Some(actual.into()),
+            } => EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(limit.model_limit().stop_record(bound, None)),
             })),
             other => document_failure(other, subject, exec),
         },

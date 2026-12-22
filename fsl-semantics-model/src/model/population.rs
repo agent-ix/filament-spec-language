@@ -333,23 +333,29 @@ impl AdmissionStage {
 
 /// A named admission limit and the count needed to continue.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct AdmissionStepLimit {
+struct AdmissionLimitStop {
     /// First unavailable counter in `PopulationAdmissionLimitsV1` field order.
-    pub limit_kind: AdmissionLimitKind,
+    limit_kind: AdmissionLimitKind,
     /// That counter's configured limit.
-    pub limit: u64,
+    limit: u64,
     /// The size or visit count needed to continue.
-    pub actual: u128,
+    actual: u128,
 }
 
-impl AdmissionStepLimit {
-    /// The named bound and the size or visit count that did not fit.
-    pub fn denial(&self) -> fsl_foundation::diagnostic::BudgetDenial {
-        fsl_foundation::diagnostic::BudgetDenial::size(
-            self.limit_kind.setting(),
+impl AdmissionLimitStop {
+    /// The common FR-286 record for the named search bound.
+    fn stop_record(&self) -> fsl_foundation::stop_record::StopRecord {
+        fsl_foundation::stop_record::StopRecord::search_limit(
+            self.limit_kind.setting().name(),
             self.limit,
             self.actual,
         )
+    }
+}
+
+impl From<AdmissionLimitStop> for fsl_foundation::stop_record::StopRecord {
+    fn from(stop: AdmissionLimitStop) -> Self {
+        stop.stop_record()
     }
 }
 
@@ -421,8 +427,8 @@ impl AdmissionSteps {
         kind: AdmissionLimitKind,
         next: u64,
         _stage: AdmissionStage,
-    ) -> AdmissionStepLimit {
-        AdmissionStepLimit {
+    ) -> AdmissionLimitStop {
+        AdmissionLimitStop {
             limit_kind: kind,
             limit: kind.limit(&self.limits),
             actual: if kind == AdmissionLimitKind::Steps {
@@ -436,7 +442,7 @@ impl AdmissionSteps {
     /// Record `visit` or return the first unavailable counter in
     /// `PopulationAdmissionLimitsV1` field order. Every counter's resulting
     /// value is computed before any counter is mutated.
-    fn visit(&mut self, visit: AdmissionVisit) -> Result<(), AdmissionStepLimit> {
+    fn visit(&mut self, visit: AdmissionVisit) -> Result<(), AdmissionLimitStop> {
         let stage = visit.stage;
         if let Some(amount) = visit.size {
             let kind = AdmissionLimitKind::PopulationMembers;
@@ -723,7 +729,7 @@ pub enum AdmissionOutcome {
     /// (`Code::IncompletePopulation`); no charge and no binding.
     UnknownClosure(ModelRefusal),
     /// A `PopulationAdmissionLimitsV1` counter was exhausted; no binding.
-    Incomplete(AdmissionStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The admitted value comparison could not establish its invariant.
     Fault(InternalFault),
     /// The caller's bounds or storage stopped admission; no binding and no
@@ -742,7 +748,7 @@ pub enum BoundedAdmissionOutcome {
     /// Object or subtype closure is unknown.
     UnknownClosure(ModelRefusal),
     /// A discrete population admission limit was exhausted.
-    Incomplete(AdmissionStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// An admitted value comparison could not establish its invariant.
     Fault(InternalFault),
 }
@@ -993,14 +999,14 @@ fn admit_binding_as(
         let k = length_amount(position + 1);
         if let Some(meter) = meter.as_deref_mut() {
             if let Err(incomplete) = meter.visit(AdmissionVisit::new(AdmissionStage::BindingMember).size(k)) {
-                return AdmissionOutcome::Incomplete(incomplete);
+                return AdmissionOutcome::Incomplete(incomplete.into());
             }
         } else if k > limits.population_members {
-            return AdmissionOutcome::Incomplete(AdmissionStepLimit {
+            return AdmissionOutcome::Incomplete(AdmissionLimitStop {
                 limit_kind: AdmissionLimitKind::PopulationMembers,
                 limit: limits.population_members,
                 actual: u128::from(k),
-            });
+            }.into());
         }
 
         let Some(effective_type) = type_lookup.get(&member.type_identity) else {
@@ -1296,7 +1302,7 @@ fn check_subsetting_inner<'v, E: 'v, Failure>(
                 // with: a hit stops the scan, so the count is the visits made.
                 if let Some(meter) = meter.as_deref_mut() {
                     if let Err(incomplete) = meter.visit(AdmissionVisit::new(AdmissionStage::BindingSubsetValue).steps(1)) {
-                        return Ok(Some(AdmissionOutcome::Incomplete(incomplete)));
+                        return Ok(Some(AdmissionOutcome::Incomplete(incomplete.into())));
                     }
                 }
                 let mut present = false;
@@ -1308,7 +1314,7 @@ fn check_subsetting_inner<'v, E: 'v, Failure>(
                     }
                     if let Some(meter) = meter.as_deref_mut() {
                         if let Err(incomplete) = meter.visit(AdmissionVisit::new(AdmissionStage::BindingSubsetValue).steps(1)) {
-                            return Ok(Some(AdmissionOutcome::Incomplete(incomplete)));
+                            return Ok(Some(AdmissionOutcome::Incomplete(incomplete.into())));
                         }
                     }
                     if same(value, other)? {
@@ -1534,7 +1540,7 @@ pub fn admit_invocation_bound(
         Ok(()) => AdmissionOutcome::Admitted(post.with_pre_anchor(pre)),
         Err(FrameStop::Refused(refusal)) => AdmissionOutcome::Refused(refusal),
         Err(FrameStop::Denied(BindingFrameFailure::Incomplete(incomplete))) => {
-            AdmissionOutcome::Incomplete(incomplete)
+            AdmissionOutcome::Incomplete(incomplete.into())
         }
         Err(FrameStop::Denied(BindingFrameFailure::Stopped(stop))) => AdmissionOutcome::Stopped(stop),
     }
@@ -1575,7 +1581,7 @@ pub fn admit_invocation_bounded(
         Ok(()) => Ok(BoundedAdmissionOutcome::Admitted(post.with_pre_anchor(pre))),
         Err(FrameStop::Refused(refusal)) => Ok(BoundedAdmissionOutcome::Refused(refusal)),
         Err(FrameStop::Denied(BindingFrameFailure::Incomplete(incomplete))) => {
-            Ok(BoundedAdmissionOutcome::Incomplete(incomplete))
+            Ok(BoundedAdmissionOutcome::Incomplete(incomplete.into()))
         }
         Err(FrameStop::Denied(BindingFrameFailure::Stopped(stop))) => Err(stop),
     }
@@ -1943,7 +1949,7 @@ pub fn decide_frame<V, E>(
 }
 
 enum BindingFrameFailure {
-    Incomplete(AdmissionStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     Stopped(Stop),
 }
 
@@ -1996,7 +2002,7 @@ fn enforce_frame(
             };
             meter
                 .visit(AdmissionVisit::new(point))
-                .map_err(BindingFrameFailure::Incomplete)
+                .map_err(|incomplete| BindingFrameFailure::Incomplete(incomplete.into()))
         },
     )
     .map(|_| ())
@@ -2520,12 +2526,15 @@ mod tests {
         let AdmissionOutcome::Incomplete(incomplete) = &limited else {
             panic!("a denied member charge must leave membership unknown, got {limited:?}");
         };
-        assert_eq!(incomplete.limit_kind, AdmissionLimitKind::PopulationMembers);
-        assert_eq!(incomplete.limit, 0);
-        assert_eq!(incomplete.actual, 1);
+        assert_eq!(incomplete.cause, fsl_foundation::stop_record::StopCause::SearchLimit);
+        assert_eq!(incomplete.setting, Some("admission.population_members"));
+        assert_eq!(incomplete.bound, Some(0));
         assert_eq!(
-            incomplete.denial().setting(),
-            fsl_foundation::Setting::AdmissionPopulationMembers
+            incomplete.needed,
+            Some(fsl_foundation::stop_record::StopNeeded {
+                amount: filament_exact::Needed::Exact(1),
+                unit: fsl_foundation::stop_record::StopUnit::Count,
+            })
         );
 
         let mut empty_document = document();

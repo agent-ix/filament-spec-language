@@ -166,7 +166,9 @@ impl ExistentialRequest<'_, '_> {
 pub(super) fn product_stop(ctx: &EvalContext<'_>, stop: filament_exact::Stop) -> ProductClosureRefusal {
     match stop {
         filament_exact::Stop::Cancelled { cause } => {
-            ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source: cause })
+            ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(crate::settling::cancellation_stop(cause)),
+            })
         }
         other => match ctx.portable_stop(other, None) {
             Ok(stop) => ProductClosureRefusal::Stopped(IncompleteCause::Stopped { stop }),
@@ -542,13 +544,21 @@ fn settle_existential_read(
         }
         ExistentialOutcome::NoInitialState => row_inconclusive(InconclusiveCause::NoInitialState),
         ExistentialOutcome::NoDecision {
-            end: RunEnd::Stopped { cause, limit },
+            end: RunEnd::Stopped(stop),
             ..
-        } => row_stopped_run(cause, limit),
+        } => row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop)),
         ExistentialOutcome::NoDecision {
-            end: RunEnd::StoppedShared { cause, limit },
+            end: RunEnd::StoppedShared { stop },
             ..
-        } => row_stopped_shared_run(&cause, limit),
+        } => row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop.as_ref().clone())),
+        ExistentialOutcome::NoDecision {
+            end: RunEnd::Incomplete(cause),
+            ..
+        } => row_incomplete(cause),
+        ExistentialOutcome::NoDecision {
+            end: RunEnd::IncompleteShared { cause },
+            ..
+        } => row_stopped_shared_run(&cause, None),
         ExistentialOutcome::NoDecision {
             end: RunEnd::Completed,
             open,
@@ -577,7 +587,6 @@ fn settle_existential_read(
             method: super::settle::EXPLICIT_STATE,
             max_depth: method.max_depth,
             limits: method.limits.used(),
-            limit_reached: row.limit_reached,
             seed: method.seed,
             witness_samples: method.limits.witness_samples,
             walks_stopped,
@@ -664,7 +673,7 @@ fn settle_closed(
         }
         Err(ClosedStop::Executions { limit }) => row_stopped_run(
             IncompleteCause::ResourceExhausted,
-            Some(fsl_replay_base::result::terminal_data::ReachedLimit {
+            Some(fsl_foundation::stop_record::StopRecord {
                 limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
                 value: u64::try_from(limit).unwrap_or(u64::MAX),
             }),
@@ -817,7 +826,6 @@ fn settle_closed(
             method: super::settle::EXPLICIT_STATE,
             max_depth: method.max_depth,
             limits: method.limits.used(),
-            limit_reached: row.limit_reached,
             seed: method.seed,
             witness_samples: method.limits.witness_samples,
             walks_stopped: instance.walks_stopped,

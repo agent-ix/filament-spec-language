@@ -16,7 +16,8 @@ use fsl_replay_base::result::replay_values::{
     GraphReplayResult, GraphReplaySettlement, ProtocolReplayResult, ProtocolReplaySettlement,
     WalkDisagreement,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::result::{
     hybrid_result, DisagreementCause, EvaluatedValue, HybridReplayRecord, HybridReplaySettlement,
     HybridTraceDisagreement, InputArmResult, ObservedTemporalResult, ReplayResult,
@@ -245,7 +246,7 @@ fn other_replay_settlements_keep_their_categories_and_exits() {
             22,
         ),
         (
-            graph(GraphReplaySettlement::Stopped(ReachedLimit {
+            graph(GraphReplaySettlement::Stopped(StopRecord {
                 limit: ModelCheckLimit::MaxStates,
                 value: 1,
             })),

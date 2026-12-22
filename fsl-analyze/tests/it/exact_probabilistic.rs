@@ -6857,20 +6857,16 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
     };
     assert!(matches!(
         stopped(&run("Unused", &one_state, &Cancel::new()), "states"),
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxStates,
-            value: 1,
-            required: None,
-        }
+        IncompleteCause::Stopped { stop }
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                && stop.bound == Some(1)
     ));
     let one_edge = |limits: &mut ModelCheckLimits| limits.limits.max_transitions = 1;
     assert!(matches!(
         stopped(&run("Unused", &one_edge, &Cancel::new()), "edges"),
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxTransitions,
-            value: 1,
-            required: None,
-        }
+        IncompleteCause::Stopped { stop }
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxTransitions.setting())
+                && stop.bound == Some(1)
     ));
 
     // Arithmetic.

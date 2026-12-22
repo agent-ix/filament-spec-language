@@ -119,26 +119,14 @@ use fsl_replay_base::proof_result::{
     ProofBasis, ProofRefusalCause, TerminalValue, UnavailabilityCause, ValueFault,
 };
 use fsl_replay_base::result::terminal_data::{IdleTailUndecided, IncompleteCause};
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
+use filament_exact::Needed;
 use fsl_replay_certificate_check::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_certification, read_plugin_inconclusive_cause,
 };
 pub use fsl_route::ProviderParty;
 
 mod search;
-
-/// The limit a `limit-reached` cause names (FSpec FR-461), kept as written.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LimitFacts {
-    /// The limit's name.
-    pub limit: String,
-    /// The value it was set to.
-    pub value: u64,
-    /// The request setting that raises it.
-    pub setting: String,
-    /// A fixed-N statistical preflight stop's required sample count, a
-    /// positive count (FSpec FR-331, FR-408).
-    pub required: Option<String>,
-}
 
 /// One FR-331 result entry as the planner holds it.
 #[derive(Debug)]
@@ -195,8 +183,9 @@ pub struct ResultEntry {
     /// The FSpec FR-272 `not_digitisable` member of that diagnostic's
     /// detail: why the digital-clock route declined (FSL FR-243).
     pub not_digitisable: Option<NotDigitisable>,
-    /// The limit an `incomplete` entry's `limit-reached` cause names.
-    pub limit_reached: Option<LimitFacts>,
+    /// The FR-286 stop record for an `incomplete` entry stopped by a bound,
+    /// deadline or cancellation.
+    pub stop: Option<StopRecord>,
     /// FR-331's replayable bounded task-search frontier, present only on an
     /// incomplete task-automaton result.
     pub task_search: Option<TaskSearchEvidence>,
@@ -213,8 +202,8 @@ pub struct TaskSearchEvidence {
     pub edges: Vec<TaskSearchEdge>,
     /// Every still-open expansion at the stop.
     pub frontier: Vec<TaskSearchFrontier>,
-    /// The effective limit cause, when a configured limit stopped expansion.
-    pub limit: Option<LimitFacts>,
+    /// The FR-286 stop record, when a configured limit stopped expansion.
+    pub stop: Option<StopRecord>,
 }
 
 /// One concrete task-product state in task-search evidence.
@@ -719,43 +708,6 @@ fn analyze_record(
         }
         defect
     })?;
-    if let Some(reached) = &result.limit_reached {
-        use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-        if reached.required.is_some() {
-            return Err(fault(
-                "/cause/required",
-                EntryCause::UnsupportedFeature {
-                    feature: "statistical prerequisite limits".to_owned(),
-                },
-            ));
-        }
-        let limit = [
-            ModelCheckLimit::ValueCheckMaxCases,
-            ModelCheckLimit::MaxStates,
-            ModelCheckLimit::MaxTransitions,
-            ModelCheckLimit::MaxAutomatonStates,
-            ModelCheckLimit::SpillMemoryBytes,
-        ]
-        .into_iter()
-        .find(|limit| limit.as_str() == reached.limit && limit.setting() == reached.setting)
-        .ok_or_else(|| {
-            fault(
-                "/cause/limit",
-                EntryCause::UnsupportedFeature {
-                    feature: reached.setting.clone(),
-                },
-            )
-        })?;
-        result.record = TerminalRecord::incomplete(
-            fsl_foundation::RequestIndex::new(index),
-            result.backend.clone(),
-            fsl_replay_base::result::terminal_data::IncompleteCause::LimitReached {
-                limit,
-                value: reached.value,
-                required: None,
-            },
-        );
-    }
     Ok(result)
 }
 
@@ -998,7 +950,7 @@ enum CauseValue {
     Spill(fsl_replay_base::proof_result::SpillStorageFailure),
     Inconclusive(InconclusiveCause),
     Unsupported(UnavailabilityCause),
-    Incomplete(IncompleteCause, Option<LimitFacts>, bool),
+    Incomplete(IncompleteCause, Option<StopRecord>, bool),
     Declined(ProofRefusalCause),
     /// `refuted`'s optional cause, `failed`'s `tool-failure`: nothing the
     /// planner keeps.
@@ -1042,16 +994,10 @@ type Table = &'static [(
 const BOUNDED_PROOF: Table = &[("bounded-proof", &["checks"], &[])];
 
 const INCOMPLETE: Table = &[
-    (
-        "limit-reached",
-        &["limit", "setting", "value"],
-        &["required"],
-    ),
+    ("stopped", &["stop"], &[]),
     ("bounded-search-incomplete", &["reason"], &[]),
     ("precision-budget", &["lower", "upper"], &[]),
     (IdleTailUndecided::CAUSE, &["reason", "state"], &[]),
-    ("cancelled", &["source"], &[]),
-    ("timed-out", &[], &[]),
 ];
 
 const UNSUPPORTED: Table = &[
@@ -1094,7 +1040,7 @@ const TASK_SEARCH: Table = &[(
     &["limit"],
 )];
 
-const TASK_SEARCH_LIMIT: Table = &[("limit-reached", &["limit", "value", "setting"], &[])];
+const TASK_SEARCH_STOP: Table = &[("stopped", &["stop"], &[])];
 
 /// The ordered check of a typed `cause` object: its kind, `type` member
 /// (absence, kind, spelling), then its required and undefined payload
@@ -1261,7 +1207,9 @@ fn read_incomplete(value: &Value) -> Result<CauseValue, Defect> {
             ))
         }
         "timed-out" => Ok(CauseValue::Incomplete(
-            IncompleteCause::TimedOut,
+            IncompleteCause::Stopped {
+                stop: Box::new(crate::settling::cancellation_stop(CancelCause::Deadline)),
+            },
             None,
             false,
         )),
@@ -1274,7 +1222,9 @@ fn read_incomplete(value: &Value) -> Result<CauseValue, Defect> {
                 None => return Err(Defect::wrong_kind("/cause/source".to_owned())),
             };
             Ok(CauseValue::Incomplete(
-                IncompleteCause::Cancelled { source },
+                IncompleteCause::Stopped {
+                    stop: Box::new(crate::settling::cancellation_stop(source)),
+                },
                 None,
                 false,
             ))
@@ -1962,11 +1912,9 @@ mod analyze_spill {
         assert_eq!(entry.record.value().category().exit_code(), 22);
         assert!(matches!(
             entry.record.value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::SpillMemoryBytes,
-                value: 1024,
-                required: None
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::SpillMemoryBytes.setting().name())
+                    && stop.bound == Some(1024)
         ));
     }
 

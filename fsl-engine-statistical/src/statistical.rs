@@ -40,6 +40,7 @@ use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
 use fsl_eval::simulation::{ExpansionStop, SampleEnd, SampledStep};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::{Setting, SettingLimits};
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use fsl_replay_base::limits::statistical_limits::{StatisticalLimit, StatisticalLimits};
 use fsl_replay_base::model_check::bound::verdict::{Decision, SampledUndefined, UndecidedCause};
 use fsl_replay_base::model_check::counterexample::UndefinedEvaluation;
@@ -879,10 +880,26 @@ fn copy_interval(
 /// The run's stop for a kernel `stop`: a cancellation or deadline is the
 /// run's `cancelled` cause, every other kernel stop names what ran out.
 fn stopped(stop: Stop) -> StatisticalStop {
-    match stop {
-        Stop::Cancelled { cause } => StatisticalStop::Cancelled(cause),
-        other => StatisticalStop::Expansion(ExpansionStop::from_stop(other)),
-    }
+    StatisticalStop::Stopped(
+        StopRecord::from_kernel(stop, StatisticalLimit::MaxSamples.setting())
+            .expect("a kernel stop is representable as a StopRecord"),
+    )
+}
+
+fn named_stop(setting: &'static str, bound: u64, needed: Option<u64>) -> StatisticalStop {
+    StatisticalStop::Stopped(StopRecord {
+        cause: StopCause::SearchLimit,
+        setting: Some(setting),
+        bound: Some(bound),
+        needed: needed.map(|amount| StopNeeded {
+            amount: filament_exact::Needed::Exact(amount),
+            unit: StopUnit::Count,
+        }),
+        location: None,
+        call_stack: Vec::new(),
+        position: None,
+        steps: None,
+    })
 }
 
 /// The refusal for a kernel `stop` met before any test began: no value
@@ -940,9 +957,9 @@ fn halted(halt: SampleHalt, n: &Numbers<'_>) -> Result<TestEnd, Flow> {
         SampleHalt::FamilyIncompleteShared(cause) => {
             TestEnd::Stopped(StatisticalStop::FamilyIncompleteShared(cause))
         }
-        SampleHalt::Cancelled(cause) => TestEnd::Stopped(StatisticalStop::Cancelled(cause)),
+        SampleHalt::Cancelled(cause) => TestEnd::Stopped(stopped(Stop::Cancelled { cause })),
         SampleHalt::AutomatonStates { value } => {
-            TestEnd::Stopped(StatisticalStop::AutomatonStates { value })
+            TestEnd::Stopped(named_stop("model_check.max_automaton_states", value, None))
         }
         SampleHalt::PredicateRefused(outcome) => {
             return Err(StatisticalRefusal::PredicateRefused(outcome).into());
@@ -959,10 +976,11 @@ fn halted(halt: SampleHalt, n: &Numbers<'_>) -> Result<TestEnd, Flow> {
         SampleHalt::IdleTailUndecided(stop) => {
             TestEnd::Stopped(StatisticalStop::IdleTailUndecided(stop))
         }
-        SampleHalt::MaxSampleSteps { value } => TestEnd::Stopped(StatisticalStop::Limit {
-            limit: StatisticalLimit::MaxSampleSteps { value },
+        SampleHalt::MaxSampleSteps { value } => TestEnd::Stopped(named_stop(
+            StatisticalLimit::MaxSampleSteps { value }.setting(),
             value,
-        }),
+            None,
+        )),
         SampleHalt::GeneratorMismatch { supplied } => {
             return Err(StatisticalRefusal::GeneratorMismatch { supplied }.into());
         }
@@ -1086,7 +1104,7 @@ impl Plan<'_> {
 
     fn budget_stop(&self, stop: BudgetStop, limit: StatisticalLimit) -> Result<TestEnd, Flow> {
         match stop {
-            BudgetStop::Cancelled(cause) => Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause))),
+            BudgetStop::Cancelled(cause) => Ok(TestEnd::Stopped(stopped(Stop::Cancelled { cause }))),
             BudgetStop::Limit(_) => Ok(self.limit_stop(limit)),
             BudgetStop::Kernel(stop) => Err(Flow::Stopped(stop)),
             BudgetStop::NotHeld(_) => Err(Flow::Refused(StatisticalRefusal::Internal(
@@ -1096,10 +1114,11 @@ impl Plan<'_> {
     }
 
     fn limit_stop(&self, limit: StatisticalLimit) -> TestEnd {
-        TestEnd::Stopped(StatisticalStop::Limit {
-            limit,
-            value: self.request.limits.value(limit),
-        })
+        TestEnd::Stopped(named_stop(
+            limit.setting(),
+            self.request.limits.value(limit),
+            None,
+        ))
     }
 
     /// One Okamoto or SPRT test (FR-189 "Methods"): sample `i` at trace
@@ -1154,11 +1173,11 @@ impl Plan<'_> {
             for limit in [StatisticalLimit::MaxSamples, StatisticalLimit::MaxDraws] {
                 let value = limits.value(limit);
                 if required > Integer::from(value) {
-                    return Ok(TestEnd::Stopped(StatisticalStop::PreflightLimit {
-                        limit,
+                    return Ok(TestEnd::Stopped(named_stop(
+                        limit.setting(),
                         value,
-                        required,
-                    }));
+                        required.to_u64(),
+                    )));
                 }
             }
         }
@@ -1219,7 +1238,7 @@ impl Plan<'_> {
                 return self.budget_stop(stop, StatisticalLimit::MaxDraws);
             }
             if let Some(cause) = cancelled(self.num.bounds().cancel()) {
-                return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
+                return Ok(TestEnd::Stopped(stopped(Stop::Cancelled { cause })));
             }
             {
                 let remaining = limits.max_draws.saturating_sub(tally.draws).max(1);
@@ -1288,7 +1307,7 @@ impl Plan<'_> {
                             };
                             match admission {
                                 Err(BudgetStop::Cancelled(cause)) => {
-                                    end = Some(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
+                                    end = Some(TestEnd::Stopped(stopped(Stop::Cancelled { cause })));
                                     return false;
                                 }
                                 Err(stop) => {
@@ -1317,7 +1336,7 @@ impl Plan<'_> {
                         };
                         match draw_admission {
                             Err(BudgetStop::Cancelled(cause)) => {
-                                end = Some(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
+                                end = Some(TestEnd::Stopped(stopped(Stop::Cancelled { cause })));
                                 return false;
                             }
                             Err(stop) => {
@@ -1395,7 +1414,7 @@ impl Plan<'_> {
                     return Ok(sample_end);
                 }
                 if let Some(cause) = cancelled(self.num.bounds().cancel()) {
-                    return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
+                    return Ok(TestEnd::Stopped(stopped(Stop::Cancelled { cause })));
                 }
             }
         }
@@ -1442,7 +1461,7 @@ impl Plan<'_> {
                 return self.budget_stop(stop, StatisticalLimit::MaxCycleSteps);
             }
             if let Some(cause) = cancelled(self.num.bounds().cancel()) {
-                return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
+                return Ok(TestEnd::Stopped(stopped(Stop::Cancelled { cause })));
             }
             let step = walk.step();
             tally.draws += 1;
@@ -1538,11 +1557,11 @@ impl Plan<'_> {
         for limit in [StatisticalLimit::MaxSamples, StatisticalLimit::MaxDraws] {
             let value = limits.value(limit);
             if count > Integer::from(value) {
-                return Ok(TestEnd::Stopped(StatisticalStop::PreflightLimit {
-                    limit,
+                return Ok(TestEnd::Stopped(named_stop(
+                    limit.setting(),
                     value,
-                    required: count,
-                }));
+                    count.to_u64(),
+                )));
             }
         }
         let required = count
@@ -1583,7 +1602,7 @@ impl Plan<'_> {
                     return self.budget_stop(stop, StatisticalLimit::MaxCycleSteps);
                 }
                 if let Some(cause) = cancelled(self.num.bounds().cancel()) {
-                    return Ok(TestEnd::Stopped(StatisticalStop::Cancelled(cause)));
+                    return Ok(TestEnd::Stopped(stopped(Stop::Cancelled { cause })));
                 }
                 let step = walk.step();
                 tally.draws += 1;

@@ -48,7 +48,7 @@ use fsl_replay_base::model_check::hyper_outcome::HyperOutcome;
 use fsl_replay_base::model_check::outcome::AppliedReduction;
 use fsl_replay_base::model_check::outcome::UndecidedCause;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 
 use super::closed_read::{closed_found_state_key, read_closed_undefined, ClosedRead};
@@ -501,11 +501,7 @@ impl Run<'_, '_> {
                 existentials,
             },
             PartnerSearch::TooMany { limit } => Reading::Ended(stopped(
-                IncompleteCause::ResourceExhausted,
-                Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxWitnessSet,
-                    value: limit,
-                }),
+                ModelCheckLimit::MaxWitnessSet.stop_record(limit, None),
                 None,
                 totals,
             )),

@@ -11,7 +11,6 @@ use alloc::{
 use filament_semantic_value::identity_limits::IdentityLimits;
 
 mod admission_path;
-mod budget;
 mod evaluation;
 mod fault;
 mod locus;
@@ -19,7 +18,6 @@ mod stage;
 mod value_spelling;
 mod warning;
 pub use admission_path::AdmissionPath;
-pub use budget::BudgetDenial;
 pub use evaluation::{DiagnosticEvaluation, DiagnosticFrameError, ProtocolFrame};
 pub use fault::FaultEnvelope;
 pub use locus::{InvalidJsonPointer, JsonPointer, Locus, UnresolvedLocus};

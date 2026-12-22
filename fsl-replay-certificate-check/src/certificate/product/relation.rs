@@ -48,10 +48,8 @@ fn rejection(rule: CertificateRule, key: &StateKey) -> ProductClosureCheck {
 }
 
 fn stopped(limit: ModelCheckLimit, value: u64) -> ProductClosureRefusal {
-    ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
-        limit,
-        value,
-        required: None,
+    ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+        stop: Box::new(limit.stop_record(value, None)),
     })
 }
 
@@ -434,10 +432,14 @@ pub(super) fn check(
             .ok_or(ProductClosureRefusal::Recompute("tuple-count"))?;
         if evaluated >= limits.max_relation_tuples {
             return Ok(ProductClosureCheck::Stopped {
-                cause: IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::MaxRelationTuples,
-                    value: limits.max_relation_tuples,
-                    required: None,
+                cause: IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::MaxRelationTuples.stop_record(
+                        limits.max_relation_tuples,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(ordinal),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 },
                 tuple: Some(HyperTupleStop {
                     count: ordinal,

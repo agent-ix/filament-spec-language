@@ -8,7 +8,8 @@ use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
 use fsl_replay_base::proof_result::transfer_context::TransferContextInput;
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::proof_result::{InconclusiveCause, SettlementBasis, TerminalValue};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use super::graph_settle::{record_of, StateGraphMethod};
@@ -63,7 +64,6 @@ pub struct StateGraphRecord {
     pub(crate) method: &'static str,
     pub(crate) max_depth: Option<u64>,
     pub(crate) limits: [(ModelCheckLimit, u64); 3],
-    pub(crate) limit_reached: Option<ReachedLimit>,
     pub(crate) seed: u64,
     pub(crate) witness_samples: u64,
     pub(crate) walks_stopped: u64,
@@ -122,9 +122,12 @@ impl StateGraphRecord {
     pub fn limits(&self) -> &[(ModelCheckLimit, u64); 3] {
         &self.limits
     }
-    /// The original reached limit.
-    pub fn limit_reached(&self) -> Option<ReachedLimit> {
-        self.limit_reached
+    /// The common stop record, when the run stopped at a bound, deadline or cancellation.
+    pub fn stop(&self) -> Option<&StopRecord> {
+        match &self.value {
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => Some(stop),
+            _ => None,
+        }
     }
     /// The original phase-zero seed.
     pub fn seed(&self) -> u64 {

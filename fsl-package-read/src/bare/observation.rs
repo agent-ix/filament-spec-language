@@ -10,7 +10,7 @@ use filament_exact::{
     StorageBudget, ValueType,
 };
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
-use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::declaration::{FieldDeclaration, ObjectTypeDeclaration};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
@@ -18,6 +18,7 @@ use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, Multiplicity, ValueTypeRef,
 };
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::StopRecord;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, DocumentRef, Observation, ObservationLimits,
 };
@@ -82,9 +83,29 @@ fn refused(catalog: CatalogCode, fields: BTreeMap<&'static str, String>) -> Admi
     }
 }
 
+fn admission_stop(stop: Stop) -> AdmissionFailure {
+    match StopRecord::from_kernel(stop, fsl_foundation::eval_storage::BUILDER_BYTES_SETTING) {
+        Ok(stop) => AdmissionFailure::Stopped(stop),
+        Err(_) => AdmissionFailure::Fault(InternalFault::new(
+            "FR-533",
+            "non-stop-kernel-failure-at-observation-admission",
+        )),
+    }
+}
+
+fn observation_stop<T>(stop: Stop) -> Result<ObservationAdmission<T>, StopRecord> {
+    match StopRecord::from_kernel(stop, fsl_foundation::eval_storage::BUILDER_BYTES_SETTING) {
+        Ok(stop) => Err(stop),
+        Err(_) => Ok(ObservationAdmission::Fault(InternalFault::new(
+            "FR-533",
+            "non-stop-kernel-failure-at-observation-admission",
+        ))),
+    }
+}
+
 /// The observation result of a failure that admits nothing; the caller's
 /// stop stays a stop.
-fn not_admitted<T>(failure: AdmissionFailure) -> Result<ObservationAdmission<T>, Stop> {
+fn not_admitted<T>(failure: AdmissionFailure) -> Result<ObservationAdmission<T>, StopRecord> {
     match failure {
         AdmissionFailure::Refused(record) => Ok(ObservationAdmission::Refused(*record)),
         AdmissionFailure::Incomplete(record) => Ok(ObservationAdmission::Incomplete(*record)),
@@ -139,14 +160,14 @@ impl BarePackage<'_> {
         let declarations =
             self.clock_declarations(bounds, storage)
                 .map_err(|failure| match failure.stop() {
-                    Some(stop) => AdmissionFailure::Stopped(stop.clone()),
+                    Some(stop) => admission_stop(stop.clone()),
                     None => unsupported(),
                 })?;
         let models = crate::TimedModelNodes::from_admitted(self.package(), bounds, storage)
             .map_err(|failure| match failure {
-                crate::TimedModelReadFailure::Stopped(stop) => AdmissionFailure::Stopped(stop),
+                crate::TimedModelReadFailure::Stopped(stop) => admission_stop(stop),
                 crate::TimedModelReadFailure::Preparation(failure) => match failure.stop() {
-                    Some(stop) => AdmissionFailure::Stopped(stop.clone()),
+                    Some(stop) => admission_stop(stop.clone()),
                     None => unsupported(),
                 },
                 crate::TimedModelReadFailure::Shape(_) => unsupported(),
@@ -163,7 +184,7 @@ impl BarePackage<'_> {
                     crate::ClockDeclarationTableError::Resolution(
                         ClockDeclarationResolutionError::Stopped(stop),
                     ) => {
-                        return AdmissionFailure::Stopped(stop);
+                        return admission_stop(stop);
                     }
                     crate::ClockDeclarationTableError::Resolution(
                         ClockDeclarationResolutionError::Ambiguous(origins),
@@ -302,7 +323,7 @@ impl BarePackage<'_> {
                     crate::reader_protocol_projection::UnsupportedReason::from(refusal).name()
                 }
                 other => match other.stop() {
-                    Some(stop) => return AdmissionFailure::Stopped(stop.clone()),
+                    Some(stop) => return admission_stop(stop.clone()),
                     None => "missing-type-representation".to_owned(),
                 },
             };
@@ -317,7 +338,7 @@ impl BarePackage<'_> {
         let admitted = self.model_selections();
         let sources = self.source_units().map_err(|failure| match failure {
             crate::source_model_read::SourceModelFault::Stopped(stop) => {
-                AdmissionFailure::Stopped(stop)
+                admission_stop(stop)
             }
             _ => AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
                 "FR-533",
@@ -364,7 +385,7 @@ impl BarePackage<'_> {
         identity: DocumentRef,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, Stop> {
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, StopRecord> {
         if !std::sync::Arc::ptr_eq(&prepared.owner, &self.owner())
             || !prepared.model.selects_model(model)
         {
@@ -404,7 +425,7 @@ impl BarePackage<'_> {
         identity: DocumentRef,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, Stop> {
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, StopRecord> {
         if !self.model_selections().contains(model) {
             return Ok(ObservationAdmission::Refused(refused(
                 CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
@@ -426,7 +447,7 @@ impl BarePackage<'_> {
                     &crate::reader_protocol_projection::UnsupportedReason::from(refusal).name(),
                 )),
                 other => match other.stop() {
-                    Some(stop) => Err(stop.clone()),
+                    Some(stop) => observation_stop(stop.clone()),
                     None => Ok(unsupported("missing-type-representation")),
                 },
             };
@@ -438,7 +459,7 @@ impl BarePackage<'_> {
             Ok(world) => world,
             Err(failure) => {
                 return match failure.stop() {
-                    Some(stop) => Err(stop.clone()),
+                    Some(stop) => observation_stop(stop.clone()),
                     None => Ok(unsupported("missing-type-representation")),
                 };
             }
@@ -614,7 +635,7 @@ impl BarePackage<'_> {
             )))
         };
         let unrepresented = |failure: crate::BareSelectionFailure| match failure.stop() {
-            Some(stop) => AdmissionFailure::Stopped(stop.clone()),
+            Some(stop) => admission_stop(stop.clone()),
             None => unsupported("missing-type-representation"),
         };
         if let Err(failure) = self.witness() {
@@ -728,7 +749,7 @@ impl BarePackage<'_> {
         provision: SnapshotProvision<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, Stop> {
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'static>>, StopRecord> {
         if !self.model_selections().contains(model) {
             return Ok(ObservationAdmission::Refused(refused(
                 CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
@@ -745,7 +766,7 @@ impl BarePackage<'_> {
             ))
         };
         let unrepresented = |failure: crate::BareSelectionFailure| match failure.stop() {
-            Some(stop) => Err(stop.clone()),
+            Some(stop) => observation_stop(stop.clone()),
             None => Ok(unsupported("missing-type-representation")),
         };
         if let Err(failure) = self.witness() {

@@ -79,7 +79,8 @@ use fsl_replay_base::model_check::state_graph::{
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay_base::proof_result::state_graph_record::RunEnd;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 
 use ix_trace_rs::implements;
 
@@ -954,10 +955,7 @@ impl<'a> Run<'_, 'a, '_> {
                     ),
                 };
                 (
-                    RunEnd::Stopped {
-                        cause: IncompleteCause::ResourceExhausted,
-                        limit: Some(ReachedLimit { limit, value }),
-                    },
+                    RunEnd::Stopped(limit.stop_record(value, None)),
                     false,
                 )
             }
@@ -995,15 +993,17 @@ impl<'a> Run<'_, 'a, '_> {
             .cancel
             .cause()
             .ok_or_else(|| fault("a-cancelled-run-has-a-cause"))?;
-        if let Some(end @ RunEnd::StoppedShared { cause, limit: None }) = prior {
-            if matches!(cause.as_ref().as_ref(), IncompleteCause::Cancelled { source: held } if *held == source)
-            {
+        if let Some(end @ RunEnd::StoppedShared { stop }) = prior {
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled {
                 return retained_end(end);
             }
         }
         Halt {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
+            stop: StopRecord::from_kernel(
+                filament_exact::Stop::Cancelled { cause: source },
+                "model.hyper_single",
+            )
+            .expect("cancellation is a stop"),
         }
         .into_end(ctx)
     }
@@ -1790,13 +1790,7 @@ fn decide_closed(
                     Err(other) => return Err(stopped_refusal(other)),
                 },
                 ClosedStop::Executions { limit } => (
-                    RunEnd::Stopped {
-                        cause: IncompleteCause::ResourceExhausted,
-                        limit: Some(ReachedLimit {
-                            limit: ModelCheckLimit::MaxStates,
-                            value: widen(limit),
-                        }),
-                    },
+                    RunEnd::Stopped(ModelCheckLimit::MaxStates.stop_record(widen(limit), None)),
                     BTreeSet::new(),
                 ),
                 ClosedStop::Expansion(stop) => (

@@ -1489,9 +1489,13 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notes: Vec<ItemNote>,
 
-    /// The state-graph limit reached, when the run stopped at one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    limit_reached: Option<ReachedLimitWire>,
+    /// The common stop record for a state-graph run that stopped.
+    #[serde(
+        rename = "stop",
+        serialize_with = "serialize_optional_stop_record",
+        skip_serializing_if = "Option::is_none"
+    )]
+    stop: Option<StopRecord>,
     /// A clause run's trace position (FR-283's record).
     #[serde(skip_serializing_if = "Option::is_none")]
     position: Option<u64>,
@@ -1728,11 +1732,9 @@ impl<D> OutcomeItem<D> {
     pub fn note_count(&self) -> usize {
         self.notes.len()
     }
-    /// The original reached-limit fields.
-    pub fn reached_limit(&self) -> Option<(&str, u64, &str)> {
-        self.limit_reached
-            .as_ref()
-            .map(|limit| (limit.limit, limit.value, limit.setting))
+    /// The typed common stop record, when this item stopped.
+    pub fn stop(&self) -> Option<&StopRecord> {
+        self.stop.as_ref()
     }
     /// The actual stored native counterexample wire member.
     pub fn counterexample_wire(&self) -> Option<&serde_json::Value> {
@@ -1828,7 +1830,7 @@ impl<D> OutcomeItem<D> {
             measured,
             verdict,
             notes,
-            limit_reached,
+            stop,
             position,
             counterexample,
             decisive,
@@ -1864,7 +1866,7 @@ impl<D> OutcomeItem<D> {
                 measured,
                 verdict,
                 notes,
-                limit_reached,
+                stop,
                 position,
                 counterexample,
                 decisive,
@@ -1902,7 +1904,7 @@ impl<D> OutcomeItem<D> {
                         measured,
                         verdict,
                         notes,
-                        limit_reached,
+                        stop,
                         position,
                         counterexample,
                         decisive,
@@ -2121,12 +2123,6 @@ impl RecordingHeaderStorage {
                 cause,
                 code: DeclineCode::Fsl(code),
             } => (Some(cause.as_str()), Some(code.as_str()), None),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) => {
-                (Some("cancelled"), None, Some(*source))
-            }
-            TerminalValue::Incomplete(IncompleteCause::LimitReached { required: None, .. }) => {
-                (Some("limit-reached"), None, None)
-            }
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => match stop_source(stop)
             {
                 Some(source) => (Some("cancelled"), None, Some(source)),
@@ -2136,9 +2132,9 @@ impl RecordingHeaderStorage {
                 let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
                 (Some(cause), Some(code.as_str()), None)
             }
-            TerminalValue::Incomplete(
-                cause @ (IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted),
-            ) => (Some(cause.as_str()), None, None),
+            TerminalValue::Incomplete(cause @ IncompleteCause::ResourceExhausted) => {
+                (Some(cause.as_str()), None, None)
+            }
             TerminalValue::Inconclusive(
                 cause @ (InconclusiveCause::TemporalPending
                 | InconclusiveCause::TemporalIndeterminate
@@ -2187,16 +2183,6 @@ impl RecordingHeaderStorage {
         }
         self.cause.kind = kind;
         self.cause.source = source;
-        if let TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
-        }) = value
-        {
-            self.cause.limit = Some(CauseLimit::Name(limit.as_str()));
-            self.cause.value = Some(*value);
-            self.cause.setting = Some(limit.setting());
-        }
         // The prepared header copies only static and scalar members of a
         // bound stop: no allocation happens after the record exists.
         if let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = value {
@@ -3577,12 +3563,19 @@ impl ConformancePrefixOutput {
     }
 }
 
-/// A reached state-graph limit on FR-331's accounting record.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
-struct ReachedLimitWire {
-    limit: &'static str,
-    value: u64,
-    setting: &'static str,
+fn serialize_optional_stop_record<S>(
+    stop: &Option<StopRecord>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    match stop {
+        Some(stop) => stop
+            .wire::<serde_json::Value, _>(|_| serde_json::Value::Null)
+            .serialize(serializer),
+        None => serializer.serialize_none(),
+    }
 }
 
 /// FSpec FR-409's `measured` label and FR-331 cause of a statistical
@@ -4027,7 +4020,7 @@ impl OutcomeItem {
             measured,
             verdict,
             notes,
-            limit_reached: None,
+            stop: None,
             position: None,
             counterexample: None,
             decisive: None,
@@ -4338,7 +4331,7 @@ impl OutcomeItem {
             measured: None,
             verdict: None,
             notes: Vec::new(),
-            limit_reached: None,
+            stop: None,
             position: None,
             counterexample: None,
             decisive: None,
@@ -4416,11 +4409,7 @@ impl OutcomeItem {
             .expect("a state-graph item has its terminal record");
         output_record.seed = Some(graph.seed().to_string());
         output_record.witness_samples = Some(graph.witness_samples());
-        item.limit_reached = graph.limit_reached().map(|reached| ReachedLimitWire {
-            limit: reached.limit.as_str(),
-            value: reached.value,
-            setting: reached.limit.setting(),
-        });
+        item.stop = graph.stop().cloned();
         Ok(item)
     }
 
@@ -4511,7 +4500,7 @@ impl OutcomeItem {
             measured: None,
             verdict: None,
             notes: Vec::new(),
-            limit_reached: None,
+            stop: None,
             position: None,
             counterexample: None,
             decisive: None,
@@ -4596,7 +4585,7 @@ impl OutcomeItem {
             measured: None,
             verdict: None,
             notes: Vec::new(),
-            limit_reached: None,
+            stop: None,
             clause: Some(clause.to_owned()),
             axes: Some(report.axes()),
             correction: report.finite_window.as_ref().and_then(|window| {
@@ -5060,6 +5049,17 @@ fn stop_source(stop: &StopRecord) -> Option<CancelCause> {
     }
 }
 
+fn interrupted_incomplete(source: CancelCause) -> IncompleteCause {
+    let stop = StopRecord::from_kernel(
+        Stop::Cancelled { cause: source },
+        "storage.workspace_bytes",
+    )
+    .expect("deadline and cancellation are common stop records");
+    IncompleteCause::Stopped {
+        stop: Box::new(stop),
+    }
+}
+
 /// Fill `item` from a stop record (FR-286): a bound names its limit, the
 /// configured bound, the setting that raises it and what was needed; a
 /// deadline or cancellation names its source. A stop is never a verdict.
@@ -5098,20 +5098,14 @@ fn fill_bound_stop(
 /// The item cause of an FR-331 incomplete cause.
 #[implements("FSpec-FR-331-AC-74", "FR-277-AC-4")]
 fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
-    let mut item = ItemCause::kind(cause.as_str());
+    let kind = match cause {
+        IncompleteCause::Stopped { stop } if stop_source(stop).is_some() => "cancelled",
+        IncompleteCause::Stopped { .. } => "limit-reached",
+        _ => cause.as_str(),
+    };
+    let mut item = ItemCause::kind(kind);
     match cause {
-        IncompleteCause::Cancelled { source } => item.source = Some(*source),
         IncompleteCause::Stopped { stop } => fill_stop(&mut item, stop),
-        IncompleteCause::LimitReached {
-            limit,
-            value,
-            required,
-        } => {
-            item.limit = Some(CauseLimit::Name(limit.as_str()));
-            item.value = Some(*value);
-            item.setting = Some(limit.setting());
-            item.required = required.as_ref().and_then(spelled_count);
-        }
         IncompleteCause::IdleTailUndecided(stop) => {
             item.state = Some((&stop.state).into());
             item.search_reason = Some(stop.reason.as_str());
@@ -5134,7 +5128,7 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
             item.code = Some(code.as_str().to_owned());
             item.kind = Some(cause);
         }
-        IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
+        IncompleteCause::ResourceExhausted => {}
         IncompleteCause::FamilySemanticIncomplete(_)
         | IncompleteCause::RetainedFamilySemanticIncomplete(_)
         | IncompleteCause::SharedFamilySemanticIncomplete(_) => {}
@@ -8757,7 +8751,7 @@ mod tests {
         use fsl_replay_base::proof_result::RetainedOutput;
         use fsl_replay_base::test_support::fixture_bounds;
 
-        let make = || IncompleteCause::TimedOut;
+        let make = || interrupted_incomplete(CancelCause::Deadline);
         let storage = StorageBudget::new(StorageClass::Retained, 4096);
         let limits = WireLimits::new(fixture_bounds(), &storage);
         let owned = fsl_replay_base::proof_result::TerminalRecord::from_value(
@@ -9873,16 +9867,12 @@ mod tests {
                 "inconclusive",
             ),
             (
-                TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                    source: CancelCause::Requested,
-                }),
+                TerminalValue::Incomplete(interrupted_incomplete(CancelCause::Requested)),
                 json!({"kind": "cancelled", "source": "requested"}),
                 "incomplete",
             ),
             (
-                TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                    source: CancelCause::Deadline,
-                }),
+                TerminalValue::Incomplete(interrupted_incomplete(CancelCause::Deadline)),
                 json!({"kind": "cancelled", "source": "deadline"}),
                 "incomplete",
             ),
@@ -10425,9 +10415,7 @@ mod tests {
                 json!({"result": "declined", "cause": {"kind": "invalid-input", "code": "ill_typed"}, "category": "refusal"}),
             ),
             (
-                TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                    source: CancelCause::Requested,
-                }),
+                TerminalValue::Incomplete(interrupted_incomplete(CancelCause::Requested)),
                 json!({"result": "incomplete", "cause": {"kind": "cancelled", "source": "requested"}, "category": "incomplete"}),
             ),
             (
@@ -10898,7 +10886,7 @@ mod tests {
                 ),
                 record(1, TerminalValue::Refuted),
                 record(2, declined),
-                record(3, TerminalValue::Incomplete(IncompleteCause::TimedOut)),
+                record(3, TerminalValue::Incomplete(interrupted_incomplete(CancelCause::Deadline))),
             ],
         );
         assert_eq!(mixed.category(), Category::Refusal);

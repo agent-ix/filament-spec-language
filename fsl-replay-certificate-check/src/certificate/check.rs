@@ -160,10 +160,8 @@ pub(super) fn finish(
 /// The stop at `limit`, set to `value`.
 pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
     Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
-        IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
+        IncompleteCause::Stopped {
+            stop: Box::new(limit.stop_record(value, None)),
         },
     )))
 }

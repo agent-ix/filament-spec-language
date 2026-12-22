@@ -320,7 +320,7 @@ pub enum SourceObjectFault {
     /// Normalizing the source objects as a domain package refused.
     Normalization(Box<crate::model::normalize::ModelRefusal>),
     /// Normalizing the source objects as a domain package reached a limit.
-    Limit(crate::model::accounting::NormalizationStepLimit),
+    Limit(fsl_foundation::stop_record::StopRecord),
 }
 
 /// Why the assembler refused one part of a unit (FR-091 "The assembler
@@ -643,7 +643,7 @@ impl AssemblyCause {
                 | SourceObjectFault::ModelAliasAsType { .. } => Code::MissingDeclaration,
                 SourceObjectFault::SupertypeCycle { .. } => Code::InvalidPackage,
                 SourceObjectFault::Normalization(refusal) => refusal.code,
-                SourceObjectFault::Limit(limit) => limit.denial().code(),
+                SourceObjectFault::Limit(_) => Code::StageLimitExceeded,
                 SourceObjectFault::NotAnObjectType { .. }
                 | SourceObjectFault::NotAReference { .. } => Code::InvalidModelBinding,
             },
@@ -770,7 +770,7 @@ impl AssemblyCause {
                 | SourceObjectFault::ModelAliasAsType { .. } => "missing-name",
                 SourceObjectFault::SupertypeCycle { .. } => "definition-cycle",
                 SourceObjectFault::Normalization(refusal) => refusal.cause.as_str(),
-                SourceObjectFault::Limit(limit) => limit.denial().catalog_code().cause(),
+                SourceObjectFault::Limit(_) => "search-limit",
                 SourceObjectFault::NotAnObjectType { .. }
                 | SourceObjectFault::NotAReference { .. } => "malformed-declaration",
             },
@@ -858,12 +858,10 @@ impl AssemblyCause {
         CatalogCode::new(self.code().as_str(), cause)
     }
 
-    /// The typed payload for model stage bounds and kernel storage refusals.
+    /// Additional fields for non-stop causes and kernel storage refusals.
     pub fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
-            Self::SourceObject(SourceObjectFault::Limit(limit)) => {
-                Some(limit.denial().catalog_fields())
-            }
+            Self::SourceObject(SourceObjectFault::Limit(_)) => None,
             Self::Stopped(Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => Some(
                 BTreeMap::from([("requested", format!("bytes:{requested_bytes}"))]),
             ),

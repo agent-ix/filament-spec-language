@@ -9,8 +9,7 @@ use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::outcome::{ModelCheckOutcome, RunStats};
 use crate::proof_result::refinement_values::Undetermined;
 use crate::proof_result::UnavailabilityCause;
-use crate::result::terminal_data::IncompleteCause;
-use crate::result::terminal_data::ReachedLimit;
+use fsl_foundation::stop_record::StopRecord;
 
 /// Why the safety phase decided nothing (ADR-018 V-6).
 #[derive(Debug)]
@@ -83,10 +82,8 @@ pub enum SafetyOutcome {
     },
     /// A run budget or cancellation stopped the run (V-7).
     Stopped {
-        /// `ResourceExhausted` for a limit, `Cancelled` for a cancellation.
-        cause: IncompleteCause,
-        /// The limit reached; `None` for a cancellation.
-        limit: Option<ReachedLimit>,
+        /// The named bound, deadline or cancellation that stopped the run.
+        stop: StopRecord,
         /// The run's counts.
         stats: RunStats,
     },

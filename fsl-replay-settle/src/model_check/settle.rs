@@ -58,7 +58,8 @@ use fsl_replay_base::proof_result::{
     TerminalRecordRefusal, TerminalValue, UnavailabilityCause, WeakAccessFailure,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_certificate_check::certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
     check_protocol_components, CertificateRejection, CertificateRequest, ClosureRefusal,
@@ -174,10 +175,9 @@ pub fn settle_global_conformance(
                     stats,
                 }
             }
-            GlobalConformanceScan::Stopped { cause, limit } => {
+            GlobalConformanceScan::Stopped(stop) => {
                 outcome = ModelCheckOutcome::Stopped {
-                    cause,
-                    limit,
+                    stop,
                     stats,
                 }
             }
@@ -506,7 +506,6 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
         method,
         depth,
         limits,
-        limit_reached,
         counterexample,
         hints,
         warnings,
@@ -529,7 +528,6 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
             method,
             depth,
             limits,
-            limit_reached,
             counterexample,
             hints,
             warnings,
@@ -553,7 +551,6 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
                 method,
                 depth,
                 limits,
-                limit_reached,
                 counterexample,
                 hints,
                 warnings,
@@ -600,7 +597,9 @@ pub fn cancelled_model_terminal<T: SubjectTransition>(
     let terminal = TerminalRecord::incomplete(
         request_index,
         backend,
-        IncompleteCause::Cancelled { source },
+        IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(source)),
+        },
     );
     record_provenance(
         terminal,
@@ -661,7 +660,6 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
         method,
         depth,
         limits,
-        limit_reached,
         counterexample,
         hints,
         warnings,
@@ -688,7 +686,6 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
                         method,
                         depth,
                         limits,
-                        limit_reached,
                         counterexample,
                         hints,
                         warnings,
@@ -730,7 +727,6 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
             method,
             depth,
             limits,
-            limit_reached,
             counterexample,
             hints,
             warnings,
@@ -1747,14 +1743,13 @@ fn settle_protocol_check_product(
                 let row = match stop.into_kernel_stop() {
                     Ok(stop) => stop_row(ctx, stop),
                     Err(stop) if stop.is_internal_failure() => row_failed(),
-                    Err(_) => row_incomplete(IncompleteCause::ResourceExhausted, None),
+                    Err(_) => row_incomplete(IncompleteCause::ResourceExhausted),
                 };
                 product.record.value = row.value;
                 product.record.label = row.label;
                 product.record.basis = row.basis;
                 product.record.execution = row.execution;
                 product.record.truth = row.truth;
-                product.record.limit_reached = row.limit_reached;
             }
             Err(None) => {
                 // The pre-check could not classify a subject the run explored:
@@ -1767,7 +1762,6 @@ fn settle_protocol_check_product(
                 product.record.basis = failed.basis;
                 product.record.execution = failed.execution;
                 product.record.truth = failed.truth;
-                product.record.limit_reached = failed.limit_reached;
                 product.record.hints = Vec::new();
             }
         }
@@ -1883,20 +1877,23 @@ fn settle_with_source<T: SubjectTransition>(
         }
     );
     let outcome = match outcome {
-        ModelCheckOutcome::Stopped { cause, limit, .. } => {
+        ModelCheckOutcome::Stopped { stop, .. } => {
             return Ok(SettlementProduct {
                 record: stopped_record(
-                    row_stopped_run(cause, limit),
+                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop)),
                     limits,
                     has_exploration.then_some(stats),
                 ),
                 source: RetainedModelCheckSource::Unavailable,
             });
         }
-        ModelCheckOutcome::StoppedShared { cause, limit, .. } => {
+        ModelCheckOutcome::StoppedShared { stop, .. } => {
             return Ok(SettlementProduct {
                 record: stopped_record(
-                    row_stopped_shared_run(&cause, limit),
+                    row_stopped_run(
+                        IncompleteCause::ResourceExhausted,
+                        Some(stop.as_ref().clone()),
+                    ),
                     limits,
                     has_exploration.then_some(stats),
                 ),
@@ -1973,7 +1970,6 @@ fn settle_with_source<T: SubjectTransition>(
                         basis: SettlementBasis::Unavailable,
                         execution: Execution::Completed,
                         truth: Truth::Unavailable,
-                        limit_reached: None,
                         canonical_refusal: None,
                     },
                     None => row_failed(),
@@ -1986,16 +1982,11 @@ fn settle_with_source<T: SubjectTransition>(
                 }
                 MemoryCause::ChannelBoundReached { bound, .. } => {
                     let limit = ModelCheckLimit::ProtocolMaxMessages;
+                    let stop = limit.stop_record(bound.value, None);
                     row_incomplete(
-                        IncompleteCause::LimitReached {
-                            limit,
-                            value: bound.value,
-                            required: None,
+                        IncompleteCause::Stopped {
+                            stop: Box::new(stop.clone()),
                         },
-                        Some(ReachedLimit {
-                            limit,
-                            value: bound.value,
-                        }),
                     )
                 }
             },
@@ -2068,8 +2059,6 @@ fn settle_with_source<T: SubjectTransition>(
         EXPLICIT_STATE.to_owned(),
         depth,
         limits.used(),
-        row.limit_reached,
-        None,
         hints,
         Vec::new().into(),
         None,
@@ -2119,8 +2108,6 @@ fn stopped_record<T: SubjectTransition>(
         EXPLICIT_STATE.to_owned(),
         None,
         limits.used(),
-        row.limit_reached,
-        None,
         Vec::new(),
         Vec::new().into(),
         None,
@@ -2148,8 +2135,8 @@ fn replay_observation_row(observation: ModelTraceObservation) -> Row {
         ModelTraceObservation::FamilyIncompleteShared(cause) => {
             row_stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
         }
-        ModelTraceObservation::Stopped { reached, .. } => {
-            row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
+        ModelTraceObservation::Stopped { stop, .. } => {
+            row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop))
         }
     }
 }
@@ -2163,19 +2150,23 @@ mod replay_observation_rows {
     #[trace("TC-522", "FR-127-AC-1")]
     fn checker_replay_stop_keeps_its_limit_without_a_refutation() {
         for limit in [ModelCheckLimit::MaxStates, ModelCheckLimit::MaxWitnessSet] {
-            let reached = ReachedLimit { limit, value: 2 };
+            let reached = limit.stop_record(2, None);
             let row = replay_observation_row(ModelTraceObservation::Stopped {
-                reached,
+                stop: reached,
                 count: None,
             });
             assert!(
-                matches!(row.value.native_value(), TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: actual, value: 2, required: None,
-            }) if *actual == limit)
+                matches!(row.value.native_value(), TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop,
+            }) if stop.setting == Some(limit.setting().name()) && stop.bound == Some(2))
             );
             assert_eq!(row.execution, Execution::ResourceIncomplete);
             assert_eq!(row.truth, Truth::Unavailable);
-            assert_eq!(row.limit_reached, Some(reached));
+            assert!(matches!(
+                &row.value,
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(limit.setting().name()) && stop.bound == Some(2)
+            ));
         }
     }
 }
@@ -2202,7 +2193,6 @@ pub(super) fn row_proof(
         basis: settlement,
         execution: Execution::Completed,
         truth: Truth::Satisfied,
-        limit_reached: None,
         canonical_refusal: None,
     }
 }
@@ -2216,7 +2206,6 @@ pub(super) fn row_refuted(basis: SettlementBasis) -> Row {
         basis,
         execution: Execution::Completed,
         truth: Truth::Violated,
-        limit_reached: None,
         canonical_refusal: None,
     }
 }
@@ -2229,7 +2218,6 @@ pub(super) fn row_unsupported(cause: UnavailabilityCause) -> Row {
         basis: SettlementBasis::Unavailable,
         execution: Execution::Completed,
         truth: Truth::Unavailable,
-        limit_reached: None,
         canonical_refusal: None,
     }
 }
@@ -2243,7 +2231,6 @@ pub(super) fn row_inconclusive(cause: InconclusiveCause) -> Row {
         basis: SettlementBasis::Unsettled,
         execution: Execution::Completed,
         truth: Truth::Pending,
-        limit_reached: None,
         canonical_refusal: None,
     }
 }
@@ -2275,7 +2262,7 @@ pub(super) fn stop_row(
     stop: filament_exact::Stop,
 ) -> Row {
     match crate::settling::ctx_stop_cause(ctx, stop) {
-        Some(cause) => row_incomplete(cause, None),
+        Some(cause) => row_incomplete(cause),
         None => row_failed(),
     }
 }
@@ -2295,14 +2282,13 @@ fn smt_stop_row(
     }
 }
 
-pub(super) fn row_incomplete(cause: IncompleteCause, limit_reached: Option<ReachedLimit>) -> Row {
+pub(super) fn row_incomplete(cause: IncompleteCause) -> Row {
     Row {
         value: TerminalValue::Incomplete(cause),
         label: ResultLabel::Failed,
         basis: SettlementBasis::Unavailable,
         execution: Execution::ResourceIncomplete,
         truth: Truth::Unavailable,
-        limit_reached,
         canonical_refusal: None,
     }
 }
@@ -2316,7 +2302,6 @@ pub(super) fn row_failed() -> Row {
         basis: SettlementBasis::Unavailable,
         execution: Execution::Failed,
         truth: Truth::Unavailable,
-        limit_reached: None,
         canonical_refusal: None,
     }
 }
@@ -2405,8 +2390,8 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
 fn row_replay_stop(stop: filament_exact::Stop) -> Result<Row, ModelCheckSettlementError> {
     match stop {
         filament_exact::Stop::Cancelled { cause } => Ok(row_stopped_run(
-            IncompleteCause::Cancelled { source: cause },
-            None,
+            IncompleteCause::ResourceExhausted,
+            Some(crate::settling::cancellation_stop(cause)),
         )),
         stop => Err(ModelCheckSettlementError::NativeConstruction(
             ExpansionStop::from_stop(stop),
@@ -2414,19 +2399,16 @@ fn row_replay_stop(stop: filament_exact::Stop) -> Result<Row, ModelCheckSettleme
     }
 }
 
-/// A run that `cause` stopped at `limit`: a limit stop names it as
-/// `LimitReached`, any other stop keeps its cause.
+/// A run that stopped: a named bound keeps its common stop record end to end.
 #[implements("FR-127-AC-1")]
-pub(super) fn row_stopped_run(cause: IncompleteCause, limit: Option<ReachedLimit>) -> Row {
+pub(super) fn row_stopped_run(cause: IncompleteCause, limit: Option<StopRecord>) -> Row {
     let cause = match (cause, limit) {
-        (IncompleteCause::ResourceExhausted, Some(reached)) => IncompleteCause::LimitReached {
-            limit: reached.limit,
-            value: reached.value,
-            required: None,
-        },
+        (IncompleteCause::ResourceExhausted, Some(stop)) => {
+            IncompleteCause::Stopped { stop: Box::new(stop) }
+        }
         (cause, _) => cause,
     };
-    row_incomplete(cause, limit)
+    row_incomplete(cause)
 }
 
 /// Forward a retained run-end cause, projecting only an ordinary named
@@ -2434,7 +2416,7 @@ pub(super) fn row_stopped_run(cause: IncompleteCause, limit: Option<ReachedLimit
 #[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
 pub(super) fn row_stopped_shared_run(
     cause: &fsl_replay_base::proof_result::SharedOutput<IncompleteCause>,
-    limit: Option<ReachedLimit>,
+    limit: Option<StopRecord>,
 ) -> Row {
     if matches!(cause.as_ref().as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
         return row_stopped_run(IncompleteCause::ResourceExhausted, limit);
@@ -2445,7 +2427,6 @@ pub(super) fn row_stopped_shared_run(
         basis: SettlementBasis::Unavailable,
         execution: Execution::ResourceIncomplete,
         truth: Truth::Unavailable,
-        limit_reached: limit,
         canonical_refusal: None,
     }
 }
@@ -2532,28 +2513,10 @@ pub(super) fn row_of_check(
             row_inconclusive(InconclusiveCause::CertificateRejected { rule, at })
         }
         Ok(TemporalCertificateCheck::Stopped(cause)) => {
-            let limit_reached = match cause {
-                IncompleteCause::LimitReached { limit, value, .. } => {
-                    Some(ReachedLimit { limit, value })
-                }
-                IncompleteCause::TimedOut
-                | IncompleteCause::Cancelled { .. }
-                | IncompleteCause::Stopped { .. }
-                | IncompleteCause::KernelStopped(_)
-                | IncompleteCause::ResourceExhausted
-                | IncompleteCause::UnresolvedDynamics
-                | IncompleteCause::CertificateUnchecked
-                | IncompleteCause::RouteUnavailableRegionMdp
-                | IncompleteCause::PrecisionBudget { .. }
-                | IncompleteCause::IdleTailUndecided(_) => None,
-                IncompleteCause::FamilySemanticIncomplete(_)
-                | IncompleteCause::SharedFamilySemanticIncomplete(_)
-                | IncompleteCause::RetainedFamilySemanticIncomplete(_) => None,
-            };
-            row_incomplete(cause, limit_reached)
+            row_incomplete(cause)
         }
         Ok(TemporalCertificateCheck::FamilyIncomplete(cause)) => {
-            row_incomplete(IncompleteCause::FamilySemanticIncomplete(cause), None)
+            row_incomplete(IncompleteCause::FamilySemanticIncomplete(cause))
         }
         Ok(TemporalCertificateCheck::MemoryBoundReached { bound, states }) => {
             row_inconclusive(InconclusiveCause::MemoryBoundReached { bound, states })
@@ -2572,15 +2535,19 @@ pub(super) fn row_of_check(
         )) => {
             let mut row = match &error {
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => row_incomplete(
-                    IncompleteCause::LimitReached {
-                        limit: ModelCheckLimit::IdentityInputBytes,
-                        value: limit.configured_bound(),
-                        required: None,
+                    IncompleteCause::Stopped {
+                        stop: Box::new(
+                            ModelCheckLimit::IdentityInputBytes.stop_record(
+                                limit.configured_bound(),
+                                Some(fsl_foundation::stop_record::StopNeeded {
+                                    amount: filament_exact::Needed::Exact(
+                                        u64::try_from(limit.actual()).unwrap_or(u64::MAX),
+                                    ),
+                                    unit: fsl_foundation::stop_record::StopUnit::Bytes,
+                                }),
+                            ),
+                        ),
                     },
-                    Some(ReachedLimit {
-                        limit: ModelCheckLimit::IdentityInputBytes,
-                        value: limit.configured_bound(),
-                    }),
                 ),
                 fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested } => {
                     return Err(ModelCheckSettlementError::NativeConstruction(
@@ -2617,14 +2584,7 @@ pub(super) fn row_of_smt_check(
             SettlementBasis::ClosedScope,
         ),
         Ok(SmtProofCheck::Stopped(cause)) => {
-            let limit = match &cause {
-                IncompleteCause::LimitReached { limit, value, .. } => Some(ReachedLimit {
-                    limit: *limit,
-                    value: *value,
-                }),
-                _ => None,
-            };
-            row_incomplete(cause, limit)
+            row_incomplete(cause)
         }
         Ok(SmtProofCheck::Fault(_)) => row_failed(),
         Err(rejection) => {
@@ -2849,7 +2809,6 @@ mod family_incomplete_settlement_tests {
         .expect("a semantic incomplete report needs no native construction");
 
         assert_eq!(row.basis, SettlementBasis::Unavailable);
-        assert_eq!(row.limit_reached, None);
         let TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual)) =
             &row.value
         else {
@@ -2885,7 +2844,6 @@ mod family_incomplete_settlement_tests {
         )
         .expect("a stopped certificate needs no further native construction");
 
-        assert_eq!(row.limit_reached, None);
         assert_eq!(row.execution, Execution::ResourceIncomplete);
         assert!(matches!(
             row.value,
@@ -2953,8 +2911,8 @@ mod shared_stop_outcome_tests {
     fn shared_stop_outcome_updates_stats_and_forwards_original_cause_handle() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let cause = fsl_replay_base::proof_result::RetainedOutput::admit(
-            IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
+            IncompleteCause::Stopped {
+                stop: Box::new(crate::settling::cancellation_stop(CancelCause::Requested)),
             },
             fixture.bounds(),
             fixture.storage(),
@@ -3152,8 +3110,8 @@ mod retained_terminal_tests {
         let load_operation = load.operation().as_ptr();
         let warnings = vec![RecordWarning::LoadBufferingShape { load, store }];
         let warnings_storage = warnings.as_ptr();
-        let mut record = record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
+        let mut record = record_with(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(CancelCause::Requested)),
         }));
         record.warnings = warnings.into();
 
@@ -3177,8 +3135,8 @@ mod retained_terminal_tests {
 
         let value_owner = StorageBudget::new(StorageClass::Retained, u64::MAX);
         let value_only = retain_model_terminal(
-            record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
+            record_with(TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(crate::settling::cancellation_stop(CancelCause::Requested)),
             })),
             RequestIndex::new(3),
             BackendId::new("en-1"),
@@ -3198,8 +3156,8 @@ mod retained_terminal_tests {
         let load_operation = load.operation().as_ptr();
         let warnings = vec![RecordWarning::LoadBufferingShape { load, store }];
         let warnings_storage = warnings.as_ptr();
-        let mut record = record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
+        let mut record = record_with(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(CancelCause::Requested)),
         }));
         record.warnings = warnings.into();
         let denied_owner = StorageBudget::new(StorageClass::Retained, value_only_bytes);
@@ -3231,9 +3189,8 @@ mod retained_terminal_tests {
         assert_eq!(load.operation().as_ptr(), load_operation);
         assert!(matches!(
             original.value,
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 }

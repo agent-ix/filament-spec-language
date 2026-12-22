@@ -94,10 +94,8 @@ pub fn settle_exact_prob_build_issue(
     exec: &Exec<'_>,
 ) -> Result<ExactProbBuildRecord, ExactProbBuildIssue> {
     let incomplete = |limit, value| ExactProbBuildRecord {
-        value: TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
+        value: TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(limit.stop_record(value, None)),
         }),
         diagnostic: None,
         region: None,
@@ -122,7 +120,9 @@ pub fn settle_exact_prob_build_issue(
             backend_transition: None,
         },
         ExactProbBuildIssue::Cancelled(source) => ExactProbBuildRecord {
-            value: TerminalValue::Incomplete(IncompleteCause::Cancelled { source }),
+            value: TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(crate::settling::cancellation_stop(source)),
+            }),
             diagnostic: None,
             region: None,
             backend_transition: None,
@@ -213,7 +213,9 @@ const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-i
 /// Settle a route stop or return the original kernel payload.
 fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<ExactProbBuildRecord, Stop> {
     let cause = match stop {
-        Stop::Cancelled { cause } => IncompleteCause::Cancelled { source: cause },
+        Stop::Cancelled { cause } => IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(cause)),
+        },
         stop => IncompleteCause::Stopped {
             stop: exec
                 .stop_record(stop)
@@ -328,9 +330,8 @@ mod tests {
         .expect("cancellation settles incomplete");
         assert!(matches!(
             record.value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
-            }),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled,
         ));
         assert!(record.diagnostic().is_none());
     }

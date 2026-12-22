@@ -178,7 +178,9 @@ fn refuted_by_contract(
 
 fn contract_stop_cause(stop: &ExpansionStop, exec: &Exec<'_>) -> Option<IncompleteCause> {
     match stop.kernel_stop()? {
-        Stop::Cancelled { cause } => Some(IncompleteCause::Cancelled { source: *cause }),
+        Stop::Cancelled { cause } => Some(IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(*cause)),
+        }),
         other => exec
             .stop_record(other.clone())
             .ok()
@@ -239,12 +241,12 @@ pub(super) fn settle_contract_outcome(
             ),
             None,
         ),
-        ContractOutcome::MaxCases(value) => incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ContractCheckMaxCases,
-            value,
-            required: None,
+        ContractOutcome::MaxCases(value) => incomplete(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::ContractCheckMaxCases.stop_record(value, None)),
         }),
-        ContractOutcome::Cancelled(source) => incomplete(IncompleteCause::Cancelled { source }),
+        ContractOutcome::Cancelled(source) => incomplete(IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(source)),
+        }),
         ContractOutcome::Stopped {
             stop,
             max_candidates,
@@ -254,10 +256,8 @@ pub(super) fn settle_contract_outcome(
                 return contract_stop_cause(&stop, exec).map(incomplete).ok_or(stop);
             }
             match stop.limit {
-                Some(ExpansionLimit::MaxCandidates) => incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::MaxCandidates,
-                    value: max_candidates,
-                    required: None,
+                Some(ExpansionLimit::MaxCandidates) => incomplete(IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::MaxCandidates.stop_record(max_candidates, None)),
                 }),
                 // A value or storage limit with no kernel stop beside it names
                 // no budget of this check.

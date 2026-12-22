@@ -225,11 +225,9 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     .expect("the original state ceiling is a typed stop");
     assert!(matches!(
         cut.value(),
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::MaxStates,
-            value: 0,
-            ..
-        })
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(0)
     ));
     assert!(cut.counterexample().is_none());
     let transitions = ModelCheckLimits {
@@ -249,11 +247,9 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     .expect("the original transition ceiling is a typed stop");
     assert!(matches!(
         cut.value(),
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-            value: 0,
-            ..
-        })
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting())
+                && stop.bound == Some(0)
     ));
     assert!(cut.counterexample().is_none());
     request.limits = &limits;

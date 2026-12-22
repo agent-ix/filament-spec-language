@@ -53,8 +53,7 @@ use fsl_replay_base::model_check::state_graph::{
 };
 use fsl_replay_base::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
 use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_route::reductions::Reductions;
 use fsl_semantics::model::footprint::SymbolicLocation;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -80,7 +79,7 @@ pub(super) fn capture_accounting(
 #[implements("FR-621-AC-37")]
 fn capture_stop(accounting: Option<&mut Result<ItemAccounting, AccountingError>>, halt: &Halt) {
     capture_accounting(accounting, |record| {
-        fsl_engine_kernel::analyze::accounting::reached(record, halt.limit)
+        fsl_engine_kernel::analyze::accounting::reached(record, Some(halt.stop.clone()))
     });
 }
 
@@ -553,17 +552,13 @@ fn common_stabiliser(views: &[Vec<InstanceView<'_>>], declared: &SymmetryGroup) 
 /// cancellation, or a stop no named limit caused.
 #[derive(Debug)]
 pub(super) struct Halt {
-    pub(super) cause: IncompleteCause,
-    pub(super) limit: Option<ReachedLimit>,
+    pub(super) stop: StopRecord,
 }
 
 impl Halt {
     #[implements("FSpec-FR-331-AC-87")]
     pub(super) fn into_end(self, ctx: &EvalContext<'_>) -> Result<RunEnd, ModelCheckRefusal> {
-        RunEnd::Stopped {
-            cause: self.cause,
-            limit: self.limit,
-        }
+        RunEnd::Stopped(self.stop)
         .try_into_shared(ctx.bounds(), ctx.builder())
         .map_err(
             |(original, failure)| ModelCheckRefusal::GraphStopRetention {
@@ -579,9 +574,8 @@ impl Halt {
 pub(super) fn retained_end(end: &RunEnd) -> Result<RunEnd, ModelCheckRefusal> {
     match end {
         RunEnd::Completed => Ok(RunEnd::Completed),
-        RunEnd::StoppedShared { cause, limit } => Ok(RunEnd::StoppedShared {
-            cause: std::sync::Arc::clone(cause),
-            limit: *limit,
+        RunEnd::StoppedShared { stop } => Ok(RunEnd::StoppedShared {
+            stop: std::sync::Arc::clone(stop),
         }),
         RunEnd::Stopped { .. } => Err(fault("state-graph-stop-is-retained-before-decision")),
     }
@@ -590,16 +584,14 @@ pub(super) fn retained_end(end: &RunEnd) -> Result<RunEnd, ModelCheckRefusal> {
 /// The stop at the limit `limit`, set to `value`.
 pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
     Halt {
-        cause: IncompleteCause::ResourceExhausted,
-        limit: Some(ReachedLimit { limit, value }),
+        stop: limit.stop_record(value, None),
     }
 }
 
 /// The stop a stop record settles: an interruption, a named bound, or a
 /// bound with no limit name.
 pub(super) fn halt_of(record: Box<StopRecord>) -> Halt {
-    let (cause, limit) = exec::incomplete(record);
-    Halt { cause, limit }
+    Halt { stop: *record }
 }
 
 /// The halt a kernel stop settles at the route: a bound or an interruption
@@ -709,7 +701,7 @@ pub(super) fn expansion_stop(
     ctx: &EvalContext<'_>,
 ) -> Result<Halt, ModelCheckRefusal> {
     match super::check::expansion_stopped(stop, ctx, budgets.max_candidates)? {
-        Some((cause, limit)) => Ok(Halt { cause, limit }),
+        Some(stop) => Ok(Halt { stop }),
         None => Err(fault("state-graph-expansion-invariant")),
     }
 }
@@ -726,8 +718,11 @@ pub(super) fn cancelled(ctx: &EvalContext<'_>) -> Option<Halt> {
 /// The stop of a run cancelled with the observed `source`.
 pub(super) fn cancelled_by(source: filament_exact::CancelCause) -> Halt {
     Halt {
-        cause: IncompleteCause::Cancelled { source },
-        limit: None,
+        stop: StopRecord::from_kernel(
+            filament_exact::Stop::Cancelled { cause: source },
+            "model.state_graph",
+        )
+        .expect("cancellation is a stop"),
     }
 }
 

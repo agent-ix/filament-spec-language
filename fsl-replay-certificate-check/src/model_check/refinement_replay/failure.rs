@@ -285,7 +285,7 @@ mod tests {
     fn no_pair_for_no_failure_no_value_stop_or_same_record_witness_mismatch() {
         let root = Root::new();
         let ctx = root.ctx();
-        use super::super::{ModelCheckLimit, ReachedLimit};
+        use super::super::{ModelCheckLimit, StopRecord};
         use RefinementTraceSettlement::{Inconclusive, Stopped};
         let recorded = RefinementFailure::NoAbstractMatch { position: 2 };
         let replay = |found| {
@@ -305,7 +305,7 @@ mod tests {
             replay(Found::Undetermined),
             Inconclusive(DisagreementCause::NoValue { .. })
         ));
-        let stop = ReachedLimit {
+        let stop = StopRecord {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
         };

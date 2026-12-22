@@ -103,7 +103,8 @@ use fsl_replay_base::refinement::vocabulary::{
     AbstractClass, AbstractInitial, CandidateFairState, CandidateFairStep, CandidateLivenessError,
     ProtocolSystemsRefusal, SubjectRefusal,
 };
-use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use super::check::{not_simulated, widen, BOUND_POSITIONS};
@@ -255,7 +256,7 @@ struct Failure {
 enum End {
     Violated(Box<Failure>),
     Undecided(SafetyUndecided),
-    Stopped(Box<IncompleteCause>, Option<ReachedLimit>),
+    Stopped(Box<StopRecord>),
     Fault(InternalFault),
     Refusal(ModelCheckRefusal),
 }
@@ -381,11 +382,7 @@ fn check_with_world(
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => {
             Ok(RefinementOutcome {
                 safety: SafetyOutcome::Stopped {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: widen(limit),
-                    }),
+                    stop: ModelCheckLimit::MaxStates.stop_record(widen(limit), None),
                     stats: RunStats::default(),
                 },
                 liveness: None,
@@ -429,9 +426,8 @@ fn check_with_world(
                 ctx,
             ) {
                 End::Fault(fault) => SafetyOutcome::Fault { fault, stats },
-                End::Stopped(cause, limit) => SafetyOutcome::Stopped {
-                    cause: *cause,
-                    limit,
+                End::Stopped(stop) => SafetyOutcome::Stopped {
+                    stop: *stop,
                     stats,
                 },
                 End::Undecided(_) | End::Violated(_) | End::Refusal(_) => {
@@ -558,9 +554,8 @@ fn check_opened(
                 Ok(None) => match run.protocol_assumption_strengthening(ctx) {
                     Ok(()) if run.fingerprint.is_some() => run.fingerprint_complete(),
                     Ok(()) => SafetyOutcome::HoldsUncertified { stats: run.stats() },
-                    Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                        cause: *cause,
-                        limit,
+                    Err(End::Stopped(stop)) => SafetyOutcome::Stopped {
+                        stop: *stop,
                         stats: run.stats(),
                     },
                     Err(End::Fault(fault)) => SafetyOutcome::Fault {
@@ -577,9 +572,8 @@ fn check_opened(
                         stats: run.stats(),
                     },
                 },
-                Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                    cause: *cause,
-                    limit,
+                Err(End::Stopped(stop)) => SafetyOutcome::Stopped {
+                    stop: *stop,
                     stats: run.stats(),
                 },
                 Err(End::Fault(fault)) => SafetyOutcome::Fault {
@@ -609,9 +603,8 @@ fn check_opened(
                 cause,
                 stats: run.stats(),
             },
-            Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                cause: *cause,
-                limit,
+            Err(End::Stopped(stop)) => SafetyOutcome::Stopped {
+                stop: *stop,
                 stats: run.stats(),
             },
             Err(End::Fault(fault)) => SafetyOutcome::Fault {
@@ -705,7 +698,7 @@ impl Roots<'_> {
 fn expansion_end(stop: ExpansionStop, max_candidates: u64, ctx: &EvalContext<'_>) -> End {
     match super::check::expansion_stopped(stop, ctx, max_candidates) {
         Err(refusal) => End::Refusal(refusal),
-        Ok(Some((cause, limit))) => End::Stopped(Box::new(cause), limit),
+        Ok(Some(stop)) => End::Stopped(Box::new(stop)),
         Ok(None) => End::Fault(InternalFault::new("refinement-check", "model-expansion")),
     }
 }
@@ -715,8 +708,7 @@ fn expansion_end(stop: ExpansionStop, max_candidates: u64, ctx: &EvalContext<'_>
 fn kernel_end(stop: filament_exact::Stop, ctx: &EvalContext<'_>, invariant: &'static str) -> End {
     match exec::record(ctx, stop) {
         Ok(record) => {
-            let (cause, limit) = exec::incomplete(record);
-            End::Stopped(Box::new(cause), limit)
+            End::Stopped(record)
         }
         Err(_) => End::Fault(InternalFault::new("refinement-check", invariant)),
     }
@@ -2450,9 +2442,8 @@ impl Run<'_, '_> {
         Ok(match end {
             End::Refusal(refusal) => return Err(refusal),
             End::Undecided(cause) => SafetyOutcome::Undecided { cause, stats },
-            End::Stopped(cause, limit) => SafetyOutcome::Stopped {
-                cause: *cause,
-                limit,
+            End::Stopped(stop) => SafetyOutcome::Stopped {
+                stop: *stop,
                 stats,
             },
             End::Fault(fault) => SafetyOutcome::Fault { fault, stats },
@@ -2464,10 +2455,7 @@ impl Run<'_, '_> {
     }
 
     fn stopped(limit: ModelCheckLimit, value: u64) -> End {
-        End::Stopped(
-            Box::new(IncompleteCause::ResourceExhausted),
-            Some(ReachedLimit { limit, value }),
-        )
+        End::Stopped(Box::new(limit.stop_record(value, None)))
     }
 
     /// An expansion stop: a named budget settles V-7 naming it, a broken
@@ -2956,10 +2944,7 @@ impl Run<'_, '_> {
                 SafetyUndecided::Undetermined(Undetermined::UndecidedSuccessor),
             )),
             StepVerdict::NativeConstruction(stop) => Err(self.expansion_stop(stop, ctx)),
-            StepVerdict::Stopped(reached) => Err(End::Stopped(
-                Box::new(IncompleteCause::ResourceExhausted),
-                Some(reached),
-            )),
+            StepVerdict::Stopped(stop) => Err(End::Stopped(Box::new(stop))),
             StepVerdict::Fault(fault) => Err(End::Fault(fault)),
         }
     }
@@ -3161,9 +3146,8 @@ impl Run<'_, '_> {
                 cause: UndecidedCause::UndecidedSuccessor,
                 stats: self.stats(),
             }),
-            Err(End::Stopped(cause, limit)) => Ok(ModelCheckOutcome::Stopped {
-                cause: *cause,
-                limit,
+            Err(End::Stopped(stop)) => Ok(ModelCheckOutcome::Stopped {
+                stop: *stop,
                 stats: self.stats(),
             }),
             Err(End::Fault(fault)) => Err(ModelCheckRefusal::Fault(fault)),

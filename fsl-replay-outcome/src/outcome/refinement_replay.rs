@@ -2,7 +2,7 @@
 //! Public refinement replay facts from the actual typed replay settlement.
 
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
-use fsl_replay_base::result::terminal_data::ReachedLimit;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::result::wire::CauseFamily;
 use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::result::DisagreementCause;
@@ -76,7 +76,7 @@ impl RefinementReplayOutput {
                 value,
                 setting,
                 ..
-            } => ReachedLimit::from_wire(limit, setting, *value)
+            } => StopRecord::from_wire(limit, setting, *value)
                 .map(|_| ())
                 .ok_or(CauseCodecError::Shape("replay limit")),
         }
@@ -459,7 +459,7 @@ mod tests {
     fn actual_replay_stop_retains_its_limit_and_refinement_target() {
         let settlement =
             fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement::Stopped(
-                fsl_replay_base::result::terminal_data::ReachedLimit {
+                fsl_foundation::stop_record::StopRecord {
                     limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
                     value: 17,
                 },

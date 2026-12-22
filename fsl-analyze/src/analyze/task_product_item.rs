@@ -1164,10 +1164,8 @@ fn prove<'a>(
                                 (fsl_replay::ModelCheckLimit::MaxClocks, value)
                             }
                         };
-                        fsl_replay::IncompleteCause::LimitReached {
-                            limit,
-                            value,
-                            required: None,
+                        fsl_replay::IncompleteCause::Stopped {
+                            stop: Box::new(limit.stop_record(value, None)),
                         }
                     }
                 }),

@@ -11,7 +11,7 @@ use fsl_foundation::Code;
 use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
-use super::{ModelCheckLimit, ReachedLimit, RefinementTraceSettlement, ReplayRefusal};
+use super::{ModelCheckLimit, StopRecord, RefinementTraceSettlement, ReplayRefusal};
 
 /// `None` admits this candidate; a reading without a true defined antecedent
 /// cannot refute the Base query. Native interruptions remain interruptions.
@@ -111,10 +111,9 @@ fn stopped(
     }
     let reached = if stop.cause.code() == Code::ResourceExhausted.as_str() {
         match stop.limit {
-            Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: max_candidates,
-            },
+            Some(ExpansionLimit::MaxCandidates) => {
+                ModelCheckLimit::MaxCandidates.stop_record(max_candidates, None)
+            }
             Some(_) | None => return Err(ReplayRefusal::NativeExpansion(stop)),
         }
     } else {
@@ -252,9 +251,11 @@ mod tests {
         .unwrap();
         assert!(matches!(
             reading,
-            Some(RefinementTraceSettlement::Stopped(ReachedLimit {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: 19,
+            Some(RefinementTraceSettlement::Stopped(StopRecord {
+                setting: Some("expansion.max_candidates"),
+                bound: Some(19),
+                needed: None,
+                ..
             }))
         ));
     }

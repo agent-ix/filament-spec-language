@@ -883,7 +883,7 @@ pub mod spine {
         ProtocolCheckSite, ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis,
         ProtocolProofCause, ProtocolProofCorrespondence, ProtocolProofDisposition,
         ProtocolProofRequest, ProtocolProofResult, ProtocolRecordError, ProtocolResult,
-        ProtocolSettlementEntry, ReachedLimit, RefinementClass, RefusalCause, RefusalLocus,
+        ProtocolSettlementEntry, RefinementClass, RefusalCause, RefusalLocus,
         RelationWire, RelationshipSelection, RequestClocks, RoleComponent, RoleKind, RouteResult,
         RunClassification, RunPosition, RunRefusal, RunRelation, RunRequest, RunSpan,
         ScalarOccurrence, SemanticDiagnostic, SemanticSeverity, SourceComponent, SourceHolder,
@@ -1276,7 +1276,8 @@ pub mod replay {
 pub use crate::proof_result::verdict_label::CertificateChecker;
 pub use crate::proof_result::verdict_label::Execution;
 pub use crate::proof_result::verdict_label::ResultLabel;
-pub use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+pub use fsl_foundation::stop_record::StopRecord;
+pub use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 pub use fsl_replay_certificate_check::model_check::replay::global_conformance::replay_global_conformance;
 pub use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
 pub use limits::model_check_limits::{

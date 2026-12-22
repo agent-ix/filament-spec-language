@@ -2792,13 +2792,9 @@ mod tests {
         (
             vec![node(b"{\"a\":1}", 0), node(b"{\"a\":2}", 1)],
             std::collections::BTreeMap::new(),
-            fsl_replay::RunEnd::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxStates,
-                    value: 2,
-                }),
-            },
+            fsl_replay::RunEnd::Stopped(
+                fsl_replay::ModelCheckLimit::MaxStates.stop_record(2, None),
+            ),
         )
     }
 

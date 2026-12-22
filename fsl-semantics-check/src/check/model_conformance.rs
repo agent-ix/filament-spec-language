@@ -5,9 +5,7 @@
 use super::field_refinement::{checked_refinement_failures, RefinementObligation};
 use super::lowering::{AdmittedModel, ParentSlotFailure};
 use super::state_clause::{StateClauseDeclaration, TypedStateClause};
-use crate::model::accounting::{
-    NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
-};
+use crate::model::accounting::{NormalizationSteps, NormalizationVisitFailure};
 use crate::model::conformance::{self, ConformanceCheckOutcome, ConformanceOutcome};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::SelectedModel;
@@ -59,7 +57,7 @@ impl std::hash::Hash for ModelConformanceFailure {
 
 pub(crate) enum StageDenial {
     Refused(Vec<ModelConformanceFailure>),
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     MissingModel(String),
     /// A staged-admission read was refused.
     Pending(PendingFieldFailure),
@@ -67,16 +65,10 @@ pub(crate) enum StageDenial {
     Stopped(filament_exact::Stop),
 }
 
-impl From<NormalizationStepLimit> for StageDenial {
-    fn from(incomplete: NormalizationStepLimit) -> Self {
-        Self::Incomplete(incomplete)
-    }
-}
-
 impl From<NormalizationVisitFailure> for StageDenial {
     fn from(failure: NormalizationVisitFailure) -> Self {
         match failure {
-            NormalizationVisitFailure::Limit(limit) => Self::Incomplete(limit),
+            NormalizationVisitFailure::Limit(stop) => Self::Incomplete(stop),
             NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
         }
     }

@@ -3,7 +3,7 @@
 use super::{
     charge_closure_path, fault, protocol_class, protocol_key_verdict,
     AbstractProtocolSystem, Budget, EvalContext, ModelCheckLimit, ModelFinding, ProtocolCandidate,
-    ProtocolTrace, ReachedLimit, RefinementRead, StepVerdict,
+    ProtocolTrace, RefinementRead, StepVerdict,
 };
 use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
 use fsl_replay_base::model_check::spill::{Resident, Scratch, SeenSet, SpillStorageError};
@@ -116,10 +116,9 @@ pub(super) fn protocol_closure_traces(
                 resident
                     .try_reserve(Resident::nested_index_bytes())
                     .ok_or_else(|| {
-                        Box::new(StepVerdict::Stopped(ReachedLimit {
-                            limit: ModelCheckLimit::SpillMemoryBytes,
-                            value,
-                        }))
+                        Box::new(StepVerdict::Stopped(
+                            ModelCheckLimit::SpillMemoryBytes.stop_record(value, None),
+                        ))
                     })?,
             )
         } else {
@@ -170,10 +169,9 @@ pub(super) fn protocol_closure_traces(
                         u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX),
                     );
                     if expanded > remaining_transitions {
-                        return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-                            limit: ModelCheckLimit::MaxTransitions,
-                            value: transition_limit,
-                        }))
+                        return Err(Box::new(StepVerdict::Stopped(
+                            ModelCheckLimit::MaxTransitions.stop_record(transition_limit, None),
+                        ))
                         .into());
                     }
                     let finding = expansion.findings.iter().find_map(|finding| {
@@ -211,10 +209,10 @@ pub(super) fn protocol_closure_traces(
                         if u64::try_from(closure_states.len()).unwrap_or(u64::MAX)
                             > system.model().max_candidates()
                         {
-                            return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-                                limit: ModelCheckLimit::MaxCandidates,
-                                value: system.model().max_candidates(),
-                            }))
+                            return Err(Box::new(StepVerdict::Stopped(
+                                ModelCheckLimit::MaxCandidates
+                                    .stop_record(system.model().max_candidates(), None),
+                            ))
                             .into());
                         }
                         closure_successors.push((shared_transition, shared_candidate));

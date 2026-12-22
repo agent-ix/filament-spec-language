@@ -25,7 +25,8 @@ pub(crate) use fsl_replay_base::refinement::protocol_system::vocabulary;
 
 use super::vocabulary::RequiredTemporalFairness;
 use super::ProtocolCandidate;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 
 /// A bounded expansion of a protocol candidate with its terminal class.
 type ExpandedAndClassified = (
@@ -196,20 +197,16 @@ pub(crate) fn protocol_charge_replay(
     let (max, consumed) = protocol_replay_transitions(owner);
     let total = consumed.saturating_add(expanded);
     if total > max {
-        return Err(ReplayStop::Limit(ReachedLimit {
-            limit: ModelCheckLimit::MaxTransitions,
-            value: max,
-        }));
+        return Err(ReplayStop::Limit(ModelCheckLimit::MaxTransitions.stop_record(max, None)));
     }
     match protocol_replay_retained(owner).charge(Setting::AnalysisRetainedBytes, bytes) {
         Ok(()) => {
             owner.replay_transitions.consumed.set(total);
             Ok(())
         }
-        Err(BudgetStop::Limit(limit)) => Err(ReplayStop::Limit(ReachedLimit {
-            limit: ModelCheckLimit::AnalysisRetainedBytes,
-            value: limit.configured_bound(),
-        })),
+        Err(BudgetStop::Limit(limit)) => Err(ReplayStop::Limit(
+            ModelCheckLimit::AnalysisRetainedBytes.stop_record(limit.configured_bound(), None),
+        )),
         Err(BudgetStop::Cancelled(_)) => Err(ReplayStop::Cancelled),
         Err(BudgetStop::Kernel(_) | BudgetStop::NotHeld(_)) => Err(ReplayStop::Fault),
     }

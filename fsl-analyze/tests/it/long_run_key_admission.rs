@@ -124,10 +124,8 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
     let record = TerminalRecord::incomplete(
         RequestIndex::new(0),
         BackendId::new("en-5"),
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::IdentityInputBytes,
-            value: 0,
-            required: None,
+        IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::IdentityInputBytes.stop_record(0, None)),
         },
     );
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(

@@ -605,11 +605,9 @@ fn the_same_clause_under_one_state_settles_incomplete_naming_the_state_budget() 
     let terminal = record.terminal().expect("a terminal record");
     assert!(matches!(
         terminal.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(1)
     ));
 }
 

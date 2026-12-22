@@ -163,3 +163,14 @@ pub(crate) fn stop_refusal(
     }
 }
 
+/// The model stage stopped with its common FR-286 record.
+pub(crate) fn model_stop_refusal(
+    location: &ExpressionLocation,
+    stop: &fsl_foundation::stop_record::StopRecord,
+) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
+        location: location.clone(),
+        cause: Box::new(CheckCause::ModelIncomplete(stop.clone())),
+    }
+}
+

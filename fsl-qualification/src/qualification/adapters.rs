@@ -797,16 +797,16 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
     };
     let mut actual =
         serde_json::to_value(diagnostic).map_err(|error| Failure::decode("", error.to_string()))?;
-    let fields = match refusal {
+    let stop = match refusal {
         fsl_replay::ReplayRefusal::Recompile { refusal, .. }
         | fsl_replay::ReplayRefusal::RecompileWithProtocolResults { refusal, .. } => {
-            refusal.fields()
+            refusal.stop_record()
         }
         _ => None,
     };
-    if let Some(fields) = fields {
-        actual["fields"] =
-            serde_json::to_value(fields).map_err(|error| Failure::decode("", error.to_string()))?;
+    if let Some(stop) = stop {
+        actual["stop"] = serde_json::to_value(stop.wire(|_| serde_json::Value::Null))
+            .map_err(|error| Failure::decode("", error.to_string()))?;
     }
     Ok(Execution {
         actual: Deep::new(actual),
@@ -980,14 +980,14 @@ pub(super) fn front_end_failure(failure: spine::FrontEndFailure) -> Result<Execu
             front_end_failure(StageFailure::Refused(*refusal))
         }
         StageFailure::Refused(refusal) => {
-            let fields = refusal.fields();
+            let stop = refusal.stop_record();
             let refusal = spine::RunRefusal::Compile(refusal);
             let mut execution = from_document(
                 OutcomeDocument::from_run_refusal(fsl_replay::Operation::Execute, &refusal),
                 None,
             )?;
-            if let Some(fields) = fields {
-                execution.actual["fields"] = serde_json::to_value(fields)
+            if let Some(stop) = stop {
+                execution.actual["stop"] = serde_json::to_value(stop.wire(|_| serde_json::Value::Null))
                     .map_err(|error| Failure::decode("", error.to_string()))?;
             }
             Ok(execution)
@@ -1228,9 +1228,13 @@ fn run(
                     }
                     Ok(BoundedAdmissionOutcome::Incomplete(incomplete)) => {
                         return Ok(Execution {
-                            actual: Deep::new(
-                                json!({"code":"resource_exhausted", "cause":"insufficient-next-charge", "fields":incomplete.denial().catalog_fields()}),
-                            ),
+                            actual: Deep::new(json!({
+                                "kind": "stopped",
+                                "stop": serde_json::to_value(
+                                    incomplete.wire(|_| serde_json::Value::Null),
+                                )
+                                .unwrap_or(serde_json::Value::Null),
+                            })),
                             bytes: None,
                             partition: Partition::Incomplete,
                         });
@@ -1350,13 +1354,13 @@ fn run(
 
 fn admission_failure(
     failure: observation::AdmissionFailure,
-    exec: &fsl_eval::context::EvalContext<'_>,
+    _exec: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Execution, Failure> {
     let partition = match &failure {
         observation::AdmissionFailure::Refused(_) => Partition::Result,
         observation::AdmissionFailure::Incomplete(_) => Partition::Incomplete,
         observation::AdmissionFailure::Fault(_) => Partition::ToolFailure,
-        observation::AdmissionFailure::Stopped(_) => Partition::ToolFailure,
+        observation::AdmissionFailure::Stopped(_) => Partition::Incomplete,
     };
     match failure {
         observation::AdmissionFailure::Refused(record)
@@ -1374,7 +1378,15 @@ fn admission_failure(
             bytes: None,
             partition: Partition::ToolFailure,
         }),
-        observation::AdmissionFailure::Stopped(stop) => Err(kernel_stop_failure(exec, stop)),
+        observation::AdmissionFailure::Stopped(stop) => Ok(Execution {
+            actual: Deep::new(json!({
+                "kind": "stopped",
+                "stop": serde_json::to_value(stop.wire(|_| serde_json::Value::Null))
+                    .unwrap_or(serde_json::Value::Null),
+            })),
+            bytes: None,
+            partition: Partition::Incomplete,
+        }),
     }
 }
 

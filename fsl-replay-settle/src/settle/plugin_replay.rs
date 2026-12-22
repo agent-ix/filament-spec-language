@@ -635,7 +635,9 @@ impl PluginReplayRefusal {
             Self::Cancelled(source) => TerminalRecord::incomplete(
                 request_index,
                 plugin,
-                fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled { source },
+                fsl_replay_base::result::terminal_data::IncompleteCause::Stopped {
+                    stop: Box::new(crate::settling::cancellation_stop(source)),
+                },
             ),
             Self::Stopped(stop) => TerminalRecord::incomplete(
                 request_index,

@@ -188,7 +188,13 @@ pub fn check_state_graph(
 fn stop_halt(stop: Stop) -> Halt {
     match stop {
         Stop::Cancelled { cause } => Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
-            IncompleteCause::Cancelled { source: cause },
+            IncompleteCause::Stopped {
+                stop: Box::new(fsl_foundation::stop_record::StopRecord::from_kernel(
+                    Stop::Cancelled { cause },
+                    "storage.workspace_bytes",
+                )
+                .expect("cancellation is a common stop record")),
+            },
         ))),
         stop => Halt::Kernel(stop),
     }

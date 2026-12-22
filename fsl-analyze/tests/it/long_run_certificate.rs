@@ -209,7 +209,9 @@ fn assert_long_run_dense_limit(name: &str) {
         .terminal()
         .unwrap_or_else(|| panic!("{name} must settle incomplete: {:?}", records[0].settlement));
     assert!(
-        matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached { limit: ModelCheckLimit::CertificateMaxWorkingBytes, value, required: None }) if *value == bound),
+        matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::CertificateMaxWorkingBytes.setting())
+                && stop.bound == Some(bound)),
         "{name}"
     );
 }

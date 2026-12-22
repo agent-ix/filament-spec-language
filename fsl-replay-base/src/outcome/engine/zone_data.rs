@@ -102,5 +102,5 @@ pub enum TimedRefinementStop {
     /// An EN-6 budget or the caller's cancellation.
     Zone(ZoneStop),
     /// A run budget of `check_initial` or `check_step`.
-    Step(crate::result::terminal_data::ReachedLimit),
+    Step(fsl_foundation::stop_record::StopRecord),
 }

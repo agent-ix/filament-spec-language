@@ -103,8 +103,8 @@ pub struct PackageSourceAttributionFailure {
     pub selector: filament_semantic_value::location::ExpressionLocation,
     /// The helper's original typed reason, without diagnostic normalization.
     pub reason: fsl_package_read::occurrence_source::OccurrenceSourceRefusal,
-    /// The original budget denial, when a metered owner supplied one.
-    pub budget_context: Option<fsl_foundation::diagnostic::BudgetDenial>,
+    /// The original reached bound, when the owning reader supplied one.
+    pub budget_context: Option<fsl_foundation::stop_record::StopRecord>,
 }
 
 /// Call the named function of the admitted package with its arguments, under

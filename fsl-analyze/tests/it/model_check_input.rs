@@ -1310,10 +1310,9 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     assert!(
         matches!(
             bounded.settlement,
-            fsl_replay::GraphReplaySettlement::Stopped(fsl_replay::ReachedLimit {
-                limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
-                value: 1,
-            })
+            fsl_replay::GraphReplaySettlement::Stopped(stop)
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::CertificateMaxBytes.setting())
+                    && stop.bound == Some(1)
         ),
         "graph replay rechecks its certificate under the caller's byte limit"
     );

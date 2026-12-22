@@ -45,7 +45,8 @@ use crate::model_check::state_graph::{
     GraphEvidence, ModelLasso, ModelPath, TrapClosure, WitnessPath, WitnessSource,
 };
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 
 use crate::certificate::product::{
     ProductClosureRefusal, ProductClosureRequest, ProductInputs as _,
@@ -1430,7 +1431,7 @@ fn graph_halt_result(
 
 fn stopped_result(limit: ModelCheckLimit, value: u64) -> GraphReplayResult {
     result(
-        GraphReplaySettlement::Stopped(ReachedLimit { limit, value }),
+        GraphReplaySettlement::Stopped(limit.stop_record(value, None)),
         Vec::new(),
         None,
         None,
@@ -1699,7 +1700,7 @@ mod identity_halt_tests {
             ] {
                 let replayed = run(states, edges).unwrap();
                 assert!(
-                    matches!(replayed.settlement, GraphReplaySettlement::Stopped(ReachedLimit {limit, value:1}) if limit == expected),
+                    matches!(replayed.settlement, GraphReplaySettlement::Stopped(StopRecord {limit, value:1}) if limit == expected),
                     "{replayed:?}"
                 );
             }

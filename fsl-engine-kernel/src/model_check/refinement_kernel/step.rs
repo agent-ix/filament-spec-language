@@ -48,7 +48,7 @@ use fsl_replay_base::model_check::counterexample::{
 use fsl_replay_base::model_check::counterexample::{RefinementFailure, StepRejection};
 use fsl_replay_base::proof_result::refinement_values::Undetermined;
 use fsl_replay_base::refinement::failure::vocabulary::{StepResult, StepVerdict};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_foundation::stop_record::StopRecord;
 
 use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
 
@@ -430,10 +430,14 @@ pub fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> StepVerdic
         return fault("system-invariant");
     }
     match stop.limit {
-        Some(ExpansionLimit::MaxCandidates) | None => StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: system.max_candidates(),
-        }),
+        Some(ExpansionLimit::MaxCandidates) | None => {
+            let bound = system.max_candidates();
+            StepVerdict::Stopped(StopRecord::search_limit(
+                "model.max_candidates",
+                bound,
+                u128::from(bound) + 1,
+            ))
+        }
         Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
             StepVerdict::NativeConstruction(stop)
         }
@@ -1271,10 +1275,12 @@ fn completions(
         });
     }
     if total.is_none_or(|total| total > system.max_candidates()) {
-        return Err(StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: system.max_candidates(),
-        }));
+        let bound = system.max_candidates();
+        return Err(StepVerdict::Stopped(StopRecord::search_limit(
+            "model.max_candidates",
+            bound,
+            u128::from(bound) + 1,
+        )));
     }
     let mut digits = vec![0_usize; domains.len()];
     let mut states = Vec::new();

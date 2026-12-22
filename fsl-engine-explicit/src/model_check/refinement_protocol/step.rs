@@ -42,7 +42,7 @@ use fsl_replay_base::refinement::read::vocabulary::{
     MappingTarget as StepTarget, RefinementRead, StepMapping,
 };
 use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -1007,10 +1007,9 @@ fn charge_closure_path(
         closure_path_node_bytes(candidate_key),
     ) {
         Ok(()) => Ok(()),
-        Err(BudgetStop::Limit(limit)) => Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::AnalysisRetainedBytes,
-            value: limit.configured_bound(),
-        }))),
+        Err(BudgetStop::Limit(limit)) => Err(Box::new(StepVerdict::Stopped(
+            ModelCheckLimit::AnalysisRetainedBytes.stop_record(limit.configured_bound(), None),
+        ))),
         // A cancelled run decides nothing; the product polls its handle
         // before each edge and settles the cancellation itself.
         Err(BudgetStop::Cancelled(_)) => Err(Box::new(StepVerdict::Undetermined(

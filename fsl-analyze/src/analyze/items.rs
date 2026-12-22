@@ -1233,18 +1233,12 @@ pub fn statistical_item<'a>(
                             }
                         }
                         if let Ok(record) = &settled {
-                            if let Some(fsl_replay::IncompleteCause::LimitReached {
-                                limit,
-                                value,
-                                ..
-                            }) = record.value().incomplete_cause()
+                            if let Some(fsl_replay::IncompleteCause::Stopped { stop }) =
+                                record.value().incomplete_cause()
                             {
                                 super::accounting::reached(
                                     &mut accounting,
-                                    Some(fsl_replay::ReachedLimit {
-                                        limit: *limit,
-                                        value: *value,
-                                    }),
+                                    Some((**stop).clone()),
                                 )?;
                             }
                         }

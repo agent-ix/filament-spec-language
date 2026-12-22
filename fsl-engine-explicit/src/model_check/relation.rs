@@ -26,7 +26,7 @@ use fsl_replay_base::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined,
 };
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
@@ -161,11 +161,9 @@ impl Fail {
 /// The stopped outcome of a route stop record, naming the search limit it
 /// reached when it reached one.
 fn stopped(record: Box<StopRecord>, stats: ModelRelationStats) -> ModelRelationOutcome {
-    let (_, limit) = exec::incomplete(record.clone());
     ModelRelationOutcome::Stopped {
-        limit,
         count: None,
-        stop: Some(record),
+        stop: *record,
         stats,
     }
 }
@@ -262,12 +260,10 @@ pub enum ModelRelationOutcome {
     /// A graph or tuple budget, a value, storage or live-frame bound, or an
     /// interruption stopped the check: never a verdict.
     Stopped {
-        /// The reached request limit, when applicable.
-        limit: Option<ReachedLimit>,
         /// Number of tuples at the tuple budget, when applicable.
         count: Option<u64>,
-        /// The route's stop record, when the route stopped the check.
-        stop: Option<Box<StopRecord>>,
+        /// The typed stop record.
+        stop: StopRecord,
         /// Search counts.
         stats: ModelRelationStats,
     },
@@ -477,12 +473,8 @@ fn relation_run(
             Ok(spill) => spill,
             Err(value) => {
                 return Ok(ModelRelationOutcome::Stopped {
-                    limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::SpillMemoryBytes,
-                        value,
-                    }),
+                    stop: ModelCheckLimit::SpillMemoryBytes.stop_record(value, None),
                     count: None,
-                    stop: None,
                     stats,
                 })
             }
@@ -533,12 +525,8 @@ fn relation_run(
                     }
                 };
                 return Ok(ModelRelationOutcome::Stopped {
-                    limit: Some(ReachedLimit {
-                        limit,
-                        value: u64::try_from(value).unwrap_or(u64::MAX),
-                    }),
+                    stop: limit.stop_record(u64::try_from(value).unwrap_or(u64::MAX), None),
                     count: None,
-                    stop: None,
                     stats,
                 });
             }
@@ -620,14 +608,11 @@ fn relation_run(
     loop {
         if stats.relation_tuples >= request.limits.max_relation_tuples {
             return Ok(ModelRelationOutcome::Stopped {
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxRelationTuples,
-                    value: request.limits.max_relation_tuples,
-                }),
+                stop: ModelCheckLimit::MaxRelationTuples
+                    .stop_record(request.limits.max_relation_tuples, None),
                 count: Some(stats.relation_tuples.checked_add(1).ok_or_else(|| {
                     ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-count-fits"))
                 })?),
-                stop: None,
                 stats,
             });
         }

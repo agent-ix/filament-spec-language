@@ -2352,7 +2352,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     .unwrap()
     {
         // FR-255 AC-1/9: a reached named model limit uses the common
-        // BudgetDenial payload and catalog code.
+        // StopRecord cause, setting, bound and needed count.
         CallOutcome::Refused(CallRefusal::Record { code, fields, .. }) => {
             assert_eq!(
                 code,

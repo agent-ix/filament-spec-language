@@ -2,7 +2,8 @@
 //! The one classifier of how a stop ends a multi-instance model-check item
 //! (FR-126 "TP-4 items"; arch rulings Q1 to Q3 on QSL-3601).
 
-use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use fsl_foundation::stop_record::{StopRecord, StopUnit};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use ix_trace_rs::implements;
 
 /// What a stop ends.
@@ -24,16 +25,16 @@ pub enum End {
 /// for every instance, so it ends the run too. Every other stop, including an
 /// expansion stop that names no limit, ends its instance only (Q3).
 #[implements("FR-126-AC-30", "FR-126-AC-31")]
-pub fn instance_end(cause: &IncompleteCause, limit: Option<&ReachedLimit>) -> End {
+pub fn instance_end(cause: &IncompleteCause, limit: Option<&StopRecord>) -> End {
     if matches!(cause, IncompleteCause::Cancelled { .. }) {
         return End::Run { cancel: true };
     }
-    match limit.map(|reached| &reached.limit) {
+    match limit.and_then(|reached| reached.setting) {
         Some(
-            ModelCheckLimit::MaxStates
-            | ModelCheckLimit::MaxTransitions
-            | ModelCheckLimit::AnalysisRetainedBytes
-            | ModelCheckLimit::MaxClocks,
+            "model.max_states"
+            | "model.max_transitions"
+            | "model.analysis_retained_bytes"
+            | "model.max_clocks",
         ) => End::Run { cancel: false },
         _ => End::Instance,
     }
@@ -42,13 +43,20 @@ pub fn instance_end(cause: &IncompleteCause, limit: Option<&ReachedLimit>) -> En
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
 
-    fn reached(limit: ModelCheckLimit) -> ReachedLimit {
-        ReachedLimit { limit, value: 1 }
+    fn reached(setting: &'static str) -> StopRecord {
+        StopRecord::named_limit(
+            StopCause::SearchLimit,
+            setting,
+            1,
+            2,
+            StopUnit::Count,
+        )
     }
 
-    fn end(limit: ModelCheckLimit) -> End {
-        instance_end(&IncompleteCause::ResourceExhausted, Some(&reached(limit)))
+    fn end(setting: &'static str) -> End {
+        instance_end(&IncompleteCause::ResourceExhausted, Some(&reached(setting)))
     }
 
     /// The classifier alone (the engine-level assertions are in `scripted.rs`):
@@ -57,16 +65,16 @@ mod tests {
     #[test]
     fn only_the_listed_limits_end_the_run() {
         for run in [
-            ModelCheckLimit::MaxStates,
-            ModelCheckLimit::MaxTransitions,
-            ModelCheckLimit::AnalysisRetainedBytes,
-            ModelCheckLimit::MaxClocks,
+            "model.max_states",
+            "model.max_transitions",
+            "model.analysis_retained_bytes",
+            "model.max_clocks",
         ] {
             assert_eq!(end(run), End::Run { cancel: false }, "{run:?}");
         }
         for binding in [
-            ModelCheckLimit::MaxCandidates,
-            ModelCheckLimit::MaxAutomatonStates,
+            "model.max_candidates",
+            "model.max_automaton_states",
         ] {
             assert_eq!(end(binding), End::Instance, "{binding:?}");
         }

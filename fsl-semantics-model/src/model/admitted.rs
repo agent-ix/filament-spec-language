@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::model::accounting::{
-    NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
+    NormalizationSteps, NormalizationVisitFailure,
 };
 use crate::model::domain_package::{DomainPackage, DomainPackageRecord, OriginalDeclaration};
 use crate::model::intake::{member_identity_name, type_identity_segment};
@@ -81,7 +81,7 @@ pub enum DeclarationKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AdmitFailure {
     /// The FR-152 kind mapping ran out of its `systems.kind` budget.
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The caller's cancellation stopped admission.
     Stopped(filament_exact::Stop),
     /// Declaration refusals, in FR-152 kind-mapping order after any

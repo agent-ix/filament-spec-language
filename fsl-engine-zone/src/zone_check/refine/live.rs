@@ -47,7 +47,7 @@ use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosi
 use fsl_replay_base::refinement::vocabulary::{
     AbstractClass, CandidateFairState, CandidateFairStep,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
@@ -921,10 +921,11 @@ impl Product<'_, '_> {
                 }
                 Err(_) => {
                     run.poll()?;
-                    let reached = ReachedLimit {
-                        limit: ModelCheckLimit::MaxCandidates,
-                        value: self.abstract_system.max_candidates(),
-                    };
+                    let reached = StopRecord::search_limit(
+                        "model.max_candidates",
+                        self.abstract_system.max_candidates(),
+                        u128::from(self.abstract_system.max_candidates()) + 1,
+                    );
                     return Ok(Err(Decided::Stopped {
                         cause: TimedRefinementStop::Step(reached),
                         stats: run.stats(),
@@ -1106,10 +1107,11 @@ impl Product<'_, '_> {
                 }
                 Err(_) => {
                     run.poll()?;
-                    let reached = ReachedLimit {
-                        limit: ModelCheckLimit::MaxCandidates,
-                        value: self.abstract_system.max_candidates(),
-                    };
+                    let reached = StopRecord::search_limit(
+                        "model.max_candidates",
+                        self.abstract_system.max_candidates(),
+                        u128::from(self.abstract_system.max_candidates()) + 1,
+                    );
                     return Ok(Err(Decided::Stopped {
                         cause: TimedRefinementStop::Step(reached),
                         stats: run.stats(),

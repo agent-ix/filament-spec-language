@@ -470,15 +470,28 @@ fn settle_liveness(
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
     let outcome = match outcome {
-        ModelCheckOutcome::Stopped { cause, limit, .. } => {
+        ModelCheckOutcome::Stopped { stop, .. } => {
             return Ok((
-                record_of(row_stopped_run(cause, limit), limits, None, None),
+                record_of(
+                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop)),
+                    limits,
+                    None,
+                    None,
+                ),
                 None,
             ));
         }
-        ModelCheckOutcome::StoppedShared { cause, limit, .. } => {
+        ModelCheckOutcome::StoppedShared { stop, .. } => {
             return Ok((
-                record_of(row_stopped_shared_run(&cause, limit), limits, None, None),
+                record_of(
+                    row_stopped_run(
+                        IncompleteCause::ResourceExhausted,
+                        Some(stop.as_ref().clone()),
+                    ),
+                    limits,
+                    None,
+                    None,
+                ),
                 None,
             ));
         }
@@ -604,7 +617,6 @@ fn record_of(
         EXPLICIT_STATE.to_owned(),
         depth,
         limits.used(),
-        row.limit_reached,
         counterexample,
         Vec::new(),
         Vec::new().into(),
@@ -694,9 +706,14 @@ fn settle_refinement_safety_retaining(
     fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError,
 > {
     let outcome = match outcome {
-        SafetyOutcome::Stopped { cause, limit, .. } => {
+        SafetyOutcome::Stopped { stop, .. } => {
             return Ok((
-                record_of(row_stopped_run(cause, limit), limits, None, None),
+                record_of(
+                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop)),
+                    limits,
+                    None,
+                    None,
+                ),
                 None,
             ));
         }
@@ -1002,7 +1019,8 @@ mod retained_replay_tests {
     use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
     use filament_semantic_value::catalog::Category;
     use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
-    use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+    use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+    use fsl_foundation::stop_record::StopRecord;
     use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
     use fsl_replay_base::test_support::fixture_bounds;
     use ix_trace_rs::trace;
@@ -1098,7 +1116,7 @@ mod retained_replay_tests {
         assert!(reproduced.replay_parity_handle().is_none());
 
         let inline = RetainedRefinementTraceSettlement::try_retain(
-            RefinementTraceSettlement::Stopped(ReachedLimit {
+            RefinementTraceSettlement::Stopped(StopRecord {
                 limit: ModelCheckLimit::MaxStates,
                 value: 1,
             }),

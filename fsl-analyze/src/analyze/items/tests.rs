@@ -644,11 +644,9 @@ fn product_closure_identity_refusals_settle_by_kind_and_recompute_stays_a_fault(
             .expect("a terminal record")
             .value()
             .native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::IdentityInputBytes,
-            value: 1,
-            ..
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::IdentityInputBytes.setting())
+                && stop.bound == Some(1)
     ));
 
     let allocation = ProductClosureRefusal::Identity(EncodingRefusal::Allocation { requested: 64 });

@@ -2,7 +2,7 @@
 //! Plain terminal-result data shared by engine owners.
 
 use crate::limits::statistical_limits::StatisticalLimit;
-use filament_exact::{CancelCause, Integer, Rational, Stop};
+use filament_exact::{Rational, Stop};
 use ix_trace_rs::implements;
 
 /// The limit a stopped EN-1, EN-2, EN-3 or EN-5 run reached, by the request
@@ -157,15 +157,6 @@ pub enum ModelCheckLimit {
     I2Steps,
 }
 
-/// A limit a run reached and the value it was set to.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct ReachedLimit {
-    /// The limit.
-    pub limit: ModelCheckLimit,
-    /// Its value in the run.
-    pub value: u64,
-}
-
 /// Why a dense idle tail's completions are not decided (FSpec FR-420
 /// "Undecided completions").
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -215,13 +206,6 @@ pub enum IncompleteCause {
     RetainedFamilySemanticIncomplete(RetainedClauseSemanticIncomplete),
     /// An already shared native cause moved from the producing request.
     SharedFamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
-    /// The run exceeded its configured time budget.
-    TimedOut,
-    /// The run was cancelled before it produced a result.
-    Cancelled {
-        /// The caller-owned cancellation handle's FR-276 cause.
-        source: CancelCause,
-    },
     /// A bound, deadline or cancellation stopped the run (FR-286): it has no
     /// verdict, and the record names the setting that raises the bound.
     Stopped {
@@ -233,18 +217,6 @@ pub enum IncompleteCause {
     KernelStopped(Stop),
     /// The run exhausted a configured resource bound before completing.
     ResourceExhausted,
-    /// FR-127: an EN-1 run reached one of its named limits before it
-    /// completed its method: the limit, the value it was set to, and so the
-    /// request member that raises it ([`ModelCheckLimit::setting`]).
-    LimitReached {
-        /// The limit reached.
-        limit: ModelCheckLimit,
-        /// The value the run used for it.
-        value: u64,
-        /// FR-191, FSpec FR-331: the sample count `N` a fixed-N statistical
-        /// method requires, set only by its preflight stop.
-        required: Option<Integer>,
-    },
     /// FSpec FR-331: a bounded task-automaton search stopped at a choice it
     /// cannot resolve (continuous demand or jitter, or a full job queue).
     /// Wire cause `bounded-search-incomplete` with reason

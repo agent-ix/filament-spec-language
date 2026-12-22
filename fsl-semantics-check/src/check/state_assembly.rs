@@ -37,9 +37,9 @@ impl From<crate::model::accounting::NormalizationVisitFailure> for StateObjectTy
     fn from(failure: crate::model::accounting::NormalizationVisitFailure) -> Self {
         use crate::model::accounting::NormalizationVisitFailure;
         match failure {
-            NormalizationVisitFailure::Limit(limit) => Self::Admission(AdmissionFailure::Refused(
-                Box::new(crate::model::observation::normalization_limit_record(&limit)),
-            )),
+            NormalizationVisitFailure::Limit(limit) => {
+                Self::Admission(AdmissionFailure::Stopped(limit))
+            }
             NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
         }
     }

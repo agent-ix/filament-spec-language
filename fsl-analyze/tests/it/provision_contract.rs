@@ -363,11 +363,9 @@ fn the_one_state_exact_budget_returns_no_counterexample_or_certificate() {
     .into_value();
     assert!(matches!(
         outcome.records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxStates,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                && stop.bound == Some(1)
     ));
     assert!(outcome.records[0].exact_certificate().is_none());
     assert!(outcome.counterexamples.is_empty());

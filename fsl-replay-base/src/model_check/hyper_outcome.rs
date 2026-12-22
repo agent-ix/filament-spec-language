@@ -13,9 +13,9 @@ use filament_checked::model::hyper::HyperForm;
 use crate::model_check::hyper_counterexample::HyperCounterexample;
 use crate::model_check::outcome::AppliedReduction;
 use crate::model_check::outcome::{RunStats, UndecidedCause};
-use crate::proof_result::SymmetryBrokenCause;
 use crate::result::terminal_data::IncompleteCause;
-use crate::result::terminal_data::ReachedLimit;
+use crate::proof_result::SymmetryBrokenCause;
+use fsl_foundation::stop_record::StopRecord;
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::ReductionKind;
 
@@ -169,17 +169,19 @@ pub enum HyperOutcome {
         /// The run's counts.
         stats: RunStats,
     },
+    /// The semantic family itself was incomplete; no execution bound or
+    /// interruption stopped the run.
+    Incomplete {
+        /// Why the semantic result could not be established.
+        cause: IncompleteCause,
+        /// The run's counts.
+        stats: RunStats,
+    },
     /// A run budget or cancellation stopped the run before it completed its
     /// method (V-7).
     Stopped {
-        /// `ResourceExhausted` for a limit, `Cancelled` for a cancellation.
-        cause: IncompleteCause,
-        /// The limit reached; `None` for a cancellation.
-        limit: Option<ReachedLimit>,
-        /// The count a counted budget reached: the members a witness set
-        /// would have held (FR-184); `None` for a limit that counts only its
-        /// value and for a cancellation.
-        count: Option<u64>,
+        /// The named bound, deadline or cancellation that stopped the run.
+        stop: StopRecord,
         /// The run's counts.
         stats: RunStats,
     },
@@ -198,6 +200,7 @@ impl HyperOutcome {
             | Self::Violated { stats, .. }
             | Self::BoundReached { stats, .. }
             | Self::Undecided { stats, .. }
+            | Self::Incomplete { stats, .. }
             | Self::Stopped { stats, .. } => *stats,
         }
     }

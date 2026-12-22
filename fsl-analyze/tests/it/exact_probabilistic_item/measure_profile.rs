@@ -3408,11 +3408,8 @@ fn measure_and_vacuity_limits_settle_incomplete_without_certification() {
         assert!(
             matches!(
                 terminal.value().native_value(),
-                TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: actual_limit,
-                    value: actual_value,
-                    required: None
-                }) if *actual_limit == limit && *actual_value == value
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(limit.setting()) && stop.bound == Some(value)
             ),
             "{name}: {:?}",
             record.settlement

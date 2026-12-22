@@ -464,10 +464,8 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
     limits.limits.max_states = usize::try_from(below).expect("a small closure");
     assert_temporal_check(
         &check_closure(&request, &full, &limits, &mut TestRoot::new().exec()).expect("checked"),
-        &TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: below,
-            required: None,
+        &TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(below, None)),
         }),
     );
     let mut output_owner = fixture_output_admission();
@@ -480,11 +478,9 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
     );
     assert!(matches!(
         record.record().value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value,
-            required: None,
-        }) if *value == below
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(below)
     ));
     let outcome = record
         .into_source()

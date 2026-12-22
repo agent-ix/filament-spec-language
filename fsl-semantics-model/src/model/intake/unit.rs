@@ -6,7 +6,6 @@
 //!
 //! A declaration selects a domain package by its identity alone.
 
-use fsl_foundation::diagnostic::BudgetDenial;
 use fsl_foundation::selection::ModelSelection;
 use std::collections::{BTreeMap, HashMap};
 
@@ -21,7 +20,7 @@ use fsl_foundation::{Code, Span};
 
 use super::{admit_located, read_domain_package, ModelPackageInput};
 use crate::model::accounting::{
-    StepVisit, ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
+    StepVisit, ModelNormalizationLimits, NormalizationStage,
     NormalizationSteps, NormalizationVisitFailure,
 };
 use crate::model::domain_package::{
@@ -598,7 +597,7 @@ pub enum UnitIntakeCause {
     /// every refusal the refusing step reports.
     Refused(Refusals),
     /// Normalization reached a `ModelNormalizationLimitsV1` ceiling.
-    Limit(NormalizationStepLimit),
+    Limit(fsl_foundation::stop_record::StopRecord),
     /// The caller's bounds or storage owner stopped intake: cancellation,
     /// a value limit or the storage bound. Never a property of the package.
     Stopped(Stop),
@@ -614,7 +613,7 @@ impl UnitIntakeCause {
     pub fn catalog_code(&self) -> Option<CatalogCode> {
         match self {
             Self::Refused(refusals) => Some(refusals[0].catalog_code()),
-            Self::Limit(incomplete) => Some(incomplete.denial().catalog_code()),
+            Self::Limit(_) => Some(CatalogCode::new("stage_limit_exceeded", "search-limit")),
             Self::Invariant | Self::Stopped(_) => None,
         }
     }
@@ -643,10 +642,10 @@ impl UnitIntakeCause {
     /// The caller-budget denial of a reached ceiling (FR-255 Behavior 1):
     /// a denied normalization charge, a walk ceiling or intake's byte limit.
     /// `None` for a cause that is no ceiling.
-    pub fn denial(&self) -> Option<BudgetDenial> {
+    pub fn stop_record(&self) -> Option<fsl_foundation::stop_record::StopRecord> {
         match self {
-            Self::Refused(refusals) => refusals[0].cause.denial(),
-            Self::Limit(incomplete) => Some(incomplete.denial()),
+            Self::Refused(refusals) => refusals[0].cause.stop_record(),
+            Self::Limit(incomplete) => Some(incomplete.clone()),
             Self::Invariant | Self::Stopped(_) => None,
         }
     }
@@ -718,7 +717,7 @@ impl SelectedExactRows {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum SelectedExactRowsError {
-    Limit(NormalizationStepLimit),
+    Limit(fsl_foundation::stop_record::StopRecord),
     Stopped(Stop),
     Invariant,
 }
@@ -1364,10 +1363,13 @@ mod selected_exact_identity_tests {
         else {
             panic!("the second systems classification visit must use the same bound");
         };
-        let denial = denial.denial();
-        assert_eq!(denial.setting(), fsl_foundation::Setting::ModelSteps);
-        assert_eq!(denial.limit(), bound);
-        assert_eq!(denial.actual(), u128::from(bound) + 1);
+        let stop = denial;
+        assert_eq!(stop.setting, Some("model.steps"));
+        assert_eq!(stop.bound, Some(bound));
+        assert_eq!(
+            stop.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(bound + 1))
+        );
     }
 
     #[test]

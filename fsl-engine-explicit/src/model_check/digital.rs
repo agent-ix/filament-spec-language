@@ -95,7 +95,8 @@ use fsl_replay_base::model_check::counterexample::{
 };
 use fsl_replay_base::model_check::outcome::{ModelCheckOutcome, RunStats};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use crate::model_check::exec;
 use ix_trace_rs::implements;
@@ -225,10 +226,8 @@ impl From<DigitalRefusal> for Halt {
 fn stop_halt(stop: Stop, stats: RunStats, ctx: &EvalContext<'_>) -> Halt {
     match exec::record(ctx, stop) {
         Ok(record) => {
-            let (cause, limit) = exec::incomplete(record);
             Halt::Outcome(Box::new(ModelCheckOutcome::Stopped {
-                cause,
-                limit,
+                stop: *record,
                 stats,
             }))
         }
@@ -257,11 +256,7 @@ fn claim_halt(error: TimedClaimError, stats: RunStats, ctx: &EvalContext<'_>) ->
         }
         TimedClaimError::Automaton(AutomatonError::StateLimit { limit }) => {
             Halt::Outcome(Box::new(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxAutomatonStates,
-                    value: limit,
-                }),
+                stop: ModelCheckLimit::MaxAutomatonStates.stop_record(limit, None),
                 stats,
             }))
         }
@@ -801,19 +796,15 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         }
     }
 
-    fn stopped(&self, cause: IncompleteCause, limit: Option<ReachedLimit>) -> Halt {
+    fn stopped(&self, stop: StopRecord) -> Halt {
         Halt::Outcome(Box::new(ModelCheckOutcome::Stopped {
-            cause,
-            limit,
+            stop,
             stats: self.stats,
         }))
     }
 
     fn limit(&self, limit: ModelCheckLimit, value: u64) -> Halt {
-        self.stopped(
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit { limit, value }),
-        )
+        self.stopped(limit.stop_record(value, None))
     }
 
     /// A timed move that could not be decided: `max_clocks` ends the run

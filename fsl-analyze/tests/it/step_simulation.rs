@@ -76,9 +76,9 @@ fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_met
         );
         for (record, limit) in [(&first, 1), (&other, 2)] {
             assert!(
-                matches!(record.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::ContractCheckMaxCases, value, required: None,
-            }) if value.to_owned() == limit as u64)
+                matches!(record.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(fsl_replay::ModelCheckLimit::ContractCheckMaxCases.setting())
+                        && stop.bound == Some(limit as u64))
             );
         }
         let (first, source) = first.try_share_value(exec.bounds(), exec.builder()).unwrap();

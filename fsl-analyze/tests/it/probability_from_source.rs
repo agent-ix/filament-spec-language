@@ -1596,10 +1596,8 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
             .terminal()
             .expect("the state-limited item settles")
             .value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxStates,
-            ..
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
     ));
     assert!(partial_single_record.probabilistic_counterexample.is_none());
 

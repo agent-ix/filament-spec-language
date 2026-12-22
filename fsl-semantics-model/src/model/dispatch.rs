@@ -43,7 +43,7 @@
 use std::collections::HashSet;
 
 use crate::model::accounting::{
-    StepVisit, NormalizationStage, NormalizationStepLimit, NormalizationLimitKind,
+    StepVisit, NormalizationStage, ModelStepLimit, NormalizationLimitKind,
     NormalizationSteps, NormalizationVisitFailure,
 };
 use crate::model::index::ModelIndex;
@@ -154,7 +154,7 @@ pub enum LinkCheckOutcome {
     Refused(ModelRefusal),
     /// A `ModelNormalizationLimitsV1` ceiling denied a charge mid-link: a
     /// meter counter, or `family_steps` in the family walk.
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The caller's cancellation stopped linking.
     Stopped(filament_exact::Stop),
     /// The generalization closure was not [`GeneralizationClosure::Closed`].
@@ -223,14 +223,15 @@ impl<'a> FamilySteps<'a> {
     }
 
     /// The typed incomplete record for a direct dispatch-link outcome.
-    pub(crate) fn incomplete(&self) -> NormalizationStepLimit {
-        NormalizationStepLimit {
+    pub(crate) fn incomplete(&self) -> fsl_foundation::stop_record::StopRecord {
+        ModelStepLimit {
             limit_kind: NormalizationLimitKind::FamilySteps,
             limit: self.limit,
             actual: u128::try_from(self.followed.len())
                 .unwrap_or(u128::MAX)
                 .saturating_add(1),
         }
+        .stop_record()
     }
 }
 

@@ -175,16 +175,15 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
     ));
 
     let cancelled = retained(
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Requested,
-        }),
+        TerminalValue::Incomplete(super::interrupted_incomplete(
+            filament_exact::CancelCause::Requested,
+        )),
         &wire_limits,
     );
     assert!(matches!(
         cancelled.incomplete_cause(),
-        Some(IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Requested
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     let observed = storage.live();
     assert_eq!(

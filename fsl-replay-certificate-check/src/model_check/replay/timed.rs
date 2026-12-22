@@ -50,7 +50,8 @@ use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
 };
 use crate::timed::model_constants;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 
 /// The timed subject of the recompiled system under the timed model of
 /// `model`, the alias the subject names, bounded by `max_clocks`.
@@ -1242,17 +1243,15 @@ fn admitted(
 }
 
 fn stopped(exploration: &ExplorationLimits, states: bool, count: u64) -> ModelTraceObservation {
+    let needed = Some(fsl_foundation::stop_record::StopNeeded {
+        amount: filament_exact::Needed::Exact(count),
+        unit: fsl_foundation::stop_record::StopUnit::Count,
+    });
     ModelTraceObservation::Stopped {
-        reached: if states {
-            ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: widen(exploration.max_states),
-            }
+        stop: if states {
+            ModelCheckLimit::MaxStates.stop_record(widen(exploration.max_states), needed)
         } else {
-            ReachedLimit {
-                limit: ModelCheckLimit::MaxTransitions,
-                value: widen(exploration.max_transitions),
-            }
+            ModelCheckLimit::MaxTransitions.stop_record(widen(exploration.max_transitions), needed)
         },
         count: Some(count),
     }

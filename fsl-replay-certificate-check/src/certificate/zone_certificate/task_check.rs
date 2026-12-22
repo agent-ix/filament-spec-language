@@ -171,10 +171,14 @@ impl<'c> Work<'c> {
         }
         if self.used.get() > self.limit {
             return Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ZoneMaxCheckWork,
-                    value: self.limit,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::ZoneMaxCheckWork.stop_record(
+                        self.limit,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(self.used.get()),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 },
             ));
         }
@@ -1013,10 +1017,8 @@ fn budgets<O>(
 ) -> Step<(), O> {
     let stop = |limit, value| {
         Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::LimitReached {
-                limit,
-                value,
-                required: None,
+            IncompleteCause::Stopped {
+                stop: Box::new(limit.stop_record(value, None)),
             },
         )))
     };

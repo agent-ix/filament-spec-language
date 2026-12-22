@@ -42,22 +42,6 @@ pub(crate) fn assert_incomplete_fields(
             IncompleteCause::Stopped { stop: expected },
         ) => assert_eq!(actual, expected),
         (
-            IncompleteCause::LimitReached {
-                limit: al,
-                value: av,
-                required: ar,
-            },
-            IncompleteCause::LimitReached {
-                limit: el,
-                value: ev,
-                required: er,
-            },
-        ) => {
-            assert_eq!(al, el);
-            assert_eq!(av, ev);
-            assert_eq!(ar, er);
-        }
-        (
             IncompleteCause::PrecisionBudget {
                 lower: al,
                 upper: au,

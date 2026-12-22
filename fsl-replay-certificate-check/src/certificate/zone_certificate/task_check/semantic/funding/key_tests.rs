@@ -74,12 +74,9 @@ fn task_key_comparison_retains_original_checker_exact_bound_and_attempted_prefix
         assert!(matches!(
             short.stop::<()>(),
             Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ZoneMaxCheckWork,
-                    value,
-                    required: None
-                }
-            )) if value == needed - 1
+                IncompleteCause::Stopped { stop }
+            )) if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting().name())
+                && stop.bound == Some(needed - 1)
         ));
     }
 }
@@ -99,9 +96,8 @@ fn task_key_comparison_observes_original_cancellation() {
     assert!(matches!(
         original.stop::<()>(),
         Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::Cancelled {
-                source: CancelCause::Deadline
-            }
+            IncompleteCause::Stopped { stop }
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ))
     ));
 }

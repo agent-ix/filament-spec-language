@@ -9,7 +9,8 @@ use filament_exact::{Stop, StorageBudget, StorageClass};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::model_check::hyper_outcome::BoundCovers;
 use fsl_replay_base::proof_result::*;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::trace;
 use std::sync::Arc;
 
@@ -34,7 +35,7 @@ fn report(value: TerminalValue) -> Box<crate::model_check::hyper_settle::HyperRe
             value: 13,
             origin: LimitOrigin::Requested,
         }; 5],
-        limit_reached: Some(ReachedLimit {
+        limit_reached: Some(StopRecord {
             limit: ModelCheckLimit::MaxStates,
             value: 13,
         }),
@@ -61,7 +62,7 @@ fn assert_metadata(report: &crate::model_check::hyper_settle::HyperRecord) {
             && used.origin == LimitOrigin::Requested));
     assert!(matches!(
         report.limit_reached,
-        Some(ReachedLimit {
+        Some(StopRecord {
             limit: ModelCheckLimit::MaxStates,
             value: 13
         })

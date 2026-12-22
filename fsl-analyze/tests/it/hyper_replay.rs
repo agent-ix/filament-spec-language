@@ -18,7 +18,7 @@ use fsl_replay::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome, HyperStep, HyperTrace,
     MatchWitness, MatchWitnessCheck, ModelCheckLimit, ModelCheckLimits,
     ModelStep, ModelTraceObservation, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
-    ReachedLimit, ReplayLimits, ReplayRefusal, RunStats, StepMark, TerminalValue,
+    ReplayLimits, ReplayRefusal, RunStats, StepMark, TerminalValue,
 };
 use fsl_replay_base::test_support::{FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
@@ -667,16 +667,11 @@ fn a_witness_envelope_whose_sets_disagree_is_inconclusive_and_a_small_budget_sto
     let stopped = leaky
         .replay_under(&counterexample, 0)
         .expect("the replay settles");
-    let ModelTraceObservation::Stopped { reached, count } = stopped.observation() else {
+    let ModelTraceObservation::Stopped { stop, count } = stopped.observation() else {
         panic!("the replay stops at the requested witness-set bound");
     };
-    assert_eq!(
-        *reached,
-        ReachedLimit {
-            limit: ModelCheckLimit::MaxWitnessSet,
-            value: 0
-        }
-    );
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxWitnessSet.setting()));
+    assert_eq!(stop.bound, Some(0));
     assert_eq!(*count, Some(1));
     assert_same_settlement(
         leaky

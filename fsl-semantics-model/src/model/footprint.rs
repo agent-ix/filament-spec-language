@@ -201,12 +201,21 @@ pub enum FootprintDerivationError {
     /// Cancellation, a storage limit or an allocation failure stopped the
     /// derivation; the stop is carried unchanged.
     #[error("footprint derivation stopped: {0:?}")]
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
+    /// The kernel returned a non-stop refusal at a bounded operation.
+    #[error("footprint derivation invariant failed: {0}")]
+    Fault(&'static str),
 }
 
 impl From<Stop> for FootprintDerivationError {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        match fsl_foundation::stop_record::StopRecord::from_kernel(
+            stop,
+            fsl_foundation::Setting::ModelDerivationFacts.name(),
+        ) {
+            Ok(stop) => Self::Stopped(stop),
+            Err(_) => Self::Fault("non-stop-kernel-refusal"),
+        }
     }
 }
 

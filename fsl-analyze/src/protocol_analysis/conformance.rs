@@ -189,10 +189,8 @@ fn engine_refusal(refusal: &super::recording::RecordingRefusal) -> crate::analyz
         return crate::analyze::Refusal::Recording(Box::new(refusal.clone()));
     }
     if let Some((limit, value)) = refusal.reached_limit() {
-        return crate::analyze::Refusal::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
+        return crate::analyze::Refusal::Incomplete(fsl_replay::IncompleteCause::Stopped {
+            stop: Box::new(limit.stop_record(value, None)),
         });
     }
     if refusal.is_fault() {
@@ -1763,10 +1761,8 @@ fn recording_owner_refusal_terminal<A: std::fmt::Debug>(
         fsl_replay_base::proof_result::TerminalStorage::incomplete(
             index,
             backend,
-            fsl_replay::IncompleteCause::LimitReached {
-                limit,
-                value,
-                required: None,
+            fsl_replay::IncompleteCause::Stopped {
+                stop: Box::new(limit.stop_record(value, None)),
             },
         )
     } else if refusal.is_fault() {

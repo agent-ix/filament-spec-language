@@ -64,7 +64,8 @@ use crate::refinement::ProtocolCandidate;
 use fsl_replay_base::model_check::counterexample::{
     MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 
 /// Builds a refinement-step fault.
 fn refinement_step(invariant: &'static str) -> StepVerdict {
@@ -1425,10 +1426,9 @@ fn charge_closure_path(
         closure_path_node_bytes(candidate_key),
     ) {
         Ok(()) => Ok(()),
-        Err(BudgetStop::Limit(limit)) => Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::AnalysisRetainedBytes,
-            value: limit.configured_bound(),
-        }))),
+        Err(BudgetStop::Limit(limit)) => Err(Box::new(StepVerdict::Stopped(
+            ModelCheckLimit::AnalysisRetainedBytes.stop_record(limit.configured_bound(), None),
+        ))),
         // A cancellation or a kernel stop is carried whole, never a verdict.
         Err(BudgetStop::Cancelled(cause)) => {
             Err(Box::new(carried_verdict(Stop::Cancelled { cause })))
@@ -1500,10 +1500,9 @@ fn protocol_closure_traces(
                 expanded = expanded
                     .saturating_add(u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX));
                 if expanded > remaining_transitions {
-                    return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-                        limit: ModelCheckLimit::MaxTransitions,
-                        value: transition_limit,
-                    })));
+                    return Err(Box::new(StepVerdict::Stopped(
+                        ModelCheckLimit::MaxTransitions.stop_record(transition_limit, None),
+                    )));
                 }
                 let finding = expansion.findings.iter().find_map(|finding| {
                     let ModelFinding::ContractUndetermined {
@@ -1537,10 +1536,10 @@ fn protocol_closure_traces(
                     if u64::try_from(closure_states.len()).unwrap_or(u64::MAX)
                         > protocol_model(system).max_candidates()
                     {
-                        return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-                            limit: ModelCheckLimit::MaxCandidates,
-                            value: protocol_model(system).max_candidates(),
-                        })));
+                        return Err(Box::new(StepVerdict::Stopped(
+                            ModelCheckLimit::MaxCandidates
+                                .stop_record(protocol_model(system).max_candidates(), None),
+                        )));
                     }
                     reserve(&mut closure_successors, 1)
                         .map_err(|stop| Box::new(stop_verdict(protocol_model(system), stop)))?;
@@ -1717,10 +1716,9 @@ pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> Ste
         return refinement_step("system-invariant");
     }
     match stop.limit {
-        Some(ExpansionLimit::MaxCandidates) | None => StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: system.max_candidates(),
-        }),
+        Some(ExpansionLimit::MaxCandidates) | None => StepVerdict::Stopped(
+            ModelCheckLimit::MaxCandidates.stop_record(system.max_candidates(), None),
+        ),
         Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
             StepVerdict::NativeConstruction(stop)
         }
@@ -3313,10 +3311,9 @@ fn completions(
         total.checked_mul(u64::try_from(domain.len()).ok()?)
     });
     if total.is_none_or(|total| total > system.max_candidates()) {
-        return Err(StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: system.max_candidates(),
-        }));
+        return Err(StepVerdict::Stopped(
+            ModelCheckLimit::MaxCandidates.stop_record(system.max_candidates(), None),
+        ));
     }
     let mut digits = vec![0_usize; domains.len()];
     let mut states = Vec::new();
@@ -3676,9 +3673,10 @@ mod tests {
             .expect_err("one byte below the exact total stops on the last node");
         assert!(matches!(
             stopped.as_ref(),
-            StepVerdict::Stopped(ReachedLimit {
-                limit: ModelCheckLimit::AnalysisRetainedBytes,
-                value,
+            StepVerdict::Stopped(StopRecord {
+                setting: Some("analysis.retained_bytes"),
+                bound: Some(value),
+                ..
             }) if *value == total - 1
         ));
         assert_eq!(

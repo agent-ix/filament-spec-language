@@ -154,10 +154,10 @@ fn bounded_counter_package() -> Vec<u8> {
 #[test]
 fn a_candidate_bound_stop_names_its_bound_and_setting() {
     let stopped = document(&with_disposition(ClauseDisposition::Temporal(
-        TemporalVerdict::ExpansionLimitReached(fsl_replay_base::result::terminal_data::ReachedLimit {
-            limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates,
-            value: 1,
-        }),
+        TemporalVerdict::ExpansionLimitReached(
+            fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates
+                .stop_record(1, None),
+        ),
     )));
     assert_eq!(
         stopped["disposition"]["outcome"],

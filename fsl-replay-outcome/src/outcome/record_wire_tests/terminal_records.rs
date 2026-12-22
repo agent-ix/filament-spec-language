@@ -120,7 +120,7 @@ fn raw_kernel_stop_remains_incomplete_and_writes_no_limit_row() {
     assert_eq!(wire["cause"]["code"], code.as_str());
     assert_eq!(wire["cause"]["kind"], cause);
     assert!(
-        wire.get("limit_reached").is_none(),
+        wire.get("stop").is_none(),
         "no limit row is created"
     );
     assert!(wire["cause"].get("limit").is_none());

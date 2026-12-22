@@ -6,6 +6,7 @@
 //! `protocol`.
 
 use filament_contract_model::CheckedNodeId;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
@@ -184,24 +185,29 @@ impl UnsupportedDiagnostic {
 
 /// The `limit-reached` cause of a run a limit stopped: the limit, the value
 /// in force and the request member that raises it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ProtocolIncompleteCause {
-    /// `limit-reached{limit, value, setting}`.
-    LimitReached {
-        /// The limit's name.
-        limit: String,
-        /// The value in force.
-        value: u64,
-        /// The request member that raises it.
-        setting: String,
+    /// The common bound, deadline or cancellation stop.
+    Stopped {
+        /// FR-286's sole typed stop record.
+        #[serde(serialize_with = "serialize_stop_record")]
+        stop: StopRecord,
     },
+}
+
+fn serialize_stop_record<S>(stop: &StopRecord, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    stop.wire::<serde_json::Value, _>(|_| serde_json::Value::Null)
+        .serialize(serializer)
 }
 
 /// The item's FSpec FR-331 result entry without its `request_index`,
 /// `backend`, `kind` and `counterexample` members (FSpec FR-352
 /// `settlement`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "result", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ProtocolSettlementEntry {
     /// `proved`, with its basis and certification.
@@ -274,16 +280,14 @@ impl ProtocolSettlementEntry {
                 }
             }
             TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => {
-                let Some(IncompleteCause::LimitReached { limit, value, .. }) =
+                let Some(IncompleteCause::Stopped { stop }) =
                     value.incomplete_cause()
                 else {
                     return Err(ProtocolRecordError::NotProtocolSettlement);
                 };
                 Self::Incomplete {
-                    cause: ProtocolIncompleteCause::LimitReached {
-                        limit: limit.as_str().to_owned(),
-                        value: *value,
-                        setting: limit.setting().to_owned(),
+                    cause: ProtocolIncompleteCause::Stopped {
+                        stop: (**stop).clone(),
                     },
                 }
             }

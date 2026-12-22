@@ -51,7 +51,8 @@ use crate::written_operation::OperationIdentities;
 use fsl_eval::context::EvalContext;
 use fsl_package_base::PackageProvision;
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::result::ReplaySource;
 use fsl_semantics::model::intake::ModelPackageInput;
 
@@ -635,7 +636,7 @@ fn state_graph_truth<S>(
     model_limits: crate::ModelCheckLimits,
     stage_limits: &crate::StageLimits,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<Result<bool, ReachedLimit>>, ReplayRefusal> {
+) -> Result<Option<Result<bool, StopRecord>>, ReplayRefusal> {
     Ok(if let Some(stored) = envelope.zone_certificate() {
         let certificate = read_stored_certificate(stored, ctx).map_err(|error| match error {
             crate::certificate::zone::ZoneError::Stopped(stop) => stop_refusal(ctx, stop),
@@ -702,14 +703,8 @@ fn state_graph_truth<S>(
         })?;
         match (verdict, decision) {
             (ZoneCertificateVerdict::Stopped(crate::IncompleteCause::Stopped { stop }), _) => {
-                return Err(ReplayRefusal::Stopped(stop));
+                return Err(ReplayRefusal::Stopped(*stop));
             }
-            (
-                ZoneCertificateVerdict::Stopped(crate::IncompleteCause::Cancelled {
-                    source: cause,
-                }),
-                _,
-            ) => return Err(stop_refusal(ctx, Stop::Cancelled { cause })),
             (_, Some(StateGraphCertificateDecision::Holds)) => Some(Ok(true)),
             (_, Some(StateGraphCertificateDecision::Violated)) => Some(Ok(false)),
             (ZoneCertificateVerdict::Rejected(rejection), None)
@@ -718,14 +713,6 @@ fn state_graph_truth<S>(
             {
                 None
             }
-            (
-                ZoneCertificateVerdict::Stopped(crate::IncompleteCause::LimitReached {
-                    limit,
-                    value,
-                    ..
-                }),
-                _,
-            ) => Some(Err(ReachedLimit { limit, value })),
             _ => {
                 return Err(ReplayRefusal::ModelGraphMismatch {
                     member: "zone_certificate",
@@ -935,7 +922,7 @@ struct GraphPathReplay {
 pub(super) fn replay_evidence<S>(
     system: &ModelSystem<'_>,
     timed: Option<&TimedSystem<'_, '_>>,
-    state_graph_truth: Option<Result<bool, ReachedLimit>>,
+    state_graph_truth: Option<Result<bool, StopRecord>>,
     loci: Loci<'_>,
     claim: &CheckedStateGraphClaim,
     evidence: &GraphEvidence<S>,
@@ -2178,7 +2165,7 @@ fn explore_closure(
     bound: ClosureBound,
     evaluated: &mut Vec<(PredicateRole, bool)>,
     ctx: &mut EvalContext<'_>,
-) -> Result<(u64, Option<StateKey>, Option<ReachedLimit>), ReplayRefusal> {
+) -> Result<(u64, Option<StateKey>, Option<StopRecord>), ReplayRefusal> {
     let ClosureBound {
         max_states,
         max_transitions,
@@ -2218,10 +2205,13 @@ fn explore_closure(
                 return Ok((
                     seen.len() as u64,
                     None,
-                    Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxTransitions,
-                        value: max_transitions as u64,
-                    }),
+                    Some(ModelCheckLimit::MaxTransitions.stop_record(
+                        max_transitions as u64,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(transitions as u64),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 ));
             }
             let (bytes, _) = system
@@ -2246,10 +2236,13 @@ fn explore_closure(
                 return Ok((
                     seen.len() as u64,
                     None,
-                    Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: max_states as u64,
-                    }),
+                    Some(ModelCheckLimit::MaxStates.stop_record(
+                        max_states as u64,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(seen.len() as u64 + 1),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 ));
             }
             seen.insert(key.clone(), next.clone());

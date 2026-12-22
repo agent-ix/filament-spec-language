@@ -385,20 +385,20 @@ impl NormalizationStage {
 
 /// A named model limit and the count needed to continue.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct NormalizationStepLimit {
+pub(crate) struct ModelStepLimit {
     /// First unavailable counter in `ModelNormalizationLimitsV1` field order.
-    pub limit_kind: NormalizationLimitKind,
+    pub(crate) limit_kind: NormalizationLimitKind,
     /// That counter's configured limit.
-    pub limit: u64,
+    pub(crate) limit: u64,
     /// The size or visit count needed to continue.
-    pub actual: u128,
+    pub(crate) actual: u128,
 }
 
-impl NormalizationStepLimit {
-    /// The named bound and the size or visit count that did not fit.
-    pub fn denial(&self) -> fsl_foundation::diagnostic::BudgetDenial {
-        fsl_foundation::diagnostic::BudgetDenial::size(
-            self.limit_kind.setting(),
+impl ModelStepLimit {
+    /// The common FR-286 record for the named search bound.
+    pub(crate) fn stop_record(&self) -> fsl_foundation::stop_record::StopRecord {
+        fsl_foundation::stop_record::StopRecord::search_limit(
+            self.limit_kind.setting().name(),
             self.limit,
             self.actual,
         )
@@ -409,7 +409,7 @@ impl NormalizationStepLimit {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NormalizationVisitFailure {
     /// A named model bound was reached.
-    Limit(NormalizationStepLimit),
+    Limit(fsl_foundation::stop_record::StopRecord),
     /// The caller's cancellation was observed at this visit.
     Stopped(Stop),
 }
@@ -503,8 +503,8 @@ impl NormalizationSteps {
         kind: NormalizationLimitKind,
         next: u64,
         _point: NormalizationStage,
-    ) -> NormalizationStepLimit {
-        NormalizationStepLimit {
+    ) -> ModelStepLimit {
+        ModelStepLimit {
             limit_kind: kind,
             limit: kind.limit(&self.counters.limits),
             actual: if kind.is_cumulative() {
@@ -541,9 +541,9 @@ impl NormalizationSteps {
                         Some((kind, value))
                     }
                     _ => {
-                        return Err(NormalizationVisitFailure::Limit(self.limit_stop(
-                            kind, amount, stage,
-                        )))
+                        return Err(NormalizationVisitFailure::Limit(
+                            self.limit_stop(kind, amount, stage).stop_record(),
+                        ))
                     }
                 }
             }
@@ -554,11 +554,14 @@ impl NormalizationSteps {
         {
             Some(total) if total <= self.counters.limits.steps => total,
             _ => {
-                return Err(NormalizationVisitFailure::Limit(self.limit_stop(
-                    NormalizationLimitKind::Steps,
-                    visit.steps,
-                    stage,
-                )))
+                return Err(NormalizationVisitFailure::Limit(
+                    self.limit_stop(
+                        NormalizationLimitKind::Steps,
+                        visit.steps,
+                        stage,
+                    )
+                    .stop_record(),
+                ))
             }
         };
         if let Some((kind, value)) = sized {
@@ -600,11 +603,11 @@ mod tests {
             .expect_err("11 of 10 declarations is denied");
         assert_eq!(
             denied,
-            NormalizationVisitFailure::Limit(NormalizationStepLimit {
+            NormalizationVisitFailure::Limit(ModelStepLimit {
                 limit_kind: NormalizationLimitKind::EffectiveDeclarations,
                 limit: 10,
                 actual: 11,
-            })
+            }.stop_record())
         );
         assert_eq!(
             meter.consumed(NormalizationLimitKind::EffectiveDeclarations),
@@ -634,11 +637,11 @@ mod tests {
             NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED.with_steps(0));
         assert_eq!(
             bounded.visit(StepVisit::new(NormalizationStage::ConformanceAxis)),
-            Err(NormalizationVisitFailure::Limit(NormalizationStepLimit {
+            Err(NormalizationVisitFailure::Limit(ModelStepLimit {
                 limit_kind: NormalizationLimitKind::Steps,
                 limit: 0,
                 actual: 1,
-            }))
+            }.stop_record()))
         );
     }
 }

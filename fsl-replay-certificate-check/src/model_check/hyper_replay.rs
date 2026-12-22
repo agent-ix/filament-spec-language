@@ -93,7 +93,8 @@ use crate::model_check::replay::{
     unfair_constraint, LoopState, ModelTraceObservation, ModelTraceRefusal, ModelTraceSettlement,
     ModelTraceValue, Position,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 
 pub(crate) mod letters;
 
@@ -1302,10 +1303,13 @@ fn witness_halt_result(
             Ok(ModelTraceObservation::FamilyIncomplete(*cause))
         }
         Some(HyperProductHalt::WitnessSet(count)) => Ok(ModelTraceObservation::Stopped {
-            reached: ReachedLimit {
-                limit: ModelCheckLimit::MaxWitnessSet,
-                value: max_witness_set,
-            },
+            stop: ModelCheckLimit::MaxWitnessSet.stop_record(
+                max_witness_set,
+                Some(fsl_foundation::stop_record::StopNeeded {
+                    amount: filament_exact::Needed::Exact(count),
+                    unit: fsl_foundation::stop_record::StopUnit::Count,
+                }),
+            ),
             count: Some(count),
         }),
         Some(HyperProductHalt::Encoding(error)) => Err(refused(ModelTraceRefusal::Identity(error))),
@@ -2257,10 +2261,7 @@ fn closed(
             Ok(list) => lists.push(list),
             Err(ClosedStop::Executions { .. }) => {
                 return Ok(ModelTraceObservation::Stopped {
-                    reached: ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: replay.max_states,
-                    },
+                    stop: ModelCheckLimit::MaxStates.stop_record(replay.max_states, None),
                     count: None,
                 });
             }
@@ -2291,10 +2292,7 @@ fn closed(
                 }));
             }
             PartnerSearch::TooMany { limit } => ModelTraceObservation::Stopped {
-                reached: ReachedLimit {
-                    limit: ModelCheckLimit::MaxWitnessSet,
-                    value: limit,
-                },
+                stop: ModelCheckLimit::MaxWitnessSet.stop_record(limit, None),
                 count: None,
             },
             PartnerSearch::Stopped(ClosedVerdict::Fault(_)) => {
