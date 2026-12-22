@@ -21,10 +21,10 @@ use crate::source_read::resolve_clause_root_base as resolve_clause_root;
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{Bounds, Stop, StorageBudget};
 
-/// Maximum representable count used by legacy structural walkers. Bounded
-/// temporal reads use the caller's `Bounds` and do not impose a separate work
-/// budget.
-pub const FORMULA_VISITS: u64 = u64::MAX;
+/// The separate per-view expansion ceiling required by FR-515-AC-31. This is
+/// a structural view bound; caller-owned execution stops are still polled
+/// during traversal.
+pub const FORMULA_VISITS: u64 = 1_000_000;
 
 /// The temporal operation a checked formula node applies (FR-337). A package
 /// spells it as an operation identity; [`FormulaOperation::of`] is the one
@@ -553,9 +553,11 @@ impl<'p> TemporalSubjectView<'p> {
 ///
 /// Refuses [`ViewRefusal::UnresolvedClause`] for a node the package does not
 /// hold, one that is no clause root, or one whose body lacks a fact FR-337
-/// states. Formula traversal polls the caller's `bounds`; no refusal leaves a
-/// partial view. The read's keys and literals are built under the caller's
-/// `bounds` and `storage`; their stop is the outer error.
+/// states, and [`ViewRefusal::FormulaTooLarge`] when its per-use expansion
+/// exceeds the view's `FORMULA_VISITS` ceiling; no refusal leaves a partial
+/// view. Formula traversal polls the caller's `bounds`, and the read's keys
+/// and literals are built under the caller's `bounds` and `storage`; their
+/// stop is the outer error.
 ///
 /// The view's lifetime is the package's borrow: the package cannot be moved
 /// or dropped while the view is in use.
@@ -600,7 +602,7 @@ pub fn temporal_subject<'p>(
     subject_in(
         &Graph::new(package),
         clause,
-        None,
+        Some(FORMULA_VISITS),
         bounds,
         storage,
     )
