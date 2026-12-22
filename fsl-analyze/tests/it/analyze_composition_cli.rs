@@ -252,6 +252,13 @@ fn a_routed_composition_is_unsupported_beside_its_proved_premises() {
             "document": "Component",
             "formal_revision": 1
         });
+        // The package helper writes to the workspace's fixed `handoff`
+        // directory, and compile correctly refuses to overwrite it. The
+        // previous iteration's bytes and graph have already been consumed.
+        if ws.path("handoff").exists() {
+            std::fs::remove_dir_all(ws.path("handoff"))
+                .expect("the previous component handoff is removed");
+        }
         let (_, component_bytes) =
             package_selection_named(&ws, &component_request, component_package);
         let graph = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
