@@ -722,13 +722,14 @@ fn graph_arithmetic_limits_and_cyclic_models_cannot_reproduce() {
         max_rational_bits: 3,
         ..ExactProbLimits::default()
     };
+    let arithmetic_limit = replay(&world, &witness, &limits, &Cancel::new());
     assert!(matches!(
-        replay(&world, &witness, &limits, &Cancel::new()),
+        &arithmetic_limit,
         Err(ProbabilityWitnessError::Limit {
             limit: ModelCheckLimit::ExactProbMaxRationalBits,
             value: 3
         })
-    ));
+    ), "arithmetic replay result: {arithmetic_limit:?}");
     let mut model = prob_world::link(CLAIMS);
     model.body = model.body.replace(
         "self.attempts - pre(self.attempts) = 1",
