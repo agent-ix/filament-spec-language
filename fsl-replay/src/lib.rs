@@ -657,6 +657,9 @@ use fsl_replay_base::exact_probabilistic;
 #[cfg(test)]
 use fsl_replay_spine::route;
 use fsl_replay_certificate_check::certificate;
+
+/// Construct the independently bounded storage owner used by certificate checks.
+pub use fsl_replay_certificate_check::certificate::resources::checker_storage;
 pub use fsl_replay_certificate_check::contract_check;
 use fsl_replay_certificate_check::hybrid;
 /// Canonical checked-expression atom labels shared by lowering and reporting.

@@ -56,6 +56,7 @@ pub(super) fn replay_finite(
         &mut TaskReplayResources {
             exec: &mut exec,
             identity: product.source().system().identity_limits(),
+            storage: fsl_replay::checker_storage(1_073_741_824),
         },
     )
     .expect("independent replay accepts every native finite post-state");
@@ -160,6 +161,7 @@ fn task_mismatch_text_names_the_precise_original_diagnostic() {
             &mut TaskReplayResources {
                 exec: &mut exec,
                 identity: system.identity_limits(),
+                storage: fsl_replay::checker_storage(1_073_741_824),
             },
         )
         .expect_err("adequate resources retain the precise mismatch");
@@ -264,6 +266,7 @@ fn source_and_scheduler_mismatches_retain_their_native_literals() {
             &mut TaskReplayResources {
                 exec: &mut exec,
                 identity: system.identity_limits(),
+                storage: fsl_replay::checker_storage(1_073_741_824),
             },
         )
         .expect_err("adequate original resources retain the mismatch");
@@ -441,6 +444,7 @@ fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
         &mut TaskReplayResources {
             exec: &mut exec,
             identity: system.identity_limits(),
+            storage: fsl_replay::checker_storage(1_073_741_824),
         },
     )
     .unwrap_err();
@@ -514,6 +518,7 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
         &mut TaskReplayResources {
             exec: &mut exec,
             identity: system.identity_limits(),
+            storage: fsl_replay::checker_storage(1_073_741_824),
         },
     );
     assert!(
@@ -556,6 +561,7 @@ fn public_task_replay_uses_the_original_cancel_context() {
             &mut TaskReplayResources {
                 exec: &mut exec,
                 identity: system.identity_limits(),
+                storage: fsl_replay::checker_storage(1_073_741_824),
             },
         );
         if cancelled {
@@ -713,6 +719,7 @@ fn concrete_replay_resolves_reused_alias_in_the_releasing_unit() {
             &mut TaskReplayResources {
                 exec: &mut exec,
                 identity: world.system().identity_limits(),
+                storage: fsl_replay::checker_storage(1_073_741_824),
             },
         );
         assert!(
@@ -753,6 +760,7 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
             &mut TaskReplayResources {
                 exec: &mut exec,
                 identity: world.system().identity_limits(),
+                storage: fsl_replay::checker_storage(1_073_741_824),
             },
         );
         if foreign {

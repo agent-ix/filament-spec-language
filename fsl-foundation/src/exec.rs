@@ -161,6 +161,16 @@ impl<'bounds> Exec<'bounds> {
         StopRecord::from_kernel(stop, self.storage.setting).map(|record| self.finish(record))
     }
 
+    /// Record a storage stop from an independently bounded owner while
+    /// preserving this route's position.
+    pub fn stop_record_with_storage_setting(
+        &self,
+        stop: Stop,
+        setting: &'static str,
+    ) -> Result<Box<StopRecord>, NotAStop> {
+        StopRecord::from_kernel(stop, setting).map(|record| self.finish(record))
+    }
+
     fn finish(&self, mut record: StopRecord) -> Box<StopRecord> {
         record.position = self.position.get();
         Box::new(record)

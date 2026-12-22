@@ -463,6 +463,13 @@ pub(super) fn prepared_item_selected<'a>(
                 let mut replay_resources = fsl_replay::TaskReplayResources {
                     exec: &mut exec,
                     identity: product.source().system().identity_limits(),
+                    storage: fsl_replay::checker_storage(
+                        limits.engines.get(Setting::StorageCheckerBytes).unwrap_or_else(|| {
+                            Setting::StorageCheckerBytes
+                                .default_bound()
+                                .expect("checker storage has a finite default")
+                        }),
+                    ),
                 };
                 let mut report = match readmitted_report(
                     index,

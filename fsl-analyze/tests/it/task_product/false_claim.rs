@@ -118,6 +118,7 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
         identity: world.system().identity_limits(),
+        storage: fsl_replay::checker_storage(1_073_741_824),
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
     fsl_replay::replay_task_product_trace(
