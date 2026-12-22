@@ -14,7 +14,6 @@ use filament_exact::{Bounds, Stop, StorageBudget};
 use super::graph::Graph;
 use super::subject::{
     subject_in, ActivationArgument, ClauseOccurrence, SubjectFailure, TemporalSubjectView,
-    FORMULA_VISITS,
 };
 use super::ViewRefusal;
 
@@ -195,7 +194,7 @@ pub fn read_predicate<'p>(
 ) -> Result<Result<CheckedPredicateView<'p>, ViewRefusal>, Stop> {
     let graph = Graph::new(package);
     Ok(
-        match subject_in(&graph, &selection.clause, FORMULA_VISITS, bounds, storage)? {
+        match subject_in(&graph, &selection.clause, None, bounds, storage)? {
             Ok(subject) => predicate_of(&graph, subject, sources, selection),
             Err(refusal) => Err(refusal),
         },

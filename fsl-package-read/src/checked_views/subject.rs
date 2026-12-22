@@ -553,8 +553,7 @@ impl<'p> TemporalSubjectView<'p> {
 ///
 /// Refuses [`ViewRefusal::UnresolvedClause`] for a node the package does not
 /// hold, one that is no clause root, or one whose body lacks a fact FR-337
-/// states, and [`ViewRefusal::FormulaTooLarge`] for a formula whose per-use
-/// expansion exceeds the separate [`FORMULA_VISITS`] bound; no refusal leaves a
+/// states. Formula traversal polls the caller's `bounds`; no refusal leaves a
 /// partial view. The read's keys and literals are built under the caller's
 /// `bounds` and `storage`; their stop is the outer error.
 ///
@@ -601,7 +600,7 @@ pub fn temporal_subject<'p>(
     subject_in(
         &Graph::new(package),
         clause,
-        FORMULA_VISITS,
+        None,
         bounds,
         storage,
     )
@@ -628,9 +627,8 @@ pub(crate) fn formula_graph_with_predicates<'p>(
     formula_reads(&graph, at, FORMULA_VISITS)
 }
 
-/// [`temporal_subject`] with an explicit formula-visit budget, so a test can
-/// read the [`ViewRefusal::FormulaTooLarge`] path without a package of a
-/// million expansions.
+/// [`temporal_subject`] with an explicit visit limit for testing the
+/// [`ViewRefusal::FormulaTooLarge`] path.
 #[cfg(feature = "test-support")]
 pub fn temporal_subject_within<'p>(
     package: &'p CheckedPackageV2,
@@ -639,7 +637,7 @@ pub fn temporal_subject_within<'p>(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Result<TemporalSubjectView<'p>, ViewRefusal>, Stop> {
-    subject_in(&Graph::new(package), clause, visits, bounds, storage)
+    subject_in(&Graph::new(package), clause, Some(visits), bounds, storage)
 }
 
 /// The view of `clause` over a graph index the caller built once; the
@@ -647,7 +645,7 @@ pub fn temporal_subject_within<'p>(
 pub(super) fn subject_in<'p>(
     graph: &Graph<'p>,
     clause: &CheckedNodeId,
-    visits: u64,
+    visits: Option<u64>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Result<TemporalSubjectView<'p>, ViewRefusal>, Stop> {
@@ -658,7 +656,7 @@ pub(super) fn subject_in<'p>(
 fn subject_read<'p>(
     graph: &Graph<'p>,
     clause: &CheckedNodeId,
-    visits: u64,
+    visits: Option<u64>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<TemporalSubjectView<'p>, SubjectFailure> {
@@ -707,7 +705,7 @@ fn subject_read<'p>(
     let (formula_graph, predicate_leaves) = formula_reads_with(
         graph,
         formula_at,
-        Some(visits),
+        visits,
         &mut ExactFormula { bounds, storage },
     )?;
     let formula = formula_graph

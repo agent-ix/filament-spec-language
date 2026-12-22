@@ -82,9 +82,8 @@ pub enum ViewRefusal {
     /// entry for it.
     #[error("the leaf has no source map entry")]
     LeafHasNoSource,
-    /// The clause's formula, read once per use of each shared node, exceeds
-    /// the separate `FORMULA_VISITS` bound, independent of caller settings.
-    #[error("the clause formula expands past the work budget")]
+    /// The clause's formula exceeded an explicit visit limit.
+    #[error("the clause formula exceeded its visit limit")]
     FormulaTooLarge,
     /// The selected leaf's semantic type is not the `boolean` node.
     #[error("the leaf is not a Boolean term")]

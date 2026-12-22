@@ -33,7 +33,6 @@ struct LimitRows {
     edges: u64,
     occurrences: u64,
     diagnostics: u64,
-    work: u64,
 }
 
 impl From<CheckedPackageReadLimits> for LimitRows {
@@ -44,7 +43,6 @@ impl From<CheckedPackageReadLimits> for LimitRows {
             edges: limits.edges,
             occurrences: limits.occurrences,
             diagnostics: limits.diagnostics,
-            work: limits.work,
         }
     }
 }
