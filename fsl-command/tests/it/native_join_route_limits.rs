@@ -23,12 +23,12 @@ mod variant_model_fixture;
 
 fn run_under(request: &Path, bound: u64) -> Result<command::RunResult, Box<command::RunError>> {
     let limits = BTreeMap::from([(Setting::I2NativeJoinStorage, bound)]);
-    command::run(&RunRequest {
+    command::run(&mut RunRequest {
         overrides: RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        ..RunRequest::new(request, &crate::negotiation::Fr290)
+        ..RunRequest::new(request, &mut crate::negotiation::Fr290)
     })
 }
 

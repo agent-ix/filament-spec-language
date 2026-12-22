@@ -156,9 +156,9 @@ fn export_unknown_member(members: Value, selection: command::ExportSelection) ->
     let mut request = serde_json::json!({"format": "native-run/1", "request": members});
     request["request"]["zzz"] = Value::from(1);
     std::fs::write(&path, request.to_string()).unwrap();
-    let error = match command::run(&command::RunRequest {
+    let error = match command::run(&mut command::RunRequest {
         export: Some(selection),
-        ..command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     }) {
         Ok(_) => panic!("an unknown member is refused"),
         Err(error) => error,
@@ -521,7 +521,7 @@ mod diagnostic_messages_have_no_debug_text {
             json!({"argv": ["check", "--markdown", "agent-ix", "doc", "spec.md"]}).to_string(),
         )
         .unwrap();
-        let result = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+        let result = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
             .expect("the check runs");
         (result.exit_code, result.value.as_value().clone())
     }

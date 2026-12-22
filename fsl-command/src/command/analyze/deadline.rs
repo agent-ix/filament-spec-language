@@ -840,7 +840,7 @@ mod tests {
         run.execution = Some(selection.execution());
         run.cancel = Some(&cancel);
         run.limits.deadline_ms = Some(1);
-        let error = command::run(&run).unwrap_err();
+        let error = command::run(&mut run).unwrap_err();
         assert_intake_stop(error, &path, "execute");
         assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
     }

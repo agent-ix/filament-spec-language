@@ -105,7 +105,7 @@ fn original_effective_identity_reaches_native_requests() {
     assert_eq!(native.package_bytes(), document.package_bytes());
 
     let run_path = directory.path().join("run.json");
-    let native_run = command::run(&fsl_command::command::RunRequest::new(
+    let native_run = command::run(&mut fsl_command::command::RunRequest::new(
         &run_path,
         &crate::negotiation::Fr290,
     ))
@@ -119,7 +119,7 @@ fn original_effective_identity_reaches_native_requests() {
     let mut request: Value = serde_json::from_slice(&std::fs::read(&run_path).unwrap()).unwrap();
     request["request"]["models"] = document_entry;
     std::fs::write(&run_path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let document_run = command::run(&fsl_command::command::RunRequest::new(
+    let document_run = command::run(&mut fsl_command::command::RunRequest::new(
         &run_path,
         &crate::negotiation::Fr290,
     ))
@@ -144,7 +144,7 @@ fn original_effective_identity_reaches_native_requests() {
     request["request"]["models"] =
         json!([{"format": "native-model-unit/1", "source": source("model.fsl")}]);
     std::fs::write(&run_path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let violated = command::run(&fsl_command::command::RunRequest::new(
+    let violated = command::run(&mut fsl_command::command::RunRequest::new(
         &run_path,
         &crate::negotiation::Fr290,
     ))
@@ -163,7 +163,7 @@ fn original_effective_identity_reaches_native_requests() {
         object Leaf extends Mid, Other {}
         population leaves: Leaf;";
     std::fs::write(directory.path().join("model.fsl"), conflict).unwrap();
-    let refused = command::run(&fsl_command::command::RunRequest::new(
+    let refused = command::run(&mut fsl_command::command::RunRequest::new(
         &run_path,
         &crate::negotiation::Fr290,
     ))
@@ -976,13 +976,13 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         "program.fsl",
         unit_entry,
     );
-    let from_unit = command::run(&fsl_command::command::RunRequest::new(
+    let from_unit = command::run(&mut fsl_command::command::RunRequest::new(
         &unit_run,
         &crate::negotiation::Fr290,
     ))
     .expect("the native model-unit run completes");
     let document_run = run_request(directory.path(), &[], "program.fsl", document_entry.clone());
-    let from_document = command::run(&fsl_command::command::RunRequest::new(
+    let from_document = command::run(&mut fsl_command::command::RunRequest::new(
         &document_run,
         &crate::negotiation::Fr290,
     ))
@@ -1802,7 +1802,7 @@ fn package_run_request_honors_model_format_without_content_sniffing() {
         );
         let error = command::prepare_run(&fsl_command::command::RunRequest {
             limits: command::RunLimits::default(),
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
         .err()
         .expect("the selected format must be enforced");
@@ -2001,7 +2001,7 @@ fn graph_clause_holds(directory: &Path, name: &str, key: &str) -> bool {
         "program": {"source": source("program.fsl")}}});
     let path = directory.join("graph-run.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let (exit, value) = match command::run(&fsl_command::command::RunRequest::new(
+    let (exit, value) = match command::run(&mut fsl_command::command::RunRequest::new(
         &path,
         &crate::negotiation::Fr290,
     )) {
@@ -2097,7 +2097,7 @@ fn run_instances(snapshot: &Value) -> (u8, Value) {
         "program": {"source": source("program.fsl")}}});
     let path = dir.join("run.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match command::run(&fsl_command::command::RunRequest::new(
+    match command::run(&mut fsl_command::command::RunRequest::new(
         &path,
         &crate::negotiation::Fr290,
     )) {
@@ -2184,7 +2184,7 @@ fn model_unit_object_invariant_selectable_by_name() {
     });
     let execute = |request: &Value| {
         let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
-        command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+        command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
             .unwrap_or_else(|error| panic!("valid invariant request failed intake: {error}"))
     };
     std::fs::write(
@@ -2277,7 +2277,7 @@ fn model_unit_object_invariant_selectable_by_name() {
 fn model_unit_file_with_parent_segment_inside_root() {
     const CHILD_REQUEST: &str = "FSL_TEST_MODEL_UNIT_PARENT_REQUEST";
     if let Some(path) = std::env::var_os(CHILD_REQUEST) {
-        let result = command::run(&command::RunRequest::new(
+        let result = command::run(&mut command::RunRequest::new(
             Path::new(&path),
             &crate::negotiation::Fr290,
         ))
@@ -2299,7 +2299,7 @@ fn model_unit_file_with_parent_segment_inside_root() {
         "program.fsl",
         native_entry.clone(),
     );
-    let ordinary = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+    let ordinary = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
         .expect("the ordinary-path native model runs");
     assert_eq!(ordinary.exit_code, 0, "{:?}", ordinary.value);
     let expected = ordinary.value.as_value().clone();
@@ -2324,7 +2324,7 @@ fn model_unit_file_with_parent_segment_inside_root() {
         "program.fsl",
         json!([{"format": "semantic-ir/2.0.0", "source": source("shop.semantic-ir.json")}]),
     );
-    let document = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+    let document = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
         .expect("the compiled-document control runs");
     assert_eq!(document.exit_code, 0, "{:?}", document.value);
     assert_eq!(document.value.as_value(), &expected);
@@ -2332,7 +2332,7 @@ fn model_unit_file_with_parent_segment_inside_root() {
     let mut parent_entry = native_entry;
     parent_entry[0]["source"]["file"] = json!("sub/../shop.fsl");
     let path = run_request(dir, &[], "program.fsl", parent_entry);
-    let result = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290));
+    let result = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290));
     let sources = match &result {
         Ok(result) => result.sources(),
         Err(error) => error.sources(),
@@ -2395,7 +2395,7 @@ fn model_unit_file_with_parent_segment_inside_root() {
             "format": "native-model-unit/1", "source": absolute_source,
         }]),
     );
-    let absolute = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+    let absolute = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
         .expect("FR-026-AC-5 also admits absolute model file operands");
     assert_eq!(absolute.exit_code, 0, "{:?}", absolute.value);
     assert_eq!(absolute.value.as_value(), &expected);
@@ -2434,7 +2434,7 @@ fn model_unit_locator_aliases_keep_equal_bytes_and_authored_paths() {
                 "format": "native-model-unit/1", "source": selected,
             }]),
         );
-        let result = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+        let result = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
             .expect("the request layer admits the local model operand");
         assert_eq!(result.exit_code, 0, "{:?}", result.value);
         let source = result
@@ -2508,7 +2508,7 @@ fn model_unit_operation_bounded_int_parameter() {
     });
     let execute = |request: &Value| {
         let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
-        command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290)).unwrap_or_else(
+        command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290)).unwrap_or_else(
             |error| {
                 panic!(
                     "bounded-operation run refused: {}",

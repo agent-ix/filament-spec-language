@@ -133,7 +133,7 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
     ] {
         let directory = tempfile::tempdir().unwrap();
         let path = run_request(directory.path(), live_occurrences);
-        let native = command::run(&fsl_command::command::RunRequest::new(
+        let native = command::run(&mut fsl_command::command::RunRequest::new(
             &path,
             &crate::negotiation::Fr290,
         ))
@@ -150,7 +150,7 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
         let PreparedRun::Function(prepared) =
             command::prepare_run(&fsl_command::command::RunRequest {
                 limits: RunLimits::default(),
-                ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+                ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
             })
             .unwrap()
         else {
@@ -257,7 +257,7 @@ fn prepared_function_input_retains_the_request_integer_division_law() {
     );
     let PreparedRun::Function(prepared) = command::prepare_run(&fsl_command::command::RunRequest {
         limits: RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap() else {
         panic!("a function selection remains a function");
@@ -291,7 +291,7 @@ fn intake_failures_have_their_original_codes_and_no_invented_stage() {
     std::fs::write(&path, b"{not-json").unwrap();
     let malformed = command::prepare_run(&fsl_command::command::RunRequest {
         limits: RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("malformed JSON refuses");
@@ -462,7 +462,7 @@ fn preparation_does_not_compile_the_source_and_retains_caller_byte_limits() {
     .unwrap();
     let PreparedRun::Function(prepared) = command::prepare_run(&fsl_command::command::RunRequest {
         limits: RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap() else {
         panic!("the request still selects a function");
@@ -474,7 +474,7 @@ fn preparation_does_not_compile_the_source_and_retains_caller_byte_limits() {
             request_bytes: request_bytes - 1,
             ..RunLimits::default()
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("the caller's request ceiling is used");
@@ -487,7 +487,7 @@ fn preparation_does_not_compile_the_source_and_retains_caller_byte_limits() {
             dependent_bytes: 2,
             ..RunLimits::default()
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("the caller's dependent ceiling is used");
@@ -585,7 +585,7 @@ fn clause_preparation_failure_retains_all_admitted_sources() {
     let path = write_request(directory.path(), "clause.json", request);
     let error = command::prepare_run(&fsl_command::command::RunRequest {
         limits: RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("the missing observation refuses after source admission");
@@ -634,7 +634,7 @@ fn observation_override_conflict_refuses_before_observation_read() {
             limits: Some(&limits),
             ..Default::default()
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("the duplicate setting refuses before reading the missing observation");
@@ -690,7 +690,7 @@ fn observation_override_matches_the_in_request_limit() {
     };
     let member = write_request(directory.path(), "member.json", request(true));
     let bare = write_request(directory.path(), "bare.json", request(false));
-    let expected = command::run(&fsl_command::command::RunRequest::new(
+    let expected = command::run(&mut fsl_command::command::RunRequest::new(
         &member,
         &crate::negotiation::Fr290,
     ))
@@ -699,12 +699,12 @@ fn observation_override_matches_the_in_request_limit() {
         fsl_foundation::Setting::ObservationInputBytes,
         maximum as u64,
     )]);
-    let actual = command::run(&fsl_command::command::RunRequest {
+    let actual = command::run(&mut fsl_command::command::RunRequest {
         overrides: command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        ..fsl_command::command::RunRequest::new(&bare, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&bare, &mut crate::negotiation::Fr290)
     })
     .unwrap();
     assert_eq!(actual.value.as_value(), expected.value.as_value());
@@ -757,12 +757,12 @@ fn extracted_clause_observation_override_conflict_refuses_before_observation_rea
         fsl_foundation::Setting::ObservationInputBytes,
         1_048_576,
     )]);
-    let error = command::run(&fsl_command::command::RunRequest {
+    let error = command::run(&mut fsl_command::command::RunRequest {
         overrides: command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap_err();
     let envelope = error.value().expect("refusal envelope");
@@ -806,7 +806,7 @@ fn run_error_exposes_admitted_sources_for_text_rendering() {
 fn a_function_run_document_carries_no_axes() {
     let directory = tempfile::tempdir().unwrap();
     let path = run_request(directory.path(), 100_000);
-    let native = command::run(&fsl_command::command::RunRequest::new(
+    let native = command::run(&mut fsl_command::command::RunRequest::new(
         &path,
         &crate::negotiation::Fr290,
     ))
@@ -830,7 +830,7 @@ fn run_document(function: &str, arguments: Value) -> OutcomeDocument {
     );
     let PreparedRun::Function(prepared) = command::prepare_run(&fsl_command::command::RunRequest {
         limits: RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap() else {
         panic!("a function selection remains a function");

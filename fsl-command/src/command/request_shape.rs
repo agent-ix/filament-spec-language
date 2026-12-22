@@ -1383,7 +1383,7 @@ mod tests {
             export: Some(ExportSelection::Evidence),
             limits: RunLimits::default(),
             overrides: RequestOverrides::default(),
-            ..crate::command::RunRequest::new(&path, &Unconsulted)
+            ..crate::command::RunRequest::new(&path, &mut Unconsulted)
         })
         .unwrap();
         // FR-1022 (QSL-4108): after binding, an absent tool settles the typed

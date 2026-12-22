@@ -257,9 +257,9 @@ fn pre_cancelled_package_process_run_preserves_the_typed_stop() {
     let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new().with_deadline();
     let request = fsl_command::command::RunRequest {
         cancel: Some(fixture.bounds().cancel()),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     };
-    let Err(error) = fsl_command::command::run(&request) else {
+    let Err(error) = fsl_command::command::run(&mut request) else {
         panic!("pre-cancellation must stop package preparation");
     };
     let outcome = error.value().unwrap();

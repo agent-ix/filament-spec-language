@@ -61,7 +61,7 @@ fn write(directory: &Path, request: &Value) -> PathBuf {
 }
 
 fn run(path: &Path) -> command::RunResult {
-    command::run(&fsl_command::command::RunRequest::new(
+    command::run(&mut fsl_command::command::RunRequest::new(
         path,
         &crate::negotiation::Fr290,
     ))
@@ -105,9 +105,9 @@ mod backend_conformance {
         };
         let mut outcomes = Vec::new();
         for backend in [ExecutionBackendChoice::Jit, ExecutionBackendChoice::Aot] {
-            let result = command::run(&RunRequest {
+            let result = command::run(&mut RunRequest {
                 execution: Some(RunExecution::supplied(backend, &backends)),
-                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+                ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
             });
             let refused = matches!(result, Err(ref error)
                 if matches!(error.cause, command::RunCause::SpineRun(ref refusal)
@@ -350,7 +350,7 @@ fn an_absent_extracted_selection_and_a_formal_fence_never_become_native_truth() 
     std::fs::write(directory.path().join("spec.md"), &original).unwrap();
     let mut missing = request();
     missing["request"]["program"]["clauses"][0]["clause"] = json!("absent");
-    let error = command::run(&fsl_command::command::RunRequest::new(
+    let error = command::run(&mut fsl_command::command::RunRequest::new(
         &write(directory.path(), &missing),
         &crate::negotiation::Fr290,
     ))
@@ -485,9 +485,9 @@ fn native_run_intake_accepts_exact_byte_limits_and_returns_incomplete_above_them
         dependent_bytes: text.len(),
         ..RunLimits::default()
     };
-    let result = command::run(&fsl_command::command::RunRequest {
+    let result = command::run(&mut fsl_command::command::RunRequest {
         limits: exact,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap();
     assert_eq!(result.exit_code, 0, "{}", result.value);
@@ -511,9 +511,9 @@ fn native_run_intake_accepts_exact_byte_limits_and_returns_incomplete_above_them
             text.len() - 1,
         ),
     ] {
-        let error = command::run(&fsl_command::command::RunRequest {
+        let error = command::run(&mut fsl_command::command::RunRequest {
             limits,
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
         .expect_err("one byte above the configured limit stops intake");
         assert_eq!(error.category().exit_code(), 22);

@@ -302,7 +302,7 @@ fn monitor_records(
             events.push(event.as_value().clone());
         },
         MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &ProviderOptions::default(),
         },
@@ -811,7 +811,7 @@ fn run_with(
         records,
         &mut |event| sink(event.as_value()),
         MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &ProviderOptions::default(),
         },
@@ -929,7 +929,7 @@ fn protocol_deadlines_at_record_commit_and_final_settlement_preserve_the_prefix(
         let result = command::run_with_test_clock(
             &RunRequest {
                 cancel: Some(&cancel),
-                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+                ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
             },
             Arc::new(move |checkpoint| {
                 if checkpoint == target {
