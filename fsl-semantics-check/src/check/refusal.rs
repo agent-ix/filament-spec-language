@@ -2996,6 +2996,9 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::IdentityInputBytes
             | Setting::IntakeInputBytes
             | Setting::ReplayInputBytes
+            | Setting::TaskProductMaxWork
+            | Setting::PlanSearchMaxWork
+            | Setting::PlanSearchMaxCheckWork
             | Setting::FormatOutputBytes
             | Setting::GenerateOutputBytes
             | Setting::GenerateWorkUnits
@@ -3064,7 +3067,6 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::ZoneCheckMaxAutomatonStates
             | Setting::ZoneCheckMaxZoneBytes
             | Setting::ZoneCheckMaxCheckWork
-            | Setting::TaskProductMaxWork
             | Setting::AnalysisRetainedBytes
             | Setting::StorageCheckerBytes
             | Setting::StorageCacheBytes
@@ -3086,9 +3088,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::SmtMaxSolverSteps
             | Setting::SmtMaxSolverTime
             | Setting::PlanSearchMaxStates
-            | Setting::PlanSearchMaxWork
             | Setting::PlanSearchMaxCertificateEntries
-            | Setting::PlanSearchMaxCheckWork
             | Setting::PlanSearchMaxStateKeyBytes
             | Setting::ProgressCoveredPositions
             | Setting::EvaluationDeadlineMs => Err(setting),

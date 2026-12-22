@@ -115,9 +115,6 @@ pub enum ModelCheckLimit {
     /// FR-255-AC-74: the certificate checker's retained and working bytes;
     /// setting `storage.checker_bytes`.
     StorageCheckerBytes,
-    /// FSpec FR-415's `max_task_product_work`: product nodes a bounded
-    /// task-product search expands; setting `temporal.limits.max_task_product_work`.
-    TaskProductWork,
     /// FSpec FR-415's bound on the live clocks of a timed state; setting
     /// `model_check.max_clocks`.
     MaxClocks,

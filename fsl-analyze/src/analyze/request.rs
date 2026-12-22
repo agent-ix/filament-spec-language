@@ -70,8 +70,6 @@ pub struct ItemOptions {
     pub required: bool,
     /// Optional finite assignment/case budget of the native check arms.
     pub max_cases: Option<std::num::NonZeroU64>,
-    /// EN-6's work bound for release-backed task-product search (FR-415).
-    pub max_task_product_work: Option<std::num::NonZeroU64>,
     /// EN-6's search-pass and checker work bound, `zone_check.max_check_work`.
     pub max_check_work: Option<std::num::NonZeroU64>,
     /// A schedulability item's `max_states`: EN-6's symbolic states.

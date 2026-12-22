@@ -13,7 +13,7 @@ use alloc::borrow::ToOwned;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use filament_contract_model::{CheckedModelOperations, CheckedNodeId};
+use filament_contract_model::{CheckedModelOperationsBounded, CheckedNodeId};
 use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -156,7 +156,7 @@ pub fn export_bindings(
 }
 
 /// Export one operation link for every member of `operations`, preserving
-/// [`CheckedModelOperations::operations`] order. The operation census must be
+/// [`CheckedModelOperationsBounded::operations`] order. The operation census must be
 /// the complete read for `context`; a foreign operation, missing checked
 /// frame, or unbound context/frame element refuses the whole result. Each
 /// returned [`BoundItem`] keeps `item` as its claim identity and contains only
@@ -166,7 +166,7 @@ pub fn export_invariant_operation_bindings(
     package: &CheckedPackage,
     item: &OccurrenceKey,
     context: &CheckedNodeId,
-    operations: &CheckedModelOperations<'_>,
+    operations: &CheckedModelOperationsBounded<'_>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Result<Vec<InvariantOperationBinding>, ExportRefusal>, Stop> {
@@ -181,7 +181,7 @@ fn invariant_operation_bindings(
     package: &CheckedPackage,
     item: &OccurrenceKey,
     context: &CheckedNodeId,
-    operations: &CheckedModelOperations<'_>,
+    operations: &CheckedModelOperationsBounded<'_>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<Vec<InvariantOperationBinding>, Failed> {

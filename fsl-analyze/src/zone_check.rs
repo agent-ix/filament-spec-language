@@ -10,7 +10,7 @@ pub use fsl_engine_zone::zone_check::{
     decide_timed_state_graph_with_constraint, explore_task_symbolic, explore_timed_state_graph,
     no_release_task_product_certificate, scale_constants, task_product_certificate, Bound, Dbm,
     DbmError, ScaledConstants, SymbolicEdge, SymbolicGraph, SymbolicIdentity, SymbolicStop,
-    SymbolicVertex, TaskCertificateRefusal, TaskProductSearchFrontier, TaskProductSearchLimits,
+    SymbolicVertex, TaskCertificateRefusal, TaskProductSearchFrontier,
     TaskProductSearchOutcome, TaskProductSearchRefusal, TaskProductSearchRefutation,
     TaskProductSearchStop, TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome,
     TimedRefinementRefusal, TimedRefinementRequest, TimedRefinementStop, TimedRefinementUndecided,

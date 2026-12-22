@@ -532,7 +532,7 @@ pub fn plan_outcome(
     let explored: &fsl_analyze::plan_search::PlanExplored = &result.explored;
     document.insert(
         "explored".to_owned(),
-        json!({"states": explored.states, "work": explored.work,
+        json!({"states": explored.states,
             "nan_objectives": explored.nan_objectives,
             "undefined_objectives": explored.undefined_objectives}),
     );

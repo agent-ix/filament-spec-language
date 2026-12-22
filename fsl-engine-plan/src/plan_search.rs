@@ -189,8 +189,6 @@ pub struct PlanPosition {
 pub struct PlanExplored {
     /// Search nodes admitted.
     pub states: u64,
-    /// `max_work` units granted.
-    pub work: u64,
     /// Plans excluded for a NaN objective.
     pub nan_objectives: u64,
     /// Plans excluded for an undefined objective.
@@ -589,7 +587,7 @@ enum Walked {
 
 /// What stopped a native walk.
 enum WalkEnd {
-    Charge(ChargeFailure),
+    Kernel(KernelStop),
     Walk(fsl_eval::simulation::model::NativeCandidateError),
     Copy(PolicyStateError),
     Malformed,
@@ -728,61 +726,6 @@ pub fn search<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Ret
     }
 }
 
-/// Why a stage charge was refused, before the context settles it into a stop.
-enum ChargeFailure {
-    Limit(PlanLimit, u64),
-    Cancelled(CancelCause),
-    Kernel(KernelStop),
-}
-
-impl ChargeFailure {
-    fn into_stop<E: std::fmt::Debug, T>(self, ctx: &EvalContext<'_>) -> Stop<E, T> {
-        match self {
-            Self::Limit(limit, bound) => Stop::Cause(limit_reached(limit, bound)),
-            Self::Cancelled(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
-            Self::Kernel(stop) => kernel_stop(ctx, stop),
-        }
-    }
-}
-
-/// The search's discrete stage counts, borrowed apart from the context so a
-/// native walk can charge candidates while it holds the context.
-struct Charger<'c> {
-    budget: &'c Budget,
-    explored: &'c mut PlanExplored,
-    position: &'c mut PlanPosition,
-    limits: PlanSearchLimits,
-}
-
-impl Charger<'_> {
-    /// FSpec FR-801 "Charge order" step 5: grant one `limit` unit or deny.
-    fn charge(&mut self, limit: PlanLimit) -> Result<(), ChargeFailure> {
-        let count = match limit {
-            PlanLimit::MaxStates => &mut self.explored.states,
-            PlanLimit::MaxWork => &mut self.explored.work,
-            PlanLimit::MaxCertificateEntries
-            | PlanLimit::MaxCheckWork
-            | PlanLimit::MaxStateKeyBytes => {
-                return Ok(());
-            }
-        };
-        if let Err(stop) = self.budget.charge(setting_for(limit), 1) {
-            return Err(match stop {
-                BudgetStop::Cancelled(cause) => ChargeFailure::Cancelled(cause),
-                BudgetStop::Kernel(stop) => ChargeFailure::Kernel(stop),
-                BudgetStop::Limit(_) | BudgetStop::NotHeld(_) => {
-                    ChargeFailure::Limit(limit, self.limits.get(limit))
-                }
-            });
-        }
-        *count += 1;
-        if limit == PlanLimit::MaxWork {
-            self.position.candidate += 1;
-        }
-        Ok(())
-    }
-}
-
 /// A search that stopped before any node was explored.
 fn incomplete<S, E: std::fmt::Debug, T>(cause: PlanStopCause<E, T>) -> PlanResult<S, E, T> {
     PlanResult {
@@ -817,17 +760,28 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         route::one(&route::RouteParts::of(self.ctx)).map_err(|stop| kernel_stop(self.ctx, stop))
     }
 
-    /// FSpec FR-801 "Charge order" step 5: grant one `limit` unit or deny.
-    fn charge(&mut self, limit: PlanLimit) -> Result<(), Stop<O::Stop, O::Retained>> {
-        let mut charger = Charger {
-            budget: &self.budget,
-            explored: &mut self.explored,
-            position: &mut self.position,
-            limits: self.request.limits,
-        };
-        charger
-            .charge(limit)
-            .map_err(|failure| failure.into_stop(self.ctx))
+    /// Admit one search node under the discrete FSpec FR-801 state limit.
+    fn count_state(&mut self) -> Result<(), Stop<O::Stop, O::Retained>> {
+        self.poll()?;
+        self.budget
+            .charge(Setting::PlanSearchMaxStates, 1)
+            .map_err(|stop| match stop {
+                BudgetStop::Cancelled(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
+                BudgetStop::Kernel(stop) => kernel_stop(self.ctx, stop),
+                BudgetStop::Limit(_) | BudgetStop::NotHeld(_) => {
+                    let limit = PlanLimit::MaxStates;
+                    Stop::Cause(limit_reached(limit, self.request.limits.get(limit)))
+                }
+            })?;
+        self.explored.states += 1;
+        Ok(())
+    }
+
+    fn poll(&self) -> Result<(), Stop<O::Stop, O::Retained>> {
+        self.ctx
+            .bounds()
+            .poll()
+            .map_err(|stop| kernel_stop(self.ctx, stop))
     }
 
     #[implements("FR-259-AC-7")]
@@ -904,7 +858,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         };
         // FSpec FR-801 "Charge order" step 4: the initial node's admission
         // is charged before its monitors are read.
-        self.charge(PlanLimit::MaxStates)?;
+        self.count_state()?;
         if !self.admissible(&start)? {
             // The initial state breaks an invariant (FSpec FR-650): no plan
             // is admissible and the space is empty.
@@ -915,7 +869,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .policy_states(self.rules, self.ctx)
             .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
         for policy in 0..self.ops.policy_count(self.rules) {
-            self.charge(PlanLimit::MaxWork)?;
+            self.poll()?;
             if self.ops.is_dense_policy(self.rules, policy) {
                 let states = std::slice::from_ref(&start);
                 let Some(regions) = self.native_word_regions(states, &[], &[])? else {
@@ -1290,7 +1244,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let candidates = self.candidates(&state)?;
         self.nodes[parent].expanded = true;
         for Candidate { key, step, post } in candidates {
-            self.charge(PlanLimit::MaxWork)?;
+            self.poll()?;
+            self.position.candidate = self.position.candidate.saturating_add(1);
             self.admit_candidate(parent, next, key, step, post)?;
         }
         Ok(())
@@ -1398,7 +1353,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         Ok(())
     }
 
-    /// Walk the native candidates of `state`, charging each invocation and
+    /// Walk the native candidates of `state`, polling before each invocation and
     /// keeping what the walk reports until it releases the context. A stop
     /// ends the walk; the events read before it are still returned.
     fn walk_candidates(
@@ -1412,19 +1367,17 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         };
         let system = self.system;
         let route = route::RouteParts::of(self.ctx);
-        let mut charger = Charger {
-            budget: &self.budget,
-            explored: &mut self.explored,
-            position: &mut self.position,
-            limits: self.request.limits,
-        };
+        let candidate = &mut self.position.candidate;
         let mut events = Vec::new();
         let mut ended = None;
         let mut visit = |event: Event<'_>| match event {
-            Event::Begin(_) => match charger.charge(PlanLimit::MaxWork) {
-                Ok(()) => Control::Continue,
-                Err(failure) => {
-                    ended = Some(WalkEnd::Charge(failure));
+            Event::Begin(_) => match route.bounds().poll() {
+                Ok(()) => {
+                    *candidate = candidate.saturating_add(1);
+                    Control::Continue
+                }
+                Err(stop) => {
+                    ended = Some(WalkEnd::Kernel(stop));
                     Control::Stop
                 }
             },
@@ -1436,13 +1389,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 outcome,
             } => {
                 if let Err(stop) = route::growth(&mut events, 1, &route) {
-                    ended = Some(WalkEnd::Charge(ChargeFailure::Kernel(stop)));
+                    ended = Some(WalkEnd::Kernel(stop));
                     return Control::Stop;
                 }
                 let arguments = match copy::values(arguments, &route) {
                     Ok(arguments) => arguments,
                     Err(stop) => {
-                        ended = Some(WalkEnd::Charge(ChargeFailure::Kernel(stop)));
+                        ended = Some(WalkEnd::Kernel(stop));
                         return Control::Stop;
                     }
                 };
@@ -1473,7 +1426,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 clause, outcome, ..
             } => {
                 if let Err(stop) = route::growth(&mut events, 1, &route) {
-                    ended = Some(WalkEnd::Charge(ChargeFailure::Kernel(stop)));
+                    ended = Some(WalkEnd::Kernel(stop));
                     return Control::Stop;
                 }
                 let undefined = matches!(
@@ -1551,7 +1504,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     /// The search stop a walk ended with.
     fn end_stop(&self, end: WalkEnd) -> Stop<O::Stop, O::Retained> {
         match end {
-            WalkEnd::Charge(failure) => failure.into_stop(self.ctx),
+            WalkEnd::Kernel(stop) => kernel_stop(self.ctx, stop),
             WalkEnd::Walk(original) => self.candidate_stop(original),
             WalkEnd::Copy(original) => self.policy_stop(original),
             WalkEnd::Malformed => Stop::Error(PlanSearchError::ReplayRejected(
@@ -1582,20 +1535,18 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .and_then(|_| self.ops.native_timed_guards(self.rules));
         let system = self.system;
         let route = route::RouteParts::of(self.ctx);
-        let mut charger = Charger {
-            budget: &self.budget,
-            explored: &mut self.explored,
-            position: &mut self.position,
-            limits: self.request.limits,
-        };
+        let candidate = &mut self.position.candidate;
         let mut actions: Vec<Action> = Vec::new();
         let mut undetermined = Vec::new();
         let mut ended = None;
         let mut visit = |event: Event<'_>| match event {
-            Event::Begin(_) => match charger.charge(PlanLimit::MaxWork) {
-                Ok(()) => Control::Continue,
-                Err(failure) => {
-                    ended = Some(WalkEnd::Charge(failure));
+            Event::Begin(_) => match route.bounds().poll() {
+                Ok(()) => {
+                    *candidate = candidate.saturating_add(1);
+                    Control::Continue
+                }
+                Err(stop) => {
+                    ended = Some(WalkEnd::Kernel(stop));
                     Control::Stop
                 }
             },
@@ -1626,7 +1577,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 clause, outcome, ..
             } => {
                 if let Err(stop) = route::growth(&mut undetermined, 1, &route) {
-                    ended = Some(WalkEnd::Charge(ChargeFailure::Kernel(stop)));
+                    ended = Some(WalkEnd::Kernel(stop));
                     return Control::Stop;
                 }
                 let undefined = matches!(
@@ -1721,7 +1672,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 let mut extended = Vec::new();
                 for partial in &per_prior {
                     for (_, successor) in &draw.successors {
-                        self.charge(PlanLimit::MaxWork)?;
+                        self.poll()?;
                         let mut support = copy::scenario(partial, self.system, self.ctx)
                             .map_err(|stop| self.policy_stop(stop))?;
                         support.outcomes.push(PlanOutcome {
@@ -1748,7 +1699,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             let mut combined = Vec::new();
             for partial in &partials {
                 for support in &per_prior {
-                    self.charge(PlanLimit::MaxWork)?;
+                    self.poll()?;
                     let mut scenario = copy::scenario(partial, self.system, self.ctx)
                         .map_err(|stop| self.policy_stop(stop))?;
                     for outcome in &support.outcomes {
@@ -1894,7 +1845,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     return Ok(());
                 }
                 for policy in 0..self.ops.policy_count(self.rules) {
-                    self.charge(PlanLimit::MaxWork)?;
+                    self.poll()?;
                     if policy >= next_dense && self.ops.is_dense_policy(self.rules, policy) {
                         if histories.is_none() && weighted_regions.is_none() {
                             if let Some((cell, _)) = &weighted {
@@ -2093,7 +2044,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         }
         if let Some(existing) = existing {
             // Frontier comparison with the admitted node.
-            self.charge(PlanLimit::MaxWork)?;
+            self.poll()?;
             let better = self.dominance
                 && self.better(&accumulated.value, &self.nodes[existing].accumulated.value)?;
             // The goal depends on the node alone, so only a goal node's
@@ -2147,7 +2098,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             }
             return Ok(());
         }
-        self.charge(PlanLimit::MaxStates)?;
+        self.count_state()?;
         let index = self.nodes.len();
         self.ops
             .push_policy_index(
@@ -2248,14 +2199,14 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         if !self.request.lengths.contains(self.nodes[index].depth) {
             return Ok(());
         }
-        self.charge(PlanLimit::MaxWork)?;
+        self.poll()?;
         if self.ops.dense_timed_system(self.rules).is_some() {
             return self.evaluate_timed_goal(index);
         }
         if !self.goal_holds(index)? {
             return Ok(());
         }
-        self.charge(PlanLimit::MaxWork)?;
+        self.poll()?;
         self.evaluate_goal_value(index)
     }
 
@@ -2443,7 +2394,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             if !self.goal_holds_for(&states, &retained, scenarios)? {
                 continue;
             }
-            self.charge(PlanLimit::MaxWork)?;
+            self.poll()?;
             let value = self.goal_value(index, &states, &retained, scenarios)?;
             let Some(value) = self.completed_value(value) else {
                 continue;
@@ -3072,23 +3023,11 @@ pub(crate) fn limit_reached<E: std::fmt::Debug, T>(
     }
 }
 
-fn setting_for(limit: PlanLimit) -> Setting {
-    match limit {
-        PlanLimit::MaxStates => Setting::PlanSearchMaxStates,
-        PlanLimit::MaxWork => Setting::PlanSearchMaxWork,
-        PlanLimit::MaxCertificateEntries => Setting::PlanSearchMaxCertificateEntries,
-        PlanLimit::MaxCheckWork => Setting::PlanSearchMaxCheckWork,
-        PlanLimit::MaxStateKeyBytes => Setting::PlanSearchMaxStateKeyBytes,
-    }
-}
-
 /// An expansion stop: a kernel stop keeps its own cause; any other stop is a
 /// failure of the model system.
 fn expansion_stop<E: std::fmt::Debug, T>(stop: ExpansionStop, ctx: &EvalContext<'_>) -> Stop<E, T> {
     match stop.into_kernel_stop() {
         Ok(kernel) => kernel_stop(ctx, kernel),
-        // A native-model candidate ceiling is not a plan work unit. Source
-        // search/replay/checking use the gated cursor instead.
         Err(stop) => Stop::Error(PlanSearchError::expansion(stop)),
     }
 }

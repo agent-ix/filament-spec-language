@@ -775,26 +775,6 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         }
         HybridCandidateSearch::Exhausted { counts } => counts,
     };
-    if counts.work()
-        >= request
-            .limits
-            .get(fsl_analyze::plan_search::PlanLimit::MaxWork)
-    {
-        return incomplete_result(IncompleteResultInput {
-            package,
-            declaration: synthesis.name(),
-            request: &request,
-            sources: make_sources(),
-            counts,
-            cause: IncompleteCause::Limit {
-                limit: "max_work",
-                value: request
-                    .limits
-                    .get(fsl_analyze::plan_search::PlanLimit::MaxWork),
-            },
-            ctx: &ctx,
-        });
-    }
     let counts = counts.with_work(counts.work() + 1);
     let Some(space) = rendering::infeasibility_source(
         source.source().text(),

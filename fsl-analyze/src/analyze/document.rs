@@ -832,7 +832,6 @@ count_members! {
     read_max_relation_tuples => "temporal.limits.max_relation_tuples",
     read_max_candidates => "temporal.limits.max_candidates",
     read_max_clocks => "temporal.limits.max_clocks",
-    read_max_task_product_work => "temporal.limits.max_task_product_work",
     read_max_check_work => "temporal.limits.max_check_work",
     read_max_store_buffer => "temporal.limits.max_store_buffer",
     read_max_messages => "temporal.limits.max_messages",
@@ -986,9 +985,6 @@ pub struct TemporalLimitsSelection {
     /// `max_clocks` (FSpec FR-415).
     #[serde(default, deserialize_with = "read_max_clocks")]
     pub max_clocks: Option<NonZeroU64>,
-    /// `max_task_product_work` (FSpec FR-415).
-    #[serde(default, deserialize_with = "read_max_task_product_work")]
-    pub max_task_product_work: Option<NonZeroU64>,
     /// `max_check_work`, EN-6's search-pass and certificate checker work
     /// bound (setting `zone_check.max_check_work`, FR-239).
     #[serde(default, deserialize_with = "read_max_check_work")]
@@ -1409,18 +1405,13 @@ impl ItemSelection {
                                 != Some(capability_wire(Capability::GlobalConformance))
                                 || self.recording.is_none())
                     })
-                    // EN-6's task-product search reads `max_task_product_work`
-                    // for a schedulability item; no other item does.
                     || (self
                         .kind
                         .as_deref()
                         .is_some_and(|kind| kind != capability_wire(Capability::Schedulability))
                         && temporal
                             .limits
-                            .is_some_and(|limits| {
-                                limits.max_task_product_work.is_some()
-                                    || limits.max_check_work.is_some()
-                            }))
+                            .is_some_and(|limits| limits.max_check_work.is_some()))
             })
     }
 }
@@ -3019,7 +3010,6 @@ fn resolve_call_item(
         options: ItemOptions {
             required: true,
             max_cases: None,
-            max_task_product_work: None,
             max_check_work: None,
             max_states: None,
             max_transitions: None,
@@ -3254,7 +3244,6 @@ fn resolve_derived(
     claim.item.options = ItemOptions {
         required: selection.required.unwrap_or(true),
         max_cases: None,
-        max_task_product_work: None,
         max_check_work: None,
         max_states: None,
         max_transitions: None,
@@ -3400,11 +3389,6 @@ fn resolve_schedule_claim(
             options: ItemOptions {
                 required: selection.required.unwrap_or(true),
                 max_cases: None,
-                max_task_product_work: selection
-                    .temporal
-                    .as_ref()
-                    .and_then(|temporal| temporal.limits)
-                    .and_then(|limits| limits.max_task_product_work),
                 max_check_work: selection
                     .temporal
                     .as_ref()
@@ -3814,7 +3798,6 @@ fn resolve_protocol_freedom(
             options: ItemOptions {
                 required: selection.required.unwrap_or(true),
                 max_cases: None,
-                max_task_product_work: None,
                 max_check_work: None,
                 max_states: None,
                 max_transitions: None,
@@ -4538,7 +4521,6 @@ fn derived_claim(
             options: ItemOptions {
                 required: true,
                 max_cases: None,
-                max_task_product_work: None,
                 max_check_work: None,
                 max_states: None,
                 max_transitions: None,
@@ -4981,9 +4963,6 @@ impl ClaimItem {
             item.insert("temporal".to_owned(), Value::Object(member));
         } else if self.kind == Capability::Schedulability {
             let mut limits = Map::new();
-            if let Some(max_work) = self.options.max_task_product_work {
-                limits.insert("max_task_product_work".to_owned(), json!(max_work.get()));
-            }
             if let Some(max_work) = self.options.max_check_work {
                 limits.insert("max_check_work".to_owned(), json!(max_work.get()));
             }

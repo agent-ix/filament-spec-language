@@ -645,17 +645,20 @@ pub struct TemporalAuthentication<'a> {
 fn admitted_model_time_binding(
     package: &filament_contract_model::CheckedPackageV2,
     subject: &fsl_package::checked_views::TemporalSubjectView<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<TraceBinding>, Box<ClauseDisposition>> {
     if subject.profile().definition.identity.as_ref() != TemporalProfile::Timed.identity() {
         return Ok(None);
     }
     let invalid = || Box::new(refused("invalid-value", BTreeMap::new()));
-    let limit = u64::try_from(package.resolved_graph().nodes.len())
-        .unwrap_or(u64::MAX)
-        .saturating_add(3);
     let Some(binding) = package
-        .model_time_for_clause(subject.declaration(), limit)
-        .map_err(|_| invalid())?
+        .model_time_for_clause_bounded(subject.declaration(), ctx.bounds(), ctx.builder())
+        .map_err(|error| match error {
+            filament_contract_model::CheckedModelTimeBoundedError::Refused(_) => invalid(),
+            filament_contract_model::CheckedModelTimeBoundedError::Stopped(stop) => {
+                Box::new(carried_stop(ctx, stop))
+            }
+        })?
     else {
         return Ok(None);
     };
@@ -684,8 +687,9 @@ fn authenticate_binding(
     subject: &fsl_package::checked_views::TemporalSubjectView<'_>,
     occurrence: u64,
     package: &filament_contract_model::CheckedPackageV2,
+    ctx: &EvalContext<'_>,
 ) -> Result<crate::spine::clause::AuthenticatedTemporalSelection, Box<ClauseDisposition>> {
-    let model_time = admitted_model_time_binding(package, subject)?;
+    let model_time = admitted_model_time_binding(package, subject, ctx)?;
     let Some(binding) = binding.or(model_time.as_ref()) else {
         return Err(Box::new(refused("invalid-value", BTreeMap::new())));
     };
@@ -856,6 +860,7 @@ fn authenticate_bare_timed(
         &subject,
         row.occurrence,
         package,
+        ctx,
     )
     .map(Some)
 }
@@ -922,7 +927,14 @@ fn authenticate_trace(
     )
     .map_err(|stop| Box::new(carried_stop(ctx, stop)))?
     .map_err(|_| fault("admitted-temporal-subject-resolves"))?;
-    authenticate_binding(binding, &subject, node.claim().ordinal(), admitted_package).map(Some)
+    authenticate_binding(
+        binding,
+        &subject,
+        node.claim().ordinal(),
+        admitted_package,
+        ctx,
+    )
+    .map(Some)
 }
 
 /// FR-283: the profile fit and FR-522 authentication of `trace` for the

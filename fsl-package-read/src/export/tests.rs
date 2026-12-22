@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
-use filament_contract_model::{CheckedModelOperations, CheckedNodeId};
+use filament_contract_model::{CheckedModelOperationsBounded, CheckedNodeId};
 use filament_exact::{Bounds, Identifier, StorageBudget};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -48,7 +48,7 @@ fn export_invariant_operation_bindings(
     package: &CheckedPackage,
     item: &OccurrenceKey,
     context: &CheckedNodeId,
-    operations: &CheckedModelOperations<'_>,
+    operations: &CheckedModelOperationsBounded<'_>,
 ) -> Result<Vec<InvariantOperationBinding>, ExportRefusal> {
     let (bounds, storage) = limits();
     super::export_invariant_operation_bindings(
@@ -515,7 +515,7 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
         failure => panic!("the emitted checked package admits: {failure:?}"),
     };
     let operations = checked_model
-        .model_operations(&context, 65_536)
+        .model_operations_bounded(&context, &bounds, &storage)
         .expect("the context operation census is complete");
     let item = clause_item(&package, "Versioned");
     let links = export_invariant_operation_bindings(&package, &item, &context, &operations)
@@ -598,6 +598,7 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
 #[test]
 #[trace("FR-307-AC-7")]
 fn invariant_operation_export_refuses_a_foreign_context_census() {
+    let (bounds, storage) = limits();
     let package = package(
         "invariant Versioned using v on M::Sub at current { self.f >= 0 }\n\
          abstraction A using v { type M::Sub to \"store::Sub\"; operation M::Base::op to \"store::Base::op\" receiver \"store\" (); }\n",
@@ -640,10 +641,10 @@ fn invariant_operation_export_refuses_a_foreign_context_census() {
         failure => panic!("the emitted checked package admits: {failure:?}"),
     };
     let local_operations = checked_model
-        .model_operations(&context, 65_536)
+        .model_operations_bounded(&context, &bounds, &storage)
         .expect("the local context operation census is complete");
     let operations = checked_model
-        .model_operations(&foreign_context, 65_536)
+        .model_operations_bounded(&foreign_context, &bounds, &storage)
         .expect("the foreign context operation census is complete");
     let item = clause_item(&package, "Versioned");
 

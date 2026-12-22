@@ -558,7 +558,6 @@ pub(crate) const fn limit_setting(kind: CheckedPackageLimit) -> Setting {
         CheckedPackageLimit::Edges => Setting::I2Edges,
         CheckedPackageLimit::Occurrences => Setting::I2Occurrences,
         CheckedPackageLimit::Diagnostics => Setting::I2Diagnostics,
-        CheckedPackageLimit::Work => Setting::I2WorkUnits,
     }
 }
 

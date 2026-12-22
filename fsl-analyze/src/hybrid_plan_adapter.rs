@@ -185,7 +185,6 @@ pub enum HybridCandidateSearch<T> {
 struct CandidateMeter {
     counts: HybridCandidateCounts,
     max_states: u64,
-    max_work: u64,
     deadline_ms: Option<u64>,
     started: std::time::Instant,
 }
@@ -195,7 +194,6 @@ impl CandidateMeter {
         Self {
             counts: HybridCandidateCounts::default(),
             max_states: limits.get(PlanLimit::MaxStates),
-            max_work: limits.get(PlanLimit::MaxWork),
             deadline_ms,
             started: std::time::Instant::now(),
         }
@@ -215,12 +213,6 @@ impl CandidateMeter {
     #[implements("FR-1011-AC-1")]
     fn charge_work(&mut self) -> Result<(), HybridCandidateStop> {
         self.check_deadline()?;
-        if self.counts.work >= self.max_work {
-            return Err(HybridCandidateStop::Limit {
-                limit: "max_work",
-                value: self.max_work,
-            });
-        }
         self.counts.work += 1;
         Ok(())
     }
@@ -304,13 +296,7 @@ pub fn search_candidates<T, E>(
         };
         Some(*mode)
     }) else {
-        return Ok(HybridCandidateSearch::Stopped {
-            counts: meter.counts,
-            cause: HybridCandidateStop::Limit {
-                limit: "max_work",
-                value: limits.get(PlanLimit::MaxWork),
-            },
-        });
+        return Ok(HybridCandidateSearch::Exhausted { counts: meter.counts });
     };
     if let Err(cause) = meter.admit_state() {
         return Ok(HybridCandidateSearch::Stopped {
@@ -1103,7 +1089,6 @@ pub fn execute_hybrid_plan(
         certified: true,
         explored: PlanExplored {
             states: 1,
-            work: 1,
             nan_objectives: 0,
             undefined_objectives: 0,
         },
