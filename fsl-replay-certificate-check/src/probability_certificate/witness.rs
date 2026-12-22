@@ -56,6 +56,24 @@ mod undefined;
 mod undefined_timed;
 pub(in crate::probability_certificate) use undefined::replay_undefined_owned;
 
+#[implements("FR-203-AC-39")]
+pub(super) fn claim_binding_with_meter(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Option<super::ClaimBinding>, ProbabilityWitnessError> {
+    match super::claim_binding(system, claim, meter.bounds(), meter.storage()) {
+        Ok(binding) => Ok(binding),
+        Err(ExactProbabilityGraphError::NativeConstruction(mut stop)) => match stop.kernel.take() {
+            Some(kernel) => Err(bounded::document_error(meter.stop_error(*kernel))),
+            None => Err(ProbabilityWitnessError::Graph(
+                ExactProbabilityGraphError::NativeConstruction(stop),
+            )),
+        },
+        Err(error) => Err(ProbabilityWitnessError::Graph(error)),
+    }
+}
+
 fn same_draw(left: &Option<Vec<SemanticValue>>, right: &Option<Vec<SemanticValue>>) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => same_values(left, right),
