@@ -5663,7 +5663,7 @@ fn settle_run_for_operation<'a>(
 pub fn with_admitted_analyze<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
@@ -5675,7 +5675,7 @@ pub fn with_admitted_analyze<'a, R>(
 pub fn with_admitted_analyze_and_checkpoint<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     owner: &mut fsl_eval::context::EvalContext<'_>,
     checkpoint: super::ItemCheckpoint<'a>,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
@@ -5722,7 +5722,7 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
 #[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     owner: &'a mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
@@ -6749,7 +6749,7 @@ struct Negotiation {
 #[implements("FR-224-AC-9")]
 fn negotiate_items(
     items: Vec<ResolvedItem>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     reads: &ItemReads<'_>,
     exec: &mut EvalContext<'_>,
 ) -> Result<Negotiation, AnalyzeDocumentError> {

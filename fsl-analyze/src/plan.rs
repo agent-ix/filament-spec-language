@@ -319,7 +319,7 @@ pub fn execute_plan(
     plan: &ResolvedPlan<'_>,
     inputs: &PlanInputs<'_>,
     engines: &Engines,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
 ) -> Result<Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
@@ -1061,7 +1061,14 @@ impl Execution<'_> {
         if let CandidateOutcome::Candidates(set) = &candidates {
             item.candidates = set.candidates().to_vec();
         }
-        let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates, &exec);
+        let bounds = exec.bounds();
+        let (disposition, diagnostic) = negotiate.negotiate(
+            &item,
+            &candidates,
+            bounds,
+            exec.builder(),
+            bounds.cancel(),
+        );
         let request = AnalyzeRequest {
             binding: binding.clone(),
             provision: inputs.provision.clone(),

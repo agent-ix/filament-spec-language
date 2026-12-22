@@ -1184,7 +1184,7 @@ pub(crate) fn analyze_transfer_items(
     limits: AnalyzeLimits,
     certification: CertificationPolicy,
     (negotiate, cancel): (
-        &dyn crate::analyze::document::Negotiate,
+        &mut dyn crate::analyze::document::Negotiate,
         &filament_exact::Cancel,
     ),
 ) -> Result<Vec<TerminalRecord>, AnalyzeDocumentError> {
