@@ -22,7 +22,7 @@ fn analyze(path: &Path, phase: Phase) -> Outcome {
             path,
             RunLimits::default(),
             &limits,
-            &Fr290,
+            &mut Fr290,
             Vec::new(),
             &ProviderOptions::default(),
             &cancel,
@@ -38,7 +38,7 @@ fn analyze(path: &Path, phase: Phase) -> Outcome {
         path,
         RunLimits::default(),
         &limits,
-        &Fr290,
+        &mut Fr290,
         &phase.cancel(),
     ))
 }

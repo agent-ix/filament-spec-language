@@ -279,7 +279,7 @@ fn analyze() {
         &path,
         command::RunLimits::default(),
         &caller,
-        &Fr290,
+        &mut Fr290,
         &filament_exact::Cancel::new(),
     )
     .unwrap();
@@ -291,7 +291,7 @@ fn analyze() {
         let mut supplied = body.clone();
         supplied["request"]["limits"][name] = json!(17);
         let path = request(dir.path(), supplied);
-        let error = command::analyze(&path, &Fr290, &filament_exact::Cancel::new()).unwrap_err();
+        let error = command::analyze(&path, &mut Fr290, &filament_exact::Cancel::new()).unwrap_err();
         let value = error.value().unwrap();
         assert_eq!(error.category().exit_code(), 20, "{value}");
         assert_eq!(value["stage"], "request", "{value}");

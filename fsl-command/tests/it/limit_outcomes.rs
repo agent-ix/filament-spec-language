@@ -233,7 +233,7 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                 if phase == Phase::During {
                     &trigger
                 } else {
-                    &Fr290
+                    &mut Fr290
                 };
             let request = command::RunRequest {
                 overrides,
@@ -723,7 +723,7 @@ fn malformed_analyze_bytes_refuse_before_encoding() {
     let dir = tempfile::tempdir().unwrap();
     let body = json!({"format":"native-analyze/1","request":{"models":[],"program":unit(dir.path()),"documents":[],"items":[]}});
     let path = write(dir.path(), "analysis.json", body);
-    let control = command::analyze(&path, &Fr290, &Cancel::new()).unwrap();
+    let control = command::analyze(&path, &mut Fr290, &Cancel::new()).unwrap();
     assert_eq!(control.exit_code, 0);
     let limits = command::AnalyzeReadLimits {
         bytes: 1 << 20,
@@ -734,7 +734,7 @@ fn malformed_analyze_bytes_refuse_before_encoding() {
         &path,
         command::RunLimits::default(),
         &CommandLimits::analyze(),
-        &Fr290,
+        &mut Fr290,
         Vec::new(),
         &fsl_analyze::provider::ProviderOptions::default(),
         &Cancel::new(),
@@ -756,7 +756,7 @@ fn malformed_analyze_bytes_refuse_before_encoding() {
         let target = dir.path().join(file);
         let original = std::fs::read(&target).unwrap();
         std::fs::write(&target, [0xff]).unwrap();
-        let error = command::analyze(&path, &Fr290, &Cancel::new()).unwrap_err();
+        let error = command::analyze(&path, &mut Fr290, &Cancel::new()).unwrap_err();
         std::fs::write(target, original).unwrap();
         let outcome = Outcome::error(&error);
         eprintln!(

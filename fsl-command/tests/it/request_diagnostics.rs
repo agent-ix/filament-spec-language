@@ -68,7 +68,7 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
             path,
             RunLimits::default(),
             &command::CommandLimits::analyze(),
-            &Fr290,
+            &mut Fr290,
             Vec::new(),
             &options,
             &cancel,

@@ -106,7 +106,7 @@ pub(super) fn execute(
         limits: (!stages.is_empty()).then_some(&stages),
         ..RequestOverrides::default()
     };
-    let negotiation = NoAnalysis(Cell::new(false));
+    let mut negotiation = NoAnalysis(Cell::new(false));
     let result = command::run(&mut fsl_command::command::RunRequest {
         cancel: Some(cancel),
         overrides,

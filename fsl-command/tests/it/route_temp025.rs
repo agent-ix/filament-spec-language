@@ -24,7 +24,7 @@ fn analyze(name: &str, exit: u8) -> Value {
         stage.path().join("counter.json"),
     )
     .unwrap();
-    let result = command::analyze(&stage.path().join(request), &Fr290, &Cancel::new())
+    let result = command::analyze(&stage.path().join(request), &mut Fr290, &Cancel::new())
         .expect("admitted temporal item");
     assert_eq!(result.exit_code, exit, "{name}");
     let bytes = result.value.to_bytes().expect("native outcome bytes");

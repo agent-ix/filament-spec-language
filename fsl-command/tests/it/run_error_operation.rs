@@ -123,8 +123,8 @@ fn direct_commands_bind_their_operation_before_intake() {
         command::compile(&command::CompileRequest::new(&path)),
         Operation::Package,
     );
-    refusal(command::analyze(&path, &Fr290, &cancel), Operation::Analyze);
-    refusal(command::prove(&path, &Fr290, &cancel), Operation::Prove);
+    refusal(command::analyze(&path, &mut Fr290, &cancel), Operation::Analyze);
+    refusal(command::prove(&path, &mut Fr290, &cancel), Operation::Prove);
     refusal(
         command::replay_with_limits(&path, RunLimits::default(), &CommandLimits::replay()),
         Operation::Replay,

@@ -41,7 +41,7 @@ pub(super) fn execute(
         limits: (!stages.is_empty()).then_some(&stages),
         ..RequestOverrides::default()
     };
-    let outcome = match command::run(&fsl_command::command::RunRequest {
+    let outcome = match command::run(&mut fsl_command::command::RunRequest {
         cancel: Some(cancel),
         export: Some(ExportSelection::Ordinary),
         limits: RunLimits::default(),

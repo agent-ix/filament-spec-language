@@ -1499,9 +1499,9 @@ mod backend_reports {
             "models":[], "program":{"source":{"file":"unit.native", "authority":"backend-contract", "identity":"unit", "document":"Contract", "formal_revision":1}}, "call":call,
         }})).unwrap()).unwrap();
             let run = |backend| {
-                command::run(&RunRequest {
+                command::run(&mut RunRequest {
                     execution: Some(RunExecution::supplied(backend, &backends)),
-                    ..RunRequest::new(&path, &NoWitnessNegotiation)
+                    ..RunRequest::new(&path, &mut NoWitnessNegotiation)
                 })
                 .expect("the supplied backend runs")
             };

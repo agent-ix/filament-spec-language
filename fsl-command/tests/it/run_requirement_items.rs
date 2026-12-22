@@ -206,7 +206,7 @@ fn a_run_call_names_the_backend_of_its_requirement_items() {
     // Settlement asked for, no backend named: three items on value-checker.
     let result = command::run(&mut fsl_command::command::RunRequest::new(
         &sq(directory.path(), Some(json!({}))),
-        &Fr290,
+        &mut Fr290,
     ))
     .expect("the run completes");
     let (value, outcome) = documents(&result);
@@ -244,7 +244,7 @@ fn a_run_call_names_the_backend_of_its_requirement_items() {
     let named = documents(
         &command::run(&mut fsl_command::command::RunRequest::new(
             &sq(directory.path(), Some(json!({"backend": "value-checker"}))),
-            &Fr290,
+            &mut Fr290,
         ))
         .unwrap(),
     )
@@ -258,7 +258,7 @@ fn a_run_call_names_the_backend_of_its_requirement_items() {
     let absent = command::run(&mut fsl_command::command::RunRequest::new(&sq(
         directory.path(),
         Some(json!({"backend": "fsl.absent", "items": [{"claim": first_claim, "backend": "value-checker"}]})),
-    ), &Fr290))
+    ), &mut Fr290))
     .unwrap();
     assert_eq!(absent.exit_code, 20, "category refusal");
     let absent_items = entries(&documents(&absent).0);
@@ -286,7 +286,7 @@ fn a_run_call_names_the_backend_of_its_requirement_items() {
                 directory.path(),
                 Some(json!({"backend": "value-checker", "options": {"unknown": "1"}})),
             ),
-            &Fr290,
+            &mut Fr290,
         ))
         .unwrap(),
     )
@@ -305,7 +305,7 @@ fn a_run_call_names_the_backend_of_its_requirement_items() {
     // Without `requirements`, no member and no items.
     let plain = command::run(&mut fsl_command::command::RunRequest::new(
         &write(directory.path(), "seven", json!([]), None),
-        &Fr290,
+        &mut Fr290,
     ))
     .unwrap();
     let (value, outcome) = documents(&plain);
@@ -340,7 +340,7 @@ fn malformed_requirements_refuse_before_the_call() {
     ] {
         let error = command::run(&mut fsl_command::command::RunRequest::new(
             &sq(directory.path(), Some(requirements.clone())),
-            &Fr290,
+            &mut Fr290,
         ))
         .expect_err("a malformed member refuses");
         let envelope = error.value().expect("refusal envelope");
@@ -353,7 +353,7 @@ fn malformed_requirements_refuse_before_the_call() {
     }
     let error = command::run(&mut fsl_command::command::RunRequest::new(
         &sq(directory.path(), Some(json!({"items": [{"claim": claim}]}))),
-        &Fr290,
+        &mut Fr290,
     ))
     .expect_err("a claim of no item of the call refuses");
     let envelope = error.value().expect("refusal envelope");
@@ -1112,7 +1112,7 @@ impl fsl_analyze::analyze::document::Negotiate for Counting {
         Option<fsl_analyze::analyze::DispositionDiagnostic>,
     ) {
         self.negotiations.fetch_add(1, Ordering::SeqCst);
-        fsl_analyze::analyze::document::Negotiate::negotiate(&Fr290, item, candidates, _owner)
+        fsl_analyze::analyze::document::Negotiate::negotiate(&mut Fr290, item, candidates, _owner)
     }
 }
 
@@ -1796,7 +1796,7 @@ fn a_published_option_reaches_the_provider_and_an_unpublished_one_settles() {
 fn held_claims(directory: &Path) -> Vec<Value> {
     let result = command::run(&mut fsl_command::command::RunRequest::new(
         &sq(directory, Some(json!({}))),
-        &Fr290,
+        &mut Fr290,
     ))
     .expect("the run completes");
     let claims: Vec<Value> = entries(&documents(&result).0)
@@ -1855,7 +1855,7 @@ fn structural(directory: &Path, held: &Value) -> Value {
 fn settled(directory: &Path, requirements: Value) -> Vec<Value> {
     let result = command::run(&mut fsl_command::command::RunRequest::new(
         &sq(directory, Some(requirements)),
-        &Fr290,
+        &mut Fr290,
     ))
     .unwrap();
     entries(&documents(&result).0)
@@ -1865,7 +1865,7 @@ fn settled(directory: &Path, requirements: Value) -> Vec<Value> {
 fn refusal(directory: &Path, requirements: Value) -> (Value, u8) {
     let error = command::run(&mut fsl_command::command::RunRequest::new(
         &sq(directory, Some(requirements)),
-        &Fr290,
+        &mut Fr290,
     ))
     .expect_err("the request refuses");
     (
