@@ -8,7 +8,7 @@
 //! [`TypeReport`](crate::spine::TypeReport): one `RequirementRecord` row per
 //! requirement record, then one `PendingObligation` row per pending
 //! obligation. A stage limit gives an `Incomplete` inventory with one
-//! requirement row per S2 requirement form and the limit as the typed cause.
+//! requirement row per S2 requirement form and an early-stop cause.
 //! Any other refusal gives no inventory.
 
 use filament_contract_model::source_obligation::{
@@ -371,16 +371,6 @@ mod tests {
         matches!(identity, SourceInventoryIdentity::PendingObligation(_))
     }
 
-    fn type_work_cause(outcome: &SourceInventoryOutcome) -> &SourceTypeExhaustion {
-        let SourceInventoryCompleteness::Incomplete(
-            SourceInventoryIncompleteReason::TypeWorkExhausted(cause),
-        ) = outcome.completeness()
-        else {
-            panic!("a stage limit is the type-work exhaustion cause");
-        };
-        cause
-    }
-
     /// What `unit` alone must report: its report's requirements, then its
     /// report's obligations.
     fn expected_rows(
@@ -615,8 +605,8 @@ mod tests {
 
     /// FR-362-AC-8, second sentence, and FR-514-AC-3 (TC-1026, TC-1309 row
     /// 3): a check that stops on the S3 node limit gives an `Incomplete`
-    /// inventory with one requirement row per requirement form, no obligation
-    /// row and the node limit as the typed cause.
+    /// inventory with one requirement row per requirement form and no
+    /// obligation row.
     #[trace("FR-362-AC-8", "FR-514-AC-3", "TC-1026", "TC-1309")]
     #[test]
     fn a_stage_limit_yields_an_incomplete_inventory_with_the_partial_rows() {
@@ -636,11 +626,14 @@ mod tests {
         let rows = identities(&outcome);
         assert_eq!(rows.len(), 2, "the inventory preserves its partial form rows");
         assert!(rows.iter().all(|row| matches!(row, SourceInventoryIdentity::RequirementForm(_))));
-        let cause = type_work_cause(&outcome);
-        assert_eq!(cause.setting.as_deref(), Some("s3.nodes"));
-        assert_eq!(cause.dimension, SourceTypeWorkDimension::Expressions);
-        assert_eq!(cause.limit, 4);
-        assert_eq!(cause.observed, Some(5));
+        assert!(matches!(
+            outcome.completeness(),
+            SourceInventoryCompleteness::Incomplete(
+                SourceInventoryIncompleteReason::EarlyStop {
+                    owner: SourceInventoryOwner::Fsl
+                }
+            )
+        ));
     }
 
     /// FR-514-AC-7 (TC-1309): a requirement form never equals a complete
@@ -663,45 +656,12 @@ mod tests {
         assert!(rows.iter().all(|row| row != &form));
     }
 
-    /// FR-514-AC-9 (TC-1309 row 14): an observed amount above `u64::MAX`
-    /// survives unchanged and a region keeps its source authority and
-    /// identity.
-    #[trace("FR-514-AC-9", "TC-1309")]
-    #[test]
-    fn a_wide_observed_amount_and_the_source_region_survive_unchanged() {
-        let region = fsl_foundation::source::provenance::SourceRegion::new(
-            fsl_foundation::source::provenance::RawSourceRef::new("auth", "doc:1")
-                .expect("a source ref"),
-            3,
-            9,
-        )
-        .expect("a region");
-        let actual = u128::from(u64::MAX) + 7;
-        let limit =
-            LimitExceeded::new(Setting::S3Nodes, 4, actual).at(Some(Locus::Region(region)));
-        let Some(SourceInventoryIncompleteReason::TypeWorkExhausted(cause)) = exhaustion(&limit)
-        else {
-            panic!("a reached node limit is a type-work cause");
-        };
-        assert_eq!(cause.observed, Some(actual));
-        assert_eq!(cause.limit, 4);
-        assert_eq!(
-            cause.site.region,
-            Some(SourceByteRegion {
-                authority: "auth".into(),
-                identity: "doc:1".into(),
-                start: 3,
-                end: 9,
-            })
-        );
-    }
-
     /// FR-514-AC-3 (TC-1309 row 3), FR-523: a tick-count limit is a runtime
-    /// temporal-evidence limit with no type-work dimension, so it is not a
-    /// type-admission exhaustion and gives no inventory.
+    /// temporal-evidence limit, so it does not create a type-admission
+    /// inventory.
     #[trace("FR-514-AC-3", "FR-514-AC-12", "TC-1309")]
     #[test]
-    fn a_runtime_tick_limit_yields_no_inventory_rather_than_a_type_work_cause() {
+    fn a_runtime_tick_limit_yields_no_source_inventory() {
         let limit = fsl_foundation::diagnostic::LimitExceeded::new(
             Setting::TemporalEvidenceHistorySpan,
             4,
@@ -740,7 +700,6 @@ mod tests {
             panic!("the node ceiling is a stage limit");
         };
         assert_eq!(limit.setting(), Setting::S1Nodes);
-        let observed = limit.actual();
         let outcome = fsl_inventory(
             None,
             &Err::<Staged<CheckedUnit>, _>(failure),
@@ -748,13 +707,14 @@ mod tests {
         )
         .expect("an inventory");
         assert!(outcome.items().is_empty());
-        let cause = type_work_cause(&outcome);
-        assert_eq!(cause.stage.as_deref(), Some("S1"));
-        assert_eq!(cause.setting.as_deref(), Some("s1.nodes"));
-        assert_eq!(cause.dimension, SourceTypeWorkDimension::Expressions);
-        assert_eq!(cause.limit, 1);
-        assert_eq!(cause.observed, Some(observed));
-        assert!(cause.observed > Some(1));
+        assert!(matches!(
+            outcome.completeness(),
+            SourceInventoryCompleteness::Incomplete(
+                SourceInventoryIncompleteReason::EarlyStop {
+                    owner: SourceInventoryOwner::Fsl
+                }
+            )
+        ));
     }
 
     /// FR-514-AC-4 (TC-1309 row 7): the formal identity is the inventory's
