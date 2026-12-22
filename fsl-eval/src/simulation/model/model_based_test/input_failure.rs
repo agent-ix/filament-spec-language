@@ -27,6 +27,9 @@ pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<Cat
             }
             // A stop is the run's stop, not a package failure.
             super::super::PendingClauseForm::Read(BareClauseRefusal::Stopped(_)) => return None,
+            super::super::PendingClauseForm::Stopped(_)
+            | super::super::PendingClauseForm::Allocation { .. } => return None,
+            super::super::PendingClauseForm::Fault(fault) => *fault,
             super::super::PendingClauseForm::Build(original) => {
                 use fsl_semantics::source::PackageClauseRefusal as R;
                 match original {

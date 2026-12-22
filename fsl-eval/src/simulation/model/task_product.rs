@@ -391,7 +391,7 @@ pub enum TaskProductStateKeyRefusal {
     Allocation { requested_bytes: usize },
     /// An invariant fault occurred while constructing the task-product key.
     #[error("task-product key fault: {0}")]
-    Fault(&'static str),
+    Fault(filament_semantic_value::catalog::CatalogCode),
     /// A bounded comparison or rendering stopped under the caller's bounds.
     #[error("keying the task-product state stopped")]
     Stopped(StopRecord),

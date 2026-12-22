@@ -478,8 +478,9 @@ fn over_binding_failure(
     refused: impl FnOnce() -> ProtocolRefusal,
 ) -> ProtocolRefusal {
     match failure {
-        NotSimulated::Stopped(stop) | NotSimulated::Extent(ClassifyFailure::Stopped(stop)) => {
-            stop.into()
+        NotSimulated::Stopped(record) => ProtocolRefusal::Stopped(record),
+        NotSimulated::Extent(ClassifyFailure::Stopped(stop)) => {
+            ProtocolRefusal::from_kernel_stop(stop)
         }
         _ => refused(),
     }
@@ -5263,7 +5264,7 @@ impl<'a> ProtocolKeyScope<'a> {
         self.ctx
             .bounds()
             .poll()
-            .map_err(crate::simulation::model::ModelKeyError::Stopped)
+            .map_err(crate::simulation::model::ModelKeyError::from)
     }
 
     /// Observe cancellation before a step of `count` units of work.

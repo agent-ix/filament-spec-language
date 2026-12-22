@@ -735,7 +735,7 @@ impl ClauseOutcome {
     ) -> Self {
         match ExpansionFailure::from_stop(stop) {
             ExpansionFailure::Stopped(mut record) => {
-                record.location = location.map(Into::into);
+                record.location = None;
                 Self::KernelStopped(record)
             }
             ExpansionFailure::Allocation { requested_bytes } => Self::Allocation {

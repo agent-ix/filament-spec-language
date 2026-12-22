@@ -888,7 +888,7 @@ impl<'a> ModelSystem<'a> {
         )
         .map_err(|failure| match failure {
             filament_semantic_value::object_closure::ObjectClosureError::Stopped(stop) => {
-                stopped_record(stop)
+                stopped(stop)
             }
             _ => malformed_contract_state(),
         })?;

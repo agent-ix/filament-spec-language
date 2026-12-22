@@ -134,14 +134,12 @@ pub fn over_reference(
     };
     let instances = match model.instances(&program.over_type, ctx.bounds(), ctx.builder()) {
         Ok(instances) => instances,
-        Err(
-            crate::simulation::NotSimulated::Stopped(stop)
-            | crate::simulation::NotSimulated::Extent(
-                fsl_semantics::family::ClassifyFailure::Stopped(stop),
-            ),
-        ) => {
-            return Err(super::ProtocolRefusal::from_kernel_stop(stop));
+        Err(crate::simulation::NotSimulated::Stopped(record)) => {
+            return Err(super::ProtocolRefusal::Stopped(record));
         }
+        Err(crate::simulation::NotSimulated::Extent(
+            fsl_semantics::family::ClassifyFailure::Stopped(stop),
+        )) => return Err(super::ProtocolRefusal::from_kernel_stop(stop)),
         Err(_) => return Ok(None),
     };
     if !instances.contains(over) {

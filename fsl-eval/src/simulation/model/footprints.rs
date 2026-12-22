@@ -996,7 +996,7 @@ impl<'a> ModelSystem<'a> {
             literals,
         }: BodyReads,
         ctx: &EvalContext<'_>,
-    ) -> Result<BTreeSet<Location>, Stop> {
+    ) -> Result<BTreeSet<Location>, StopRecord> {
         self.add_literal_memberships(&literals, &mut symbolic);
         let mut found = BTreeSet::new();
         for location in symbolic
@@ -1016,7 +1016,7 @@ impl<'a> ModelSystem<'a> {
         location: Location,
         found: &mut BTreeSet<Location>,
         ctx: &EvalContext<'_>,
-    ) -> Result<(), Stop> {
+    ) -> Result<(), StopRecord> {
         match location {
             Location::AnyField { field } => {
                 match self.universe_declaring(&field, ctx.bounds(), ctx.builder())? {

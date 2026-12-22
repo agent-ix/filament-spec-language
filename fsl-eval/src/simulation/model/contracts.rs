@@ -74,6 +74,9 @@ pub fn verdict(
                 )),
             })
         }
+        FamilyOutcome::Stopped(record) => {
+            ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(record))
+        }
         #[cfg(seam_probe)]
         FamilyOutcome::__SeamProbe => ClauseEvaluationVerdict::Undecided(ClauseOutcome::NotBoolean),
     }

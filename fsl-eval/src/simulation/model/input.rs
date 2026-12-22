@@ -916,7 +916,7 @@ pub enum PendingPackageForm {
     Allocation { requested_bytes: usize },
     /// A non-stop kernel refusal interrupted package-form reading.
     #[error("package-form reading fault: {0}")]
-    Fault(&'static str),
+    Fault(filament_semantic_value::catalog::CatalogCode),
     /// The original selected package plan term refused projection.
     #[error(transparent)]
     PlanProjection(fsl_package_read::bare_synthesis::PlanSynthesisReadFailure),
@@ -1011,7 +1011,7 @@ impl PendingPackageForm {
                     fsl_package_base::wire_id::NativeWireGraphError::Preparation(
                         fsl_package_base::wire_id::WireGraphPreparationError::Stopped(stop),
                     ),
-                ) => Ok(stop),
+                ) => package_stop_result(stop).map_err(pending_package_failure),
                 other => Err(Self::Preparation(Box::new(other))),
             },
             Self::Model(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
@@ -1063,7 +1063,7 @@ impl From<Stop> for PendingPackageForm {
             crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code.as_str()),
+            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code),
         }
     }
 }
@@ -1079,7 +1079,7 @@ pub enum PendingClauseForm {
     Allocation { requested_bytes: usize },
     /// A non-stop kernel refusal interrupted clause reading.
     #[error("clause reading fault: {0}")]
-    Fault(&'static str),
+    Fault(filament_semantic_value::catalog::CatalogCode),
     /// Exact clause-use projection retains its original native or source refusal.
     #[error(transparent)]
     Use(fsl_package_read::BareClauseFormRefusal),
@@ -1092,6 +1092,33 @@ pub enum PendingClauseForm {
     /// The facts read do not rebuild the clause.
     #[error("the package form of the clause was not built: {0}")]
     Build(fsl_semantics::source::PackageClauseRefusal),
+}
+
+fn package_stop_result(stop: Stop) -> Result<StopRecord, crate::simulation::ExpansionFailure> {
+    match crate::simulation::ExpansionFailure::from_stop(stop) {
+        crate::simulation::ExpansionFailure::Stopped(record) => Ok(record),
+        failure => Err(failure),
+    }
+}
+
+fn pending_package_failure(failure: crate::simulation::ExpansionFailure) -> PendingPackageForm {
+    match failure {
+        crate::simulation::ExpansionFailure::Stopped(record) => PendingPackageForm::Stopped(record),
+        crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+            PendingPackageForm::Allocation { requested_bytes }
+        }
+        crate::simulation::ExpansionFailure::Fault(code) => PendingPackageForm::Fault(code),
+    }
+}
+
+fn pending_clause_failure(failure: crate::simulation::ExpansionFailure) -> PendingClauseForm {
+    match failure {
+        crate::simulation::ExpansionFailure::Stopped(record) => PendingClauseForm::Stopped(record),
+        crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+            PendingClauseForm::Allocation { requested_bytes }
+        }
+        crate::simulation::ExpansionFailure::Fault(code) => PendingClauseForm::Fault(code),
+    }
 }
 
 impl From<StopRecord> for PendingClauseForm {
@@ -1107,7 +1134,7 @@ impl From<Stop> for PendingClauseForm {
             crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
                 Self::Allocation { requested_bytes }
             }
-            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code.as_str()),
+            crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code),
         }
     }
 }
@@ -1136,8 +1163,10 @@ impl PendingClauseForm {
             }
             Self::Build(fsl_semantics::source::PackageClauseRefusal::Domains(
                 fsl_semantics::family::ClassifyFailure::Stopped(stop),
-            )) => Ok(stop),
-            Self::Build(fsl_semantics::source::PackageClauseRefusal::Stopped(stop)) => Ok(stop),
+            )) => package_stop_result(stop).map_err(pending_clause_failure),
+            Self::Build(fsl_semantics::source::PackageClauseRefusal::Stopped(stop)) => {
+                package_stop_result(stop).map_err(pending_clause_failure)
+            }
             other => Err(other),
         }
     }
