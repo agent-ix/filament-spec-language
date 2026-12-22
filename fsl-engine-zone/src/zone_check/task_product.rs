@@ -207,9 +207,11 @@ pub fn check_task_product(
                 }
                 Err(TaskProductMoveRefusal::TimedSource(
                     fsl_eval::simulation::model::TimedStop::PredicateStopped(stop),
-                )) => return Err(TaskProductSearchRefusal::TimedSource(
-                    fsl_eval::simulation::model::TimedStop::PredicateStopped(stop),
-                )),
+                )) => {
+                    return Err(TaskProductSearchRefusal::TimedSource(
+                        fsl_eval::simulation::model::TimedStop::PredicateStopped(stop),
+                    ))
+                }
                 Err(TaskProductMoveRefusal::TimedSource(
                     fsl_eval::simulation::model::TimedStop::Expansion(expansion),
                 )) if expansion.kernel.is_some() => {
@@ -226,6 +228,7 @@ pub fn check_task_product(
                     &pending.lasso_history,
                     &lasso_key,
                     pending.state.now(),
+                    ctx,
                 )? {
                     pending.trace.lasso_entry = Some(position);
                     return Ok(TaskProductSearchOutcome::Refuted(
@@ -292,19 +295,34 @@ pub fn check_task_product(
                     };
                     if same_source {
                         let task = step.activations[0].task.as_str();
-                        if canonical_release.as_ref().map_or(true, |best| task < best) {
+                        if canonical_release
+                            .as_ref()
+                            .map_or(true, |best| task < best.as_str())
+                        {
                             canonical_release = Some(task.to_owned());
                         }
                     }
                 }
                 for step in steps {
                     ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
-                    if step.activations.len() == 1
-                        && canonical_release.as_ref().is_some_and(|canonical| {
-                            step.activations[0].task.as_str() != canonical
-                                && same_source(&step, ctx)
-                        })
+                    let equivalent_noncanonical_release = if step.activations.len() == 1
+                        && canonical_release
+                            .as_ref()
+                            .is_some_and(|canonical| step.activations[0].task.as_str() != canonical)
                     {
+                        match product.source().state_key(step.state.source(), ctx) {
+                            Ok(step_key) => source_key.as_ref() == Some(&step_key),
+                            Err(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)) => {
+                                return Err(TaskProductSearchRefusal::StateKey(
+                                    TaskProductStateKeyRefusal::Stopped(stop),
+                                ));
+                            }
+                            Err(_) => false,
+                        }
+                    } else {
+                        false
+                    };
+                    if equivalent_noncanonical_release {
                         // Equivalent self-loop releases commute across task
                         // identities. Keep their declaration order once so
                         // simultaneous releases do not permute the queue.
@@ -465,9 +483,9 @@ pub fn check_task_product(
                 Err(fsl_eval::simulation::model::TaskProductReplayRefusal::TimedSource(
                     TimedStop::Expansion(expansion),
                 )) if expansion.kernel.is_some() => {
-                    return Err(TaskProductSearchRefusal::TimedSource(
-                        TimedStop::Expansion(expansion),
-                    ));
+                    return Err(TaskProductSearchRefusal::TimedSource(TimedStop::Expansion(
+                        expansion,
+                    )));
                 }
                 Err(_) => {}
             }
@@ -613,9 +631,12 @@ fn canonical_refutation(
             for step in &source_steps {
                 ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
                 if !step.activations.is_empty()
-                    && activating.map_or(true, |best: &fsl_eval::simulation::model::TaskProductSourceStep| {
-                        step.activations[0].task < best.activations[0].task
-                    })
+                    && activating.map_or(
+                        true,
+                        |best: &fsl_eval::simulation::model::TaskProductSourceStep| {
+                            step.activations[0].task < best.activations[0].task
+                        },
+                    )
                 {
                     activating = Some(step);
                 }
@@ -656,10 +677,7 @@ fn canonical_refutation(
                 break;
             };
             state = next;
-            delay_since_step = held(
-                &num,
-                num.add(&delay_since_step, &delay).map_err(stopped)?,
-            )?;
+            delay_since_step = held(&num, num.add(&delay_since_step, &delay).map_err(stopped)?)?;
         }
     }
     Ok(None)
