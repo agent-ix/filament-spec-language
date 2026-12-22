@@ -234,15 +234,18 @@ pub fn is_native_budget_denial(
     refusal: &filament_contract_model::ExactTypeProjectionError,
 ) -> bool {
     use filament_contract_model::ExactTypeProjectionErrorCode as Code;
-    matches!(refusal.code, Code::Stopped)
+    matches!(refusal.code, Code::ExhaustedWork | Code::Stopped)
 }
 
-/// Exact-type projection refusals do not name an I2 work or storage setting.
-/// A kernel stop carries its original `Stop` separately, so this returns `None`.
+/// The FR-255 setting a native budget denial names: `i2.work_units` for a
+/// denied work charge, `i2.native_join_storage` for a denied storage charge,
+/// and `None` for any other refusal.
 pub fn native_budget_setting(
     refusal: &filament_contract_model::ExactTypeProjectionError,
 ) -> Option<fsl_foundation::Setting> {
+    use filament_contract_model::ExactTypeProjectionErrorCode as Code;
     match refusal.code {
+        Code::ExhaustedWork => Some(fsl_foundation::Setting::I2WorkUnits),
         _ => None,
     }
 }
