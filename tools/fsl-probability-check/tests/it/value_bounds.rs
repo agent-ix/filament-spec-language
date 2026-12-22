@@ -1797,7 +1797,8 @@ fn a_fraction_or_fair_lower_over_a_stopped_graph_stays_stopped() {
 /// level `1/3`, where the maximum is exactly 0.
 fn tight_zero(proof: Value) -> Result<Value, Stop> {
     let mut shifted_values = Vec::new();
-    for row in proof["values"].as_array().unwrap() {
+    let proof_document = document(&proof);
+    for row in proof_document["values"].as_array().unwrap() {
         let part = |name: &str| row["value"][name].as_str().unwrap().parse::<i64>().unwrap();
         let numerator = part("numerator");
         let denominator = part("denominator");
