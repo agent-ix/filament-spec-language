@@ -6,6 +6,7 @@
 use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     CertificationPolicy, InconclusiveCause, ModelCheckLimits, TerminalValue, UndefinedLocus,
@@ -288,6 +289,13 @@ fn the_sweep_past_decided_control_keeps_its_undefined_path() {
         };
         assert_eq!(contract.clause, "CanInc");
         assert!(contract.guard_of.is_some(), "the clause guards a transition");
-        assert_eq!(path.cause, contract.cause);
+        assert_eq!(path.steps.len(), 1);
+        let unit = fsl_replay_base::test_support::fixture_rational(1, 1);
+        assert_eq!(path.probability.as_ref(), &unit);
+        assert_eq!(path.steps[0].probability.as_ref(), &unit);
+        assert_eq!(
+            path.cause,
+            UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
+        );
     }
 }
