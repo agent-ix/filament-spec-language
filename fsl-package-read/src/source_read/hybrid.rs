@@ -142,17 +142,13 @@ pub struct HybridOccurrenceCount {
 }
 
 impl HybridReadError {
-    /// The I2 reader's original first refused visit, when its work bound was reached.
-    /// The reader stops at its first visit beyond this bound.
+    /// The setting-backed limit payload for this error, when one exists.
+    /// Selected-item node limits have no setting mapping.
     #[implements("FR-255-AC-19")]
     pub fn limit_exceeded(&self) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
         match self {
-            Self::Limit { limit, actual } => Some(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::I2WorkUnits,
-                *limit,
-                u128::from(*actual),
-            )),
-            Self::Fault(_)
+            Self::Limit { .. }
+            | Self::Fault(_)
             | Self::CaptureTypeNotCarried { .. }
             | Self::Callable { .. }
             | Self::OccurrenceCount(_) => None,
@@ -202,6 +198,7 @@ pub fn read_hybrids(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<HybridRead, HybridReadError> {
+    bounds.poll().map_err(HybridReadError::Stopped)?;
     let graph = super::wire_graph(package, bounds, storage).map_err(wire_refusal)?;
     let reader = Reader::new(package, None, &graph, bounds, storage);
     let nodes = &package.resolved_graph().nodes;
@@ -272,6 +269,7 @@ pub fn read_hybrid_items(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<HybridRead, HybridReadError> {
+    bounds.poll().map_err(HybridReadError::Stopped)?;
     let reader = Reader::new(package, Some(limit), wire, bounds, storage);
     let mut models: Vec<ReadHybridModel> = Vec::new();
     let mut facts: Vec<ModelFacts<'_>> = Vec::new();
@@ -534,6 +532,7 @@ pub fn value_type_of(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<ValueType, HybridReadError> {
+    bounds.poll().map_err(HybridReadError::Stopped)?;
     let graph = super::wire_graph(package, bounds, storage).map_err(wire_refusal)?;
     Reader::new(package, None, &graph, bounds, storage).value_type(id)
 }
