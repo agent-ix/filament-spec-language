@@ -6438,7 +6438,7 @@ fn document_failure(
 ) -> EngineReport {
     match error {
         ProbabilityDocumentError::Kernel(stop) => match exec.fail(*stop) {
-            Fail::Stopped(record) => stopped(&record),
+            Fail::Stopped(record) => stopped_with_record(&record),
             Fail::Kernel(_) => broken(),
         },
         ProbabilityDocumentError::Subject(error) => {
@@ -6456,10 +6456,6 @@ fn document_failure(
             exec,
         ),
         ProbabilityDocumentError::Stopped(record) => stopped_with_record(&record),
-        ProbabilityDocumentError::Kernel(stop) => match exec.route().stop_record(*stop) {
-            Ok(record) => stopped_with_record(&record),
-            Err(_) => broken(),
-        },
         ProbabilityDocumentError::IntegerText { bit_bound, .. } => settled(
             ExactProbBuildIssue::Limit {
                 limit: ModelCheckLimit::ExactProbMaxRationalBits,

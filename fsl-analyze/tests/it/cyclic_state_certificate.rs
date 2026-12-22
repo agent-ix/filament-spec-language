@@ -1916,10 +1916,6 @@ fn is_cause(label: &str, error: &ProbabilityDocumentError, bound: u64) -> bool {
                     needed.unit == fsl_foundation::stop_record::StopUnit::Bits)
         }
         ("scalar bits", ProbabilityDocumentError::IntegerText { .. }) => true,
-        ("scalar bits", ProbabilityDocumentError::Stopped(record)) => {
-            record.cause == fsl_foundation::stop_record::StopCause::ValueLimit
-                && record.setting.as_deref() == Some("value.integer_bits")
-        }
         _ => false,
     }
 }

@@ -814,7 +814,7 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
         &storage_error,
         fsl_replay::ProbabilityDocumentError::Stopped(record)
             if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                && record.setting == Some("certificate_check.max_working_bytes")
+                && record.setting == Some("exact_prob.storage_bytes")
                 && record.bound == Some(0)
                 && record.needed.is_some_and(|needed|
                     needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)

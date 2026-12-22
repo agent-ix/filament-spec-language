@@ -1735,7 +1735,8 @@ pub(super) fn checker_admission_error<T>(
             },
         }),
         Err(ProbabilityDocumentError::Stopped(mut record))
-            if record.setting == Some("value.integer_bits") =>
+            if record.setting == Some("value.integer_bits")
+                && record.bound == Some(limits.scalar_bits) =>
         {
             record.setting = Some(ProbabilityDocumentLimit::RationalBits.setting());
             Err(ProbabilityDocumentError::Stopped(record))

@@ -664,7 +664,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
             check(&world, "Lower", &bytes, &Cancel::new(), exact_bytes),
             Err(ProbabilityDocumentError::Stopped(ref stop))
                 if stop.cause == fsl_foundation::stop_record::StopCause::InputLimit
-                    && stop.setting == Some("certificate_check.max_bytes")
+                    && stop.setting == Some("certificate_check.max_certificate_bytes")
                     && stop.bound == Some(exact_bytes.bytes)
                     && stop.needed.as_ref().is_some_and(|needed|
                         needed.unit == fsl_foundation::stop_record::StopUnit::Bytes

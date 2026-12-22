@@ -303,8 +303,36 @@ fn timed_delay_long_run_retains_caller_stops_without_a_truth_value() {
         let mut request = original.clone();
         request["limits"][setting] = json!(0);
         let result = check(&request, &Cancel::new());
+        let (cause, unit) = match expected {
+            ProbabilityDocumentLimit::Bytes => (
+                fsl_foundation::stop_record::StopCause::InputLimit,
+                fsl_foundation::stop_record::StopUnit::Bytes,
+            ),
+            ProbabilityDocumentLimit::StorageBytes => (
+                fsl_foundation::stop_record::StopCause::StorageLimit,
+                fsl_foundation::stop_record::StopUnit::Bytes,
+            ),
+            ProbabilityDocumentLimit::States | ProbabilityDocumentLimit::Edges => (
+                fsl_foundation::stop_record::StopCause::SearchLimit,
+                fsl_foundation::stop_record::StopUnit::Count,
+            ),
+            _ => unreachable!(),
+        };
         assert!(
-            matches!(result, Err(ProbabilityDocumentError::Limit { limit, bound: 0, .. }) if limit == expected),
+            matches!(
+                result,
+                Err(ProbabilityDocumentError::Stopped(ref stop))
+                    if stop.cause == cause
+                        && stop.setting == Some(expected.setting())
+                        && stop.bound == Some(0)
+                        && stop.needed.as_ref().is_some_and(|needed|
+                            needed.unit == unit
+                                && matches!(
+                                    needed.amount,
+                                    filament_exact::Needed::Exact(n)
+                                        | filament_exact::Needed::AtLeast(n) if n > 0
+                                ))
+            ),
             "{setting}: {}",
             check_summary(&result)
         );
