@@ -12,10 +12,12 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
     struct CancelAfterNegotiation(filament_exact::Cancel);
     impl Negotiate for CancelAfterNegotiation {
         fn negotiate(
-            &self,
+            &mut self,
             _: &ClaimItem,
             _: &CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+            _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
         ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
             self.0.cancel(filament_exact::CancelCause::Requested);
             (RouteDisposition::Unsupported, None)

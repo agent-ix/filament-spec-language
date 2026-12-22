@@ -330,10 +330,12 @@ fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
     struct Count(std::cell::Cell<u64>);
     impl fsl_analyze::analyze::document::Negotiate for Count {
         fn negotiate(
-            &self,
+            &mut self,
             _: &ClaimItem,
             _: &CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
+            _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
         ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
             self.0.set(self.0.get() + 1);
             (RouteDisposition::Unsupported, None)
