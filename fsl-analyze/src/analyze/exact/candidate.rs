@@ -17,9 +17,6 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg(test)]
-mod funded_key_tests;
-
-#[cfg(test)]
 mod canonical_vectors_tests;
 
 #[cfg(test)]

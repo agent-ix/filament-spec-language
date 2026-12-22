@@ -1324,8 +1324,7 @@ fn n06_conflict_under_a_tight_fact_budget_is_incomplete_not_a_phase4_refusal() {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(incomplete.limit_kind, NormalizationLimitKind::DerivationFacts);
             assert_eq!(incomplete.limit, 10);
-            assert_eq!(incomplete.consumed, 10);
-            assert_eq!(incomplete.step_stage, NormalizationStage::NormalizeFact);
+            assert_eq!(incomplete.actual, 11);
         }
         other => panic!(
             "expected Incomplete at normalize.fact, not a phase-4 derivation-conflict refusal, got {other:?}"
@@ -1337,8 +1336,7 @@ fn n06_conflict_under_a_tight_fact_budget_is_incomplete_not_a_phase4_refusal() {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(incomplete.limit_kind, NormalizationLimitKind::DerivationFacts);
             assert_eq!(incomplete.limit, 0);
-            assert_eq!(incomplete.consumed, 0);
-            assert_eq!(incomplete.step_stage, NormalizationStage::NormalizeFact);
+            assert_eq!(incomplete.actual, 1);
         }
         other => panic!(
             "expected Incomplete at normalize.fact, not a redefinition-target refusal, got {other:?}"
@@ -1947,9 +1945,7 @@ fn n08_record_visit_bound_preserves_both_intake_refusals_in_node_order() {
                 NormalizationStepLimit {
                     limit_kind: NormalizationLimitKind::Steps,
                     limit: 1,
-                    consumed: 1,
-                    next_steps: 1,
-                    step_stage: NormalizationStage::NormalizeRecord,
+                    actual: 2,
                 }
             );
         }
@@ -2716,12 +2712,7 @@ fn operation_redefinition_retains_facts_visibility_and_bound() {
                     incomplete.limit_kind,
                     NormalizationLimitKind::DerivationFacts
                 );
-                assert_eq!(incomplete.consumed, fact_limit);
-                assert_eq!(incomplete.next_steps, fact_limit + 1);
-                assert_eq!(
-                    incomplete.step_stage,
-                    NormalizationStage::NormalizeFact
-                );
+                assert_eq!(incomplete.actual, u128::from(fact_limit + 1));
             }
             other => panic!("expected operation fact cap {fact_limit} to deny, got {other:?}"),
         }
@@ -3243,9 +3234,7 @@ fn n06_conflict_refusal_requires_the_phase4_derivation_facts() {
                 NormalizationStepLimit {
                     limit_kind: NormalizationLimitKind::DerivationFacts,
                     limit: 17,
-                    consumed: 17,
-                    next_steps: 18,
-                    step_stage: NormalizationStage::NormalizeFact,
+                    actual: 18,
                 }
             );
         }
@@ -4142,11 +4131,7 @@ fn a_subsetting_field_derives_one_phase_4_subset_fact() {
                 incomplete.limit_kind,
                 NormalizationLimitKind::DerivationFacts
             );
-            assert_eq!(
-                incomplete.step_stage,
-                NormalizationStage::NormalizeFact
-            );
-            assert_eq!(incomplete.next_steps, 7);
+            assert_eq!(incomplete.actual, 7);
         }
         other => panic!("expected the subset fact to be denied, got {other:?}"),
     }

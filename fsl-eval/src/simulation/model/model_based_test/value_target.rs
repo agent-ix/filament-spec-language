@@ -117,7 +117,7 @@ impl<'a> ValueTarget<'a> {
                 .ok_or(ModelBasedTestError::Unspelled)?;
             let bytes =
                 std::mem::size_of::<ReaderProtocolProjection>() + 2 * std::mem::size_of::<usize>();
-            preparation.storage(1, bytes as u128)?;
+            preparation.reserve_bytes(bytes as u128)?;
             std::sync::Arc::new(projection)
         };
         Ok(Self {

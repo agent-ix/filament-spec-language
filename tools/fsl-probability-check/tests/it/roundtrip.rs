@@ -1044,7 +1044,7 @@ fn exact_byte_ceilings_retain_the_actual_offered_lengths() {
     assert_eq!(code, 2);
     assert_eq!(
         result["limit"]["setting"],
-        "certificate_check.max_stepsing_bytes"
+        "certificate_check.max_working_bytes"
     );
     assert_eq!(result["limit"]["bound"], 0);
     assert!(result["limit"]["actual"].as_u64().unwrap() > 0);

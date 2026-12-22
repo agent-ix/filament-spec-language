@@ -401,7 +401,7 @@ struct BoundedFairness<'a, 'l> {
 impl FairnessWork for BoundedFairness<'_, '_> {
     type Error = BareFairnessRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
-        Ok(native_row::work(self.budget, self.locus, 1)?)
+        Ok(native_row::poll(self.budget, self.locus)?)
     }
     fn items(&mut self, count: usize) -> Result<(), Self::Error> {
         Ok(native_row::items(self.budget, self.locus, count)?)
@@ -445,7 +445,7 @@ struct MeteredForm<'a, 'l> {
 impl FairnessWork for MeteredForm<'_, '_> {
     type Error = BareClauseFormRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
-        Ok(native_row::work(self.budget, self.locus, 1)?)
+        Ok(native_row::poll(self.budget, self.locus)?)
     }
     fn items(&mut self, count: usize) -> Result<(), Self::Error> {
         Ok(native_row::items(self.budget, self.locus, count)?)
@@ -1143,7 +1143,7 @@ impl<'p> BarePackage<'p> {
             };
         let mut authentic = false;
         for row in self.package().temporal_clause_names().into_iter().flatten() {
-            native_row::work(budget, locus, 1)?;
+            native_row::poll(budget, locus)?;
             if row.declaration == *declaration && row.occurrence == claim.origin().ordinal() {
                 authentic = true;
                 break;
@@ -2572,7 +2572,7 @@ impl<'p> BarePackage<'p> {
             .map_err(crate::row_ledger::stopped("temporal_clause_forms"))?;
         let budget = &mut ledger;
         let locus = native_row::start(budget, "temporal_clause_forms")?;
-        native_row::work(budget, locus, 1)?;
+        native_row::poll(budget, locus)?;
         self.witness().map_err(BareClauseRefusal::from)?;
         let bodies = crate::checked_views::ClauseBodies::new(self.package(), budget)?;
         let mut work = MeteredForm { budget, locus };

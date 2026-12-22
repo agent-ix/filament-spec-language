@@ -33,7 +33,7 @@ pub use outcome::{
 };
 pub use progressed::{ProgressedRefusal, SampleProgress};
 pub use run::{
-    evaluate_finite_window, evaluate_finite_window_at, window_reach, WindowCharge, WindowUnit,
+    evaluate_finite_window, evaluate_finite_window_at, window_reach, WindowVisitAdmission, WindowVisit,
 };
 pub use trace::{
     LateCutoff, LateObservation, Lateness, LowerBoundary, OrderKey, TimestampedObservation,

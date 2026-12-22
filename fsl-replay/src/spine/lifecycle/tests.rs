@@ -88,7 +88,7 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 #[test]
 #[trace("FSpec-TC-223", "FSpec-FR-303-AC-5")]
-fn authoring_observes_one_check_without_changing_stage_work_or_emission() {
+fn authoring_observes_one_check_without_changing_emission() {
     let types = format!("{HEADER}type Small = Int[0, 9]; function f using v(x: Small): Small pure {{ x }}");
     let (_, answer) = authoring_completion_preserves_check(
         &types,

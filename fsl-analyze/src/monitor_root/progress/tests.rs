@@ -144,7 +144,7 @@ fn check_component_labels(
         row,
         selected_source,
         clock,
-        &mut charge::Charge::new(exec.bounds(), &storage),
+        &mut admission::SelectionBudget::new(exec.bounds(), &storage),
     );
     match result {
         Ok(()) => Ok(()),

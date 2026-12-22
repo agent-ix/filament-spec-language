@@ -270,9 +270,7 @@ pub(crate) fn check(
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::*;
-    use crate::model::accounting::{
-        ModelNormalizationLimits, NormalizationStage, NormalizationLimitKind,
-    };
+    use crate::model::accounting::ModelNormalizationLimits;
     use crate::model::domain_package::{
         DomainPackage, FieldMemberRecord, Multiplicity, NativeValueType, ObjectTypeRecord,
         ValueTypeRef,
@@ -366,7 +364,6 @@ mod tests {
     #[trace("TC-196")]
     fn completed_stage_retains_each_axis_and_member_pair_after_checked_clauses() {
         let (selected, mut meter, models) = admitted(ModelNormalizationLimits::UNLIMITED);
-        let before = meter.consumed(NormalizationLimitKind::Steps);
         let Err(StageDenial::Refused(failures)) =
             check(&selected, &mut meter, &models, &[], &[], None, crate::check::test_exact::exact())
         else {
@@ -403,10 +400,6 @@ mod tests {
         assert!(failures
             .iter()
             .all(|failure| failure.writer.is_none() && failure.obligation.is_none()));
-        assert_eq!(
-            meter.consumed(NormalizationLimitKind::Steps),
-            before + 6
-        );
     }
 
 }

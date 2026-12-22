@@ -624,17 +624,12 @@ pub enum UnitIntakeCause {
 
 impl UnitIntakeCause {
     /// This cause's catalog code and cause, from one source: the first model
-    /// refusal's own catalog code (ADR-013 R-09), and
-    /// `resource_exhausted`/`insufficient-next-charge` for a denied
-    /// normalization charge, which is the caller's budget wherever it is read
-    /// (ADR-014 section 1). `None` for a cause with no catalog cause.
+    /// refusal's own catalog code (ADR-013 R-09), or the reached named stage
+    /// limit. `None` for a cause with no catalog cause.
     pub fn catalog_code(&self) -> Option<CatalogCode> {
         match self {
             Self::Refused(refusals) => Some(refusals[0].catalog_code()),
-            Self::Limit(_) => Some(CatalogCode::new(
-                "resource_exhausted",
-                "insufficient-next-charge",
-            )),
+            Self::Limit(incomplete) => Some(incomplete.denial().catalog_code()),
             Self::Invariant | Self::Stopped(_) => None,
         }
     }
@@ -1343,14 +1338,12 @@ mod selected_exact_identity_tests {
             .expect("original caller prefix");
         let Err(UnitIntakeCause::Limit(denial)) = normalize_with_exact_rows(&valid, &mut short, &bounds, &storage)
         else {
-            panic!("the second systems classification charge must use the same allowance");
+            panic!("the second systems classification visit must use the same bound");
         };
-        assert_eq!(denial.step_stage, NormalizationStage::SystemsKind);
-        assert_eq!(denial.limit_kind, NormalizationLimitKind::Steps);
-        assert_eq!(denial.limit, bound);
-        assert_eq!(denial.consumed, bound);
-        assert_eq!(denial.next_steps, 1);
-        assert_eq!(short.consumed(NormalizationLimitKind::Steps), bound);
+        let denial = denial.denial();
+        assert_eq!(denial.setting(), fsl_foundation::Setting::ModelSteps);
+        assert_eq!(denial.limit(), bound);
+        assert_eq!(denial.actual(), u128::from(bound) + 1);
     }
 
     #[test]

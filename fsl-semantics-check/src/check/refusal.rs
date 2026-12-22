@@ -3382,7 +3382,7 @@ pub enum CheckCause {
     },
     /// A completed model conformance stage retains every axis failure.
     ModelConformance(Box<super::model_conformance::ModelConformanceFailure>),
-    /// An unfinished model stage exposes its exact five-field denial.
+    /// An unfinished model stage names the reached bound and required count.
     ModelIncomplete(crate::model::accounting::NormalizationStepLimit),
     /// Completing the staged type admission after a conformance stage that
     /// found nothing refused, or reading it while pending, reached a type
@@ -3784,13 +3784,13 @@ pub struct DispatchLinkCause {
     pub operation: filament_checked::key::DeclarationKey,
     /// The refusal's code.
     pub code: Code,
-    /// The refusal's catalog pair: `resource_exhausted`/
-    /// `insufficient-next-charge` for a ceiling, `ambiguous_dispatch`/
+    /// The refusal's catalog pair: `stage_limit_exceeded` with the owning
+    /// limit's cause for a ceiling, `ambiguous_dispatch`/
     /// `no-applicable` or `multiple-undominated` for an ambiguous family.
     pub catalog: filament_semantic_value::catalog::CatalogCode,
     /// The caller-budget ceiling the family stopped on, when it did: the
     /// setting that raises it, the limit, the count the refused step would
-    /// have reached and the retained charge (FR-255 Behavior 1).
+    /// have reached (FR-255 Behavior 1).
     pub denial: Option<fsl_foundation::diagnostic::BudgetDenial>,
     /// The subtype that did not link, with its candidates and dominance
     /// pairs; `None` unless the family was ambiguous.
@@ -4602,7 +4602,7 @@ impl CheckCause {
             Self::Probabilistic(cause) => cause.code(),
             Self::RewardEvaluation(failure) => failure.diagnostic_code,
             Self::ModelConformance(failure) => failure.code,
-            Self::ModelIncomplete(_) => Code::ResourceExhausted,
+            Self::ModelIncomplete(limit) => limit.denial().code(),
             Self::TypeAdmission { code, .. } => *code,
             Self::EmptyPackage { .. } => Code::MissingDeclaration,
             Self::TypeCheckStorage(_) => Code::ResourceExhausted,
@@ -4709,9 +4709,7 @@ impl CheckCause {
             Self::Probabilistic(cause) => Some(cause.tag()),
             Self::RewardEvaluation(failure) => Some(failure.catalog.cause()),
             Self::ModelConformance(failure) => Some(failure.cause.as_str()),
-            // The model ceilings are the caller's budget (FR-255), so a denied
-            // charge is an insufficient next charge, never a stage limit.
-            Self::ModelIncomplete(_) => Some("insufficient-next-charge"),
+            Self::ModelIncomplete(limit) => Some(limit.denial().catalog_code().cause()),
             Self::TypeAdmission { cause, .. } => Some(cause),
             Self::EmptyPackage { .. } => Some("empty-package"),
             Self::TypeCheckStorage(filament_exact::PhysicalStop::Allocation { .. }) => {

@@ -548,8 +548,6 @@ mod tests {
         members: Vec<PopulationMember>,
         steps: u64,
     ) -> AdmissionOutcome {
-        let expected_charges =
-            steps.min(u64::try_from(members.len()).expect("fixture size") + 1);
         let mut meter = AdmissionSteps::new(PopulationAdmissionLimits {
             steps,
             ..PopulationAdmissionLimits::UNLIMITED
@@ -567,18 +565,13 @@ mod tests {
             &fsl_semantics_value::test_context::context().0,
             &fsl_semantics_value::test_context::context().1,
         );
-        assert_eq!(meter.admission_count(), expected_charges);
-        assert_eq!(
-            meter.consumed(crate::model::population::AdmissionLimitKind::Steps),
-            expected_charges
-        );
         if let AdmissionOutcome::Incomplete(incomplete) = &outcome {
             assert_eq!(
-                incomplete.step_stage,
-                crate::model::population::AdmissionStage::BindingSubsetValue
+                incomplete.denial().setting(),
+                fsl_foundation::Setting::AdmissionSteps
             );
-            assert_eq!(incomplete.consumed, 3);
-            assert_eq!(incomplete.next_steps, 1);
+            assert_eq!(incomplete.denial().limit(), steps);
+            assert_eq!(incomplete.denial().actual(), u128::from(steps) + 1);
         }
         outcome
     }
@@ -616,19 +609,19 @@ mod tests {
             ]
         };
         assert!(matches!(
-            binding_attempt(&view, members(), 3),
+            binding_attempt(&view, members(), 4),
             AdmissionOutcome::Incomplete(_)
         ));
-        assert_subset_refusal(binding_attempt(&view, members(), 4), "a");
+        assert_subset_refusal(binding_attempt(&view, members(), 5), "a");
         assert!(matches!(
-            binding_attempt(&view, vec![binding_member("a", integer(2), integer(2))], 2),
+            binding_attempt(&view, vec![binding_member("a", integer(2), integer(2))], 3),
             AdmissionOutcome::Admitted(_)
         ));
     }
 
     #[test]
     #[trace("FR-106-AC-93")]
-    fn binding_denied_subset_charge_never_calls_value_equality() {
+    fn binding_visit_limit_stops_before_value_equality() {
         let view = binding_view(ValueType::Integer);
         let member = binding_member("a", integer(1), integer(2));
         let comparisons = std::cell::Cell::new(0);
@@ -688,12 +681,12 @@ mod tests {
             ]
         };
         assert!(matches!(
-            binding_attempt(&view, members(), 3),
+            binding_attempt(&view, members(), 4),
             AdmissionOutcome::Incomplete(_)
         ));
-        assert_subset_refusal(binding_attempt(&view, members(), 4), "a");
+        assert_subset_refusal(binding_attempt(&view, members(), 5), "a");
         assert!(matches!(
-            binding_attempt(&view, vec![binding_member("a", pair(2), pair(2))], 2),
+            binding_attempt(&view, vec![binding_member("a", pair(2), pair(2))], 3),
             AdmissionOutcome::Admitted(_)
         ));
     }
@@ -774,10 +767,10 @@ mod tests {
                         ]
                     };
                     assert!(matches!(
-                        binding_attempt(&view, members(), 3),
+                        binding_attempt(&view, members(), 4),
                         AdmissionOutcome::Incomplete(_)
                     ));
-                    let outcome = binding_attempt(&view, members(), 4);
+                    let outcome = binding_attempt(&view, members(), 5);
                     if equal {
                         assert!(
                             matches!(outcome, AdmissionOutcome::Admitted(_)),
@@ -841,18 +834,14 @@ mod tests {
                 &fsl_semantics_value::test_context::context().0,
                 &fsl_semantics_value::test_context::context().1,
             );
-            assert_eq!(pre_meter.admission_count(), 2);
-            assert_eq!(post_meter.admission_count(), 2);
             if equal {
                 assert!(matches!(outcome, AdmissionOutcome::Admitted(_)));
-                assert_eq!(frame_meter.admission_count(), 0);
             } else {
                 assert!(
                     matches!(outcome, AdmissionOutcome::Refused(refusal) if matches!(refusal.cause,
                     ModelRefusalCause::FrameFieldWriteOutsideGrant { ref object, ref field }
                     if object == "a" && *field == DeclarationKey::fixture("Box/all")))
                 );
-                assert_eq!(frame_meter.admission_count(), 1);
             }
         }
     }
@@ -967,7 +956,7 @@ mod tests {
                 },
             ],
         };
-        match binding_attempt(&view, vec![member], 2) {
+        match binding_attempt(&view, vec![member], 3) {
             AdmissionOutcome::Stopped(filament_exact::Stop::Semantic(
                 filament_exact::SemanticStop::Refused(
                     filament_exact::Refusal::CheckedInvariant { .. },
@@ -976,16 +965,16 @@ mod tests {
             other => panic!("expected the kernel's comparison stop: {other:?}"),
         }
         assert_subset_refusal(
-            binding_attempt(&view, vec![binding_member("a", integer(1), integer(2))], 2),
+            binding_attempt(&view, vec![binding_member("a", integer(1), integer(2))], 3),
             "a",
         );
     }
 
-    /// The comparator's original error ends the decision before any write
-    /// charge. A completed inequality instead charges and refuses the write.
+    /// The comparator's original error ends the decision before checking
+    /// writes. A completed inequality instead refuses the unauthorized write.
     #[test]
     #[trace("FSpec-FR-046-AC-3")]
-    fn comparison_fault_reaches_frame_before_a_write_charge() {
+    fn comparison_fault_reaches_frame_before_write_admission() {
         use crate::model::population::{decide_frame, FrameDecision, FrameObject, FrameStop};
         let view = binding_view(ValueType::Integer);
         let effect = filament_checked::model::domain_package::OperationEffect::default();
@@ -1009,19 +998,14 @@ mod tests {
             "comparison-fixture",
             "original-failure",
         );
-        let mut charges = Vec::new();
         let failure = decide_frame(
             &frame,
             &[object(1)],
             &[object(2)],
             |_, _, _| Err(original.clone()),
-            &mut |charge| {
-                charges.push(charge);
-                Ok(())
-            },
+            &mut |_| panic!("a failed comparison must end frame admission"),
         );
         assert!(matches!(failure, Err(FrameStop::Denied(error)) if error == original));
-        assert!(charges.is_empty());
         let refusal = decide_frame(
             &frame,
             &[object(1)],
@@ -1029,16 +1013,12 @@ mod tests {
             |_, left, right| {
                 Ok::<_, filament_semantic_value::catalog::InternalFault>(left == right)
             },
-            &mut |charge| {
-                charges.push(charge);
-                Ok(())
-            },
+            &mut |_| Ok(()),
         );
         assert!(
             matches!(refusal, Err(FrameStop::Refused(refusal)) if matches!(refusal.cause,
             ModelRefusalCause::FrameFieldWriteOutsideGrant { .. }))
         );
-        assert_eq!(charges, [crate::model::population::FrameCharge::Write]);
     }
 
     /// FR-106-AC-91: a nested sequence is compared in order.

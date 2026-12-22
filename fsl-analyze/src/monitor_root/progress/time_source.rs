@@ -6,13 +6,13 @@ use filament_contract_model::{
 };
 use filament_observation::authority::progress;
 
-use super::{charge::Charge, PlanAuthorityRefusal, ProgressSelectionRefusalCode};
+use super::{admission::SelectionBudget, PlanAuthorityRefusal, ProgressSelectionRefusalCode};
 
 pub(super) fn checked_period(
     package: &CheckedPackageV2,
     clock: CheckedMonitorClock<'_>,
     row: &progress::AssociationRow,
-    charge: &mut Charge<'_>,
+    selection_budget: &mut SelectionBudget<'_>,
 ) -> Result<Option<CheckedRational>, PlanAuthorityRefusal> {
     // emit_plan_root retains the same combined CheckedUnit passed to
     // emit. CheckedTimedModel::from_checked_time_source writes this
@@ -25,17 +25,17 @@ pub(super) fn checked_period(
     let CheckedMonitorClock::ModelTime { source, .. } = clock else {
         return Err(PlanAuthorityRefusal::FinalEmission);
     };
-    charge.poll()?;
+    selection_budget.poll()?;
     let Some(CheckedTerm::Aggregate { members, .. }) = package.term(source) else {
         return Err(PlanAuthorityRefusal::FinalEmission);
     };
     // The strict reader admitted the closed dense/tick member order. Inspect
     // that actual term without constructing a second wire model or literal reader.
-    charge.poll()?;
+    selection_budget.poll()?;
     let Some(CheckedTerm::Binding { value: kind, .. }) = members.first() else {
         return Err(PlanAuthorityRefusal::FinalEmission);
     };
-    charge.poll()?;
+    selection_budget.poll()?;
     let CheckedTerm::Literal {
         value_kind: LiteralKind::Text,
         value,
@@ -46,17 +46,17 @@ pub(super) fn checked_period(
     };
     let kind = value.as_str().ok_or(PlanAuthorityRefusal::FinalEmission)?;
     match &row.source {
-        progress::TimeSource::Dense if charge.text(kind, "dense")? => Ok(None),
+        progress::TimeSource::Dense if selection_budget.text(kind, "dense")? => Ok(None),
         progress::TimeSource::Tick {
             period_numerator,
             period_denominator,
             ..
-        } if charge.text(kind, "tick")? => {
-            charge.poll()?;
+        } if selection_budget.text(kind, "tick")? => {
+            selection_budget.poll()?;
             let Some(CheckedTerm::Binding { value, .. }) = members.get(4) else {
                 return Err(PlanAuthorityRefusal::FinalEmission);
             };
-            charge.poll()?;
+            selection_budget.poll()?;
             let CheckedTerm::Literal {
                 value_kind: LiteralKind::Rational,
                 value,
@@ -69,7 +69,7 @@ pub(super) fn checked_period(
             let mut bytes = text.bytes();
             let mut offset = 0;
             let slash = loop {
-                charge.poll()?;
+                selection_budget.poll()?;
                 match bytes.next() {
                     Some(b'/') => break Some(offset),
                     Some(_) => offset += 1,
@@ -79,12 +79,12 @@ pub(super) fn checked_period(
             // An absent denominator is exactly the admitted IR rational grammar.
             let (numerator, denominator) =
                 slash.map_or((text, "1"), |at| (&text[..at], &text[at + 1..]));
-            if !charge.text(numerator, period_numerator)?
-                || !charge.text(denominator, period_denominator)?
+            if !selection_budget.text(numerator, period_numerator)?
+                || !selection_budget.text(denominator, period_denominator)?
             {
                 return Err(ProgressSelectionRefusalCode::TimeSource.into());
             }
-            copy_period(numerator, denominator, charge).map(Some)
+            copy_period(numerator, denominator, selection_budget).map(Some)
         }
         _ => Err(ProgressSelectionRefusalCode::TimeSource.into()),
     }
@@ -93,11 +93,11 @@ pub(super) fn checked_period(
 fn copy_period(
     numerator: &str,
     denominator: &str,
-    charge: &mut Charge<'_>,
+    selection_budget: &mut SelectionBudget<'_>,
 ) -> Result<CheckedRational, PlanAuthorityRefusal> {
     // The two owned components' copied bytes are reserved before either
     // allocation or copy.
-    charge.storage(numerator.len().saturating_add(denominator.len()))?;
+    selection_budget.storage(numerator.len().saturating_add(denominator.len()))?;
     Ok(CheckedRational {
         numerator: numerator.into(),
         denominator: denominator.into(),
@@ -117,8 +117,8 @@ mod tests {
         let exec = root.exec();
         let copy = |bound: u64| {
             let owner = StorageBudget::new(StorageClass::Workspace, bound);
-            let mut charge = Charge::new(exec.bounds(), &owner);
-            let value = copy_period("3", "2", &mut charge);
+            let mut selection_budget = SelectionBudget::new(exec.bounds(), &owner);
+            let value = copy_period("3", "2", &mut selection_budget);
             let live = owner.live();
             (value, live)
         };

@@ -1,82 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A reached ceiling of a caller's budget: the `resource_exhausted` record
-//! FR-255 Behavior 1 gives `ModelNormalizationLimitsV1`,
-//! `PopulationAdmissionLimitsV1` (ADR-014 section 1) and the intake byte
-//! limit (FR-255 Behavior 1, FR-260 item 5). One builder serves every producer, so the field set is
-//! written once.
+//! A reached caller-owned limit, including model normalization and population
+//! admission limits and the intake document size limit (FR-255 Behavior 1).
 
-use alloc::{borrow::ToOwned, collections::BTreeMap, string::String, string::ToString};
+use alloc::{collections::BTreeMap, string::String};
 
-use super::LimitExceeded;
-use crate::setting::CountKind;
+use super::{Code, LimitExceeded};
 use crate::Setting;
-use filament_semantic_value::catalog::CatalogCoded;
+use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use ix_trace_rs::implements;
 
-/// The stage and accounting contract that own a budget.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct BudgetOwner {
-    /// The stage whose meter was charged.
-    pub stage: &'static str,
-    /// The accounting contract that defines the limits.
-    pub accounting_contract: &'static str,
-}
-
-/// The denied charge a meter ceiling retains.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct DeniedCharge {
-    /// The budget's owner.
-    pub owner: BudgetOwner,
-    /// The counter whose limit was reached (`steps`, `ancestor_steps`).
-    pub limit_kind: &'static str,
-    /// The named point that asked for the charge.
-    pub step_stage: &'static str,
-    /// The counter's value before the denied charge.
-    pub consumed: u64,
-    /// The denied amount: what the step adds for a cumulative counter, the
-    /// size the step reaches for a high-water one
-    /// ([`Setting::count_kind`]).
-    pub next_steps: u64,
-}
-
 /// A caller-budget ceiling that was reached: the setting that raises it, the
-/// effective limit, and the count the refused step would have reached.
+/// effective limit, and the size or visit count that did not fit.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct BudgetDenial {
     setting: Setting,
     limit: u64,
     actual: u128,
-    charge: Option<DeniedCharge>,
 }
 
 impl BudgetDenial {
-    /// A size ceiling (intake's document bytes): no charge is retained, and
-    /// the record is the one a stage limit carries (`kind`, `bound`,
-    /// `actual`, `setting`; FR-255 Behavior 1).
+    /// A named limit and the count that would have been needed to proceed.
+    #[implements("FR-255-AC-1", "FR-255-AC-9")]
     pub fn size(setting: Setting, limit: u64, actual: u128) -> Self {
         Self {
             setting,
             limit,
             actual,
-            charge: None,
-        }
-    }
-
-    /// A denied meter charge: for a cumulative counter `charge.next_steps`
-    /// more on top of `charge.consumed` would pass `limit`; for a high-water
-    /// counter the size `charge.next_steps` passes it.
-    #[implements("FR-255-AC-46")]
-    pub fn charge(setting: Setting, limit: u64, charge: DeniedCharge) -> Self {
-        Self {
-            setting,
-            limit,
-            actual: match setting.count_kind() {
-                CountKind::Cumulative => {
-                    u128::from(charge.consumed) + u128::from(charge.next_steps)
-                }
-                CountKind::HighWater => u128::from(charge.next_steps),
-            },
-            charge: Some(charge),
         }
     }
 
@@ -90,111 +39,44 @@ impl BudgetDenial {
         self.limit
     }
 
-    /// The count the refused step would have reached.
+    /// The size or visit count that did not fit.
     pub fn actual(&self) -> u128 {
         self.actual
     }
 
-    /// The catalog payload (FR-255 Behavior 1). A size ceiling carries
-    /// `kind`, `bound`, `actual` and `setting`. A denied charge
-    /// (`insufficient-next-charge`) carries `setting`, `limit` (FR-272's
-    /// canonical name for the effective limit), `actual`, `stage`,
-    /// `accounting_contract`, `limit_kind`, `consumed`, `next_steps` and `step_stage`.
-    pub fn catalog_fields(&self) -> BTreeMap<&'static str, String> {
-        let Some(charge) = &self.charge else {
-            return LimitExceeded::new(self.setting, self.limit, self.actual)
-                .catalog_fields()
-                .unwrap_or_default();
+    /// The diagnostic catalog code for the named limit.
+    pub fn catalog_code(&self) -> CatalogCode {
+        let cause = match self.setting {
+            Setting::IntakeInputBytes | Setting::ExtractionLines => "intake-limit-exceeded",
+            _ => self.setting.kind().catalog_cause(),
         };
-        let mut fields = BTreeMap::from([
-            ("setting", self.setting.name().to_owned()),
-            ("limit", self.limit.to_string()),
-            ("actual", self.actual.to_string()),
-        ]);
-        fields.extend([
-            ("stage", charge.owner.stage.to_owned()),
-            (
-                "accounting_contract",
-                charge.owner.accounting_contract.to_owned(),
-            ),
-            ("limit_kind", charge.limit_kind.to_owned()),
-            ("consumed", charge.consumed.to_string()),
-            ("next_steps", charge.next_steps.to_string()),
-            ("step_stage", charge.step_stage.to_owned()),
-        ]);
-        fields
+        CatalogCode::new(self.code().as_str(), cause)
     }
 
-    /// Write the original fixed caller-budget record through its native owner.
+    /// The native diagnostic code for the named limit.
+    pub fn code(&self) -> Code {
+        match self.setting {
+            Setting::IntakeInputBytes | Setting::ExtractionLines => Code::ResourceExhausted,
+            _ => Code::StageLimitExceeded,
+        }
+    }
+
+    /// The catalog payload (FR-255 Behavior 1): `kind`, `bound`, `actual`
+    /// and `setting`.
+    pub fn catalog_fields(&self) -> BTreeMap<&'static str, String> {
+        LimitExceeded::new(self.setting, self.limit, self.actual)
+            .catalog_fields()
+            .unwrap_or_default()
+    }
+
+    /// Write the caller-owned limit through the native diagnostic formatter.
     /// # Errors
-    /// The original caller or native formatter stop, without a legacy map copy.
+    /// The original caller or native formatter stop.
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
     pub fn project_catalog_fields(
         &self,
         output: &mut filament_semantic_value::catalog::projection::FieldFormatter<'_>,
     ) -> Result<Option<()>, filament_semantic_value::catalog::projection::ProjectionFailure> {
-        let Some(charge) = &self.charge else {
-            return LimitExceeded::new(self.setting, self.limit, self.actual)
-                .project_catalog_fields(output);
-        };
-        output.text("setting", self.setting.name())?;
-        output.field("limit", &mut |out| out.unsigned(u128::from(self.limit)))?;
-        output.field("actual", &mut |out| out.unsigned(self.actual))?;
-        output.text("stage", charge.owner.stage)?;
-        output.text("accounting_contract", charge.owner.accounting_contract)?;
-        output.text("limit_kind", charge.limit_kind)?;
-        output.field("consumed", &mut |out| {
-            out.unsigned(u128::from(charge.consumed))
-        })?;
-        output.field("next_steps", &mut |out| {
-            out.unsigned(u128::from(charge.next_steps))
-        })?;
-        output.text("step_stage", charge.step_stage)?;
-        Ok(Some(()))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{BudgetDenial, BudgetOwner, DeniedCharge};
-    use crate::Setting;
-    use ix_trace_rs::trace;
-
-    fn denied(setting: Setting, consumed: u64, next_steps: u64) -> BudgetDenial {
-        BudgetDenial::charge(
-            setting,
-            10,
-            DeniedCharge {
-                owner: BudgetOwner {
-                    stage: "test",
-                    accounting_contract: "test",
-                },
-                limit_kind: "test",
-                step_stage: "test",
-                consumed,
-                next_steps,
-            },
-        )
-    }
-
-    #[trace("FR-255-AC-46")]
-    #[test]
-    fn a_denied_high_water_charge_reports_its_size_and_a_cumulative_one_its_total() {
-        for setting in [
-            Setting::ModelDeclarationRecords,
-            Setting::ModelDerivationFacts,
-            Setting::ModelEffectiveDeclarations,
-            Setting::ModelDispatchCandidates,
-            Setting::AdmissionPopulationMembers,
-        ] {
-            assert_eq!(denied(setting, 10, 11).actual(), 11, "{setting:?}");
-        }
-        for setting in [
-            Setting::ModelSteps,
-            Setting::ModelFamilySteps,
-            Setting::AdmissionSteps,
-        ] {
-            assert_eq!(denied(setting, 8, 3).actual(), 11, "{setting:?}");
-        }
+        LimitExceeded::new(self.setting, self.limit, self.actual).project_catalog_fields(output)
     }
 }

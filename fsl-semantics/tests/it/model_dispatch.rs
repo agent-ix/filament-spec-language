@@ -268,12 +268,7 @@ fn d01_the_eighth_dispatch_candidate_visit_is_incomplete_at_the_named_limit() {
         fsl_foundation::Setting::ModelDispatchCandidates
     );
     assert_eq!(incomplete.limit, 7);
-    assert_eq!(incomplete.consumed, 7);
-    assert_eq!(incomplete.next_steps, 8);
-    assert_eq!(
-        incomplete.step_stage,
-        NormalizationStage::DispatchCandidate
-    );
+    assert_eq!(incomplete.actual, 8);
 }
 
 /// D01's `dispatch_candidates` boundary, the other half of FR-151-AC-8: the
@@ -910,11 +905,7 @@ fn a_family_at_the_configured_bound_links_and_one_step_more_stops_incomplete() {
         panic!("the family walk is denied at the first edge past the bound");
     };
     assert_eq!(stop.limit_kind, NormalizationLimitKind::FamilySteps);
-    assert_eq!(
-        (stop.limit, stop.consumed, stop.next_steps),
-        (BOUND, BOUND, 1)
-    );
-    assert_eq!(stop.step_stage, NormalizationStage::ModelFamilyEdge);
+    assert_eq!((stop.limit, stop.actual), (BOUND, 51));
     let denial = stop.denial();
     assert_eq!(denial.setting(), fsl_foundation::Setting::ModelFamilySteps);
     assert_eq!(denial.actual(), 51);
@@ -1036,7 +1027,7 @@ fn a_thousand_link_chain_refuses_typed_one_edge_short_of_family_steps() {
         panic!("the family walk is denied at the edge past 999");
     };
     assert_eq!(stop.limit_kind, NormalizationLimitKind::FamilySteps);
-    assert_eq!((stop.limit, stop.consumed), (EDGES - 1, EDGES - 1));
+    assert_eq!(stop.actual, u128::from(EDGES));
     let denial = stop.denial();
     assert_eq!(denial.setting(), fsl_foundation::Setting::ModelFamilySteps);
     assert_eq!(denial.actual(), u128::from(EDGES));

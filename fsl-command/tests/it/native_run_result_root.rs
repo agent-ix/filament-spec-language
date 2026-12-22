@@ -196,7 +196,7 @@ fn tc_1340_root_api_refuses_invalid_documents() {
 fn tc_1340_root_api_adds_no_authentication_claim() {
     let NativeRunLimits {
         max_input_bytes: _,
-        max_stepsing_bytes: _,
+        max_working_bytes: _,
     } = NativeRunLimits::UNBOUNDED;
     let written: Value =
         serde_json::from_slice(&write_clause_run_result(&report()).unwrap()).unwrap();
@@ -216,9 +216,9 @@ fn tc_1340_root_api_adds_no_authentication_claim() {
 fn tc_1340_root_api_enforces_both_limits() {
     let written = write_clause_run_result(&report()).unwrap();
     let length = u64::try_from(written.len()).unwrap();
-    let limits = |max_input_bytes, max_stepsing_bytes| NativeRunLimits {
+    let limits = |max_input_bytes, max_working_bytes| NativeRunLimits {
         max_input_bytes,
-        max_stepsing_bytes,
+        max_working_bytes,
     };
 
     let over = read_native_run_result_bounded(&written, limits(length - 1, u64::MAX));

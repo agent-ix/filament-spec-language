@@ -502,8 +502,8 @@ mod tests {
             form: "imported-operation-clauses",
         };
         let mut input = InputPreparation::new(&bounds, &storage, locus);
-        input.storage(0, 1).unwrap();
-        let stop = input.storage(0, 1).unwrap_err();
+        input.reserve_bytes(1).unwrap();
+        let stop = input.reserve_bytes(1).unwrap_err();
         let denial = PackageRunError::Input(PendingPackageForm::Preparation(Box::new(stop.into())));
         assert!(!admitted_forms_do_not_cover(&denial));
         assert_eq!(

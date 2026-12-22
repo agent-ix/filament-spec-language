@@ -449,7 +449,7 @@ mod tests {
         let cases = [
             (
                 SuppliedCause::Limit(SuppliedLimit {
-                    limit_kind: SuppliedLimitKind::ConversionSteps,
+                    limit_kind: SuppliedLimitKind::ConversionWorkUnits,
                     limit: 17,
                     next_charge: 1,
                     counter: AttemptedCount::Overflow,

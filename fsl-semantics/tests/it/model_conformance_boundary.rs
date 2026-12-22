@@ -332,18 +332,17 @@ fn assert_complete_at_total_and_exact_denial_one_less(
     let n = complete.n;
     let short = run(document, body, Some(total - 1));
     let refusals = short.outcome.expect_err("the final charge does not fit");
+    let actual = denial(&refusals);
     assert_eq!(
         (refusals[0].cause.code(), refusals[0].cause.cause()),
-        (Code::ResourceExhausted, Some("insufficient-next-charge"))
+        (actual.denial().code(), actual.denial().catalog_code().cause())
     );
     assert_eq!(
-        denial(&refusals),
+        actual,
         NormalizationStepLimit {
             limit_kind: NormalizationLimitKind::Steps,
             limit: n + total - 1,
-            consumed: n + total - 1,
-            next_steps: 1,
-            step_stage: NormalizationStage::ConformanceAxis,
+            actual: u128::from(n + total),
         }
     );
 }
@@ -1393,9 +1392,7 @@ fn c07_second_selection_denial_withholds_first_failures() {
         NormalizationStepLimit {
             limit_kind: NormalizationLimitKind::Steps,
             limit: full.n + total - 1,
-            consumed: full.n + total - 1,
-            next_steps: 1,
-            step_stage: NormalizationStage::ConformanceAxis,
+            actual: u128::from(full.n + total),
         }
     );
 }

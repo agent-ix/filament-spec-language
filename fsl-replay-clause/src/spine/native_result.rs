@@ -438,15 +438,9 @@ impl ClauseDispositionWire for Disposition {
                         position,
                         incomplete,
                     } => {
-                        record = record.fields(BTreeMap::from([
-                            ("position", position.to_string()),
-                            ("limit_kind", incomplete.limit_kind.as_str().to_owned()),
-                            ("limit", incomplete.limit.to_string()),
-                            ("setting", incomplete.limit_kind.setting().name().to_owned()),
-                            ("consumed", incomplete.consumed.to_string()),
-                            ("next_steps", incomplete.next_steps.to_string()),
-                            ("step_stage", incomplete.step_stage.as_str().to_owned()),
-                        ]));
+                        let mut fields = incomplete.denial().catalog_fields();
+                        fields.insert("position", position.to_string());
+                        record = record.fields(fields);
                     }
                     RunRefusal::SourceNotSupplied { .. } => {
                         record = record.fields(BTreeMap::from([("field", "sources".to_owned())]));

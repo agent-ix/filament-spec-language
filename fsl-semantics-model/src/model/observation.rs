@@ -2531,7 +2531,7 @@ fn normalize_model_view(
             )
             .map_err(|cause| match cause {
                 UnitIntakeCause::Limit(incomplete) => {
-                    caller_budget_refusal(&incomplete.denial(), INSUFFICIENT_NEXT_CHARGE)
+                    caller_budget_refusal(&incomplete.denial())
                 }
                 UnitIntakeCause::Invariant => fault("model-reconsistent-normalize"),
                 UnitIntakeCause::Stopped(stop) => AdmissionFailure::Stopped(stop),
@@ -2539,10 +2539,7 @@ fn normalize_model_view(
                     .iter()
                     .find_map(|refusal| {
                         let denial = refusal.cause.denial()?;
-                        Some(caller_budget_refusal(
-                            &denial,
-                            refusal.cause.catalog_code().cause(),
-                        ))
+                        Some(caller_budget_refusal(&denial))
                     })
                     .unwrap_or_else(|| fault("model-reconsistent-normalize")),
             })?;
@@ -2568,18 +2565,12 @@ fn normalize_view(
     match normalize(package, limits, bounds, storage) {
         NormalizeOutcome::Completed(view) => Ok(view),
         NormalizeOutcome::Stopped(stop) => Err(AdmissionFailure::Stopped(stop)),
-        NormalizeOutcome::Incomplete(incomplete) => Err(caller_budget_refusal(
-            &incomplete.denial(),
-            INSUFFICIENT_NEXT_CHARGE,
-        )),
+        NormalizeOutcome::Incomplete(incomplete) => Err(caller_budget_refusal(&incomplete.denial())),
         NormalizeOutcome::Refused(refusals) => Err(refusals
             .iter()
             .find_map(|refusal| {
                 let denial = refusal.cause.denial()?;
-                Some(caller_budget_refusal(
-                    &denial,
-                    refusal.cause.catalog_code().cause(),
-                ))
+                Some(caller_budget_refusal(&denial))
             })
             .unwrap_or_else(|| fault("model-reconsistent-normalize"))),
     }
@@ -2735,17 +2726,15 @@ fn input_bytes_record(bound: u64, actual: u128) -> AdmissionRecord {
     ))
 }
 
-/// A reached ceiling of a caller's budget (`ModelNormalizationLimitsV1` or
-/// `PopulationAdmissionLimitsV1`, ADR-014 B-2) as an admission refusal: the compile path's
-/// `resource_exhausted` with its `cause`, carrying FR-255 Behavior 1's
+/// A reached caller limit as an admission refusal, carrying its named bound
 /// record from [`BudgetDenial::catalog_fields`].
-fn caller_budget_refusal(denial: &BudgetDenial, cause: &'static str) -> AdmissionFailure {
-    refuse(caller_budget_record(denial, cause))
+fn caller_budget_refusal(denial: &BudgetDenial) -> AdmissionFailure {
+    refuse(caller_budget_record(denial))
 }
 
 /// [`caller_budget_refusal`]'s record.
-fn caller_budget_record(denial: &BudgetDenial, cause: &'static str) -> AdmissionRecord {
-    let mut record = admission_record(Code::ResourceExhausted, cause);
+fn caller_budget_record(denial: &BudgetDenial) -> AdmissionRecord {
+    let mut record = admission_record(denial.code(), denial.catalog_code().cause());
     record.fields.extend(denial.catalog_fields());
     record
 }
@@ -2755,7 +2744,7 @@ fn caller_budget_record(denial: &BudgetDenial, cause: &'static str) -> Admission
 pub fn normalization_limit_record(
     incomplete: &super::accounting::NormalizationStepLimit,
 ) -> AdmissionRecord {
-    caller_budget_record(&incomplete.denial(), INSUFFICIENT_NEXT_CHARGE)
+    caller_budget_record(&incomplete.denial())
 }
 
 /// `limit` as an admission refusal: `stage_limit_exceeded` with the limit's
@@ -2817,9 +2806,6 @@ impl ReadSteps {
         Ok(())
     }
 }
-
-/// The catalog cause of a denied accounting charge.
-const INSUFFICIENT_NEXT_CHARGE: &str = "insufficient-next-charge";
 
 /// FR-259 B6: reading or encoding the document could not reserve
 /// `requested` bytes of memory.
@@ -5210,9 +5196,7 @@ pub enum FrameVerdict {
     /// The frame cannot be evaluated over the invocation: check 11's step 4
     /// found a declared delta that disagrees
     /// (`population_delta_mismatch`/`delta-disagreement`), the
-    /// conformance walk reached its ceiling, or a `frame.write` or
-    /// `frame.redefines-link` charge was denied (`resource_exhausted`/
-    /// `insufficient-next-charge`).
+    /// conformance walk or frame traversal reached its named limit.
     Refused(AdmissionRecord),
 }
 

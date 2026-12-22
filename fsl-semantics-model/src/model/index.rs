@@ -465,10 +465,7 @@ impl ModelIndex {
                     return Err(crate::model::accounting::NormalizationStepLimit {
                         limit_kind: crate::model::accounting::NormalizationLimitKind::AncestorSteps,
                         limit,
-                        consumed,
-                        next_steps: 1,
-                        step_stage:
-                            crate::model::accounting::NormalizationStage::ModelAncestorEdge,
+                        actual: u128::from(consumed) + 1,
                     });
                 }
                 consumed += 1;
@@ -1451,7 +1448,7 @@ impl RecordIndex {
             return Ok(true);
         }
         let exceeded = || ModelRefusal {
-            code: Code::ResourceExhausted,
+            code: Code::StageLimitExceeded,
             cause: ModelRefusalCause::ancestor_steps(s.clone(), max_steps, setting),
             detail: format!(
                 "conformance check from {} exceeded the ancestor_steps limit of {max_steps}",
@@ -1742,7 +1739,7 @@ mod tests {
                 for general in generals_by_specific.get(&current).into_iter().flatten() {
                     if steps >= max_steps {
                         return Err(ModelRefusal {
-                            code: Code::ResourceExhausted,
+                            code: Code::StageLimitExceeded,
                             cause: ModelRefusalCause::ancestor_steps(
                                 s.clone(),
                                 max_steps,

@@ -52,7 +52,7 @@ fn native_lookup_preserves_exact_raw_membership_and_original_inverse_association
     let (bounds, storage) = fsl_package_base::V2ReadLimits::fixture()
         .execution_resources(&filament_exact::Cancel::new());
     let mut preparation = InputPreparation::new(&bounds, &storage, locus());
-    preparation.work(7).unwrap();
+    preparation.poll().unwrap();
     let keys = WireGraph::try_with_operand_rows_native(
         rows.iter().map(|row| &row.node_id),
         &package.resolved_graph().operand_rows,
@@ -111,7 +111,7 @@ fn miss_case(package: &CheckedPackageV2, cancel: bool) -> Option<InputPreparatio
     let (bounds, storage) = fsl_package_base::V2ReadLimits::fixture()
         .execution_resources(&filament_exact::Cancel::new());
     let mut preparation = InputPreparation::new(&bounds, &storage, locus());
-    preparation.work(7).unwrap();
+    preparation.poll().unwrap();
     if cancel {
         bounds.cancel().cancel(CancelCause::Deadline);
     }

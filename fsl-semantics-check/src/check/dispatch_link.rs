@@ -1174,13 +1174,16 @@ fn link_causes(
                 vec![invariant(operation)]
             }
             LinkCheckOutcome::Refused(model) => vec![model_cause(operation, model)],
-            LinkCheckOutcome::Incomplete(incomplete) => vec![DispatchLinkCause {
-                operation,
-                code: Code::ResourceExhausted,
-                catalog: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                denial: Some(incomplete.denial()),
-                subtype: None,
-            }],
+            LinkCheckOutcome::Incomplete(incomplete) => {
+                let denial = incomplete.denial();
+                vec![DispatchLinkCause {
+                    operation,
+                    code: denial.code(),
+                    catalog: denial.catalog_code(),
+                    denial: Some(denial),
+                    subtype: None,
+                }]
+            }
             LinkCheckOutcome::OpenClosure(open) => vec![DispatchLinkCause {
                 operation,
                 code: open.code,

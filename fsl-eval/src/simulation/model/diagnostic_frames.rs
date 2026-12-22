@@ -60,7 +60,7 @@ pub(super) fn pre_observations<'observation>(
 
 /// Both operation-clause groups retain their actual pre/post observation
 /// authority by borrow. Arguments/results still use the original native copy
-/// contract, after the common constructor's admission, with no new meter.
+/// contract after the common constructor's admission.
 pub(super) fn operation_observations<'observation>(
     walk: &Walk<'_, '_, '_>,
     observations: (&'observation Observation, &'observation Observation),

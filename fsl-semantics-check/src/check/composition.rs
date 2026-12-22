@@ -1256,7 +1256,7 @@ impl Members {
 /// cannot exhaust the stack).
 fn strongly_connected(successors: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let mut components =
-        crate::check::scc::components(successors, &mut crate::check::scc::Unmetered)
+        crate::check::scc::components(successors, &mut crate::check::scc::Unbounded)
             .expect("source composition adjacency names declared guarantees");
     for component in &mut components {
         component.sort_unstable();
@@ -1338,7 +1338,7 @@ pub fn strongly_connected_components_bounded(
     };
     let mut components = crate::check::scc::components(successors, &mut provision).map_err(
         |error| match error {
-            crate::check::scc::Error::StepCounter(refusal) => refusal,
+            crate::check::scc::Error::Stopped(refusal) => refusal,
             crate::check::scc::Error::InvalidSuccessor { row, index, len } => {
                 CompositionGraphRefusal::IndexOutOfRange { row, index, len }.into()
             }
@@ -1373,33 +1373,23 @@ struct BoundedCompositionProvision<'a> {
 impl crate::check::scc::VisitBound for BoundedCompositionProvision<'_> {
     type Error = BoundedCompositionGraphRefusal;
 
-    fn charge(
-        &mut self,
-        kind: crate::check::scc::ChargeKind,
-        amount: u128,
-        _row: Option<usize>,
-    ) -> Result<(), Self::Error> {
-        use crate::check::scc::ChargeKind;
-        match kind {
-            ChargeKind::WorkRootVisit
-            | ChargeKind::WorkAdmission
-            | ChargeKind::WorkRootLoop
-            | ChargeKind::WorkTraversal
-            | ChargeKind::WorkStack
-            | ChargeKind::WorkEdge
-            | ChargeKind::WorkOutput => self.bounds.poll().map_err(BoundedCompositionGraphRefusal::Stopped)?,
-            ChargeKind::Storage => {
-                let bytes = u64::try_from(
-                    amount.saturating_mul(std::mem::size_of::<usize>() as u128),
-                )
-                .unwrap_or(u64::MAX);
-                let total = self.held.bytes().saturating_add(bytes);
-                self.held
-                    .resize(total)
-                    .map_err(BoundedCompositionGraphRefusal::Stopped)?;
-            }
-        }
-        Ok(())
+    fn poll(&mut self) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(BoundedCompositionGraphRefusal::Stopped)
+    }
+
+    fn visit(&mut self, _row: usize) -> Result<(), Self::Error> {
+        self.poll()
+    }
+
+    fn reserve_entries(&mut self, amount: u128) -> Result<(), Self::Error> {
+        let bytes = u64::try_from(
+            amount.saturating_mul(std::mem::size_of::<usize>() as u128),
+        )
+        .unwrap_or(u64::MAX);
+        let total = self.held.bytes().saturating_add(bytes);
+        self.held
+            .resize(total)
+            .map_err(BoundedCompositionGraphRefusal::Stopped)
     }
 }
 

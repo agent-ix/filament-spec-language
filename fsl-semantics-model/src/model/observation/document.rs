@@ -4703,10 +4703,7 @@ fn admit_population_values_with_clock_shapes<'t>(
                     Ok(false) => {}
                     Err(refusal) => {
                         return Err(match refusal.cause.denial() {
-                            Some(denial) => super::caller_budget_refusal(
-                                &denial,
-                                refusal.cause.catalog_code().cause(),
-                            ),
+                            Some(denial) => super::caller_budget_refusal(&denial),
                             None => fault("conformance-walk-refused"),
                         });
                     }
@@ -6482,10 +6479,7 @@ pub(super) fn check_population_subsetting(
         )? {
             None => {}
             Some(AdmissionOutcome::Incomplete(incomplete)) => {
-                return Err(super::caller_budget_refusal(
-                    &incomplete.denial(),
-                    super::INSUFFICIENT_NEXT_CHARGE,
-                ));
+                return Err(super::caller_budget_refusal(&incomplete.denial()));
             }
             Some(AdmissionOutcome::Stopped(stop)) => return Err(AdmissionFailure::Stopped(stop)),
             Some(AdmissionOutcome::Refused(refusal)) => {
@@ -6503,7 +6497,7 @@ pub(super) fn check_population_subsetting(
                     ),
                     cause => match cause.denial() {
                         Some(denial) => {
-                            super::caller_budget_refusal(&denial, cause.catalog_code().cause())
+                            super::caller_budget_refusal(&denial)
                         }
                         None => fault("subsetting-check-refused"),
                     },

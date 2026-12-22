@@ -199,7 +199,7 @@ pub enum NativeRunReadError {
     #[error("invalid native run result: {0}")]
     Read(#[from] filament_canonical::ReadError),
     /// Decoding would take the working heap past
-    /// [`NativeRunLimits::max_stepsing_bytes`]. No partial result exists.
+    /// [`NativeRunLimits::max_working_bytes`]. No partial result exists.
     #[error("native run result needs {required} working bytes, over the bound of {bound}")]
     WorkingBytes {
         /// The caller's working-byte bound.
@@ -249,14 +249,14 @@ pub struct NativeRunLimits {
     /// [`filament_canonical::Reservation`]: the shared reader's tree, the
     /// writer heap and canonical copy of each re-encoded member, and the
     /// canonical length of each envelope decoded into typed records.
-    pub max_stepsing_bytes: u64,
+    pub max_working_bytes: u64,
 }
 
 impl NativeRunLimits {
     /// No bound on either provision.
     pub const UNBOUNDED: Self = Self {
         max_input_bytes: u64::MAX,
-        max_stepsing_bytes: u64::MAX,
+        max_working_bytes: u64::MAX,
     };
 }
 
@@ -1548,7 +1548,7 @@ mod refusal_locus_tests {
                 ..NativeRunLimits::UNBOUNDED
             },
             NativeRunLimits {
-                max_stepsing_bytes: 0,
+                max_working_bytes: 0,
                 ..NativeRunLimits::UNBOUNDED
             },
         ] {
@@ -2211,7 +2211,7 @@ pub fn read_outcome_diagnostics(
     bytes: &[u8],
     limits: NativeRunLimits,
 ) -> Result<Vec<OutcomeDiagnosticRead>, NativeRunReadError> {
-    let mut budget = WorkingBudget::new(limits.max_stepsing_bytes);
+    let mut budget = WorkingBudget::new(limits.max_working_bytes);
     let tree =
         match filament_canonical::read_with_reservation(bytes, limits.max_input_bytes, &mut budget)
         {
@@ -2307,7 +2307,7 @@ pub fn read_native_run_result_bounded(
     bytes: &[u8],
     limits: NativeRunLimits,
 ) -> Result<NativeRunResult, NativeRunReadError> {
-    let mut budget = WorkingBudget::new(limits.max_stepsing_bytes);
+    let mut budget = WorkingBudget::new(limits.max_working_bytes);
     let tree = label::open_tree(bytes, limits, &mut budget)?;
     let root = tree.root();
     let found = label::root_label(&tree);

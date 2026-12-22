@@ -952,14 +952,14 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
             field_values: Vec::new(),
         }],
     };
-    let mut meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let AdmissionOutcome::Admitted(binding) = admit_binding(
         &foreign_view,
         &document,
         &foreign_population,
         GeneralizationClosure::Closed,
         Some(1),
-        &mut meter,
+        &mut admission,
         &bounds,
         &storage,
     ) else {

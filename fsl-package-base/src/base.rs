@@ -268,10 +268,6 @@ pub enum EmitRefusal {
         limit: fsl_foundation::diagnostic::LimitExceeded,
         /// The exact nonowning producer position of the first unpaid operation.
         locus: fsl_semantics::check::SourceUseLocus,
-        /// Original first unpaid amount; its resource is named by `limit`.
-        native_amount: u128,
-        /// Original native AuthorityRow operation, including a retained denial.
-        native_form: &'static str,
     },
     /// A paid producer reservation could not allocate its requested bytes.
     #[error("use-location allocation of {requested} bytes failed at {locus:?}")]
@@ -1152,40 +1148,6 @@ pub struct IdentityRowSelection {
 }
 
 impl EmitRefusal {
-    /// The original consuming-use owner charge and native nonowning locus.
-    #[implements("FR-531-AC-68")]
-    pub fn native_use_charge(
-        &self,
-    ) -> Option<(
-        crate::NativeDeniedCharge,
-        filament_contract_model::NativeJoinLocus,
-    )> {
-        let Self::UseLocationLimit {
-            limit,
-            native_amount,
-            native_form,
-            ..
-        } = self
-        else {
-            return None;
-        };
-        let kind = match limit.setting() {
-            fsl_foundation::Setting::EmitUseLocationSteps => crate::NativeChargeKind::Work,
-            fsl_foundation::Setting::EmitUseLocationStorage => crate::NativeChargeKind::Storage,
-            _ => return None,
-        };
-        Some((
-            crate::NativeDeniedCharge {
-                kind,
-                amount: *native_amount,
-            },
-            filament_contract_model::NativeJoinLocus {
-                source: filament_contract_model::NativeJoinLocusSource::AuthorityRow,
-                form: native_form,
-            },
-        ))
-    }
-
     /// The original caller ceiling reached by this emission operation.
     pub fn limit(&self) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
         match self {

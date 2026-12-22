@@ -179,12 +179,12 @@ fn cancelled(cancel: &Cancel) -> Option<CancelCause> {
 }
 
 /// Encode `value`, charging staging and output bytes to `reservation`.
-pub(super) fn encode_charged(
+pub(super) fn encode_reserved(
     value: &impl Encode,
     max_bytes: u64,
     reservation: &mut dyn Reservation,
 ) -> Result<Vec<u8>, filament_canonical::Error> {
-    let charge = RefCell::new(reservation);
+    let reservation = RefCell::new(reservation);
     struct Staging<'a, 'b>(&'a RefCell<&'b mut dyn Reservation>);
     impl Reservation for Staging<'_, '_> {
         fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
@@ -193,11 +193,11 @@ pub(super) fn encode_charged(
     }
     struct Output<'a, 'b> {
         bytes: Vec<u8>,
-        charge: &'a RefCell<&'b mut dyn Reservation>,
+        reservation: &'a RefCell<&'b mut dyn Reservation>,
     }
     impl Sink for Output<'_, '_> {
         fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
-            self.charge.borrow_mut().reserve(bytes.len()).map_err(|_| {
+            self.reservation.borrow_mut().reserve(bytes.len()).map_err(|_| {
                 filament_canonical::Error::ReservationDenied {
                     requested: bytes.len(),
                 }
@@ -213,13 +213,13 @@ pub(super) fn encode_charged(
     }
     let mut output = Output {
         bytes: Vec::new(),
-        charge: &charge,
+        reservation: &reservation,
     };
     filament_canonical::encode_with_reservation(
         &mut output,
         value,
         filament_canonical::Limits::new(max_bytes),
-        &mut Staging(&charge),
+        &mut Staging(&reservation),
     )?;
     Ok(output.bytes)
 }
@@ -267,7 +267,7 @@ fn limited_encode(
     max_bytes: u64,
     storage: &mut Storage<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    let result = encode_charged(value, max_bytes, storage);
+    let result = encode_reserved(value, max_bytes, storage);
     if let Some(stop) = storage.stop.take() {
         return Err(stop);
     }

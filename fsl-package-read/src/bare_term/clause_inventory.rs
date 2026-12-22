@@ -50,7 +50,7 @@ fn ordered_rows<'a>(
     while let Some(row) = all.get(start) {
         let mut end = start + 1;
         while let Some(next) = all.get(end) {
-            input.work(1)?;
+            input.poll()?;
             if !crate::wire_id::compare_node_ids_native(&row.declaration, &next.declaration, input)?
                 .is_eq()
             {
@@ -60,7 +60,7 @@ fn ordered_rows<'a>(
         }
         regions.clear();
         for row in &all[start..end] {
-            input.work(1)?;
+            input.poll()?;
             if !has_region(&regions, row, input)? {
                 room_at(&mut regions, input, LOCUS)?;
                 regions.push(row);
@@ -105,7 +105,7 @@ fn ordered_rows<'a>(
                 if !path_order(first, candidate.row, input)?.is_eq() {
                     break;
                 }
-                input.work(1)?;
+                input.poll()?;
                 // Strict claim-name admission already proved the own node's
                 // declaration set is a strict subset of every other node's.
                 // Its count identifies it, and no subset check is repeated.
@@ -135,7 +135,7 @@ fn ordered_rows<'a>(
         input,
         |&(left_at, left), &(right_at, right), input| {
             let source = source_order(left, right, input)?;
-            input.work(1)?;
+            input.poll()?;
             Ok(source.then_with(|| {
                 (left.declaration_region.start, left_at)
                     .cmp(&(right.declaration_region.start, right_at))
@@ -158,7 +158,7 @@ fn has_region(
     input: &mut InputPreparation<'_>,
 ) -> PreparationResult<bool> {
     for held in regions {
-        input.work(1)?;
+        input.poll()?;
         if (held.declaration_region.start, held.declaration_region.end)
             == (row.declaration_region.start, row.declaration_region.end)
             && source_order(held, row, input)?.is_eq()
@@ -195,7 +195,7 @@ fn path_order(
             return Ok(order);
         }
     }
-    input.work(1)?;
+    input.poll()?;
     Ok(left.qualified_name.len().cmp(&right.qualified_name.len()))
 }
 
@@ -204,7 +204,7 @@ fn text_order(
     right: &str,
     input: &mut InputPreparation<'_>,
 ) -> PreparationResult<Ordering> {
-    input.work(1 + left.len().min(right.len()) as u128)?;
+    input.poll()?;
     Ok(left.cmp(right))
 }
 
@@ -226,7 +226,7 @@ fn stable_sort<T>(
             }
         }
         if low != end {
-            input.work((end - low + 1) as u128)?;
+            input.poll()?;
             rows[low..=end].rotate_right(1);
         }
     }

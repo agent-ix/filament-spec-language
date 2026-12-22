@@ -14,7 +14,6 @@ use fsl_semantics::model::normalize::ObjectUniverse;
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;
 
-use crate::native_row::NativeChargeKind;
 use crate::{AdmittedPackageRead, BarePackage, CheckedPackage};
 
 /// A catalog could not establish a complete authoritative reference mapping.
@@ -155,33 +154,24 @@ impl<'a> CallModels<'a> {
 
 struct SnapshotCatalogBudget<'a>(&'a fsl_semantics::model::intake::NormalizedModel);
 impl CatalogBudget for SnapshotCatalogBudget<'_> {
-    fn charge(
-        &mut self,
-        kind: NativeChargeKind,
-        amount: u128,
-    ) -> Result<Option<StorageLease>, ReferenceCatalogError> {
-        match kind {
-            NativeChargeKind::Work => self
-                .0
-                .charge_reference_work(
-                    fsl_semantics::model::accounting::NormalizationStage::ReferenceCatalog,
-                    u64::try_from(amount).map_err(|_| ReferenceCatalogError::Allocation)?,
-                )
-                .map(|()| None)
-                .map_err(ReferenceCatalogError::Normalization),
-            // Physical reservations remain fallible at their actual allocation;
-            // normalization has no invented generic-storage dimension.
-            NativeChargeKind::Storage => Ok(None),
-        }
+    fn visit(&mut self, count: u64) -> Result<(), ReferenceCatalogError> {
+        self.0
+            .charge_reference_work(
+                fsl_semantics::model::accounting::NormalizationStage::ReferenceCatalog,
+                count,
+            )
+            .map_err(ReferenceCatalogError::Normalization)
+    }
+
+    fn reserve(&mut self, _bytes: usize) -> Result<Option<StorageLease>, ReferenceCatalogError> {
+        // Physical reservations remain fallible at their actual allocation.
+        Ok(None)
     }
 }
 
 trait CatalogBudget {
-    fn charge(
-        &mut self,
-        kind: NativeChargeKind,
-        amount: u128,
-    ) -> Result<Option<StorageLease>, ReferenceCatalogError>;
+    fn visit(&mut self, count: u64) -> Result<(), ReferenceCatalogError>;
+    fn reserve(&mut self, bytes: usize) -> Result<Option<StorageLease>, ReferenceCatalogError>;
 }
 
 struct CoreCatalogBudget<'b> {
@@ -190,32 +180,18 @@ struct CoreCatalogBudget<'b> {
 }
 
 impl CatalogBudget for CoreCatalogBudget<'_> {
-    fn charge(
-        &mut self,
-        kind: NativeChargeKind,
-        amount: u128,
-    ) -> Result<Option<StorageLease>, ReferenceCatalogError> {
-        admit(self.bounds, self.storage, kind, amount)
+    fn visit(&mut self, _count: u64) -> Result<(), ReferenceCatalogError> {
+        self.bounds.poll().map_err(ReferenceCatalogError::Denied)
     }
-}
 
-/// Observe cancellation for work, and admit the bytes a storage charge asks
-/// for against the caller's live storage owner.
-fn admit(
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-    kind: NativeChargeKind,
-    amount: u128,
-) -> Result<Option<StorageLease>, ReferenceCatalogError> {
-    bounds.poll().map_err(ReferenceCatalogError::Denied)?;
-    if kind != NativeChargeKind::Storage {
-        return Ok(None);
+    fn reserve(&mut self, bytes: usize) -> Result<Option<StorageLease>, ReferenceCatalogError> {
+        self.bounds.poll().map_err(ReferenceCatalogError::Denied)?;
+        let bytes = u64::try_from(bytes).map_err(|_| ReferenceCatalogError::Allocation)?;
+        self.storage
+            .reserve(bytes)
+            .map(Some)
+            .map_err(ReferenceCatalogError::Denied)
     }
-    let bytes = u64::try_from(amount).map_err(|_| ReferenceCatalogError::Allocation)?;
-    storage
-        .reserve(bytes)
-        .map(Some)
-        .map_err(ReferenceCatalogError::Denied)
 }
 
 fn work_len(budget: &mut dyn CatalogBudget, amount: usize) -> Result<(), ReferenceCatalogError> {
@@ -228,13 +204,11 @@ fn reserve(
     budget: &mut dyn CatalogBudget,
     amount: usize,
 ) -> Result<Option<StorageLease>, ReferenceCatalogError> {
-    budget.charge(NativeChargeKind::Storage, amount as u128)
+    budget.reserve(amount)
 }
 
 fn work(budget: &mut dyn CatalogBudget, amount: u64) -> Result<(), ReferenceCatalogError> {
-    budget
-        .charge(NativeChargeKind::Work, u128::from(amount))
-        .map(drop)
+    budget.visit(amount)
 }
 
 fn join_catalog_rows<'a>(

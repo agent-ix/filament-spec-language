@@ -202,7 +202,7 @@ impl<'a> FamilySteps<'a> {
     /// The refusal for the caller-budget path.
     pub fn exceeded(&self) -> ModelRefusal {
         ModelRefusal {
-            code: Code::ResourceExhausted,
+            code: Code::StageLimitExceeded,
             cause: ModelRefusalCause::family_steps(self.original.clone(), self.limit),
             detail: format!(
                 "dispatch family for {} exceeded the family_steps limit of {}",
@@ -216,9 +216,9 @@ impl<'a> FamilySteps<'a> {
         NormalizationStepLimit {
             limit_kind: NormalizationLimitKind::FamilySteps,
             limit: self.limit,
-            consumed: u64::try_from(self.followed.len()).unwrap_or(u64::MAX),
-            next_steps: 1,
-            step_stage: NormalizationStage::ModelFamilyEdge,
+            actual: u128::try_from(self.followed.len())
+                .unwrap_or(u128::MAX)
+                .saturating_add(1),
         }
     }
 }

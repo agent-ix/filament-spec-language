@@ -1055,7 +1055,7 @@ impl ExecutionBackend for Translator {
         cancel: &Cancel,
     ) -> Result<Self::Prepared<'p>, PrepareFailure> {
         let graph = package.checker_record();
-        let mut meter = PrepareSteps::new(limits, cancel);
+        let mut prepare = PrepareSteps::new(limits, cancel);
         let mut unsupported = Vec::new();
         for entry in entries {
             let Some(function) = entry.name() else {
@@ -1097,7 +1097,7 @@ impl ExecutionBackend for Translator {
                 continue;
             }
             for _ in &nodes {
-                meter.charge_block(BLOCK_BYTES)?;
+                prepare.visit_block(BLOCK_BYTES)?;
                 let seen = self.observed.fetch_add(1, Ordering::SeqCst) + 1;
                 self.record(Step::ChargedBlock(BLOCK_BYTES));
                 self.record(Step::KeptBlock(BLOCK_BYTES));

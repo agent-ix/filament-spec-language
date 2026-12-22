@@ -12,25 +12,18 @@
 //! always by declared identity (a [`DeclarationKey`]/[`EffectiveId`]), never by
 //! display name.
 //!
-//! # Two independent meters
+//! # Admission and query bounds
 //!
-//! Binding admission (`modelIdentity`, object/subtype closure,
-//! `binding.member`, `binding.subset-value`) is metered by this module's own
-//! [`PopulationAdmissionLimits`]/[`AdmissionSteps`], independent of
-//! `ScalarLimitsV1` and `ModelNormalizationLimitsV1`
-//! (`value-accounting.md`, "Population admission limits"). Once admitted,
-//! [`all_instances`] and [`lookup`] evaluate against `filament.value.accounting/v1`
-//! (`crate::value`'s `Meter`/`StepStage`), charging the `lookup.*`,
-//! `population.visit` and `collection.*` schedules that module already owns.
+//! Binding admission uses [`PopulationAdmissionLimits`] and [`AdmissionSteps`]
+//! to bound members and discrete visits. Queries evaluate against the caller's
+//! kernel value limits and storage budget.
 //!
 //! # `binding.subset-value`
 //!
-//! `value-accounting.md` charges `binding.subset-value` once per admitted
-//! member's subsetting-feature value, in canonical reference-key order,
-//! then each subsetting field reaching that member's most-specific type
-//! ascending by declaration key, then each value of the subsetting feature
-//! in its declared order; `steps += max(1, n)` where `n` is the number
-//! of values of the *subsetted* feature the check scans, and a value absent
+//! The admission stage visits members in canonical reference-key order,
+//! subsetting fields reaching the member's type in ascending declaration-key
+//! order, and each subsetting value in declared order. It counts each
+//! subsetting value and each candidate actually compared. A value absent
 //! from the subsetted feature's values refuses `invalid_runtime_input`/
 //! `subsetting-violation`. Unlike a real FR-146 postcondition clause (which
 //! `crate::model::conformance`'s own refinement-obligation check derives via
@@ -338,46 +331,27 @@ impl AdmissionStage {
     }
 }
 
-/// The exact incomplete record: `incomplete { limit_kind, limit, consumed,
-/// next_steps, step_stage }`.
+/// A named admission limit and the count needed to continue.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct AdmissionStepLimit {
     /// First unavailable counter in `PopulationAdmissionLimitsV1` field order.
     pub limit_kind: AdmissionLimitKind,
     /// That counter's configured limit.
     pub limit: u64,
-    /// That counter's consumed value before the denied charge.
-    pub consumed: u64,
-    /// The denied amount.
-    pub next_steps: u64,
-    /// The named point whose charge was denied.
-    pub step_stage: AdmissionStage,
+    /// The size or visit count needed to continue.
+    pub actual: u128,
 }
 
 impl AdmissionStepLimit {
-    /// This stop as the caller-budget denial FR-255 Behavior 1 describes
-    /// (`resource_exhausted`/`insufficient-next-charge`).
+    /// The named bound and the size or visit count that did not fit.
     pub fn denial(&self) -> fsl_foundation::diagnostic::BudgetDenial {
-        fsl_foundation::diagnostic::BudgetDenial::charge(
+        fsl_foundation::diagnostic::BudgetDenial::size(
             self.limit_kind.setting(),
             self.limit,
-            fsl_foundation::diagnostic::DeniedCharge {
-                owner: ADMISSION_OWNER,
-                limit_kind: self.limit_kind.as_str(),
-                step_stage: self.step_stage.as_str(),
-                consumed: self.consumed,
-                next_steps: self.next_steps,
-            },
+            self.actual,
         )
     }
 }
-
-/// The owner of a `PopulationAdmissionLimitsV1` charge.
-pub const ADMISSION_OWNER: fsl_foundation::diagnostic::BudgetOwner =
-    fsl_foundation::diagnostic::BudgetOwner {
-        stage: "population-admission",
-        accounting_contract: "PopulationAdmissionLimitsV1",
-    };
 
 struct AdmissionVisit {
     stage: AdmissionStage,
@@ -451,9 +425,11 @@ impl AdmissionSteps {
         AdmissionStepLimit {
             limit_kind: kind,
             limit: kind.limit(&self.limits),
-            consumed: self.consumed(kind),
-            next_steps: next,
-            step_stage: stage,
+            actual: if kind == AdmissionLimitKind::Steps {
+                u128::from(self.consumed(kind)) + u128::from(next)
+            } else {
+                u128::from(next)
+            },
         }
     }
 
@@ -1023,9 +999,7 @@ fn admit_binding_as(
             return AdmissionOutcome::Incomplete(AdmissionStepLimit {
                 limit_kind: AdmissionLimitKind::PopulationMembers,
                 limit: limits.population_members,
-                consumed: k - 1,
-                next_steps: 1,
-                step_stage: AdmissionStage::BindingMember,
+                actual: u128::from(k),
             });
         }
 
@@ -1726,9 +1700,9 @@ pub struct FrameDecision<'e> {
     pub arguments: &'e [(String, String)],
 }
 
-/// One charge FR-013 makes while it decides a field write.
+/// One discrete visit FR-013 makes while it decides a field write.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FrameCharge {
+pub enum FrameVisit {
     /// `frame.write`.
     Write,
     /// `frame.redefines-link`.
@@ -1845,7 +1819,7 @@ pub fn decide_frame<V, E>(
     pre: &[FrameObject<'_, V>],
     post: &[FrameObject<'_, V>],
     values_equal: impl Fn(&DeclarationKey, Option<&V>, Option<&V>) -> Result<bool, E>,
-    charge: &mut impl FnMut(FrameCharge) -> Result<(), E>,
+    charge: &mut impl FnMut(FrameVisit) -> Result<(), E>,
 ) -> Result<FrameDelta, FrameStop<E>> {
     let pre_by_object: BTreeMap<&str, &FrameObject<'_, V>> =
         pre.iter().map(|object| (object.object, object)).collect();
@@ -1934,7 +1908,7 @@ pub fn decide_frame<V, E>(
             {
                 continue;
             }
-            charge(FrameCharge::Write).map_err(FrameStop::Denied)?;
+            charge(FrameVisit::Write).map_err(FrameStop::Denied)?;
             let covered = frame
                 .index
                 .redefinition_walk(
@@ -1943,7 +1917,7 @@ pub fn decide_frame<V, E>(
                         frame.effect.modifies.contains(candidate)
                             || (is_receiver && frame.effect.receiver_modifies.contains(candidate))
                     },
-                    || charge(FrameCharge::RedefinesLink),
+                    || charge(FrameVisit::RedefinesLink),
                 )
                 .map_err(FrameStop::Denied)?;
             if covered {
@@ -2017,8 +1991,8 @@ fn enforce_frame(
             bounds.poll().map_err(BindingFrameFailure::Stopped)?;
             let Some(meter) = meter.as_deref_mut() else { return Ok(()); };
             let point = match charge {
-                FrameCharge::Write => AdmissionStage::FrameWrite,
-                FrameCharge::RedefinesLink => AdmissionStage::FrameRedefinesLink,
+                FrameVisit::Write => AdmissionStage::FrameWrite,
+                FrameVisit::RedefinesLink => AdmissionStage::FrameRedefinesLink,
             };
             meter
                 .visit(AdmissionVisit::new(point))
@@ -2505,32 +2479,6 @@ mod tests {
     use crate::model::domain_package::{DomainPackage, ObjectTypeRecord, PopulationRecord};
     use crate::model::normalize::{build_calls, normalize, NormalizeOutcome};
 
-    /// A production `AdmissionSteps` and `AdmissionVisit`
-    /// have no drop glue, so the meter holds no per-charge state however many
-    /// charges it admits, and its admission count counts every one. Built only
-    /// without `test-support`, as `accounting`'s identical test.
-    #[cfg(not(feature = "test-support"))]
-    #[trace("TC-434")]
-    #[test]
-    fn a_production_admission_meter_owns_no_heap_memory_and_counts_every_charge() {
-        assert!(!std::mem::needs_drop::<AdmissionSteps>());
-        assert!(!std::mem::needs_drop::<AdmissionVisit>());
-        let mut meter = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
-        let mut admitted = 0_u64;
-        for target in [1_u64, 1_000, 100_000] {
-            while admitted < target {
-                admitted += 1;
-                meter
-                    .visit(
-                        AdmissionVisit::new(AdmissionStage::BindingMember).size(admitted),
-                    )
-                    .expect("an unlimited meter admits every charge");
-            }
-            assert_eq!(meter.admission_count(), target);
-            assert_eq!(meter.consumed(AdmissionLimitKind::Steps), target);
-        }
-    }
-
     /// The default admission limits are the requirement's finite ceilings.
     #[trace("TC-434")]
     #[test]
@@ -2574,9 +2522,7 @@ mod tests {
         };
         assert_eq!(incomplete.limit_kind, AdmissionLimitKind::PopulationMembers);
         assert_eq!(incomplete.limit, 0);
-        assert_eq!(incomplete.consumed, 0);
-        assert_eq!(incomplete.next_steps, 1);
-        assert_eq!(incomplete.step_stage, AdmissionStage::BindingMember);
+        assert_eq!(incomplete.actual, 1);
         assert_eq!(
             incomplete.denial().setting(),
             fsl_foundation::Setting::AdmissionPopulationMembers

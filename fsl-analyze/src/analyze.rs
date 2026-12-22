@@ -6979,10 +6979,10 @@ fn settle_model_record(
     })
 }
 
-/// The output bytes one retained protocol or model record is charged: the
-/// record with its diagnostic stream inline, whatever its stored layout.
+/// The bytes reserved for a retained protocol or model record with its
+/// diagnostic stream inline, whatever its stored layout.
 #[implements("FR-226-AC-6", "FR-226-AC-16")]
-const fn model_record_charge<T: fsl_eval::simulation::SubjectTransition>() -> usize {
+const fn model_record_storage_bytes<T: fsl_eval::simulation::SubjectTransition>() -> usize {
     std::mem::size_of::<
         ModelCheckRecord<T, ProtocolDiagnosticSource<fsl_replay::RecordedDiagnosticStream>>,
     >()
@@ -7019,7 +7019,7 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
         )));
     }
     let lease = match exec.bounds().poll().and_then(|()| {
-        exec.builder().reserve(filament_exact::length_amount(model_record_charge::<T>()))
+        exec.builder().reserve(filament_exact::length_amount(model_record_storage_bytes::<T>()))
     }) {
         Ok(lease) => lease,
         Err(failure) => return Err(NativeModelRetention::Metadata { original: model, failure }),

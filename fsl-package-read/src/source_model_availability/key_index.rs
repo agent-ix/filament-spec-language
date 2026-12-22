@@ -15,7 +15,7 @@ pub(super) fn position<T>(
 ) -> Result<Result<usize, usize>, SourceModelInputReadError> {
     let (mut low, mut high) = (0, entries.len());
     while low < high {
-        charge(preparation, 0, NativeChargeKind::Work, 1)?;
+        poll(preparation)?;
         let middle = low + (high - low) / 2;
         match compare(&entries[middle], preparation)? {
             Ordering::Less => low = middle + 1,
@@ -55,7 +55,7 @@ pub(super) fn task_key(
             if !order.is_eq() {
                 return Ok(order);
             }
-            charge(preparation, 0, NativeChargeKind::Work, 1)?;
+            poll(preparation)?;
             Ok(occurrence.cmp(&ordinal))
         },
     )
@@ -71,17 +71,12 @@ pub(super) fn insert(
 ) -> Result<(), SourceModelInputReadError> {
     match key(entries, &original, preparation)? {
         Ok(at) => {
-            charge(preparation, row, NativeChargeKind::Work, 1)?;
+            poll(preparation)?;
             entries[at].1 = value;
         }
         Err(at) => {
             room(preparation, row, entries)?;
-            charge(
-                preparation,
-                row,
-                NativeChargeKind::Work,
-                (entries.len() - at) as u128,
-            )?;
+            poll(preparation)?;
             entries.insert(at, (original, value));
         }
     }
@@ -99,17 +94,12 @@ pub(super) fn insert_task(
 ) -> Result<(), SourceModelInputReadError> {
     match task_key(entries, &original, ordinal, preparation)? {
         Ok(at) => {
-            charge(preparation, row, NativeChargeKind::Work, 1)?;
+            poll(preparation)?;
             entries[at].1 = value;
         }
         Err(at) => {
             room(preparation, row, entries)?;
-            charge(
-                preparation,
-                row,
-                NativeChargeKind::Work,
-                (entries.len() - at) as u128,
-            )?;
+            poll(preparation)?;
             entries.insert(at, ((original, ordinal), value));
         }
     }

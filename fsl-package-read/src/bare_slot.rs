@@ -8,7 +8,7 @@
 //! (FR-383's layout), the `protocol_locations` rows and the binder nodes of
 //! the root's dependency closure (FR-390 "Selection and supply admission",
 //! rule 3). Nothing here names a `CheckedPackage`, a `CheckedBody` or a
-//! source graph, and nothing takes a `Meter`.
+//! source graph.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1801,7 +1801,7 @@ impl<'p> BarePackage<'p> {
         if !world.belongs_to(self) {
             return Err(invalid());
         }
-        preparation.work(1).map_err(InputPreparationFailure::from)?;
+        preparation.poll().map_err(InputPreparationFailure::from)?;
         let graph = self.package().resolved_graph();
         let graph = crate::wire_id::WireGraph::try_with_operand_rows_native(
             graph.nodes.iter().map(|node| &node.node_id),
@@ -1813,7 +1813,7 @@ impl<'p> BarePackage<'p> {
             .try_key_native(&function.node, preparation)
             .map_err(InputPreparationFailure::from)?;
         preparation
-            .work(declaration.origin().role().as_str().len() as u128)
+            .poll()
             .map_err(InputPreparationFailure::from)?;
         if !crate::wire_id::compare_node_keys_native(declaration.node(), &key, preparation)
             .map_err(InputPreparationFailure::from)?

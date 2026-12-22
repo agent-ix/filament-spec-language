@@ -931,9 +931,7 @@ fn a_model_budget_denial_at_s3_is_incomplete_naming_the_limit() {
     let incomplete = fsl_semantics::model::accounting::NormalizationStepLimit {
         limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::Steps,
         limit: 7,
-        consumed: 7,
-        next_steps: 1,
-        step_stage: fsl_semantics::model::accounting::NormalizationStage::NormalizeRecord,
+        actual: 8,
     };
     let denial = incomplete.denial();
     let expected = ReachedLimit {
@@ -951,11 +949,8 @@ fn a_model_budget_denial_at_s3_is_incomplete_naming_the_limit() {
                 package: "test/orders".to_owned(),
                 node: "op".to_owned(),
             },
-            code: Code::ResourceExhausted,
-            catalog: filament_semantic_value::catalog::CatalogCode::new(
-                "resource_exhausted",
-                "insufficient-next-charge",
-            ),
+            code: denial.code(),
+            catalog: denial.catalog_code(),
             denial: Some(denial),
             subtype: None,
         },

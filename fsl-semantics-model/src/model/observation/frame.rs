@@ -28,7 +28,7 @@ use super::relationships::{first_link_change, LinkFinding, RawEntry};
 use super::{
     caller_budget_record, fault, refuse, view_of, AdmissionFailure, AdmissionRecord, DocumentRef,
     FrameChange, FrameVerdict, FrameWitness, LinkDifference, ModelView, PopulationKey,
-    SelectedObject, SnapshotValue, INSUFFICIENT_NEXT_CHARGE,
+    SelectedObject, SnapshotValue,
 };
 use crate::model::accounting::{
     StepVisit, ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
@@ -36,7 +36,7 @@ use crate::model::accounting::{
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use crate::model::population::{
-    decide_frame, FrameCharge, FrameDecision, FrameObject, FrameStop as DecisionStop,
+    decide_frame, FrameVisit, FrameDecision, FrameObject, FrameStop as DecisionStop,
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::OperationEffect;
@@ -372,8 +372,8 @@ fn run<'a>(
             },
             &mut |charge| {
                 let point = match charge {
-                    FrameCharge::Write => NormalizationStage::FrameWrite,
-                    FrameCharge::RedefinesLink => NormalizationStage::FrameRedefinesLink,
+                    FrameVisit::Write => NormalizationStage::FrameWrite,
+                    FrameVisit::RedefinesLink => NormalizationStage::FrameRedefinesLink,
                 };
                 meter
                     .visit(StepVisit::new(point))
@@ -546,8 +546,8 @@ pub(super) fn enforce_contexts<'a>(
         },
         &mut |charge| {
             let point = match charge {
-                FrameCharge::Write => NormalizationStage::FrameWrite,
-                FrameCharge::RedefinesLink => NormalizationStage::FrameRedefinesLink,
+                FrameVisit::Write => NormalizationStage::FrameWrite,
+                FrameVisit::RedefinesLink => NormalizationStage::FrameRedefinesLink,
             };
             meter
                 .visit(StepVisit::new(point))
@@ -747,7 +747,7 @@ pub(super) fn verdict(
 /// `incomplete` as the admission record of the caller-budget refusal
 /// [`enforce`] raises for it.
 fn budget_record(incomplete: &NormalizationStepLimit) -> AdmissionRecord {
-    caller_budget_record(&incomplete.denial(), INSUFFICIENT_NEXT_CHARGE)
+    caller_budget_record(&incomplete.denial())
 }
 
 /// A wire field value with the type its slot declares.

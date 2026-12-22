@@ -3,9 +3,7 @@
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod retained_owner_tests {
-    use crate::model::accounting::{
-        ModelNormalizationLimits, NormalizationStage, NormalizationLimitKind,
-    };
+    use crate::model::accounting::ModelNormalizationLimits;
     use crate::model::intake::NormalizedModel;
     use crate::model::observation::admit_current_snapshot_with_provenance;
     use crate::model::observation::{DocumentRef, ObservationLimits};
@@ -134,7 +132,7 @@ mod retained_owner_tests {
 
     #[trace("FR-940-AC-61")]
     #[test]
-    fn runtime_preparation_without_snapshot_retains_original_payload_indexes_and_meter() {
+    fn runtime_preparation_without_snapshot_retains_original_payload_and_indexes() {
         let document = include_bytes!("../../../examples/config-version/model.semantic-ir.json");
         let packages = crate::test_package_input([document.as_slice()]).unwrap();
         let (reference, document) = crate::model::intake::admit(
@@ -166,7 +164,6 @@ mod retained_owner_tests {
         let original = &owners[0];
         let rows = original.exact_declaration_rows().as_ptr();
         let payload = original.view().domain_package().records.as_ptr();
-        let before = original.consumed(NormalizationLimitKind::Steps);
         let second = StateModel::from_prepared_models(&selected, copy_types(&types), owners).unwrap();
         assert!(Arc::ptr_eq(
             owners,
@@ -186,27 +183,16 @@ mod retained_owner_tests {
             rows
         );
         let (_, effective) = original.view().type_identities().iter().next().unwrap();
-        let mut work = |units| {
-            original.charge_reference_work(NormalizationStage::ReferenceCatalog, units)
-        };
+        let mut poll = |_| bounds().poll();
         let first_key = first
-            .declaration_key_with_work(effective, &mut work)
+            .declaration_key_with_work(effective, &mut poll)
             .unwrap()
             .unwrap();
         let second_key = second
-            .declaration_key_with_work(effective, &mut work)
+            .declaration_key_with_work(effective, &mut poll)
             .unwrap()
             .unwrap();
         assert!(std::ptr::eq(first_key, second_key));
-        assert!(original.consumed(NormalizationLimitKind::Steps) > before);
-        let consumed = original.consumed(NormalizationLimitKind::Steps);
-        second.normalized_models().unwrap()[0]
-            .charge_reference_work(NormalizationStage::ReferenceResult, 5)
-            .unwrap();
-        assert_eq!(
-            first.normalized_models().unwrap()[0].consumed(NormalizationLimitKind::Steps),
-            consumed + 5
-        );
         assert_eq!(original.normalization_limits(), limits);
     }
 
@@ -252,7 +238,6 @@ mod retained_owner_tests {
         ];
         let records = models[1].view().domain_package().records.as_ptr();
         let exact_rows = models[1].exact_declaration_rows().as_ptr();
-        let before = models[1].consumed(NormalizationLimitKind::Steps);
         let owners = Arc::new(models);
         let types = Arc::new(crate::check::model_type_environment("M", owners[0].view(), bounds(), storage()).unwrap());
         let selected = [selection("test/second"), selection("test/first")];
@@ -302,20 +287,6 @@ mod retained_owner_tests {
         let second_key = second.views[0].declaration_key_for_test(effective).unwrap();
         assert_eq!(first_key, key);
         assert!(std::ptr::eq(first_key, second_key));
-        assert!(owners[1].consumed(NormalizationLimitKind::Steps) > before);
-        let consumed = owners[1].consumed(NormalizationLimitKind::Steps);
-        let other_consumed = owners[0].consumed(NormalizationLimitKind::Steps);
-        owners[1]
-            .charge_reference_work(NormalizationStage::ReferenceResult, 7)
-            .unwrap();
-        assert_eq!(
-            owners[1].consumed(NormalizationLimitKind::Steps),
-            consumed + 7
-        );
-        assert_eq!(
-            owners[0].consumed(NormalizationLimitKind::Steps),
-            other_consumed
-        );
         assert!(std::ptr::eq(&*first.views[0], &*second.views[0]));
     }
 
@@ -391,32 +362,36 @@ mod retained_owner_tests {
         ));
     }
 
-    #[trace("FR-940-AC-10")]
+    #[trace("FR-940-AC-10", "FR-255-AC-8")]
     #[test]
     fn retained_owner_storage_denial_precedes_model_inspection() {
         let owners = Arc::new(vec![owner(
             "test/model",
             ModelNormalizationLimits::default(),
         )]);
-        let consumed = owners[0].consumed(NormalizationLimitKind::Steps);
+        let starved = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            0,
+        );
         let result = StateModel::from_normalized_models(
-            &[selection("test/model")],
+            &[selection("test/missing")],
             TypeEnvironment::default(),
             &owners,
             bounds(),
-            storage(),
+            &starved,
         );
-        assert!(matches!(result, Err(RetainedModelFailure::Stopped(_))));
-        assert_eq!(
-            owners[0].consumed(NormalizationLimitKind::Steps),
-            consumed
-        );
+        assert!(matches!(
+            result,
+            Err(RetainedModelFailure::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            )))
+        ));
         let cancelled = filament_exact::Cancel::new();
         cancelled.cancel(CancelCause::Requested);
         let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new()
             .with_cancel(cancelled);
         let result = StateModel::from_normalized_models(
-            &[selection("test/model")],
+            &[selection("test/missing")],
             TypeEnvironment::default(),
             &owners,
             fixture.bounds(),
@@ -430,10 +405,6 @@ mod retained_owner_tests {
                 }
             ))
         ));
-        assert_eq!(
-            owners[0].consumed(NormalizationLimitKind::Steps),
-            consumed
-        );
     }
 
 }

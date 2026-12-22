@@ -286,8 +286,8 @@ fn a_decimal_argument_is_admitted_through_the_bounded_caller() {
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.limit, 1);
-    assert!(limit.next_steps > 1);
-    assert_eq!(limit.counter, AttemptedCount::Count(limit.next_steps));
+    assert!(limit.next_charge > 1);
+    assert_eq!(limit.counter, AttemptedCount::Count(limit.next_charge));
     assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
     // A value outside the declared domain is the ordinary input refusal.
     let outside = call(SuppliedLimits::default(), 1_000_000);
@@ -347,7 +347,7 @@ fn a_denied_event_names_its_rooted_locus() {
     let limit = stop.limit().expect("a limit");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.limit, 3);
-    assert_eq!(limit.next_steps, 4);
+    assert_eq!(limit.next_charge, 4);
     assert_eq!(limit.operand.map(|operand| operand.as_str()), Some("upper"));
     assert_eq!(
         stop.context.locus,
@@ -423,7 +423,7 @@ fn a_decimal_type_link_over_the_run_bound_stops_on_the_type_comparison() {
             SuppliedLimitKind::Value(filament_exact::LimitKind::IntegerBits)
         );
         assert_eq!(limit.limit, bits, "{endpoint}");
-        assert_eq!(limit.next_steps, measured, "{endpoint}");
+        assert_eq!(limit.next_charge, measured, "{endpoint}");
         assert_eq!(stop.context.event, Some(SuppliedEvent::TypeComparison));
     }
     // A bound at the measured bits admits every endpoint.

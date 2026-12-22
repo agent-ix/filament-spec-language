@@ -1024,12 +1024,11 @@ fn population_member_ceiling_returns_a_typed_denial() {
         panic!("population member ceiling must refuse the concrete member")
     };
     assert_eq!(stop.limit_kind, AdmissionLimitKind::PopulationMembers);
-    assert_eq!((stop.limit, stop.consumed, stop.next_steps), (0, 0, 1));
+    assert_eq!((stop.limit, stop.actual), (0, 1));
     assert_eq!(
         stop.denial().setting().name(),
         "admission.population_members"
     );
-    assert_eq!(stop.step_stage.as_str(), "binding.member");
 }
 
 #[test]

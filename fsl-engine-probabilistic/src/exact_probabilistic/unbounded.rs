@@ -72,7 +72,7 @@ impl FractionWeight<'_> {
 }
 
 /// What a dense linear solve must fit: the byte ceiling of its matrices
-/// (`certificate_check.max_stepsing_bytes`) and the bit length of every entry
+/// (`certificate_check.max_working_bytes`) and the bit length of every entry
 /// it forms.
 #[derive(Clone, Copy)]
 pub(super) struct Dense {
@@ -261,7 +261,7 @@ pub enum UnboundedError {
     #[error("a long-run component has zero total weight")]
     ZeroWeightComponent,
     /// A dense linear system would exceed the working-storage ceiling
-    /// (`certificate_check.max_stepsing_bytes`).
+    /// (`certificate_check.max_working_bytes`).
     #[error("the dense exact linear system exceeds the working-storage limit")]
     MaxWorkingBytes,
 }
@@ -3752,7 +3752,7 @@ const DENSE_CELL_BYTES: usize = std::mem::size_of::<Q>();
 
 /// A zero `rows x (rows + 1)` augmented system, refused before any row is
 /// allocated when its inline cells would exceed the
-/// `certificate_check.max_stepsing_bytes` ceiling (FR-255; digits a cell holds
+/// `certificate_check.max_working_bytes` ceiling (FR-255; digits a cell holds
 /// on the heap are leased from the item's storage as each is formed).
 fn dense_system(
     rows: usize,

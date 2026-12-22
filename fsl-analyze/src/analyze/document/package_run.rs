@@ -894,7 +894,7 @@ fn with_package_settlement<R>(
             },
         );
         for item in &named {
-            context.work(1).map_err(|stop| {
+            context.poll().map_err(|stop| {
                 input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
             })?;
             if let Named::Schedule {
@@ -903,7 +903,7 @@ fn with_package_settlement<R>(
                 ..
             } = item
             {
-                context.storage(1, 0).map_err(|stop| {
+                context.reserve_bytes(0).map_err(|stop| {
                     input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
                 })?;
                 selected_tasks.push((declaration, *ordinal));
@@ -1372,7 +1372,7 @@ fn with_package_settlement<R>(
                 })?
             {
                 preparation
-                    .storage(1, (model.identity.len() + alias.len()) as u128)
+                    .reserve_bytes((model.identity.len() + alias.len()) as u128)
                     .map_err(|stop| {
                         input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
                     })?;

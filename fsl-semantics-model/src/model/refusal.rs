@@ -1183,58 +1183,16 @@ impl ModelRefusalCause {
         }
     }
 
-    /// This refusal as the caller-budget denial FR-255 Behavior 1 describes,
-    /// when it is a reached walk ceiling or intake's byte limit. A walk
-    /// ceiling is a denied meter charge of one edge past the bound
-    /// (FSpec FR-150-AC-11: `incomplete(ancestor_steps, limit, consumed,
-    /// 1, model.ancestor-edge)`), so it refuses
-    /// `resource_exhausted`/`insufficient-next-charge`; intake's byte limit
-    /// is a size ceiling and keeps `intake-limit-exceeded`.
+    /// The named caller limit, when this refusal is a reached walk ceiling
+    /// or intake size limit.
     pub fn denial(&self) -> Option<fsl_foundation::diagnostic::BudgetDenial> {
-        use crate::model::accounting::MODEL_NORMALIZATION_OWNER;
-        use crate::model::population::ADMISSION_OWNER;
-        use fsl_foundation::diagnostic::{BudgetDenial, DeniedCharge};
-        use fsl_foundation::Setting;
-        // A walk ceiling is a denied one-edge charge past the limit.
-        let walk = |setting, limit, owner, limit_kind, step_stage| {
-            BudgetDenial::charge(
-                setting,
-                limit,
-                DeniedCharge {
-                    owner,
-                    limit_kind,
-                    step_stage,
-                    consumed: limit,
-                    next_steps: 1,
-                },
-            )
-        };
+        use fsl_foundation::diagnostic::BudgetDenial;
         match self {
-            Self::AncestorSteps { limit, setting, .. } => {
-                Some(if *setting == Setting::AdmissionAncestorSteps {
-                    walk(
-                        *setting,
-                        *limit,
-                        ADMISSION_OWNER,
-                        "ancestor_steps",
-                        "admission.ancestor-edge",
-                    )
-                } else {
-                    walk(
-                        *setting,
-                        *limit,
-                        MODEL_NORMALIZATION_OWNER,
-                        "ancestor_steps",
-                        "model.ancestor-edge",
-                    )
-                })
-            }
-            Self::FamilySteps { limit, setting, .. } => Some(walk(
+            Self::AncestorSteps { limit, setting, .. }
+            | Self::FamilySteps { limit, setting, .. } => Some(BudgetDenial::size(
                 *setting,
                 *limit,
-                MODEL_NORMALIZATION_OWNER,
-                "family_steps",
-                "model.family-edge",
+                u128::from(*limit) + 1,
             )),
             Self::IntakeLimitExceeded {
                 limit,
@@ -1591,9 +1549,8 @@ impl ModelRefusalCause {
             | Self::FrameEntryMalformed { .. }
             | Self::ReservedPackageIdentity { .. }
             | Self::WrongModelSelection { .. } => "invalid_model_binding",
-            Self::FamilySteps { .. }
-            | Self::AncestorSteps { .. }
-            | Self::IntakeLimitExceeded { .. } => "resource_exhausted",
+            Self::FamilySteps { .. } | Self::AncestorSteps { .. } => "stage_limit_exceeded",
+            Self::IntakeLimitExceeded { .. } => "resource_exhausted",
             Self::AllocationFailed { .. } => ALLOCATION_FAILED.code(),
             Self::NoncanonicalNumber { .. } => "noncanonical_wire",
             Self::UnclosedMethodSet
@@ -1637,11 +1594,8 @@ impl ModelRefusalCause {
             | Self::DeclaredDeltaMismatch { .. } => "population_delta_mismatch",
         };
         match self {
-            // A walk ceiling is a denied meter charge (FSpec FR-150-AC-11,
-            // FR-272): the catalog has no `ancestor-steps` or `family-steps`
-            // cause, only `insufficient-next-charge`.
-            Self::AncestorSteps { .. } | Self::FamilySteps { .. } => {
-                CatalogCode::new(code, "insufficient-next-charge")
+            Self::AncestorSteps { setting, .. } | Self::FamilySteps { setting, .. } => {
+                CatalogCode::new(code, setting.kind().catalog_cause())
             }
             _ => CatalogCode::new(code, self.as_str()),
         }
@@ -2261,8 +2215,8 @@ pub(crate) mod tests {
             ModelRefusalCause::IntakeLimitExceeded { .. } => "resource_exhausted",
             ModelRefusalCause::AllocationFailed { .. } => "resource_exhausted",
             ModelRefusalCause::NoncanonicalNumber { .. } => "noncanonical_wire",
-            ModelRefusalCause::FamilySteps { .. } => "resource_exhausted",
-            ModelRefusalCause::AncestorSteps { .. } => "resource_exhausted",
+            ModelRefusalCause::FamilySteps { .. } => "stage_limit_exceeded",
+            ModelRefusalCause::AncestorSteps { .. } => "stage_limit_exceeded",
             ModelRefusalCause::UnclosedMethodSet => "incomplete_population",
             ModelRefusalCause::IncompleteScope { .. } => "incomplete_population",
             ModelRefusalCause::UnclosedSubtypes { .. } => "incomplete_population",
@@ -2310,11 +2264,11 @@ pub(crate) mod tests {
     #[test]
     fn catalog_code_gives_every_variant_its_code_and_tag() {
         for cause in exhaustive_samples() {
-            // FSpec FR-150-AC-11 and FR-272: a walk ceiling is a denied meter
-            // charge, so the catalog cause is `insufficient-next-charge`.
+            // FR-255-AC-1/AC-9: a reached walk ceiling identifies its setting
+            // and the named limit kind.
             let tag = match cause {
                 ModelRefusalCause::AncestorSteps { .. } | ModelRefusalCause::FamilySteps { .. } => {
-                    "insufficient-next-charge"
+                    "edge-count-exceeded"
                 }
                 _ => cause.as_str(),
             };
@@ -2326,11 +2280,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// FR-255 Behavior 1 (QSL-745 (b)) and FSpec FR-150-AC-11: a reached walk
-    /// ceiling is a denied one-edge charge past the effective limit; intake's
-    /// byte limit is a size ceiling carrying the stage-limit record. The walks
-    /// carry `setting`, `limit`, `actual` and the retained charge.
-    #[trace("FR-255-AC-1")]
+    /// A reached walk or intake ceiling carries the owning setting, bound
+    /// and needed size or count (FR-255-AC-1/AC-9).
+    #[trace("FR-255-AC-1", "FR-255-AC-9")]
     #[test]
     fn a_reached_model_ceiling_carries_its_caller_budget_record() {
         use super::{DeclarationKey, IntakeLimit};
@@ -2350,20 +2302,15 @@ pub(crate) mod tests {
         );
         assert_eq!(
             ancestor.catalog_code(),
-            CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+            CatalogCode::new("stage_limit_exceeded", "edge-count-exceeded")
         );
         assert_eq!(
             ancestor.catalog_fields(),
             fields(&[
                 ("setting", "model.ancestor_steps"),
-                ("limit", "7"),
+                ("kind", "edge-count-exceeded"),
+                ("bound", "7"),
                 ("actual", "8"),
-                ("stage", "model-normalization"),
-                ("accounting_contract", "ModelNormalizationLimitsV1"),
-                ("limit_kind", "ancestor_steps"),
-                ("consumed", "7"),
-                ("next_steps", "1"),
-                ("step_stage", "model.ancestor-edge"),
             ])
         );
         let admission = ModelRefusalCause::ancestor_steps(
@@ -2375,28 +2322,18 @@ pub(crate) mod tests {
             admission.catalog_fields(),
             fields(&[
                 ("setting", "admission.ancestor_steps"),
-                ("limit", "7"),
+                ("kind", "edge-count-exceeded"),
+                ("bound", "7"),
                 ("actual", "8"),
-                ("stage", "population-admission"),
-                ("accounting_contract", "PopulationAdmissionLimitsV1"),
-                ("limit_kind", "ancestor_steps"),
-                ("consumed", "7"),
-                ("next_steps", "1"),
-                ("step_stage", "admission.ancestor-edge"),
             ])
         );
         assert_eq!(
             ModelRefusalCause::family_steps(key, 9).catalog_fields(),
             fields(&[
                 ("setting", "model.family_steps"),
-                ("limit", "9"),
+                ("kind", "edge-count-exceeded"),
+                ("bound", "9"),
                 ("actual", "10"),
-                ("stage", "model-normalization"),
-                ("accounting_contract", "ModelNormalizationLimitsV1"),
-                ("limit_kind", "family_steps"),
-                ("consumed", "9"),
-                ("next_steps", "1"),
-                ("step_stage", "model.family-edge"),
             ])
         );
         assert_eq!(

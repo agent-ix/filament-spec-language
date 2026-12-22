@@ -795,7 +795,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             exec.builder(),
         )
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
-    // Continuation users share the prepared owners and their spent meters.
+    // Continuation users share the original prepared owners and route bounds.
     let source_input = analysis.model.clone();
     let input = &analysis.model;
     let simulation = simulation(input, binding, limits);

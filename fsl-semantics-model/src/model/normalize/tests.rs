@@ -424,7 +424,6 @@ fn public_normalization_refuses_invalid_clause_languages_before_classification()
                 meter.consumed(NormalizationLimitKind::DeclarationRecords),
                 input.records.len() as u64
             );
-            assert_eq!(meter.admission_count(), input.records.len() as u64);
         }
     }
     for language in [
@@ -561,7 +560,7 @@ fn public_normalization_admits_operation_clause_languages_in_both_lists() {
                         redefines: None,
                     }),
                 ]);
-                let (outcome, meter) =
+                let (outcome, _) =
                     normalize_with_steps(&input, ModelNormalizationLimits::UNLIMITED, &ctx().0, &ctx().1);
                 if matches!(
                     language,
@@ -589,7 +588,6 @@ fn public_normalization_admits_operation_clause_languages_in_both_lists() {
                     assert_eq!(node, &key.node);
                     assert_eq!(artifact.as_deref(), Some("ix://test/contract"));
                     assert_eq!(*span, Some(authored_span));
-                    assert_eq!(meter.admission_count(), input.records.len() as u64);
                     assert_eq!(
                         member.to_string(),
                         format!(
@@ -1178,10 +1176,7 @@ fn a_refused_normalization_does_work_bounded_by_the_limit_not_the_package() {
         small.limit_kind,
         NormalizationLimitKind::EffectiveDeclarations
     );
-    assert_eq!(
-        small.step_stage,
-        NormalizationStage::NormalizeDeclaration
-    );
+    assert_eq!(small.actual, 7);
     assert_eq!(small, large);
     // One edge step (B to A) and the n inherited members are admitted
     // under unlimited facts; the member hashes are what the limit
@@ -1335,11 +1330,7 @@ fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
                 incomplete.limit_kind,
                 NormalizationLimitKind::DeclarationRecords
             );
-            assert_eq!(
-                incomplete.step_stage,
-                NormalizationStage::NormalizeRecord
-            );
-            assert_eq!((incomplete.limit, incomplete.next_steps), (10, 11));
+            assert_eq!((incomplete.limit, incomplete.actual), (10, 11));
         }
         other => panic!("expected Incomplete(DeclarationRecords), got {other:?}"),
     }
@@ -1354,9 +1345,7 @@ fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
                 NormalizationStepLimit {
                     limit_kind: NormalizationLimitKind::AncestorSteps,
                     limit: 5,
-                    consumed: 5,
-                    next_steps: 1,
-                    step_stage: NormalizationStage::ModelAncestorEdge,
+                    actual: 6,
                 }
             );
         }

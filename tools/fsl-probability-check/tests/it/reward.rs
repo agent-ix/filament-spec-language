@@ -485,7 +485,7 @@ fn reward_core_keys_costs_and_rows_share_the_exact_working_storage_boundary() {
             assert_eq!(output["status"], "stopped");
             assert_eq!(
                 output["limit"]["setting"],
-                "certificate_check.max_stepsing_bytes"
+                "certificate_check.max_working_bytes"
             );
             assert_eq!(output["limit"]["bound"], json!(offered));
             assert!(output["limit"]["actual"].as_u64().unwrap() > offered);
@@ -802,7 +802,7 @@ fn reward_objective_keys_coverage_heights_and_caller_stops_are_checked() {
     assert_eq!(output["rule"], "rank-broken");
     for (setting, named_limit) in [
         ("bytes", "certificate_check.max_certificate_bytes"),
-        ("storage_bytes", "certificate_check.max_stepsing_bytes"),
+        ("storage_bytes", "certificate_check.max_working_bytes"),
         ("states", "exact_prob.max_states"),
         ("edges", "exact_prob.max_transitions"),
         ("scalar_bits", "exact_prob.max_rational_bits"),

@@ -643,7 +643,7 @@ impl AssemblyCause {
                 | SourceObjectFault::ModelAliasAsType { .. } => Code::MissingDeclaration,
                 SourceObjectFault::SupertypeCycle { .. } => Code::InvalidPackage,
                 SourceObjectFault::Normalization(refusal) => refusal.code,
-                SourceObjectFault::Limit(_) => Code::ResourceExhausted,
+                SourceObjectFault::Limit(limit) => limit.denial().code(),
                 SourceObjectFault::NotAnObjectType { .. }
                 | SourceObjectFault::NotAReference { .. } => Code::InvalidModelBinding,
             },
@@ -770,7 +770,7 @@ impl AssemblyCause {
                 | SourceObjectFault::ModelAliasAsType { .. } => "missing-name",
                 SourceObjectFault::SupertypeCycle { .. } => "definition-cycle",
                 SourceObjectFault::Normalization(refusal) => refusal.cause.as_str(),
-                SourceObjectFault::Limit(_) => "insufficient-next-charge",
+                SourceObjectFault::Limit(limit) => limit.denial().catalog_code().cause(),
                 SourceObjectFault::NotAnObjectType { .. }
                 | SourceObjectFault::NotAReference { .. } => "malformed-declaration",
             },
@@ -858,11 +858,12 @@ impl AssemblyCause {
         CatalogCode::new(self.code().as_str(), cause)
     }
 
-    /// The typed catalog payload for a kernel storage refusal: the bytes of
-    /// a denied allocation, or the unrepresentable request of a size
-    /// overflow.
+    /// The typed payload for model stage bounds and kernel storage refusals.
     pub fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
+            Self::SourceObject(SourceObjectFault::Limit(limit)) => {
+                Some(limit.denial().catalog_fields())
+            }
             Self::Stopped(Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => Some(
                 BTreeMap::from([("requested", format!("bytes:{requested_bytes}"))]),
             ),

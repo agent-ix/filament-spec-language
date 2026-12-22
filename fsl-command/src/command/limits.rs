@@ -983,7 +983,7 @@ mod tests {
                 "hybrid.max_solver_time",
                 "certificate_check.max_certificate_edges",
                 "certificate_check.max_certificate_bytes",
-                "certificate_check.max_stepsing_bytes",
+                "certificate_check.max_working_bytes",
                 "smt_encoding.max_constants",
                 "smt_encoding.max_applications",
                 "smt_encoding.max_monitor_atoms",

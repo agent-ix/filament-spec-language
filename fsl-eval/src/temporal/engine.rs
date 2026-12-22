@@ -886,7 +886,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
         })
     }
 
-    fn charge(&mut self) -> Result<(), Stop> {
+    fn dispatch(&mut self) -> Result<(), Stop> {
         super::visit::visit(self.ctx)?;
         Ok(())
     }
@@ -1105,7 +1105,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
                 break;
             }
             if !self.represents(position) {
-                self.charge()?;
+                self.dispatch()?;
             }
             if guarded {
                 let represented = match self.geometry.site(self.geometry.canon(position))? {
@@ -1299,7 +1299,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
         for index in 0..run.len {
             let q = run.at(index)?;
             if !self.represents(q) {
-                self.charge()?;
+                self.dispatch()?;
             }
             first.get_or_insert(q);
             match (scan.guard, scan.dual) {
@@ -1406,7 +1406,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
 
     /// Open the visit of `node` at the canonical `pos`, charging it first.
     fn frame(&mut self, node: usize, pos: i128) -> Result<Frame, Stop> {
-        self.charge()?;
+        self.dispatch()?;
         let window = match slot(&self.plan.nodes, node)? {
             Node::Scan(scan) => Some(self.window(scan, pos)?),
             Node::Constant(_)
@@ -1607,7 +1607,7 @@ impl<'a, 'c> Evaluator<'a, 'c> {
             if frame.scanned == frame.index {
                 frame.scanned += 1;
                 if !self.represents(q) {
-                    self.charge()?;
+                    self.dispatch()?;
                 }
             }
             let witness = ready!(self, scan.witness, q).flip(scan.dual);

@@ -39,7 +39,7 @@ use fsl_semantics::model::normalize::{
 };
 use fsl_semantics::model::population::{
     admit_binding, admit_invocation, admit_invocation_bound, all_instances, decide_frame, lookup,
-    AdmissionLimitKind, AdmissionOutcome, AdmissionSteps, AllInstancesOutcome, FrameCharge,
+    AdmissionLimitKind, AdmissionOutcome, AdmissionSteps, AllInstancesOutcome, FrameVisit,
     FrameDecision, FrameDelta, FrameObject,
     FrameStop, InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
     MemberFieldValues, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
@@ -3748,7 +3748,7 @@ fn qsl204_an_over_limit_domain_package_refuses_admission_naming_the_limit() {
                 ModelNormalizationLimitKind::DeclarationRecords
             );
             assert_eq!(incomplete.limit, 3);
-            assert_eq!(incomplete.next_steps, 4);
+            assert_eq!(incomplete.actual, 4);
         }
         other => panic!("expected an incomplete result naming declaration_records, got {other:?}"),
     }
@@ -4658,7 +4658,7 @@ fn decide_frame_scopes_a_modifies_entry_to_the_receiver() {
             &state(0),
             &state(1),
             |_, before, after| Ok(before == after),
-            &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
+            &mut |_: FrameVisit| Ok::<(), std::convert::Infallible>(()),
         )
         .map_err(|stop| match stop {
             FrameStop::Refused(refusal) => Box::new(refusal),

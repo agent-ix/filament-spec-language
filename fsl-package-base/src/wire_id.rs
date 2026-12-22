@@ -25,7 +25,7 @@ use std::convert::Infallible;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
-use crate::native_row::{NativeChargeKind, NativeLedger};
+use crate::native_row::NativeLedger;
 use filament_contract_model::{
     resolve_held_id, CheckedDependencyOperand, CheckedNodeId, CheckedNodePathSegment,
     CheckedOperandEntry, CheckedTraversalBudget, HeldIdRefusal, HeldIn, NativeJoinLocus,
@@ -572,12 +572,12 @@ impl KeyWork for BoundedKey<'_> {
     }
 }
 
-struct MeteredKey<'a, 'b> {
+struct ReservedKey<'a, 'b> {
     ledger: &'b mut NativeLedger<'a>,
     locus: NativeJoinLocus,
 }
 
-impl MeteredKey<'_, '_> {
+impl ReservedKey<'_, '_> {
     fn stopped(&self, stop: Stop) -> StructuralKeyMaterializationError {
         match stop {
             Stop::Semantic(filament_exact::SemanticStop::NodeKey(error)) => {
@@ -590,19 +590,18 @@ impl MeteredKey<'_, '_> {
         }
     }
     fn storage(&mut self, amount: u128) -> Result<(), StructuralKeyMaterializationError> {
-        self.ledger
-            .charge_bytes(amount)
+        self.ledger.reserve_bytes(amount)
             .map_err(|stop| self.stopped(stop))
     }
 }
 
-impl KeyProvision for MeteredKey<'_, '_> {
+impl KeyProvision for ReservedKey<'_, '_> {
     type Error = StructuralKeyMaterializationError;
     fn retain(&mut self, amount: u128) -> Result<(), Self::Error> {
         self.storage(amount)
     }
     fn work(&mut self) -> Result<(), Self::Error> {
-        self.ledger.work().map_err(|stop| self.stopped(stop))
+        self.ledger.poll().map_err(|stop| self.stopped(stop))
     }
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
         if list.len() == list.capacity() {
@@ -646,7 +645,7 @@ impl KeyProvision for MeteredKey<'_, '_> {
     }
 }
 
-impl KeyWork for MeteredKey<'_, '_> {
+impl KeyWork for ReservedKey<'_, '_> {
     #[implements("FR-226-AC-13")]
     fn shared_text(&mut self, value: &Arc<str>) -> Result<Arc<str>, Self::Error> {
         self.storage(UNIT)?;
@@ -683,7 +682,7 @@ impl StructuralKeys {
             .map_err(|stop| StructuralKeyMaterializationError::Stopped { stop, locus })?;
         self.key_with(
             id,
-            &mut MeteredKey {
+            &mut ReservedKey {
                 ledger: &mut ledger,
                 locus,
             },
@@ -1997,24 +1996,31 @@ impl AccountedGraph<'_> {
         Ok(())
     }
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
-    fn charge(&mut self, kind: NativeChargeKind, amount: u128) -> Result<(), WireGraphError> {
+    fn poll_key(&mut self) -> Result<(), WireGraphError> {
         self.poll()?;
-        let mut owner = MeteredKey {
+        let mut owner = ReservedKey {
             ledger: &mut self.ledger,
             locus: graph_locus(),
         };
-        match kind {
-            NativeChargeKind::Work => owner.work()?,
-            NativeChargeKind::Storage => owner.storage(amount)?,
-        }
+        owner.work()?;
+        Ok(())
+    }
+    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    fn reserve_key(&mut self, bytes: u128) -> Result<(), WireGraphError> {
+        self.poll()?;
+        let mut owner = ReservedKey {
+            ledger: &mut self.ledger,
+            locus: graph_locus(),
+        };
+        owner.storage(bytes)?;
         Ok(())
     }
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn bytes(&mut self, bytes: &[u8]) -> Result<(), WireGraphError> {
         self.poll()?;
         for chunk in bytes.chunks(4096) {
-            self.charge(NativeChargeKind::Work, chunk.len() as u128)?;
-            self.charge(NativeChargeKind::Storage, chunk.len() as u128)?;
+            self.poll_key()?;
+            self.reserve_key(chunk.len() as u128)?;
         }
         Ok(())
     }
@@ -2042,17 +2048,17 @@ impl AccountedGraph<'_> {
                 &mut self,
                 request: filament_canonical::ReservationRequest,
             ) -> Result<(), filament_canonical::ReservationDenied> {
-                let (kind, amount) = match request {
-                    filament_canonical::ReservationRequest::Work { units, .. } => {
-                        (NativeChargeKind::Work, units)
+                let result = match request {
+                    filament_canonical::ReservationRequest::Work { .. } => {
+                        self.owner.borrow_mut().poll_key()
                     }
                     filament_canonical::ReservationRequest::Initialized { bytes, .. }
                     | filament_canonical::ReservationRequest::Capacity { bytes } => {
-                        (NativeChargeKind::Storage, bytes)
+                        self.owner.borrow_mut().reserve_key(bytes as u128)
                     }
                     _ => return Ok(()),
                 };
-                match self.owner.borrow_mut().charge(kind, amount as u128) {
+                match result {
                     Ok(()) => Ok(()),
                     Err(error) => {
                         *self.failure.borrow_mut() = Some(error);
@@ -2293,11 +2299,11 @@ impl KeyProvision for AccountedGraph<'_> {
     type Error = WireGraphError;
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn retain(&mut self, amount: u128) -> Result<(), Self::Error> {
-        self.charge(NativeChargeKind::Storage, amount)
+        self.reserve_key(amount)
     }
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn work(&mut self) -> Result<(), Self::Error> {
-        self.charge(NativeChargeKind::Work, 1)
+        self.poll_key()
     }
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn room<T>(&mut self, list: &mut Vec<T>) -> Result<(), Self::Error> {
@@ -2316,7 +2322,7 @@ impl KeyProvision for AccountedGraph<'_> {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn text(&mut self, value: &str) -> Result<String, Self::Error> {
         self.poll()?;
-        Ok(MeteredKey {
+        Ok(ReservedKey {
             ledger: &mut self.ledger,
             locus: graph_locus(),
         }
@@ -2325,7 +2331,7 @@ impl KeyProvision for AccountedGraph<'_> {
     #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn cache_room(&mut self, cache: &mut StructuralKeys) -> Result<(), Self::Error> {
         self.poll()?;
-        Ok(MeteredKey {
+        Ok(ReservedKey {
             ledger: &mut self.ledger,
             locus: graph_locus(),
         }
@@ -2339,7 +2345,7 @@ impl KeyProvision for AccountedGraph<'_> {
         ordinal: u64,
     ) -> Result<NodeKey, Self::Error> {
         self.poll()?;
-        Ok(MeteredKey {
+        Ok(ReservedKey {
             ledger: &mut self.ledger,
             locus: graph_locus(),
         }

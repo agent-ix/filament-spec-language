@@ -285,7 +285,7 @@ fn conformance_ancestor_limit_denies_the_next_edge_then_accepts_the_exact_bound(
         panic!("three-edge conformance must not return a verdict with only two edges")
     };
     assert_eq!(stop.limit_kind, NormalizationLimitKind::AncestorSteps);
-    assert_eq!((stop.limit, stop.consumed, stop.next_steps), (2, 2, 1));
+    assert_eq!((stop.limit, stop.actual), (2, 3));
     let mut exact =
         NormalizationSteps::new(ModelNormalizationLimits::default().with_ancestor_steps(3));
     assert_eq!(
@@ -305,27 +305,24 @@ fn conformance_ancestor_limit_denies_the_next_edge_then_accepts_the_exact_bound(
 /// charge on a concrete declaration, without producing an effective view.
 #[trace("NFR-012-M-1", "NFR-012-M-2", "NFR-012-M-3")]
 #[test]
-fn normalization_size_ceilings_refuse_at_their_typed_step_stages() {
+fn normalization_size_ceilings_refuse_at_their_named_limits() {
     let input = package(vec![object("Bounded", &[])]);
     let cases = [
         (
             NormalizationLimitKind::DeclarationRecords,
             "model.declaration_records",
-            "normalize.record",
         ),
         (
             NormalizationLimitKind::DerivationFacts,
             "model.derivation_facts",
-            "normalize.fact",
         ),
         (
             NormalizationLimitKind::EffectiveDeclarations,
             "model.effective_declarations",
-            "normalize.declaration",
         ),
     ];
 
-    for (expected_kind, expected_setting, expected_step_stage) in cases {
+    for (expected_kind, expected_setting) in cases {
         let mut limits = ModelNormalizationLimits::default();
         match expected_kind {
             NormalizationLimitKind::DeclarationRecords => limits.declaration_records = 0,
@@ -342,9 +339,8 @@ fn normalization_size_ceilings_refuse_at_their_typed_step_stages() {
             panic!("{expected_setting} ceiling must refuse without an effective view")
         };
         assert_eq!(stop.limit_kind, expected_kind);
-        assert_eq!((stop.limit, stop.consumed, stop.next_steps), (0, 0, 1));
+        assert_eq!((stop.limit, stop.actual), (0, 1));
         assert_eq!(stop.denial().setting().name(), expected_setting);
-        assert_eq!(stop.step_stage.as_str(), expected_step_stage);
     }
 }
 
@@ -382,14 +378,9 @@ fn dispatch_candidate_and_family_edge_ceilings_return_their_typed_stops() {
         NormalizationLimitKind::DispatchCandidates
     );
     assert_eq!(
-        (
-            candidate_stop.limit,
-            candidate_stop.consumed,
-            candidate_stop.next_steps
-        ),
-        (0, 0, 1)
+        (candidate_stop.limit, candidate_stop.actual),
+        (0, 1)
     );
-    assert_eq!(candidate_stop.step_stage.as_str(), "dispatch.candidate");
 
     let mut family =
         NormalizationSteps::new(ModelNormalizationLimits::default().with_family_steps(0));
@@ -403,15 +394,10 @@ fn dispatch_candidate_and_family_edge_ceilings_return_their_typed_stops() {
     };
     assert_eq!(family_stop.limit_kind, NormalizationLimitKind::FamilySteps);
     assert_eq!(
-        (
-            family_stop.limit,
-            family_stop.consumed,
-            family_stop.next_steps
-        ),
-        (0, 0, 1)
+        (family_stop.limit, family_stop.actual),
+        (0, 1)
     );
     assert_eq!(family_stop.denial().setting().name(), "model.family_steps");
-    assert_eq!(family_stop.step_stage.as_str(), "model.family-edge");
 }
 
 #[trace("FR-082-AC-3", "TC-220")]

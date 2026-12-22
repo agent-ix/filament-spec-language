@@ -43,7 +43,7 @@ impl VisitFunding for InputPreparation<'_> {
 
     #[implements("FR-940-AC-85")]
     fn begin(&mut self, form: &'static str) -> Result<NativeJoinLocus, Self::Failure> {
-        self.work(1)?;
+        self.poll()?;
         Ok(NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form,

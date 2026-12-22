@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Explicit facade for ADR-041 rank-1 domain model paths.
 
-/// Model-normalization limits, ordered charges and first-denial records.
+/// Model-normalization limits and named limit stops.
 pub mod accounting {
     pub use fsl_semantics_model::model::accounting::{
         ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
-        NormalizationLimitKind, NormalizationSteps, MODEL_NORMALIZATION_OWNER,
+        NormalizationLimitKind, NormalizationSteps,
     };
 }
 /// Admitted domain-package declarations indexed for native model linking.
@@ -243,11 +243,11 @@ pub mod population {
         admit_binding, admit_binding_bounded, admit_invocation, admit_invocation_bound,
         all_instances, decide_frame, lookup, AdmissionStage, AdmissionStepLimit,
         AdmissionLimitKind, AdmissionSteps, AdmissionOutcome, AllInstancesOutcome,
-        BoundedAdmissionOutcome, FrameCharge, FrameDecision, FrameDelta, FrameObject, FrameStop,
+        BoundedAdmissionOutcome, FrameVisit, FrameDecision, FrameDelta, FrameObject, FrameStop,
         InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
         MemberFieldValues, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
         PopulationId, PopulationMember, ReferenceKey, ReferenceSet, SubtypeClosureIncomplete,
-        TypedReference, ADMISSION_OWNER,
+        TypedReference,
     };
 }
 /// Resolution of aliased systems-model names against admitted effective declarations.

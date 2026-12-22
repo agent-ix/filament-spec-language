@@ -79,7 +79,7 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "analysis.retained_bytes",
     "certificate_check.max_certificate_edges",
     "certificate_check.max_certificate_bytes",
-    "certificate_check.max_stepsing_bytes",
+    "certificate_check.max_working_bytes",
     "certificate_check.max_rank",
     "schedule.max_demand_points",
     "hybrid.max_solver_steps",

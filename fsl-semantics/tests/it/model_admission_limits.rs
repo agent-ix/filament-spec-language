@@ -127,7 +127,7 @@ fn declaration_records_charge_only_top_level_declaration_records() {
                     NormalizationLimitKind::DeclarationRecords
                 );
                 assert_eq!(incomplete.limit, bound);
-                assert_eq!(incomplete.next_steps, bound + 1);
+                assert_eq!(incomplete.actual, u128::from(bound + 1));
             }
             other => panic!("expected a denied declaration_records charge, got {other:?}"),
         }
@@ -443,7 +443,7 @@ fn a_thousand_declarations_admit_at_the_default_and_refuse_typed_one_short() {
                 incomplete.limit_kind,
                 NormalizationLimitKind::DeclarationRecords
             );
-            assert_eq!((incomplete.limit, incomplete.next_steps), (1_005, 1_006));
+            assert_eq!((incomplete.limit, incomplete.actual), (1_005, 1_006));
             let denial = incomplete.denial();
             assert_eq!(
                 denial.setting(),

@@ -86,7 +86,7 @@ impl ModelCheckLimit {
             Self::IdentityInputBytes => "input_bytes",
             Self::CertificateMaxEdges => "max_certificate_edges",
             Self::CertificateMaxBytes => "max_certificate_bytes",
-            Self::CertificateMaxWorkingBytes => "max_stepsing_bytes",
+            Self::CertificateMaxWorkingBytes => "max_working_bytes",
             Self::CertificateMaxRank => "max_rank",
             Self::ValueCheckMaxCases | Self::ContractCheckMaxCases => "max_cases",
             Self::ScheduleMaxDemandPoints => "max_demand_points",
@@ -180,7 +180,7 @@ impl ModelCheckLimit {
             Self::IdentityInputBytes => "identity.input_bytes",
             Self::CertificateMaxEdges => "certificate_check.max_certificate_edges",
             Self::CertificateMaxBytes => "certificate_check.max_certificate_bytes",
-            Self::CertificateMaxWorkingBytes => "certificate_check.max_stepsing_bytes",
+            Self::CertificateMaxWorkingBytes => "certificate_check.max_working_bytes",
             Self::CertificateMaxRank => "certificate_check.max_rank",
             Self::ValueCheckMaxCases => "value_check.max_cases",
             Self::ContractCheckMaxCases => "contract_check.max_cases",
@@ -520,7 +520,7 @@ mod tests {
                 "certificate_check.max_certificate_bytes",
             ),
             ModelCheckLimit::CertificateMaxWorkingBytes => {
-                ("max_stepsing_bytes", "certificate_check.max_stepsing_bytes")
+                ("max_working_bytes", "certificate_check.max_working_bytes")
             }
             ModelCheckLimit::CertificateMaxRank => ("max_rank", "certificate_check.max_rank"),
         }

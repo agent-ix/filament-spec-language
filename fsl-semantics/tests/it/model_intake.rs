@@ -933,12 +933,7 @@ fn unit_intake_projection_visit_limit_returns_no_selected_models() {
     };
     assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
     assert_eq!(incomplete.limit, normalization_visits);
-    assert_eq!(incomplete.consumed, normalization_visits);
-    assert_eq!(incomplete.next_steps, 1);
-    assert_eq!(
-        incomplete.step_stage,
-        fsl_semantics::model::accounting::NormalizationStage::NormalizeDeclaration
-    );
+    assert_eq!(incomplete.actual, u128::from(normalization_visits) + 1);
 }
 
 fn original_document() -> (Value, Value, Value) {
@@ -1598,10 +1593,6 @@ fn normalization_respects_the_intake_declaration_record_bound() {
                 NormalizationLimitKind::DeclarationRecords
             );
             assert_eq!(incomplete.limit, 1);
-            assert_eq!(
-                incomplete.step_stage,
-                NormalizationStage::NormalizeRecord
-            );
         }
         other => panic!("expected Incomplete at normalize.record, got {other:?}"),
     }

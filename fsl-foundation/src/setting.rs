@@ -238,7 +238,7 @@ settings! {
     StorageBuilderBytes => "storage.builder_bytes", "S6a collection formation", LogicalStorage, Some(268_435_456);
     CertificateCheckMaxCertificateEdges => "certificate_check.max_certificate_edges", "certificate checkers", EdgeCount, Some(16_777_216);
     CertificateCheckMaxCertificateBytes => "certificate_check.max_certificate_bytes", "certificate checkers", InputBytes, Some(1_073_741_824);
-    CertificateCheckMaxWorkingBytes => "certificate_check.max_stepsing_bytes", "probability document writer/reader", InputBytes, Some(1_073_741_824);
+    CertificateCheckMaxWorkingBytes => "certificate_check.max_working_bytes", "probability document writer/reader", InputBytes, Some(1_073_741_824);
     CertificateCheckMaxRank => "certificate_check.max_rank", "exact reachability document writer", NodeCount, Some(9_007_199_254_740_991);
     ScheduleMaxDemandPoints => "schedule.max_demand_points", "schedulability analysis", NodeCount, Some(1_048_576);
     HybridMaxSolverSteps => "hybrid.max_solver_steps", "hybrid provider", StepBudget, Some(1_000_000);
@@ -763,7 +763,7 @@ mod tests {
             ("storage.builder_bytes", Some(268435456)),
             ("certificate_check.max_certificate_edges", Some(16777216)),
             ("certificate_check.max_certificate_bytes", Some(1073741824)),
-            ("certificate_check.max_stepsing_bytes", Some(1073741824)),
+            ("certificate_check.max_working_bytes", Some(1073741824)),
             ("certificate_check.max_rank", Some(9007199254740991)),
             ("schedule.max_demand_points", Some(1048576)),
             ("hybrid.max_solver_steps", Some(1000000)),

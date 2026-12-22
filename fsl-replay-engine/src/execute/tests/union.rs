@@ -11,7 +11,9 @@
 use std::cmp::Ordering;
 
 use filament_exact::{compare_keys, ValueLimits, Value, ValueType};
-use filament_semantic_value::supplied_stop::{SuppliedFailure, SuppliedLimitKind, SuppliedPhase};
+use filament_semantic_value::supplied_stop::{
+    AttemptedCount, SuppliedFailure, SuppliedLimitKind, SuppliedPhase,
+};
 use fsl_semantics::check::union_fixture as fixture;
 use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
@@ -185,7 +187,7 @@ fn a_ten_thousand_level_witness_tree_converts_and_is_bounded_by_occurrences() {
         let limit = stop.limit().expect("a limit stop");
         assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
         assert_eq!(limit.limit, 29_998);
-        assert_eq!(limit.next_steps, 29_999);
+        assert_eq!(limit.counter, AttemptedCount::Count(29_999));
     });
 }
 

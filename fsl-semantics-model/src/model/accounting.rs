@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `ModelNormalizationLimitsV1`: exact `u64` limits, named ordered charge
-//! points and the exact incomplete record for FR-150 normalization.
-//!
-//! Mirrors `crate::value::accounting`'s `Meter`/`StepStage`/`NormalizationStepLimit`
-//! shape (same atomic-first-denial semantics), over this rung's own,
-//! independent counter set — `ScalarLimitsV1` is A03's complete-value meter
-//! and is not reused here, per `value-accounting.md`: "These counters are
-//! independent of `ScalarLimitsV1`."
+//! `ModelNormalizationLimitsV1`: size and discrete visit limits, and the
+//! incomplete record for FR-150 normalization. These bounds belong to model
+//! normalization and are independent of the kernel's value limits.
 
 use filament_exact::{Cancel, CancelCause};
 
@@ -388,49 +383,27 @@ impl NormalizationStage {
     }
 }
 
-/// The exact incomplete record: `incomplete { limit_kind, limit, consumed,
-/// next_steps, step_stage }`.
+/// A named model limit and the count needed to continue.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct NormalizationStepLimit {
     /// First unavailable counter in `ModelNormalizationLimitsV1` field order.
     pub limit_kind: NormalizationLimitKind,
     /// That counter's configured limit.
     pub limit: u64,
-    /// That counter's consumed value before the denied charge.
-    pub consumed: u64,
-    /// The denied amount.
-    pub next_steps: u64,
-    /// The named point whose charge was denied.
-    pub step_stage: NormalizationStage,
+    /// The size or visit count needed to continue.
+    pub actual: u128,
 }
 
 impl NormalizationStepLimit {
-    /// This stop as the caller-budget denial FR-255 Behavior 1 describes
-    /// (`resource_exhausted`/`insufficient-next-charge`): the counter's
-    /// setting, effective limit, prior usage, the denied amount and the
-    /// charge point.
+    /// The named bound and the size or visit count that did not fit.
     pub fn denial(&self) -> fsl_foundation::diagnostic::BudgetDenial {
-        fsl_foundation::diagnostic::BudgetDenial::charge(
+        fsl_foundation::diagnostic::BudgetDenial::size(
             self.limit_kind.setting(),
             self.limit,
-            fsl_foundation::diagnostic::DeniedCharge {
-                owner: MODEL_NORMALIZATION_OWNER,
-                limit_kind: self.limit_kind.as_str(),
-                step_stage: self.step_stage.as_str(),
-                consumed: self.consumed,
-                next_steps: self.next_steps,
-            },
+            self.actual,
         )
     }
 }
-
-/// The owner of a `ModelNormalizationLimitsV1` charge: model normalization,
-/// and the conformance and dispatch walks that share its meter.
-pub const MODEL_NORMALIZATION_OWNER: fsl_foundation::diagnostic::BudgetOwner =
-    fsl_foundation::diagnostic::BudgetOwner {
-        stage: "model-normalization",
-        accounting_contract: "ModelNormalizationLimitsV1",
-    };
 
 /// One discrete model visit, optionally sizing one model-owned bound.
 pub(super) struct StepVisit {
@@ -529,14 +502,16 @@ impl NormalizationSteps {
         &self,
         kind: NormalizationLimitKind,
         next: u64,
-        point: NormalizationStage,
+        _point: NormalizationStage,
     ) -> NormalizationStepLimit {
         NormalizationStepLimit {
             limit_kind: kind,
             limit: kind.limit(&self.counters.limits),
-            consumed: self.consumed(kind),
-            next_steps: next,
-            step_stage: point,
+            actual: if kind.is_cumulative() {
+                u128::from(self.consumed(kind)) + u128::from(next)
+            } else {
+                u128::from(next)
+            },
         }
     }
 
@@ -599,43 +574,10 @@ mod tests {
 
     use super::*;
 
-    /// A production `NormalizationSteps` and `StepVisit` have no drop glue, so
-    /// they own no `Vec`, `Box` or `String`: the meter holds no per-charge
-    /// state however many charges it admits, and its admission count still
-    /// counts every one. Built only without `test-support` (`cargo test -p
-    /// fsl-semantics`, which `make ci` runs): with it, the meter keeps its
-    /// ordered charge log, which allocates.
-    #[cfg(not(feature = "test-support"))]
+    /// A denied visit leaves the named size bounds as they were.
     #[trace("TC-434")]
     #[test]
-    fn a_production_meter_owns_no_heap_memory_and_counts_every_charge() {
-        assert!(!std::mem::needs_drop::<Counters>());
-        assert!(!std::mem::needs_drop::<StepVisit>());
-        let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
-        let mut admitted = 0_u64;
-        for target in [1_u64, 1_000, 100_000] {
-            while admitted < target {
-                admitted += 1;
-                meter
-                    .visit(
-                        StepVisit::new(NormalizationStage::NormalizeFact)
-                            .size(NormalizationLimitKind::DerivationFacts, admitted),
-                    )
-                    .expect("an unlimited meter admits every charge");
-            }
-            assert_eq!(meter.admission_count(), target);
-            assert_eq!(
-                meter.consumed(NormalizationLimitKind::DerivationFacts),
-                target
-            );
-        }
-    }
-
-    /// A denied charge leaves every counter and the admission count as they
-    /// were.
-    #[trace("TC-434")]
-    #[test]
-    fn a_denied_charge_changes_nothing() {
+    fn a_denied_visit_changes_nothing() {
         let mut meter = NormalizationSteps::new(ModelNormalizationLimits {
             effective_declarations: 10,
             ..ModelNormalizationLimits::UNLIMITED
@@ -657,17 +599,13 @@ mod tests {
             NormalizationStepLimit {
                 limit_kind: NormalizationLimitKind::EffectiveDeclarations,
                 limit: 10,
-                consumed: 6,
-                next_steps: 11,
-                step_stage: NormalizationStage::NormalizeDeclaration,
+                actual: 11,
             }
         );
         assert_eq!(
             meter.consumed(NormalizationLimitKind::EffectiveDeclarations),
             6
         );
-        assert_eq!(meter.consumed(NormalizationLimitKind::Steps), 1);
-        assert_eq!(meter.admission_count(), 1);
     }
 
     /// A charge denied by the polled handle records the handle's cause, and a

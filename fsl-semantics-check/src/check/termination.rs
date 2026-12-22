@@ -193,9 +193,8 @@ fn recursive_components(members: &[TerminationSubject<'_>]) -> Components {
                 .collect()
         })
         .collect();
-    let mut meter = super::scc::Unmetered;
-    let components = super::scc::components(&edges, &mut meter)
-        .expect("unmetered SCC discovery has no failure source");
+    let components = super::scc::components(&edges, &mut super::scc::Unbounded)
+        .expect("SCC discovery over checked adjacency succeeds");
     let recursive = components
         .into_iter()
         .filter(|component| {

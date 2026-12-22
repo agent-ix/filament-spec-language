@@ -120,7 +120,7 @@ impl BarePackage<'_> {
         let mut preparation = InputPreparation::new(bounds, storage, locus);
         let budget = &mut preparation;
         crate::native_row::start(budget, locus.form)?;
-        budget.work(0)?;
+        budget.poll()?;
         let mut selected = Vec::new();
         for refinement in refinements {
             transition_work(budget)?;
@@ -274,7 +274,7 @@ fn transition_clause_locus() -> filament_contract_model::NativeJoinLocus {
 fn transition_work(
     budget: &mut InputPreparation<'_>,
 ) -> Result<(), ImportedClauseFailure> {
-    Ok(budget.work(1)?)
+    Ok(budget.poll()?)
 }
 
 #[implements("FR-630-AC-13")]
@@ -307,7 +307,7 @@ impl<'a> TransitionNodeIndex<'a> {
             let mut low = 0;
             let mut high = rows.len();
             while low < high {
-                budget.work(1)?;
+                budget.poll()?;
                 let middle = low + (high - low) / 2;
                 let order = crate::wire_id::compare_node_ids_native(
                     rows[middle].0,
@@ -321,7 +321,7 @@ impl<'a> TransitionNodeIndex<'a> {
                     high = middle;
                 }
             }
-            budget.work((rows.len() - low) as u128)?;
+            budget.poll()?;
             rows.insert(low, (&node.node_id, node));
         }
         Ok(Self { rows })
@@ -344,7 +344,7 @@ fn transition_node<'a>(
         .rows;
     let (mut low, mut high) = (0, rows.len());
     while low < high {
-        budget.work(1)?;
+        budget.poll()?;
         let middle = low + (high - low) / 2;
         let order = crate::wire_id::compare_node_ids_native(rows[middle].0, id, budget)
             .map_err(crate::input_preparation::InputPreparationFailure::from)?;
@@ -355,7 +355,7 @@ fn transition_node<'a>(
         }
     }
     if let Some((candidate, node)) = rows.get(low) {
-        budget.work(1)?;
+        budget.poll()?;
         if crate::wire_id::compare_node_ids_native(candidate, id, budget)
             .map_err(crate::input_preparation::InputPreparationFailure::from)?
             .is_eq()
@@ -658,7 +658,7 @@ fn transition_clause_row<'p>(
     let (mut first, mut end) = (0, rows.len());
     while first < end {
         let middle = first + (end - first) / 2;
-        budget.work(1)?;
+        budget.poll()?;
         let Some(candidate) = admitted
             .structural_key_with_budget(&rows[middle].declaration, budget, locus)
             .map_err(crate::input_preparation::InputPreparationFailure::from)?
@@ -675,7 +675,7 @@ fn transition_clause_row<'p>(
     }
     let mut selected: Option<&filament_contract_model::ClaimNameRow> = None;
     for row in &rows[first..] {
-        budget.work(1)?;
+        budget.poll()?;
         if !crate::wire_id::compare_node_ids_native(&row.declaration, id, budget)
             .map_err(crate::input_preparation::InputPreparationFailure::from)?
             .is_eq() {
@@ -687,10 +687,7 @@ fn transition_clause_row<'p>(
         let candidate = &row.declaration_region;
         if let Some(previous) = selected {
             let held = &previous.declaration_region;
-            budget.work(
-                1 + candidate.source.authority.len().min(held.source.authority.len()) as u128
-                    + candidate.source.identity.len().min(held.source.identity.len()) as u128,
-            )?;
+            budget.poll()?;
             if (&candidate.source.authority, &candidate.source.identity, candidate.start)
                 >= (&held.source.authority, &held.source.identity, held.start)
             {

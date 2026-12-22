@@ -226,7 +226,7 @@ impl SourceGraph {
             builder.item,
             builder.lattice_elapsed,
             builder.working_bytes.clone(),
-            builder.max_stepsing_bytes,
+            builder.max_working_bytes,
             None,
             builder.operations,
         )?;
@@ -253,7 +253,7 @@ impl SourceGraph {
         item: &'fund ItemExec<'fund>,
         lattice_elapsed: bool,
         working_bytes: Option<Rc<Cell<u64>>>,
-        max_stepsing_bytes: u64,
+        max_working_bytes: u64,
         admission: Option<N::Admission<'fund>>,
         operations: N,
     ) -> super::super::Step<Builder<'r, 'a, 'c, 'fund, N>> {
@@ -366,7 +366,7 @@ impl SourceGraph {
             working_bytes,
             caller_admission,
             source_clock_identities,
-            max_stepsing_bytes,
+            max_working_bytes,
             largest_key_bytes: 0,
         })
     }

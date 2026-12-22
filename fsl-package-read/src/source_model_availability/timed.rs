@@ -83,12 +83,12 @@ impl UnavailableSourceModels<'_> {
         keys: &WireGraph,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<bool, SourceModelInputReadError> {
-        preparation.work(1).map_err(InputPreparationFailure::from)?;
+        preparation.poll().map_err(InputPreparationFailure::from)?;
         let Some(supply) = self.package.supply() else {
             return Ok(false);
         };
         for row in supply.identities.source_objects() {
-            preparation.work(1).map_err(InputPreparationFailure::from)?;
+            preparation.poll().map_err(InputPreparationFailure::from)?;
             if !fsl_package_base::wire_id::compare_node_ids_native(
                 &row.structural_node,
                 &root.model,
@@ -129,12 +129,12 @@ impl UnavailableSourceModels<'_> {
             }));
         for node in members {
             preparation
-                .work(1)
+                .poll()
                 .map_err(BareTimedModelFailure::Stopped)?;
             let original = copy_id(preparation, 0, node)
                 .map_err(|original| BareTimedModelFailure::SourceInput(Box::new(original)))?;
             preparation
-                .storage(1, std::mem::size_of::<CheckedNodeId>() as u128)
+                .reserve_bytes(std::mem::size_of::<CheckedNodeId>() as u128)
                 .map_err(BareTimedModelFailure::Stopped)?;
             for previous in consumed.iter() {
                 for _ in 0..2 {

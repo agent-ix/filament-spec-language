@@ -339,7 +339,6 @@ mod tests {
         system: &super::super::ModelSystem<'_>,
         catalog: &fsl_package::ReferenceCatalog<'_>,
     ) {
-        use fsl_semantics::model::accounting::{NormalizationStage, NormalizationLimitKind};
         let owners = system.reference_normalized_models();
         assert!(std::ptr::eq(owners, catalog.snapshot_models().unwrap()));
         assert!(!catalog.declarations().is_empty());
@@ -352,16 +351,6 @@ mod tests {
                 .unwrap();
             assert!(std::ptr::eq(effective, declaration.effective()));
             assert!(std::ptr::eq(universe, declaration.universe()));
-            let before = owner.consumed(NormalizationLimitKind::Steps);
-            declaration
-                .normalization_owner()
-                .unwrap()
-                .charge_reference_work(NormalizationStage::ReferenceResult, 3)
-                .unwrap();
-            assert_eq!(
-                owner.consumed(NormalizationLimitKind::Steps),
-                before + 3
-            );
         }
     }
 

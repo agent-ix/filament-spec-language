@@ -251,11 +251,11 @@ impl ReaderProvision for PreparationCaller<'_> {
     }
     #[implements("FR-226-AC-13")]
     fn permit_allocation(&self, _requested: usize) -> Result<(), AdmissionStopped> {
-        self.admitted(|preparation| Ok(preparation.work(0).map_err(WireGraphPreparationError::from)?))
+        self.admitted(|preparation| Ok(preparation.poll().map_err(WireGraphPreparationError::from)?))
     }
     #[implements("FR-226-AC-13")]
     fn work(&self, _units: usize) -> Result<(), AdmissionStopped> {
-        self.admitted(|preparation| Ok(preparation.work(0).map_err(WireGraphPreparationError::from)?))
+        self.admitted(|preparation| Ok(preparation.poll().map_err(WireGraphPreparationError::from)?))
     }
     #[implements("FR-226-AC-13")]
     fn storage(&self, bytes: usize) -> Result<(), AdmissionStopped> {
@@ -720,7 +720,7 @@ pub(super) fn binders_with<'a>(
         crate::introduced_binders::reach_term_with(
             &mut |id: &CheckedNodeId, preparation: &mut InputPreparation<'_>| {
                 for node in &admitted.resolved_graph().nodes {
-                    preparation.work(0)?;
+                    preparation.poll()?;
                     if super::compare_node_ids(&node.node_id, id, preparation)?.is_eq() {
                         return Ok(Some(node));
                     }
@@ -734,7 +734,7 @@ pub(super) fn binders_with<'a>(
                 if let Some(wanted) = name {
                     // The name filter reads a Text-bearing name member;
                     // its payload is borrowed by the native reader.
-                    preparation.work(0)?;
+                    preparation.poll()?;
                     let Some(parameter) = super::super::parameter_name(
                         &node.body,
                         preparation.bounds(),
@@ -749,7 +749,7 @@ pub(super) fn binders_with<'a>(
                 }
                 let mut at = 0;
                 while at < found.len() {
-                    preparation.work(0)?;
+                    preparation.poll()?;
                     match super::compare_node_ids(&found[at].node_id, &node.node_id, preparation)? {
                         std::cmp::Ordering::Equal => return Ok(()),
                         std::cmp::Ordering::Greater => break,

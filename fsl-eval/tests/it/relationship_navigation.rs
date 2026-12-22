@@ -4,14 +4,10 @@
 //! relationship extents and population manifest, with `resolve` deciding
 //! each missing target as present, dangling or undecidable.
 //!
-//! Plan (QSL-795): the checker already types `r.role` to a `Navigate` node,
-//! but the evaluator refused it as `unknown_required_feature`. The evaluator
-//! must instead charge `model.navigate`, read the extent (`complete`,
-//! `targets`, `sources`), decide each target with `resolve` before charging
-//! its `collection.visit` (so a missing target decides before the count
-//! bound), and then bound, retain and return the multiplicity-determined
-//! value. One test per TC-1034 row; each asserts the typed outcome, the
-//! charged points in order, and the work and result units.
+//! The evaluator reads the extent (`complete`, `targets`, `sources`), decides
+//! each target with `resolve` before admitting the result's collection size,
+//! and then retains and returns the multiplicity-determined value. One test
+//! per TC-1034 row asserts the typed outcome.
 
 use crate::support::route;
 use filament_checked::key::DeclarationKey;

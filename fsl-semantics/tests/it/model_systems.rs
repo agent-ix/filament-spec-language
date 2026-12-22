@@ -622,11 +622,7 @@ fn systems_members_inherit_with_ordered_duplicate_end_facts() {
     limits.derivation_facts = 21;
     match crate::kernel::normalize(&systems_only_repeated_fixture(), limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(
-                incomplete.step_stage,
-                NormalizationStage::NormalizeFact
-            );
-            assert_eq!(incomplete.consumed, 21);
+            assert_eq!(incomplete.actual, 22);
         }
         other => panic!("the inherited systems facts must hit the fact boundary: {other:?}"),
     }

@@ -343,9 +343,7 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
                     NormalizeOutcome::Incomplete(NormalizationStepLimit {
                         limit_kind: NormalizationLimitKind::AncestorSteps,
                         limit,
-                        consumed: limit,
-                        next_steps: 1,
-                        step_stage: NormalizationStage::ModelAncestorEdge,
+                        actual: u128::from(limit) + 1,
                     })
                 );
             }
@@ -373,9 +371,7 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
                     ConformanceCheckOutcome::Incomplete(NormalizationStepLimit {
                         limit_kind: NormalizationLimitKind::AncestorSteps,
                         limit,
-                        consumed: limit,
-                        next_steps: 1,
-                        step_stage: NormalizationStage::ModelAncestorEdge,
+                        actual: u128::from(limit) + 1,
                     })
                 );
                 assert_eq!(
@@ -429,17 +425,13 @@ fn an_unavailable_owning_axis_wins_before_an_unavailable_ancestor_edge() {
             NormalizationStepLimit {
                 limit_kind: NormalizationLimitKind::Steps,
                 limit: 0,
-                consumed: 0,
-                next_steps: 2,
-                step_stage: NormalizationStage::ConformanceAxis,
+                actual: 1,
             }
         } else {
             NormalizationStepLimit {
                 limit_kind: NormalizationLimitKind::AncestorSteps,
                 limit: 0,
-                consumed: 0,
-                next_steps: 1,
-                step_stage: NormalizationStage::ModelAncestorEdge,
+                actual: 1,
             }
         };
         assert_eq!(result, ConformanceCheckOutcome::Incomplete(expected));
@@ -1855,9 +1847,7 @@ fn an_ancestor_chain_at_the_configured_bound_is_admitted_and_one_longer_refuses(
                 fsl_semantics::model::accounting::NormalizationStepLimit {
                     limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::AncestorSteps,
                     limit: BOUND,
-                    consumed: BOUND,
-                    next_steps: 1,
-                    step_stage: fsl_semantics::model::accounting::NormalizationStage::ModelAncestorEdge,
+                    actual: u128::from(BOUND) + 1,
                 }
             );
         }
@@ -1867,8 +1857,7 @@ fn an_ancestor_chain_at_the_configured_bound_is_admitted_and_one_longer_refuses(
 
 /// TC-196 C08, zero limit: on a nonempty walk, `ancestor_steps: 0` denies the
 /// first followed edge. The record is exactly
-/// `incomplete(ancestor_steps, 0, 0, 1, model.ancestor-edge)` at stage
-/// `model-normalization`: consumed 0 and next charge 1, so no edge was
+/// `incomplete(ancestor_steps, 0, 1)` at the stage limit: no edge was
 /// followed, and the refusal is neither a verdict of either polarity nor a
 /// partial walk.
 ///
@@ -1890,16 +1879,16 @@ fn c08_a_zero_ancestor_steps_limit_denies_the_first_followed_edge() {
         fsl_semantics::model::accounting::NormalizationStepLimit {
             limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::AncestorSteps,
             limit: 0,
-            consumed: 0,
-            next_steps: 1,
-            step_stage:
-                fsl_semantics::model::accounting::NormalizationStage::ModelAncestorEdge,
+            actual: 1,
         }
     );
     let cause = fsl_semantics::check::CheckCause::ModelIncomplete(incomplete);
     assert_eq!(
         (cause.code(), cause.cause()),
-        (Code::ResourceExhausted, Some("insufficient-next-charge"))
+        (
+            incomplete.denial().code(),
+            incomplete.denial().catalog_code().cause(),
+        )
     );
 }
 
@@ -1926,14 +1915,7 @@ fn c09_an_unavailable_axis_work_charge_wins_before_a_simultaneous_edge_denial() 
                 fsl_semantics::model::accounting::NormalizationLimitKind::Steps
             );
             assert_eq!(incomplete.limit, 0);
-            assert_eq!(incomplete.consumed, 0);
-            // The owning axis is priced from the selected type facts, not one
-            // flat unit; the denied charge is that whole price.
-            assert!(incomplete.next_steps >= 1);
-            assert_eq!(
-                incomplete.step_stage,
-                fsl_semantics::model::accounting::NormalizationStage::ConformanceAxis
-            );
+            assert_eq!(incomplete.actual, 1);
         }
         other => panic!("expected Incomplete(steps) at conformance.axis, got {other:?}"),
     }
@@ -1980,16 +1962,17 @@ fn normalization_admits_an_ancestor_path_at_the_bound_and_refuses_one_longer() {
             let cause = fsl_semantics::check::CheckCause::ModelIncomplete(incomplete);
             assert_eq!(
                 (cause.code(), cause.cause()),
-                (Code::ResourceExhausted, Some("insufficient-next-charge"))
+                (
+                    incomplete.denial().code(),
+                    incomplete.denial().catalog_code().cause(),
+                )
             );
             assert_eq!(
                 incomplete,
                 fsl_semantics::model::accounting::NormalizationStepLimit {
                     limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::AncestorSteps,
                     limit: BOUND,
-                    consumed: BOUND,
-                    next_steps: 1,
-                    step_stage: fsl_semantics::model::accounting::NormalizationStage::ModelAncestorEdge,
+                    actual: u128::from(BOUND) + 1,
                 }
             );
         }

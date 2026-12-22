@@ -769,15 +769,12 @@ impl RunRefusal {
             Self::PopulationIncomplete {
                 position,
                 incomplete,
-            } => object(json!({
-                "position": position,
-                "limit_kind": incomplete.limit_kind.as_str(),
-                "limit": incomplete.limit,
-                "setting": incomplete.limit_kind.setting().name(),
-                "consumed": incomplete.consumed,
-                "next_steps": incomplete.next_steps,
-                "step_stage": incomplete.step_stage.as_str(),
-            })),
+            } => {
+                let denial = incomplete.denial();
+                let mut fields = denial.catalog_fields();
+                fields.insert("position", position.to_string());
+                object(json!(fields))
+            }
             Self::Admission { position, refusal } => match &refusal.cause {
                 ModelRefusalCause::ForeignUniverse {
                     actual, expected, ..
@@ -2116,14 +2113,14 @@ fn bind_snapshot_population_views<'a>(
         model_identity: view.model_selection().identity.clone(),
         members: documents,
     };
-    let mut meter = AdmissionSteps::new(admission_limits);
+    let mut admission = AdmissionSteps::new(admission_limits);
     let binding = match admit_binding(
         view,
         &document,
         &key,
         GeneralizationClosure::Closed,
         maximum,
-        &mut meter,
+        &mut admission,
         exec.bounds(),
         exec.storage().budget(),
     ) {

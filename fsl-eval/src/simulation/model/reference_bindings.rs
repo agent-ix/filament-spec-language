@@ -795,7 +795,7 @@ fn literal_admission_failure(
 }
 
 /// One literal resolution under the caller's policy ledger: every query is
-/// metered and every copy is bounded.
+/// cancellation-polled and every copy is bounded.
 struct Preparation<'b, 'm>(
     &'b fsl_eval_kernel::policy_budget::Budget<'m, crate::automaton::PolicyStateError>,
 );

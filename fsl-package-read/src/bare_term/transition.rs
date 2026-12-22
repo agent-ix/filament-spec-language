@@ -31,7 +31,7 @@ impl BarePackage<'_> {
         if rows.is_empty() {
             return Ok(());
         }
-        budget.work(0)?;
+        budget.poll()?;
         if !world.belongs_to(self) || !graph.belongs_to(self.package()) {
             return Err(super::fault("transition-clause-preparation-belongs-to-package").into());
         }
@@ -112,7 +112,7 @@ fn state_claim_sites<'a>(
 ) -> Result<Vec<StateClaimSite<'a>>, ImportedClauseFailure> {
     let mut sites = Vec::new();
     for entry in admitted.source_map() {
-        budget.work(1)?;
+        budget.poll()?;
         if entry.role != CheckedOccurrenceRole::Claim
             || admitted
                 .node_kind_with_budget(&entry.node_id, budget, locus)
@@ -138,7 +138,7 @@ fn state_claim_rank(
     // followed by the count of earlier claim regions in that same source.
     let mut own: Option<&CheckedSourceRegion> = None;
     for &(candidate, region) in sites {
-        budget.work(1)?;
+        budget.poll()?;
         let order = crate::wire_id::compare_node_ids_native(candidate, id, budget)
             .map_err(InputPreparationFailure::from)?;
         if order.is_eq() && own.is_none_or(|previous| region.start < previous.start) {
@@ -150,14 +150,7 @@ fn state_claim_rank(
     };
     let mut rank = 0;
     for &(_, region) in sites {
-        budget.work(
-            1 + region
-                .source
-                .authority
-                .len()
-                .min(own.source.authority.len()) as u128
-                + region.source.identity.len().min(own.source.identity.len()) as u128,
-        )?;
+        budget.poll()?;
         if region.source == own.source && region.start < own.start {
             rank += 1;
         }

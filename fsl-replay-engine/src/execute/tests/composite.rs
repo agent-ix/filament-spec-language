@@ -245,9 +245,8 @@ fn occurrence_boundary(fixture: &Fixture, value: &WitnessValue) -> (u64, ReplayR
 /// FR-098-AC-9 (TC-906): a request whose `value_occurrences` is one below
 /// the argument's occurrence count makes no call and settles `inconclusive`
 /// with cause `NoValue`, carrying the conversion-phase pre-call limit that
-/// names the counter, its configured value and the count reached (and no
-/// kernel charge point); raised to fit, the
-/// replay runs and its charges equal those of an unlimited request.
+/// names the limit, its configured bound and the count reached. Raised to
+/// fit, the replay runs.
 #[trace("TC-906", "FR-098-AC-9")]
 #[test]
 fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
@@ -260,7 +259,7 @@ fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
     assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
     assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
     assert_eq!(limit.limit, fits - 1);
-    assert_eq!(limit.next_steps, fits, "the count reached");
+    assert_eq!(limit.counter, AttemptedCount::Count(fits));
     assert_eq!(below.category(), Category::Incomplete);
     assert!(matches!(
         below.disagreement(),
@@ -448,7 +447,7 @@ fn tc_906_a_decimal_magnitude_scale_stops_at_the_request_limit() {
         filament_semantic_value::supplied_stop::SuppliedLimitKind::ScaleExpansion
     );
     assert_eq!(limit.limit, 64);
-    assert_eq!(limit.next_steps, 1_000_000_000);
+    assert_eq!(limit.counter, AttemptedCount::Count(1_000_000_000));
 }
 
 /// Run `body` on a thread with a 512 KiB stack.

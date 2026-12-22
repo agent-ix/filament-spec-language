@@ -8,7 +8,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_eval::context::EvalContext;
 use fsl_forms::{ClauseTextRefusal, CLAUSE_TEXT_OFFSET};
 use fsl_foundation::diagnostic::Diagnostic;
-use fsl_foundation::diagnostic::{StageFailure, StageWork, Staged};
+use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::{Code, Source, SourceIdentity, Span};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
@@ -180,7 +180,6 @@ pub fn check_fences<W: super::SourceWriter>(
         request.alias,
     );
     let mut report = FenceReport { fences: Vec::new() };
-    let mut work = StageWork::default();
     for artifact in request.inventory {
         if cancel.poll() {
             if let Some(cause) = cancel.cause() {
@@ -237,10 +236,7 @@ pub fn check_fences<W: super::SourceWriter>(
                     limits.spine.source,
                     cancel,
                 ) {
-                    Ok(parsed) => {
-                        add_work(&mut work, parsed.work());
-                        parsed.into_value()
-                    }
+                    Ok(parsed) => parsed.into_value(),
                     Err(failure) => {
                         if let Some(terminal) = whole_failure_ref(&failure) {
                             return Err(terminal);
@@ -266,10 +262,7 @@ pub fn check_fences<W: super::SourceWriter>(
                     cancel,
                 );
                 let parsed_clause = match parsed_clause {
-                    Ok(parsed) => {
-                        add_work(&mut work, parsed.work());
-                        parsed.into_value()
-                    }
+                    Ok(parsed) => parsed.into_value(),
                     Err(failure) => {
                         if let Some(terminal) = whole_failure_ref(&failure) {
                             return Err(terminal);
@@ -321,7 +314,6 @@ pub fn check_fences<W: super::SourceWriter>(
                     clause.body,
                 ) {
                     Ok(models) => {
-                        add_work(&mut work, models.work());
                         let Some(models) = models.into_value() else {
                             report.fences.push(missing_owner_result(
                                 report.fences.len(),
@@ -363,9 +355,6 @@ pub fn check_fences<W: super::SourceWriter>(
                         ctx.builder(),
                     ),
                 );
-                if let Ok(checked) = &checked {
-                    add_work(&mut work, checked.work());
-                }
                 if let Err(failure) = &checked {
                     if let Some(terminal) = whole_failure_ref(failure) {
                         return Err(terminal);
@@ -425,7 +414,7 @@ pub fn check_fences<W: super::SourceWriter>(
             Ok(())
         })?;
     }
-    Ok(Staged::new(report).with_work(work))
+    Ok(Staged::new(report))
 }
 
 /// Run offset translation only after extraction returned verified fence maps.
@@ -622,16 +611,6 @@ fn whole_failure_ref(
         StageFailure::Fault(fault) => Some(StageFailure::Fault(fault.clone())),
         StageFailure::Refused(_) | StageFailure::RefusedWithPayload(_, _) => None,
     }
-}
-
-#[implements("FR-355-AC-6")]
-fn add_work(total: &mut StageWork, stage: StageWork) {
-    total.s1 = total.s1.saturating_add(stage.s1);
-    total.s2 = total.s2.saturating_add(stage.s2);
-    total.i1 = total.i1.saturating_add(stage.i1);
-    total.s3 = total.s3.saturating_add(stage.s3);
-    total.s4 = total.s4.saturating_add(stage.s4);
-    total.e4 = total.e4.saturating_add(stage.e4);
 }
 
 #[cfg(test)]

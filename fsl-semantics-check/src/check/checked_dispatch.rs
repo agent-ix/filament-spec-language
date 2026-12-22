@@ -1600,26 +1600,20 @@ mod tests {
                     model_refusal.cause,
                     ModelRefusalCause::family_steps(original.clone(), limit)
                 );
-                // FR-302-AC-5 and FSpec FR-150-AC-11: the S3 refusal is a
-                // denied one-edge charge, `resource_exhausted`/
-                // `insufficient-next-charge`, with the charge record.
+                // FR-302-AC-5 and FR-255-AC-1/AC-9: S3 names the reached edge
+                // bound and the number of edges needed.
                 let code = model_refusal.catalog_code();
-                assert_eq!(code.code(), "resource_exhausted");
-                assert_eq!(code.cause(), "insufficient-next-charge");
+                assert_eq!(code.code(), "stage_limit_exceeded");
+                assert_eq!(code.cause(), "edge-count-exceeded");
                 let fields = model_refusal
                     .cause
                     .catalog_fields()
-                    .expect("a denied charge carries its record");
+                    .expect("a reached bound carries its record");
                 let field = |name: &str| fields[name].clone();
                 assert_eq!(field("setting"), "model.family_steps");
-                assert_eq!(field("limit"), limit.to_string());
+                assert_eq!(field("kind"), "edge-count-exceeded");
+                assert_eq!(field("bound"), limit.to_string());
                 assert_eq!(field("actual"), (limit + 1).to_string());
-                assert_eq!(field("limit_kind"), "family_steps");
-                assert_eq!(field("consumed"), limit.to_string());
-                assert_eq!(field("next_steps"), "1");
-                assert_eq!(field("step_stage"), "model.family-edge");
-                assert_eq!(field("stage"), "model-normalization");
-                assert_eq!(field("accounting_contract"), "ModelNormalizationLimitsV1");
             }
             other => panic!("expected FamilyStepsExceeded, got {other:?}"),
         }

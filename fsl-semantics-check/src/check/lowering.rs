@@ -4765,7 +4765,7 @@ impl<'a> Lowering<'a> {
         // every draft outside a component before the component.
         let unresolved = |location: &Location| fault(location, KeyFault::UnresolvedDraft);
         let components =
-            strongly_connected_metered(&edges, |node| poll(self.exec, &drafts[node].location))?;
+            strongly_connected_with_poll(&edges, |node| poll(self.exec, &drafts[node].location))?;
         for component in components {
             let members: Vec<PlaceholderId> = component.iter().map(|at| handles[*at]).collect();
             let member_set: HashSet<PlaceholderId> = members.iter().copied().collect();
@@ -9249,17 +9249,15 @@ pub(crate) fn dependency_order(
 /// algorithm, with an explicit stack), each component after every
 /// component it has an edge to.
 pub(super) fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let mut meter = super::scc::Unmetered;
-    super::scc::components(edges, &mut meter)
-        .expect("unmetered SCC discovery has no failure source")
+    super::scc::components(edges, &mut super::scc::Unbounded)
+        .expect("SCC discovery over checked adjacency succeeds")
 }
 
-/// The strongly-connected components of `edges`, charging one unit for
-/// each discovered vertex and each examined edge. `charge` receives the
-/// source vertex whose work is about to be performed.
-fn strongly_connected_metered(
+/// The strongly connected components of `edges`, polling at each root and
+/// examined edge with the corresponding source vertex.
+fn strongly_connected_with_poll(
     edges: &[Vec<usize>],
-    mut charge: impl FnMut(usize) -> Result<(), SemanticCheckRefusal>,
+    mut poll: impl FnMut(usize) -> Result<(), SemanticCheckRefusal>,
 ) -> Result<Vec<Vec<usize>>, SemanticCheckRefusal> {
     struct LoweringStepBound<F>(F);
 
@@ -9269,27 +9267,21 @@ fn strongly_connected_metered(
     {
         type Error = SemanticCheckRefusal;
 
-        fn charge(
-            &mut self,
-            kind: super::scc::ChargeKind,
-            amount: u128,
-            row: Option<usize>,
-        ) -> Result<(), Self::Error> {
-            if matches!(
-                kind,
-                super::scc::ChargeKind::WorkRootVisit | super::scc::ChargeKind::WorkEdge
-            ) {
-                let row = row.unwrap_or(0);
-                for _ in 0..amount {
-                    (self.0)(row)?;
-                }
-            }
+        fn poll(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn visit(&mut self, row: usize) -> Result<(), Self::Error> {
+            (self.0)(row)
+        }
+
+        fn reserve_entries(&mut self, _amount: u128) -> Result<(), Self::Error> {
             Ok(())
         }
     }
 
-    let mut meter = LoweringStepBound(&mut charge);
-    super::scc::components(edges, &mut meter).map_err(lowering_scc_error)
+    let mut provision = LoweringStepBound(&mut poll);
+    super::scc::components(edges, &mut provision).map_err(lowering_scc_error)
 }
 
 include!("lowering/scc_error.rs");

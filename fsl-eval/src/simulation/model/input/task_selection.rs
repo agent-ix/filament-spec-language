@@ -101,13 +101,13 @@ impl<'a> ModelCheckInput<'a> {
     > {
         let mut selected = None;
         for sets in self.task_sets {
-            context.work(1)?;
+            context.poll()?;
             for claim in sets.claims() {
-                context.work(1)?;
+                context.poll()?;
                 if claim.occurrence() != occurrence.origin().ordinal() {
                     continue;
                 }
-                context.work(occurrence.origin().role().as_str().len() as u128 + 6)?;
+                context.poll()?;
                 if occurrence.origin().role().as_str() != "claim" {
                     continue;
                 }
@@ -123,7 +123,7 @@ impl<'a> ModelCheckInput<'a> {
                 {
                     continue;
                 }
-                context.work(1)?;
+                context.poll()?;
                 if !matches!(
                     claim.claim(),
                     filament_checked::model::task::ScheduleClaim::Schedulable(_)
@@ -135,9 +135,7 @@ impl<'a> ModelCheckInput<'a> {
                 }
                 let mut task_set = None;
                 for candidate in sets.task_sets() {
-                    context.work(
-                        1 + candidate.name().len() as u128 + claim.task_set().len() as u128,
-                    )?;
+                    context.poll()?;
                     if candidate.name() == claim.task_set() {
                         task_set = Some(candidate);
                         break;
@@ -148,19 +146,12 @@ impl<'a> ModelCheckInput<'a> {
                 };
                 let mut first: Option<&filament_checked::model::task::CheckedRelease> = None;
                 for release in sets.releases() {
-                    context.work(
-                        1 + release.task_set().len() as u128 + task_set.name().len() as u128,
-                    )?;
+                    context.poll()?;
                     if release.task_set() != task_set.name() {
                         continue;
                     }
                     if let Some(held) = first {
-                        context.work(
-                            1 + held.operation().model().len() as u128
-                                + release.operation().model().len() as u128
-                                + held.operation().key().package.len() as u128
-                                + release.operation().key().package.len() as u128,
-                        )?;
+                        context.poll()?;
                         if held.operation().model() != release.operation().model()
                             || held.operation().key().package != release.operation().key().package
                         {
@@ -173,7 +164,7 @@ impl<'a> ModelCheckInput<'a> {
                 let Some(first) = first else {
                     return Ok(None);
                 };
-                context.storage(5, 0)?;
+                context.reserve_bytes(0)?;
                 selected = Some((sets, claim, task_set, first));
             }
         }
@@ -223,7 +214,7 @@ impl<'p> PackageModelInput<'p> {
             },
         );
         for (at, (identity, held_ordinal)) in self.task_input_identities.iter().enumerate() {
-            context.work(1)?;
+            context.poll()?;
             if *held_ordinal != ordinal
                 || !fsl_package_base::wire_id::compare_node_ids_native(
                     identity,
@@ -234,7 +225,7 @@ impl<'p> PackageModelInput<'p> {
             {
                 continue;
             }
-            context.work(1)?;
+            context.poll()?;
             let Some(sets) = self.task_sets.get(at) else {
                 return Ok(None);
             };
@@ -244,25 +235,20 @@ impl<'p> PackageModelInput<'p> {
             let [task_set] = sets.task_sets() else {
                 return Ok(None);
             };
-            context.work(1 + task_set.name().len() as u128 + claim.task_set().len() as u128)?;
+            context.poll()?;
             if task_set.name() != claim.task_set() {
                 return Ok(None);
             }
             let mut first = None;
             for release in sets.releases() {
                 context
-                    .work(1 + release.task_set().len() as u128 + task_set.name().len() as u128)?;
+                    .poll()?;
                 if release.task_set() != task_set.name() {
                     continue;
                 }
                 if let Some(held) = first {
                     let held: &filament_checked::model::task::CheckedRelease = held;
-                    context.work(
-                        1 + held.operation().model().len() as u128
-                            + release.operation().model().len() as u128
-                            + held.operation().key().package.len() as u128
-                            + release.operation().key().package.len() as u128,
-                    )?;
+                    context.poll()?;
                     if held.operation().model() != release.operation().model()
                         || held.operation().key().package != release.operation().key().package
                     {
@@ -273,7 +259,7 @@ impl<'p> PackageModelInput<'p> {
                 }
             }
             if let Some(first) = first {
-                context.storage(5, 0)?;
+                context.reserve_bytes(0)?;
                 return Ok(Some((sets, claim, task_set, first)));
             }
             return Ok(None);
