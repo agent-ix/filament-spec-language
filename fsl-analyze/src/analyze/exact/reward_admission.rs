@@ -175,6 +175,9 @@ pub(super) fn claim_subject_error(
     error: super::claim_subject::ClaimSubjectError,
 ) -> ProbabilityDocumentError {
     match error {
+        super::claim_subject::ClaimSubjectError::Graph(
+            error @ ExactProbabilityGraphError::UnsupportedBinding,
+        ) => ProbabilityDocumentError::Graph(error),
         super::claim_subject::ClaimSubjectError::Graph(error) => error.into(),
         super::claim_subject::ClaimSubjectError::Stopped(record) => {
             ProbabilityDocumentError::Stopped(record)
