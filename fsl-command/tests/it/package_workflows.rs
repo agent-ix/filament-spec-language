@@ -174,7 +174,7 @@ fn run_with_negotiation(
     package: bool,
     member: Value,
     limits: &BTreeMap<Setting, u64>,
-    negotiation: &dyn fsl_analyze::analyze::document::Negotiate,
+    negotiation: &mut dyn fsl_analyze::analyze::document::Negotiate,
 ) -> (u8, Value) {
     let mut body = member;
     body["models"] = models();

@@ -625,7 +625,7 @@ fn package_route_ctx<'a>(
 #[implements("FR-1051-AC-43")]
 fn run_package_with<R>(
     selection: PackageSelection,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -1617,7 +1617,7 @@ pub(super) fn read_certification_override(
 /// `analyze` refusal document.
 pub fn analyze(
     path: &Path,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     analyze_with_limits(
@@ -1638,7 +1638,7 @@ pub fn analyze_with_limits(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     analyze_with_providers_and_limits(
@@ -1668,7 +1668,7 @@ pub fn analyze_with_limits(
 /// repeats a registered `BackendId`, before any item runs.
 pub fn analyze_with_providers(
     path: &Path,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -1696,7 +1696,7 @@ pub fn analyze_with_providers_and_limits(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -1732,7 +1732,7 @@ pub fn with_analyze_execution<R>(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -1924,7 +1924,7 @@ pub(super) fn run_prove(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -2147,7 +2147,7 @@ fn run_input_with<R>(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,

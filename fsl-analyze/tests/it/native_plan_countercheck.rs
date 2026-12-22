@@ -39,7 +39,7 @@ fn execute_plan(
     document: &VerificationPlan,
     inputs: &PlanInputs<'_>,
     engines: &Engines,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
 ) -> Result<fsl_foundation::diagnostic::Staged<PlanOutcome>, StageFailure<PlanRefusal>> {

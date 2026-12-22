@@ -50,7 +50,7 @@ fn invalid_report(reason: impl Into<String>) -> FlowAnalyzeError {
 #[ix_trace_rs::string_edge]
 pub fn analyze_flow_report(
     report_bytes: &[u8],
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<RunResult, FlowAnalyzeError> {
     let generated = fsl_model_intake::flow_report::lower(report_bytes)
@@ -60,7 +60,7 @@ pub fn analyze_flow_report(
 
 fn run_generated(
     generated: &fsl_model_intake::flow_report::FlowArtifacts,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<RunResult, FlowAnalyzeError> {
     let workspace = Workspace::new()?;

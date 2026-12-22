@@ -229,7 +229,7 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
         let cancel = phase.cancel();
         phase.with_overrides(|overrides| {
             let trigger = CancelAtNegotiation(&cancel);
-            let negotiation: &dyn fsl_analyze::analyze::document::Negotiate =
+            let negotiation: &mut dyn fsl_analyze::analyze::document::Negotiate =
                 if phase == Phase::During {
                     &trigger
                 } else {

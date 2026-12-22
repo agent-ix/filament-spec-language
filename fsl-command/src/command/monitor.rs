@@ -1445,7 +1445,7 @@ fn file_lines(intake: &mut super::Intake<'_>, path: Option<&str>) -> Result<Vec<
 pub struct MonitorProviders<'a> {
     /// The caller's negotiator, the one `analyze_with_providers` and
     /// `command::run` take (FR-961).
-    pub negotiate: &'a dyn Negotiate,
+    pub negotiate: &'a mut dyn Negotiate,
     /// The driver's started process providers, each its `Process`
     /// descriptor and transport.
     pub providers: Vec<Engine>,

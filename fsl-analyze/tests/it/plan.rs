@@ -29,7 +29,7 @@ mod review_controls;
 
 fn execute_plan(
     package: &fsl_package::CheckedPackage, document: &VerificationPlan,
-    inputs: &PlanInputs<'_>, engines: &Engines, negotiate: &dyn Negotiate,
+    inputs: &PlanInputs<'_>, engines: &Engines, negotiate: &mut dyn Negotiate,
     limits: &AnalyzeLimits, cancel: &Cancel,
 ) -> Result<fsl_foundation::diagnostic::Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
     let plan = ResolvedPlan::admit(PlanPackage::Source(package), document, limits, cancel)?;

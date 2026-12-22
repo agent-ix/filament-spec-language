@@ -3409,7 +3409,7 @@ pub struct RunRequest<'a> {
     pub overrides: RequestOverrides<'a>,
     /// Negotiates each requirement item before a provider is called. Read by a
     /// run only; [`prepare_run`] and an export require it and never consult it.
-    pub negotiate: &'a dyn Negotiate,
+    pub negotiate: &'a mut dyn Negotiate,
     /// Providers registered beside the starting registry. Read by a run only.
     pub providers: Vec<fsl_analyze::analyze::Engine>,
     /// The starting registry and the limits every provider request carries.
@@ -3435,7 +3435,7 @@ pub struct RunRequest<'a> {
 impl<'a> RunRequest<'a> {
     /// The run of the request at `path` with the default byte ceilings and
     /// provider options, no override or provider, and no cancel handle.
-    pub fn new(path: &'a Path, negotiate: &'a dyn Negotiate) -> Self {
+    pub fn new(path: &'a Path, negotiate: &'a mut dyn Negotiate) -> Self {
         Self {
             path,
             limits: RunLimits::default(),
@@ -3698,7 +3698,7 @@ fn run_with_deadline(
 
 /// How a run settles its call's requirement items (FR-961).
 struct Settlement<'a> {
-    negotiate: &'a dyn Negotiate,
+    negotiate: &'a mut dyn Negotiate,
     providers: Vec<fsl_analyze::analyze::Engine>,
     options: &'a ProviderOptions,
     cancel: &'a filament_exact::Cancel,

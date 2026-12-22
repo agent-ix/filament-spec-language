@@ -504,7 +504,7 @@ pub struct TransferRouteInput<'a> {
     /// Effective certification policy.
     certification: CertificationPolicy,
     /// Analyzer negotiation supplied by the command edge.
-    negotiate: &'a dyn Negotiate,
+    negotiate: &'a mut dyn Negotiate,
     /// Cancellation token for this request.
     cancel: &'a Cancel,
 }
@@ -529,7 +529,7 @@ impl<'a> TransferRouteInput<'a> {
         limits: &'a fsl_replay::CallerLimits,
         engines: &'a Engines,
         certification: CertificationPolicy,
-        negotiate: &'a dyn Negotiate,
+        negotiate: &'a mut dyn Negotiate,
         cancel: &'a Cancel,
     ) -> Self {
         Self {
@@ -651,7 +651,7 @@ pub struct TransferExecutionInput<'a> {
     /// Effective certification policy for the selected profile.
     certification: CertificationPolicy,
     /// Analyzer negotiation supplied by the command edge.
-    negotiate: &'a dyn Negotiate,
+    negotiate: &'a mut dyn Negotiate,
     /// Cancellation token for this request.
     cancel: &'a Cancel,
 }
@@ -675,7 +675,7 @@ impl<'a> TransferExecutionInput<'a> {
         engines: &'a Engines,
         limits: AnalyzeLimits,
         certification: CertificationPolicy,
-        negotiate: &'a dyn Negotiate,
+        negotiate: &'a mut dyn Negotiate,
         cancel: &'a Cancel,
     ) -> Self {
         Self {

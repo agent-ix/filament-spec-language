@@ -31,7 +31,7 @@ const PLAN_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 fn settle_run_with_test_owner(
     run: fsl_analyze::analyze::document::AnalyzeRun<'_>,
-    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
     cancel: &filament_exact::Cancel,
 ) -> Result<
     fsl_analyze::analyze::document::SettledRun,

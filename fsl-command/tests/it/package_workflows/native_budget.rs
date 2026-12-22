@@ -29,7 +29,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
     emitted_plan(root);
     std::fs::remove_file(root.join("program.native")).unwrap();
     let run_cancelled =
-        |member: Value, cancel: &filament_exact::Cancel, negotiate: &dyn Negotiate| {
+        |member: Value, cancel: &filament_exact::Cancel, negotiate: &mut dyn Negotiate| {
             let mut member = member;
             member["models"] = models();
             member["package"] = json!({"directory":"handoff"});
