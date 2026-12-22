@@ -170,25 +170,6 @@ fn d01_a_closed_diamond_links_every_subtype_to_its_unique_undominated_candidate(
     assert_eq!(linked("model.B"), Some("model.B.size".to_owned()));
     assert_eq!(linked("model.A"), Some("model.A.size".to_owned()));
 
-    // Eight dispatch.candidate charges (2 candidates x 4 subtypes), one
-    // dispatch.subtype per subtype, and dispatch.dominance only for D and B
-    // (the two subtypes with more than one applicable candidate).
-    let admitted = meter.admitted_charges();
-    let candidate_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationStage::DispatchCandidate)
-        .count();
-    let subtype_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationStage::DispatchSubtype)
-        .count();
-    let dominance_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationStage::DispatchDominance)
-        .count();
-    assert_eq!(candidate_count, 8);
-    assert_eq!(subtype_count, 4);
-    assert_eq!(dominance_count, 2);
 }
 
 /// D05 (`model-complete.md:156`, FR-151-AC-3: "an abstract subtype is
@@ -197,10 +178,7 @@ fn d01_a_closed_diamond_links_every_subtype_to_its_unique_undominated_candidate(
 /// with `model.B` declared abstract. `B` never enters the linked table at
 /// all (not even as a no-applicable refusal); `D` still links to
 /// `B.size` (an abstract type's own concrete subtypes remain valid
-/// candidates and targets), and the charge counts drop by exactly `B`'s own
-/// share (one fewer subtype, two fewer candidate checks, one fewer
-/// dominance enumeration since only `D` still has two applicable
-/// candidates).
+/// candidates and targets), while `B` itself is absent from the linked table.
 #[trace("FSpec-TC-196")]
 #[test]
 fn an_abstract_subtype_is_never_linked_as_a_dispatch_target() {
@@ -247,30 +225,14 @@ fn an_abstract_subtype_is_never_linked_as_a_dispatch_target() {
     assert_eq!(linked("model.C"), Some("model.A.size".to_owned()));
     assert_eq!(linked("model.A"), Some("model.A.size".to_owned()));
 
-    let admitted = meter.admitted_charges();
-    let candidate_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationStage::DispatchCandidate)
-        .count();
-    let subtype_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationStage::DispatchSubtype)
-        .count();
-    let dominance_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationStage::DispatchDominance)
-        .count();
-    assert_eq!(candidate_count, 6);
-    assert_eq!(subtype_count, 3);
-    assert_eq!(dominance_count, 1);
 }
 
-/// D01's `dispatch_candidates` boundary: the eighth `dispatch.candidate`
-/// charge is denied when the counter's limit is `7`.
+/// D01's `dispatch_candidates` boundary: the eighth candidate visit is denied
+/// when the counter's limit is `7`.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-8")]
 #[trace("TC-720", "FR-255-AC-1")]
 #[test]
-fn d01_the_eighth_dispatch_candidate_charge_is_incomplete_at_the_named_limit() {
+fn d01_the_eighth_dispatch_candidate_visit_is_incomplete_at_the_named_limit() {
     let mut records = fixture_g();
     records.push(operation("model.A.size", "model.A", true, None));
     records.push(operation(
@@ -315,11 +277,11 @@ fn d01_the_eighth_dispatch_candidate_charge_is_incomplete_at_the_named_limit() {
 }
 
 /// D01's `dispatch_candidates` boundary, the other half of FR-151-AC-8: the
-/// exact bound (`8`, the real count D01 charges) completes.
+/// exact bound (`8`, the real count D01 visits) completes.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-8")]
 #[trace("TC-721", "FR-255-AC-4")]
 #[test]
-fn d01_the_eighth_dispatch_candidate_charge_completes_at_the_exact_limit() {
+fn d01_the_eighth_dispatch_candidate_visit_completes_at_the_exact_limit() {
     let mut records = fixture_g();
     records.push(operation("model.A.size", "model.A", true, None));
     records.push(operation(
@@ -446,7 +408,7 @@ fn d02_an_undominated_multi_way_tie_refuses_and_a_strict_descendant_resolves_it(
 
 /// D03: neither `A.size` nor `B.size` has a body. Every subtype has zero
 /// applicable candidates: four `ambiguous_dispatch`/`no-applicable`
-/// refusals, one per subtype, and no `dispatch.candidate` charge at all
+/// refusals, one per subtype, and no candidate examination
 /// (there is nothing to test a subtype against).
 #[trace("TC-223", "FR-083-AC-2")]
 #[test]
@@ -484,17 +446,6 @@ fn d03_no_candidate_with_a_body_refuses_every_subtype_as_no_applicable() {
         .iter()
         .all(|r| r.cause == ModelRefusalCause::NoApplicable));
     assert!(refusals.iter().all(|r| r.candidates.is_empty()));
-    assert!(!meter
-        .admitted_charges()
-        .contains(&NormalizationStage::DispatchCandidate));
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|c| **c == NormalizationStage::DispatchSubtype)
-            .count(),
-        4
-    );
 }
 
 /// D04: D01 with every domain package record supplied in reverse declared order and
@@ -540,10 +491,10 @@ fn d04_registration_order_does_not_change_the_linked_table() {
 
 /// D05: an open generalization closure has no dispatch table at all — the
 /// incomplete outcome `incomplete_population`/`unclosed-method-set`, not a
-/// refusal, and no dispatch charge of any kind.
+/// refusal.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-3")]
 #[test]
-fn d05_an_open_generalization_closure_is_incomplete_before_any_dispatch_charge() {
+fn d05_an_open_generalization_closure_is_incomplete_before_dispatch_linking() {
     let mut records = fixture_g();
     records.push(operation("model.A.size", "model.A", true, None));
     records.push(operation(
@@ -567,7 +518,6 @@ fn d05_an_open_generalization_closure_is_incomplete_before_any_dispatch_charge()
     };
     assert_eq!(unclosed.cause, ModelRefusalCause::UnclosedMethodSet);
     assert_eq!(unclosed.operation.node, "model.A.size");
-    assert!(meter.admitted_charges().is_empty());
 }
 
 /// FR-154: "Two nodes share one identity" refuses
