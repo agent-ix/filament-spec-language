@@ -4309,9 +4309,16 @@ mod tests {
         let mut denied_polls = 0;
         let denied = first_duplicate_entry(&prepared, 0, || {
             denied_polls += 1;
-            Err(5)
+            Err(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { requested_bytes: 5 },
+            ))
         });
-        assert_eq!(denied, Err(5));
+        assert_eq!(
+            denied,
+            Err(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { requested_bytes: 5 },
+            ))
+        );
         assert_eq!(denied_polls, 1);
         let mut admitted_polls = 0;
         let admitted = first_duplicate_entry(&prepared, 0, || {
