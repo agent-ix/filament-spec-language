@@ -135,7 +135,7 @@ fn preparation_retains_owned_inputs_and_the_existing_run_outcomes() {
         let path = run_request(directory.path(), live_occurrences);
         let native = command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .unwrap();
         assert_eq!(native.sources().len(), 3);
@@ -692,7 +692,7 @@ fn observation_override_matches_the_in_request_limit() {
     let bare = write_request(directory.path(), "bare.json", request(false));
     let expected = command::run(&mut fsl_command::command::RunRequest::new(
         &member,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap();
     let limits = std::collections::BTreeMap::from([(
@@ -808,7 +808,7 @@ fn a_function_run_document_carries_no_axes() {
     let path = run_request(directory.path(), 100_000);
     let native = command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap();
     let document = native.value.as_value();

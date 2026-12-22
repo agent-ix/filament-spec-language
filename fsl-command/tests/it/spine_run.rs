@@ -957,9 +957,9 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
             &directory.path().join("compile.json"),
         ))
         .map(|outcome| outcome.package_bytes().to_vec());
-        let ran = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let ran = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &directory.path().join("request.json"),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ));
         println!("{END}");
         eprintln!("{END}");
@@ -1465,7 +1465,7 @@ fn native_run_live_occurrence_limit_default_and_zero_are_accepted() {
         limits: fsl_command::command::RunLimits::default(),
         ..fsl_command::command::RunRequest::new(
             &directory.path().join("request.json"),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         )
     });
     assert!(prepared.is_ok());

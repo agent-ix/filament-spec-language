@@ -41,7 +41,7 @@ fn request(directory: &Path, function: &str) -> PathBuf {
 fn run(function: &str) -> (String, Vec<u8>, Vec<u8>) {
     let directory = tempfile::tempdir().expect("temporary directory");
     let path = request(directory.path(), function);
-    let result = command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
+    let result = command::run(&mut command::RunRequest::new(&path, &mut crate::negotiation::Fr290))
         .expect("the call completes");
     assert_eq!(result.exit_code, 0);
     let document = result.outcome.as_ref().expect("a call run has an outcome");

@@ -104,9 +104,9 @@ fn paid_short_request(directory: &Path) -> std::path::PathBuf {
 fn fsl_command_run_text_includes_paid_short_witness_values() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let request = paid_short_request(directory.path());
-    let result = command::run(&fsl_command::command::RunRequest::new(
+    let result = command::run(&mut fsl_command::command::RunRequest::new(
         &request,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the paid-short clause completes as a violation");
     let document = result.outcome.as_ref().expect("clause run has an outcome");

@@ -15,7 +15,7 @@ const FIXTURES: &str = "../fsl-qualification/tests/fixtures/corpus_subjects/coho
 
 fn compare(path: &Path, expected_exit: u8) -> Value {
     let name = path.file_stem().unwrap().to_str().unwrap();
-    let (exit, bytes) = match command::run(&command::RunRequest::new(path, &Fr290)) {
+    let (exit, bytes) = match command::run(&mut command::RunRequest::new(path, &mut Fr290)) {
         Ok(result) => {
             assert!(
                 result.outcome.is_none(),
