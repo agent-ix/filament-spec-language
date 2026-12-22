@@ -77,7 +77,7 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
         RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(
             fsl_eval::automaton::AutomatonError::StateLimit { limit },
-        )) => limit_reached(PlanLimit::MaxCheckWork, limit),
+        )) => limit_reached(PlanLimit::MaxStates, limit),
         RuleStop::NativePolicy(original) => native_failure(PlanSearchError::NativePolicy(original)),
         RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::MaxClocks { max_clocks }) => {
             let limit = fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxClocks;
@@ -325,8 +325,7 @@ pub fn check_plan_certificate(
     if !std::ptr::eq(package, selection.package()) {
         return Err(invalid("plan inputs belong to another checked package"));
     }
-    let check_work = transport.config.max_check_work;
-    let (synthesis, policies) = checked_source_selection(package, selection, exec, check_work)?;
+    let (synthesis, policies) = checked_source_selection(package, selection, exec)?;
     let model = synthesis
         .grammar_model()
         .and_then(|alias| package.checked().model_package_identity(alias))
@@ -347,7 +346,7 @@ pub fn check_plan_certificate(
         })
     })?;
     let mut rules = super::reader::CheckedPlanReader::new(
-        package, synthesis, &system, policies, exec, check_work,
+        package, synthesis, &system, policies, exec,
     )
     .map_err(|error| match error {
         super::reader::PlanReaderError::Policy(original) => stop_cause(original.into()),
@@ -366,7 +365,6 @@ fn checked_source_selection<'a>(
     package: &'a fsl_package_base::CheckedPackage,
     selection: &SourcePlanSelection<'_>,
     exec: &EvalContext<'_>,
-    check_work: u64,
 ) -> Result<
     (
         &'a fsl_semantics::check::CheckedSynthesis,
@@ -377,7 +375,7 @@ fn checked_source_selection<'a>(
     let invalid = |reason: &str| native_failure(PlanSearchError::CheckerInput(reason.to_owned()));
     let mut synthesis = None;
     for declared in package.checker_record().syntheses() {
-        source_selection_visit(exec, check_work)?;
+        source_selection_visit(exec)?;
         if std::ptr::eq(declared, selection.declaration()) {
             synthesis = Some(declared);
             break;
@@ -398,7 +396,7 @@ fn checked_source_selection<'a>(
     for requested in selection.policies() {
         let mut policy = None;
         for original in checked.temporal_clauses() {
-            source_selection_visit(exec, check_work)?;
+            source_selection_visit(exec)?;
             if std::ptr::eq(original, *requested) {
                 policy = Some(original);
                 break;
@@ -427,9 +425,8 @@ fn checked_source_selection<'a>(
 #[implements("FR-1051-AC-4", "FR-1011-AC-2")]
 fn source_selection_visit(
     exec: &EvalContext<'_>,
-    check_work: u64,
 ) -> Result<(), PlanCertificateCheckStop> {
-    super::reader::admit_visit(exec, check_work).map_err(|record| stop_cause(record.into()))
+    super::reader::admit_visit(exec).map_err(|record| stop_cause(record.into()))
 }
 
 /// Resolve the plan and all its claimed policy occurrences under this checker's
@@ -456,7 +453,6 @@ fn check_package_plan<'a>(
         plan_value,
         ..
     } = request;
-    let check_work = transport.config.max_check_work;
     let input = subject_simulation(subject);
     if !std::ptr::eq(owner.package(), declaring)
         || !input
@@ -616,7 +612,6 @@ fn check_package_plan<'a>(
         policy_sources,
         time,
         exec,
-        check_work,
     )
     .map_err(|error| match error {
         super::reader::PlanReaderError::Policy(original) => stop_cause(original.into()),
@@ -651,7 +646,7 @@ fn check_with_rules<R: PlanRules>(
             entry: 0,
         });
     }
-    if transport.config.max_state_key_bytes == 0 || transport.config.max_check_work == 0 {
+    if transport.config.max_state_key_bytes == 0 {
         return Err(native_failure(PlanSearchError::CheckerInput(
             "plan certificate limits must be positive".to_owned(),
         )));
@@ -676,19 +671,11 @@ fn check_with_rules<R: PlanRules>(
                 "plan certificate limits must be positive".to_owned(),
             ))
         })?;
-    let max_check_work =
-        std::num::NonZeroU64::new(transport.config.max_check_work).ok_or_else(|| {
-            native_failure(PlanSearchError::CheckerInput(
-                "plan certificate limits must be positive".to_owned(),
-            ))
-        })?;
     let limits: PlanSearchLimits = fsl_replay_base::limits::PlanCheckerBounds {
         max_states: Setting::PlanSearchMaxStates.default_bound().unwrap_or(0),
-        max_work: Setting::PlanSearchMaxWork.default_bound().unwrap_or(0),
         max_certificate_entries: Setting::PlanSearchMaxCertificateEntries
             .default_bound()
             .unwrap_or(0),
-        max_check_work,
         max_state_key_bytes,
     }
     .into();

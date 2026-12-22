@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! EN-6's request adapter for release-backed schedulability claims (FR-249).
 //!
-//! A claim first runs the concrete event search, which alone can refute and is
-//! bounded by `max_task_product_work`. When it neither refutes nor is
-//! cancelled, the source closure is tried first: when no checked task release
-//! is reachable, its ordinary zone proof supplies the no-release certificate.
+//! A claim first runs the concrete event search, which alone can refute. When
+//! it neither refutes nor stops, the source closure is tried first: when no
+//! checked task release is reachable, its ordinary zone proof supplies the
+//! no-release certificate.
 //! Otherwise the symbolic pass (FR-418) runs: the engine's own zone
 //! exploration writes the task-product certificate, the certificate is spelled
 //! as JSON and read back, and `check_zone_certificate` runs on what was read.
@@ -13,9 +13,8 @@
 //! concrete search's own outcome to settle.
 //!
 //! Decisions:
-//! - The concrete search runs first because the symbolic quotient of a large
-//!   refutable set can exhaust its work budget before reaching a miss, while
-//!   the concrete search refutes within its own small bound.
+//! - The concrete search runs first because it alone can refute and avoids the
+//!   symbolic pass for a reachable deadline miss.
 //! - An accepted proof overrides a bounded concrete stop. The run-time
 //!   cross-check between the shared S3 `TaskAutomaton` lowering and the
 //!   concrete FR-419 `TaskProductSystem` is only the concrete search not
@@ -23,8 +22,6 @@
 //! - The pass stops at the first reachable miss and builds no certificate,
 //!   including a miss FR-418 would allow as a time-locked `locked` node: a
 //!   completeness loss only, the concrete search then decides.
-//! - `zone_check.max_check_work` (request `temporal.limits.max_check_work`)
-//!   bounds both the pass and the checker.
 //! - The pass charges each symbolic state, edge, stored zone byte and
 //!   retained byte against `zone_check.*` and `analysis.retained_bytes`; the
 //!   item's `max_states` and `max_transitions` bound its states and edges.
@@ -327,7 +324,6 @@ pub(super) fn prepared_item_selected<'a>(
     let model = first_release.operation().model();
     let package = &first_release.operation().key().package;
     let claim = claim.clone();
-    let max_work = options.max_task_product_work;
     let bounds = bounds(limits.engines, options);
     Some(AnalyzeItem::new_with_output_admission(
         index,
@@ -370,43 +366,20 @@ pub(super) fn prepared_item_selected<'a>(
                     )) => return EngineReport::Refused(super::items::kernel_stop_refusal(stop)),
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
-                // The concrete search first: `max_task_product_work` bounds it and
-                // only it refutes, so a refutable set never waits on the symbolic
-                // pass's far larger quotient. The pass runs only for a search that
-                // neither refuted nor was cancelled, and an accepted proof settles
-                // the item `proved` over whatever bounded stop the search ended on.
-                let search_limits = crate::zone_check::TaskProductSearchLimits {
-                    max_work: max_work.map_or(DEFAULT_MAX_WORK, std::num::NonZeroU64::get),
-                };
-                accounting::update(&mut accounting, |record| {
-                    record.set_limit(
-                        fsl_replay::ModelCheckLimit::TaskProductWork.as_str(),
-                        search_limits.max_work,
-                    )
-                });
+                // The concrete search runs first because only it can refute.
                 let mut outcome = match crate::zone_check::check_task_product(
                     &product,
-                    search_limits,
                     &mut exec,
                 ) {
                     Ok(outcome) => outcome,
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
-                if let crate::zone_check::TaskProductSearchOutcome::Stopped {
-                    cause: crate::zone_check::TaskProductSearchStop::WorkLimit(value),
-                    ..
-                } = &outcome
-                {
-                    accounting::update(&mut accounting, |record| {
-                        let limit = fsl_replay::ModelCheckLimit::TaskProductWork;
-                        record.set_limit(limit.as_str(), *value)?;
-                        record.mark_reached(limit.as_str())
-                    });
-                }
                 let proof = match &outcome {
                     crate::zone_check::TaskProductSearchOutcome::Refuted(_)
                     | crate::zone_check::TaskProductSearchOutcome::Stopped {
-                        cause: crate::zone_check::TaskProductSearchStop::Cancelled(_),
+                        cause:
+                            crate::zone_check::TaskProductSearchStop::Cancelled(_)
+                            | crate::zone_check::TaskProductSearchStop::Stopped(_),
                         ..
                     } => TaskProof {
                         verdict: ProofVerdict::Uncertified,
@@ -481,21 +454,13 @@ pub(super) fn prepared_item_selected<'a>(
                 };
                 let task_search = match &report.outcome {
                     crate::zone_check::TaskProductSearchOutcome::Stopped {
-                        cause: crate::zone_check::TaskProductSearchStop::WorkLimit(work),
-                        frontier,
-                        ..
-                    } if !frontier.is_empty() => {
-                        task_search_evidence(&product, frontier, Some(*work), &mut exec)
-                    }
-                    // Unresolved dynamics carries no claimed limit (FSpec FR-331).
-                    crate::zone_check::TaskProductSearchOutcome::Stopped {
                         cause:
                             crate::zone_check::TaskProductSearchStop::UnresolvedChoice
                             | crate::zone_check::TaskProductSearchStop::QueueOverflow,
                         frontier,
                         ..
                     } if !frontier.is_empty() => {
-                        task_search_evidence(&product, frontier, None, &mut exec)
+                        task_search_evidence(&product, frontier, &mut exec)
                     }
                     _ => None,
                 };
@@ -753,8 +718,6 @@ const BROKEN: filament_semantic_value::catalog::CatalogCode =
         "established-invariant-broken",
     );
 
-const DEFAULT_MAX_WORK: u64 = 100_000;
-
 /// The denial's native payload moves to the held item; it is never replayed.
 #[implements("FR-237-AC-16")]
 #[expect(
@@ -849,7 +812,6 @@ fn readmitted_report(
 fn task_search_evidence(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     frontier: &[crate::zone_check::TaskProductSearchFrontier],
-    limit: Option<u64>,
     exec: &mut EvalContext<'_>,
 ) -> Option<serde_json::Value> {
     use crate::zone_check::TaskProductSearchStop as Stop;
@@ -935,10 +897,9 @@ fn task_search_evidence(
         }
         let node = previous;
         let (reason, mut dimensions) = match open.stop {
-            Stop::WorkLimit(_) => ("work-limit", vec!["successors"]),
             Stop::UnresolvedChoice => ("unresolved-choice", vec!["demand"]),
             Stop::QueueOverflow => ("unresolved-choice", vec!["queue"]),
-            Stop::RegionClosureRequired | Stop::Cancelled(_) => return None,
+            Stop::RegionClosureRequired | Stop::Cancelled(_) | Stop::Stopped(_) => return None,
         };
         // A search that stopped after a delay leaves that delay open.
         if !open.final_delay.is_zero() {
@@ -998,15 +959,6 @@ fn task_search_evidence(
         "edges": edges,
         "frontier": rows,
     });
-    if let Some(value) = limit {
-        let limit = fsl_replay::ModelCheckLimit::TaskProductWork;
-        evidence["limit"] = json!({
-            "type": "limit-reached",
-            "limit": limit.as_str(),
-            "value": value,
-            "setting": limit.setting(),
-        });
-    }
     Some(evidence)
 }
 

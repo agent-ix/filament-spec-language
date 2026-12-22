@@ -12,15 +12,14 @@
 //! Any other refusal gives no inventory.
 
 use filament_contract_model::source_obligation::{
-    SourceByteRegion, SourceDeclarationHandle, SourceInventoryEnumerator, SourceInventoryIdentity,
+    SourceDeclarationHandle, SourceInventoryEnumerator, SourceInventoryIdentity,
     SourceInventoryIncompleteReason, SourceInventoryOutcome, SourceInventoryOutcomeError,
     SourceInventoryOwner, SourceInventoryRow, SourceInventoryScope, SourceObligationSite,
     SourcePendingObligationId, SourcePendingObligationKind, SourceRequirementFormId,
-    SourceRequirementOccurrenceId, SourceTypeExhaustion, SourceTypeExhaustionSite,
-    SourceTypeWorkDimension, SourceUnitHandle,
+    SourceRequirementOccurrenceId, SourceUnitHandle,
 };
 use filament_contract_model::SourceIdentity;
-use fsl_foundation::diagnostic::{LimitExceeded, LimitKind, Locus, StageFailure, Staged};
+use fsl_foundation::diagnostic::{LimitExceeded, LimitKind, StageFailure, Staged};
 use fsl_foundation::Span;
 use fsl_package_base::wire_id::structural_id;
 
@@ -90,64 +89,33 @@ impl SourceInventoryEnumerator for Traversal<'_> {
     }
 }
 
-/// The IR dimension an FSL stage limit kind charges, or `None` for a kind
-/// that is not a type-admission stage limit. `LineCount` belongs to the
+/// Whether an FSL stage limit kind belongs to type admission. `LineCount` belongs to the
 /// whole-document extraction limit reported as `resource_exhausted`, not a
 /// type-admission stage failure. `TickCount` is a runtime temporal-evidence
-/// limit (FR-523) reported as `Incomplete`, and `LogicalStorage` is the
-/// native-join storage limit (FR-358); FR-514 maps no type-work dimension to
-/// those kinds, so they never become a `TypeWorkExhausted` cause.
-fn dimension(kind: LimitKind) -> Option<SourceTypeWorkDimension> {
+/// limit (FR-523), and `LogicalStorage` is the native-join storage limit (FR-358).
+fn is_type_admission_limit(kind: LimitKind) -> bool {
     match kind {
-        LimitKind::InputBytes => Some(SourceTypeWorkDimension::Bytes),
-        LimitKind::TokenCount | LimitKind::NodeCount => Some(SourceTypeWorkDimension::Expressions),
-        LimitKind::EdgeCount => Some(SourceTypeWorkDimension::Edges),
-        LimitKind::OccurrenceCount | LimitKind::DiagnosticCount => {
-            Some(SourceTypeWorkDimension::Records)
-        }
-        LimitKind::WorkBudget => Some(SourceTypeWorkDimension::Constraints),
-        LimitKind::RationalBits => Some(SourceTypeWorkDimension::Normalization),
+        LimitKind::InputBytes
+        | LimitKind::TokenCount
+        | LimitKind::NodeCount
+        | LimitKind::EdgeCount
+        | LimitKind::OccurrenceCount
+        | LimitKind::DiagnosticCount
+        | LimitKind::WorkBudget
+        | LimitKind::RationalBits => true,
         LimitKind::LineCount
         | LimitKind::TickCount
         | LimitKind::ElapsedTime
-        | LimitKind::LogicalStorage => None,
+        | LimitKind::LogicalStorage => false,
     }
 }
 
-/// The cause IR's `TypeWorkExhausted` retains for a reached stage limit
-/// (FR-514): the owning stage and FR-255 setting names, the kind as a
-/// dimension, the configured bound as the limit and the counter value that
-/// reached it as the observed amount, at the limit's source region when it
-/// has one. The spine charges no amount before the refused step and holds no
-/// declaration, unit or expression handle for the limit, so `prior`,
-/// `requested` and the native site are absent. `None` when the limit's kind
-/// is not a type-admission stage limit (see [`dimension`]).
+/// Retain only incomplete status for a type-admission stage limit. IR no
+/// longer exposes work-exhaustion accounting details in source inventory.
 fn exhaustion(limit: &LimitExceeded) -> Option<SourceInventoryIncompleteReason> {
-    let dimension = dimension(limit.kind())?;
-    let region = match limit.locus() {
-        Some(Locus::Region(region)) => Some(SourceByteRegion {
-            authority: region.source().authority().into(),
-            identity: region.source().identity().into(),
-            start: region.start(),
-            end: region.end(),
-        }),
-        _ => None,
-    };
-    Some(SourceInventoryIncompleteReason::TypeWorkExhausted(
-        Box::new(SourceTypeExhaustion {
-            stage: Some(limit.setting().stage().into()),
-            setting: Some(limit.setting().name().into()),
-            dimension,
-            limit: limit.configured_bound(),
-            observed: Some(limit.actual()),
-            prior: None,
-            requested: None,
-            site: SourceTypeExhaustionSite {
-                native: None,
-                region,
-            },
-        }),
-    ))
+    is_type_admission_limit(limit.kind()).then_some(SourceInventoryIncompleteReason::EarlyStop {
+        owner: SourceInventoryOwner::Fsl,
+    })
 }
 
 fn requirement(

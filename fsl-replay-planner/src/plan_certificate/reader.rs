@@ -57,18 +57,11 @@ use super::types::{
 };
 use super::exact_ops;
 
-/// Admit one discrete visit of the plan checker against `check_work`, the
-/// `plan_search.max_check_work` bound. Cancellation and the deadline are
-/// observed first, so a stop is never taken for a refused visit.
+/// Poll the caller's bounds at a plan-check traversal point.
 pub(super) fn admit_visit(
     exec: &EvalContext<'_>,
-    check_work: u64,
 ) -> Result<(), Box<fsl_foundation::stop_record::StopRecord>> {
-    exec.poll()?;
-    exec.route().visit(
-        fsl_foundation::setting::Setting::PlanSearchMaxCheckWork.name(),
-        check_work,
-    )
+    exec.poll()
 }
 
 /// Why a checked synthesis cannot be judged as a plan.
@@ -250,8 +243,6 @@ pub struct CheckedPlanReader<
     random_parameters: Cow<'a, [Vec<usize>]>,
     /// The model over which these original terms are evaluated.
     system: &'a ModelSystem<'a>,
-    /// The `plan_search.max_check_work` bound on this checker's visits.
-    check_work: u64,
     /// The index in the plan value's operation list of each operation text a
     /// transition carries.
     operations: BTreeMap<String, usize>,
@@ -324,9 +315,7 @@ impl<'a> CheckedPlanReader<'a> {
         }
     }
 
-    /// The rules of `synthesis` over `system`, evaluating under `exec`. The
-    /// checker counts its discrete visits (model candidates and temporal
-    /// positions) against `check_work`, the `plan_search.max_check_work` bound.
+    /// The rules of `synthesis` over `system`, evaluating under `exec`.
     ///
     /// # Errors
     /// [`PlanReaderError`] when the declaration is not a plan synthesis,
@@ -354,7 +343,6 @@ impl<'a> CheckedPlanReader<'a> {
         system: &'a ModelSystem<'a>,
         policies: Vec<&'a CheckedTemporalClauseNode>,
         exec: &mut EvalContext<'_>,
-        check_work: u64,
     ) -> Result<Self, PlanReaderError> {
         exec.bounds().poll()?;
         let plan = synthesis
@@ -597,7 +585,6 @@ impl<'a> CheckedPlanReader<'a> {
             synthesis: (synthesis.satisfies(), synthesis.objective()),
             plan: PlanHandle::Borrowed(plan),
             system,
-            check_work,
             operations,
             native_operations,
             native_timed_guards,
@@ -639,7 +626,6 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
         policies: Vec<ClauseSource<'a>>,
         time_source: Option<&'a CheckedTimeSourceRef>,
         exec: &mut EvalContext<'_>,
-        check_work: u64,
     ) -> Result<Self, PlanReaderError> {
         exec.bounds().poll()?;
         if !synthesis.belongs_to(input.package()) {
@@ -817,7 +803,6 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
             has_probability,
             random_parameters: Cow::Owned(random_parameters),
             system,
-            check_work,
             kind,
             merges,
             objective_is_elapsed,
@@ -1794,11 +1779,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         }
     }
 
-    /// Count one discrete visit of this checker against `plan_search.max_check_work`,
-    /// observing cancellation and the deadline first.
+    /// Poll the caller's execution context at a policy traversal point.
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn policy_visit(&self, exec: &EvalContext<'_>) -> Result<(), RuleStop> {
-        admit_visit(exec, self.check_work).map_err(RuleStop::from)
+        admit_visit(exec).map_err(RuleStop::from)
     }
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]

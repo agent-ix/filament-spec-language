@@ -57,20 +57,15 @@ pub(super) fn task_product(
         TerminalRecord::from_nonrefuting_value(index, backend.clone(), value)
             .unwrap_or_else(|_| TerminalRecord::failed(index, backend.clone()))
     } else {
-        // FSpec FR-235 V-7, FR-331: a work-budget stop is `limit-reached`
-        // for `max_task_product_work`; an open choice with its frontier
-        // evidence is `unresolved-dynamics`; a closed search with no
-        // accepted FR-418 certificate is `certificate-unchecked`. A stop
-        // that fits none of them is an engine fault, never a limit.
+        // FSpec FR-331: an open choice with its frontier evidence is
+        // `unresolved-dynamics`; a closed search with no accepted FR-418
+        // certificate is `certificate-unchecked`. Request stops retain their
+        // original bounded-execution cause.
         let cause = match &report.outcome {
             crate::zone_check::TaskProductSearchOutcome::Stopped {
-                cause: crate::zone_check::TaskProductSearchStop::WorkLimit(value),
+                cause: crate::zone_check::TaskProductSearchStop::Stopped(stop),
                 ..
-            } => Some(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::TaskProductWork,
-                value: *value,
-                required: None,
-            }),
+            } => Some(super::stop_cause(stop)),
             // FSpec FR-331: unresolved dynamics with its frontier
             // evidence is `bounded-search-incomplete`.
             crate::zone_check::TaskProductSearchOutcome::Stopped {
