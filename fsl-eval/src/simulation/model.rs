@@ -6434,17 +6434,6 @@ impl TransitionSystem for ModelSystem<'_> {
         self.generated_initial()
     }
 
-    /// Complete initial-state enumeration is reused once admitted. A later
-    /// caller may ask for the same states after a frontier stop; regenerating
-    /// them under the now-stopped context would replace that retained stop
-    /// with a construction refusal.
-    fn try_initial(
-        &self,
-        ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<Self::State>, Self::InitialError> {
-        self.initial_states(ctx).map(<[ModelSimState]>::to_vec)
-    }
-
     #[implements("FR-120-AC-4")]
     fn key(&self, state: &Self::State) -> Self::Key {
         let key = encode::model_key(&self.model, state.state(), self.typing());

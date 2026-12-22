@@ -1730,19 +1730,18 @@ fn the_limits_and_cancellation_stop_the_run() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancel);
-    let refusal = world
+    let run = world
         .run_single(unsampled(), None, fixture.bounds().cancel())
-        .expect_err("cancellation before parameter admission is a stop");
-    let ModelCheckRefusal::Admission(failure) = refusal else {
-        panic!("expected an admission stop, got {refusal:?}");
+        .expect("not refused");
+    assert!(run.instances.is_empty());
+    let Some(RunEnd::StoppedShared { cause, limit: None }) = &run.run_end else {
+        panic!("expected a run-level shared cancellation, got {run:?}");
     };
     assert!(matches!(
-        *failure,
-        fsl_replay::AdmissionFailure::Stopped(
-            filament_exact::Stop::Cancelled {
-                cause: CancelCause::Requested
-            }
-        )
+        &**cause.as_ref(),
+        IncompleteCause::Cancelled {
+            source: CancelCause::Requested
+        }
     ));
 }
 

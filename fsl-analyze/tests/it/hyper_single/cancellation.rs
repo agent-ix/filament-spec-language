@@ -75,24 +75,19 @@ fn fairness_reuses_only_the_same_retained_cancellation() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
     for at in CASES {
         let result = at.run(&world);
+        let run = result.unwrap_or_else(|error| panic!("{at:?} {error:?}"));
+        assert!(!run.phase0_started);
         if matches!(at, At::Construction) {
+            assert!(run.instances.is_empty());
+            let Some(RunEnd::StoppedShared { cause, limit: None }) = &run.run_end else {
+                panic!("{at:?} expected a run-level shared cancellation, got {run:?}");
+            };
             assert!(
-                matches!(
-                    result,
-                    Err(ModelCheckRefusal::Admission(failure))
-                        if matches!(
-                            *failure,
-                            fsl_replay::AdmissionFailure::Stopped(
-                                filament_exact::Stop::Cancelled { cause }
-                            ) if cause == at.source()
-                        )
-                ),
-                "{at:?} expected the admission cancellation stop"
+                matches!(&**cause.as_ref(), IncompleteCause::Cancelled { source } if *source == at.source())
             );
             continue;
         }
-        let run = result.unwrap_or_else(|error| panic!("{at:?} {error:?}"));
-        assert!(!run.phase0_started);
+        assert!(run.run_end.is_none());
         let [instance] = run.instances.as_slice() else {
             panic!("expected one vault, got {run:?}");
         };
@@ -107,10 +102,7 @@ fn fairness_reuses_only_the_same_retained_cancellation() {
             matches!(&**cause.as_ref(), IncompleteCause::Cancelled { source } if *source == at.source())
         );
         match at {
-            At::Construction => {
-                assert!(open.is_empty());
-                assert_eq!(instance.stats.product_states, 0);
-            }
+            At::Construction => unreachable!("handled above"),
             At::FirstFrontier => {
                 assert_eq!(*open, [OpenCause::NotExpanded].into());
                 assert_eq!(instance.stats.product_states, 2);

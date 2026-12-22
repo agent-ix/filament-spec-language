@@ -436,6 +436,11 @@ fn single(
         Ok(run) => run,
         Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
     };
+    match preflight_run_end(run.run_end) {
+        Ok(Some(cause)) => return Ok(EngineReport::Refused(Refusal::Incomplete(cause))),
+        Ok(None) => {}
+        Err(()) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+    }
     let proof_bounds = match form
         .proof_bounds
         .iter()
@@ -648,6 +653,24 @@ fn single(
         single_existential_item(reports, exec.bounds(), exec.builder()),
         exec,
     ))
+}
+
+/// Convert a run-level preflight stop without inventing an instance binding.
+pub(super) fn preflight_run_end(
+    end: Option<fsl_replay::RunEnd>,
+) -> Result<Option<IncompleteCause>, ()> {
+    match end {
+        None => Ok(None),
+        Some(fsl_replay::RunEnd::StoppedShared { cause, limit: None }) => {
+            match cause.as_ref().as_ref() {
+                IncompleteCause::Cancelled { source } => {
+                    Ok(Some(IncompleteCause::Cancelled { source: *source }))
+                }
+                _ => Err(()),
+            }
+        }
+        Some(_) => Err(()),
+    }
 }
 
 /// The item-level binding of `instance`: the clause's object parameter bound
