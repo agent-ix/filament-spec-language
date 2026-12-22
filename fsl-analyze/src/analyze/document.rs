@@ -5234,8 +5234,13 @@ pub enum AnalyzeDocumentError {
     TemporalSmtOutcome(#[from] TemporalSmtOutcomeRefusal),
     /// A value bound, the storage owner, a cancellation or the deadline
     /// stopped the run's own admission work: a stop, never a fault.
-    #[error("the analyze run stopped: {0:?}")]
-    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
+    #[error("the analyze run stopped: {stop:?} ({record:?})")]
+    Stopped {
+        /// The typed kernel stop that produced the portable record.
+        stop: filament_exact::Stop,
+        /// The request owner's portable record for the stop.
+        record: Box<fsl_foundation::stop_record::StopRecord>,
+    },
     /// A kernel operation of the run's own admission work refused for a
     /// reason that is not a bound stop: a semantic refusal or a physical
     /// allocation or capacity failure.
@@ -5247,9 +5252,28 @@ pub enum AnalyzeDocumentError {
 /// under `exec`: the portable stop record, or the kernel refusal itself when
 /// it is not a bound stop.
 pub(super) fn stopped(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> AnalyzeDocumentError {
-    match exec.route().stop_record(stop) {
-        Ok(record) => AnalyzeDocumentError::Stopped(record),
+    match exec.route().stop_record(stop.clone()) {
+        Ok(record) => AnalyzeDocumentError::Stopped { stop, record },
         Err(fsl_foundation::stop_record::NotAStop(stop)) => AnalyzeDocumentError::Kernel(stop),
+    }
+}
+
+/// Retain the typed interruption represented by an owner's portable poll.
+fn stopped_record(
+    record: Box<fsl_foundation::stop_record::StopRecord>,
+) -> AnalyzeDocumentError {
+    let cause = match record.cause {
+        fsl_foundation::stop_record::StopCause::Deadline => {
+            filament_exact::CancelCause::Deadline
+        }
+        fsl_foundation::stop_record::StopCause::Cancelled => {
+            filament_exact::CancelCause::Requested
+        }
+        _ => unreachable!("owner polling only returns cancellation or deadline records"),
+    };
+    AnalyzeDocumentError::Stopped {
+        stop: filament_exact::Stop::Cancelled { cause },
+        record,
     }
 }
 
@@ -5711,13 +5735,7 @@ fn with_settlement<'a, R>(
     let cancel = owner.bounds().cancel().clone();
     owner
         .poll()
-        .map_err(AnalyzeDocumentError::Stopped)?;
-    drop(
-        owner
-            .builder()
-            .reserve(1)
-            .map_err(|stop| stopped(owner, stop))?,
-    );
+        .map_err(stopped_record)?;
     let AnalyzeRun {
         package,
         binding,
@@ -5778,7 +5796,14 @@ fn with_settlement<'a, R>(
             exec.bounds(),
             exec.builder(),
         )
-        .map_err(|failure| AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)))?;
+        .map_err(|failure| match failure {
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                stopped(exec, stop)
+            }
+            failure => {
+                AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure))
+            }
+        })?;
     let requires_function_invocation = items.iter().any(|item| match item {
         ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(
             &analysis.model,
@@ -8664,7 +8689,12 @@ mod front_end_stop_adapter_tests {
 
         assert!(matches!(
             error,
-            AnalyzeDocumentError::Stopped(record) if record.cause == StopCause::Deadline
+            AnalyzeDocumentError::Stopped { record, stop }
+                if record.cause == StopCause::Deadline
+                    && stop
+                        == (filament_exact::Stop::Cancelled {
+                            cause: filament_exact::CancelCause::Deadline,
+                        })
         ));
     }
 

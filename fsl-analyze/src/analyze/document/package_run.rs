@@ -2377,7 +2377,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
     /// route's stop when the route has stopped, else a fault.
     fn refused(&self) -> PackageRunError {
         match self.exec.poll() {
-            Err(record) => AnalyzeDocumentError::Stopped(record).into(),
+            Err(record) => super::stopped_record(record).into(),
             Ok(()) => AnalyzeDocumentError::Fault.into(),
         }
     }
