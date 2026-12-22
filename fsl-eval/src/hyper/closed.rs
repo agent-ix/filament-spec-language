@@ -778,7 +778,14 @@ pub fn judge_closed_tuple(
             }
             // A body stop that ranks before the `match` conjunct's position
             // is the finding: it leaves the tuple undecided (FR-177).
-            stop @ ClosedVerdict::Stopped { position, .. } if position < found.position => stop,
+            stop @ (ClosedVerdict::Stopped { .. }
+            | ClosedVerdict::Incomplete(_)
+            | ClosedVerdict::FamilyIncomplete(_)
+            | ClosedVerdict::FamilyIncompleteShared(_))
+                if stop_position(&stop) < found.position =>
+            {
+                stop
+            }
             _ => ClosedVerdict::Undefined(found),
         },
     }
@@ -862,7 +869,21 @@ fn judge_closed_body(
             | TemporalOutcome::MissingFairnessPremise { .. },
         ) => closed_fault("a-closed-body-evaluates-to-a-truth-value"),
         Err(crate::temporal::TemporalRefusal::NativeConstruction(outcome)) => {
-            ClosedVerdict::NativeConstruction(outcome)
+            if outcome.allocation_stop().is_some() {
+                ClosedVerdict::NativeConstruction(outcome)
+            } else {
+                match *outcome {
+                    crate::simulation::model::ClauseOutcome::KernelStopped(stop) => {
+                        match ctx.portable_stop(stop.clone(), None) {
+                            Ok(record) => ClosedVerdict::Incomplete(record),
+                            Err(_) => ClosedVerdict::NativeConstruction(Box::new(
+                                crate::simulation::model::ClauseOutcome::KernelStopped(stop),
+                            )),
+                        }
+                    }
+                    outcome => ClosedVerdict::NativeConstruction(Box::new(outcome)),
+                }
+            }
         }
         Err(_) => closed_fault("the-evaluator-reads-the-closed-tuple"),
     }

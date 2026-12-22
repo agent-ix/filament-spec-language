@@ -839,6 +839,24 @@ impl RecordingRefusal {
         Self::native_prefix_classification(failure).1
     }
 
+    /// The original visit denial: the setting that owns it, the visits the
+    /// refused step needed, and its locus. Every other bound is a carried
+    /// kernel stop, not a configured limit.
+    pub fn native_prefix_limit(
+        failure: &NativeProtocolPrefixRefusal,
+    ) -> Option<(
+        fsl_foundation::Setting,
+        u128,
+        Option<filament_contract_model::NativeJoinLocus>,
+    )> {
+        match failure {
+            NativeProtocolPrefixRefusal::Visits { denied, locus } => {
+                Some((fsl_foundation::Setting::I2WorkUnits, denied.visits, *locus))
+            }
+            _ => None,
+        }
+    }
+
     #[implements("FR-895-AC-57")]
     #[implements("FR-217-AC-12")]
     fn native_prefix_classification(
@@ -915,6 +933,13 @@ impl RecordingRefusal {
                     fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
                 (RefusalKind::Native, CatalogCode::new(code.as_str(), cause))
             }
+            P::Visits { .. } => (
+                RefusalKind::Limit,
+                CatalogCode::new(
+                    "stage_limit_exceeded",
+                    fsl_foundation::Setting::I2WorkUnits.kind().catalog_cause(),
+                ),
+            ),
             P::Limited { .. } => (
                 RefusalKind::Native,
                 CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
