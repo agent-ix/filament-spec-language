@@ -936,7 +936,7 @@ fn call_failure(failure: PrepareFailure) -> CallFailure {
     match failure {
         PrepareFailure::Limit(limit) => {
             let setting = match limit.setting() {
-                Setting::PrepareCompileSteps => PrepareSetting::CompileSteps,
+                Setting::PrepareCompileSteps => PrepareSetting::CompileWorkUnits,
                 Setting::PrepareCodeBytes => PrepareSetting::CodeBytes,
                 _ => {
                     return CallFailure::Fault(InternalFault::new(
