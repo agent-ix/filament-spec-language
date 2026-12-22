@@ -230,14 +230,6 @@ pub(crate) fn model_package(
     Ok((CheckedPackage::link(graph), view, packages))
 }
 
-/// Normalize the K2 document and check an independently composed unit body.
-pub(crate) fn model_package_unpinned(
-    document: &serde_json::Value,
-    body: &str,
-) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    model_package(document, body)
-}
-
 pub(crate) fn lifecycle_document_ref(label: &str) -> DocumentRef {
     DocumentRef {
         authority: "test".to_owned(),
