@@ -74,7 +74,6 @@ impl Timing {
         let system = timed.system();
         let mut matched = None;
         for state in policy_timed_initial(timed, ctx)?.map_err(TimedStop::Expansion)? {
-            ctx.bounds().poll().map_err(kernel_stop)?;
             if policy_states_equal(system, state.discrete(), discrete, ctx)? {
                 matched = Some(state);
                 break;
@@ -281,7 +280,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let mut action_sets = Vec::new();
         let system = self.system;
         for history in cell.support.iter().flatten() {
-            self.poll()?;
             let state = history.states.last().ok_or_else(|| {
                 Stop::Cause(self.ops.timed_region_stop(broken().into(), self.ctx))
             })?;
@@ -297,21 +295,14 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             return Ok(());
         };
         for action in first {
-            self.poll()?;
             let mut scheduled = Vec::new();
             grow_policy_storage(&mut scheduled, action_sets.len(), self.ctx)
                 .map_err(|stop| Stop::Cause(self.ops.timed_region_stop(stop.into(), self.ctx)))?;
             for candidates in &action_sets {
-                self.poll()?;
-                let mut matched = None;
-                for candidate in candidates {
-                    self.poll()?;
-                    if candidate.identity == action.identity {
-                        matched = Some(candidate);
-                        break;
-                    }
-                }
-                if let Some(matched) = matched {
+                if let Some(matched) = candidates
+                    .iter()
+                    .find(|candidate| candidate.identity == action.identity)
+                {
                     scheduled.push(matched);
                 } else {
                     break;
@@ -351,8 +342,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 .step_key(self.rules, self.ctx, &step)
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop, self.ctx)))?;
             for cell in variants {
-                self.poll()?;
-                if self.has_dense_policies()? {
+                if self.has_dense_policies() {
                     let timing = self.weighted_timing.as_ref().ok_or_else(|| {
                         Stop::Cause(self.ops.timed_region_stop(broken().into(), self.ctx))
                     })?;
@@ -365,7 +355,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                         })?;
                     let mut parents = words;
                     for history in &mut parents {
-                        self.poll()?;
                         history.pop();
                     }
                     if !self.dense_prefix_viable(&regions, &parents, None)? {
@@ -381,7 +370,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 let claim = timing.evidence(self.ctx, &cell).map_err(|original| {
                     Stop::Cause(self.ops.timed_region_stop(original, self.ctx))
                 })?;
-                self.poll()?;
+                self.charge(super::PlanLimit::MaxWork)?;
                 let scenarios = project_support(
                     system,
                     &self.nodes[parent].scenarios,
@@ -422,11 +411,9 @@ pub(super) fn project_support(
     let mut scenarios = Vec::new();
     grow_policy_storage(&mut scenarios, histories.len(), ctx)?;
     for support in histories {
-        ctx.bounds().poll().map_err(kernel_stop)?;
         let mut outcomes = Vec::new();
         grow_policy_storage(&mut outcomes, support.len(), ctx)?;
         for actual in support {
-            ctx.bounds().poll().map_err(kernel_stop)?;
             let (prior, outcome) = actual.predecessor.ok_or_else(broken)?;
             let parent = parent
                 .get(prior)
@@ -463,7 +450,6 @@ pub(super) fn representative_states(
     let mut states = Vec::new();
     grow_policy_storage(&mut states, history.states.len(), ctx)?;
     for state in &history.states {
-        ctx.bounds().poll().map_err(kernel_stop)?;
         let state = system
             .clone_state_with_budget(state, system.identity_limits(), ctx)
             .map_err(PolicyStateError::NativeKey)?;
