@@ -64,6 +64,12 @@ pub struct StorageSettings {
     pub pending: &'static str,
 }
 
+/// The storage-setting labels used by an owner-aware route root.
+pub const ROUTE_STORAGE_SETTINGS: StorageSettings = StorageSettings {
+    builder: "storage.builder_bytes",
+    pending: "storage.pending_bytes",
+};
+
 /// Located nodes carry their own checked location, so the evaluator's stops
 /// never resolve one through the origin tables.
 struct NoOrigins;
@@ -126,15 +132,14 @@ impl<'b> EvalContext<'b> {
         bounds: &'b Bounds,
         storage: filament_exact::StorageBudget,
         cancel: &filament_exact::Cancel,
-        settings: StorageSettings,
     ) -> Self {
         debug_assert_eq!(bounds.cancel(), cancel);
         let eval = Exec::new_with_storage(bounds, &NO_ORIGINS, storage.clone());
-        let owner = StorageOwner::new(storage, settings.builder);
+        let owner = StorageOwner::new(storage, ROUTE_STORAGE_SETTINGS.builder);
         Self {
             route: RouteExec::route_root(bounds, owner),
             eval,
-            settings,
+            settings: ROUTE_STORAGE_SETTINGS,
         }
     }
 
@@ -425,7 +430,6 @@ mod tests {
             &bounds,
             storage.clone(),
             bounds.cancel(),
-            SETTINGS,
         );
 
         let builder = ctx.builder().reserve(40).expect("builder reserves");

@@ -26,7 +26,6 @@ pub fn replay_frame(
         bounds,
         storage.clone(),
         cancel,
-        fsl_replay_spine::route::STORAGE_SETTINGS,
     );
     spine::clause::frame_replay::replay_frame(request, packages, envelope, replay_limits, &mut ctx)
 }
@@ -47,7 +46,6 @@ pub fn replay_state_clause(
         bounds,
         storage.clone(),
         cancel,
-        fsl_replay_spine::route::STORAGE_SETTINGS,
     );
     spine::clause::state_clause_replay::replay_state_clause(
         request,
@@ -75,7 +73,6 @@ pub fn derive_state_clause_witness(
         bounds,
         storage.clone(),
         cancel,
-        fsl_replay_spine::route::STORAGE_SETTINGS,
     );
     spine::clause::derive_state_clause_witness_from_request(
         request,

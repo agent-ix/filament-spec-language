@@ -36,10 +36,8 @@ pub fn route_exec(bounds: &Bounds) -> Exec<'_> {
 }
 
 /// The `storage.*` settings a route's evaluator storage owners name.
-pub const STORAGE_SETTINGS: fsl_eval::context::StorageSettings = fsl_eval::context::StorageSettings {
-    builder: BUILDER_BYTES_SETTING,
-    pending: "storage.pending_bytes",
-};
+pub const STORAGE_SETTINGS: fsl_eval::context::StorageSettings =
+    fsl_eval::context::ROUTE_STORAGE_SETTINGS;
 
 /// The evaluator context of one route, over `bounds`, with builder and
 /// pending storage of the request's `storage` limits: a route root takes
