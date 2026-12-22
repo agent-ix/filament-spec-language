@@ -686,18 +686,60 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
         ),
     ] {
         let actual = run(offered, &Cancel::new());
-        let cause = match expected {
-            fsl_replay::ProbabilityDocumentLimit::Bytes => fsl_foundation::stop_record::StopCause::InputLimit,
-            fsl_replay::ProbabilityDocumentLimit::StorageBytes => fsl_foundation::stop_record::StopCause::StorageLimit,
-            fsl_replay::ProbabilityDocumentLimit::States | fsl_replay::ProbabilityDocumentLimit::Edges => fsl_foundation::stop_record::StopCause::SearchLimit,
-            fsl_replay::ProbabilityDocumentLimit::RationalBits => fsl_foundation::stop_record::StopCause::ValueLimit,
+        let (cause, unit, bound, position) = match expected {
+            fsl_replay::ProbabilityDocumentLimit::Bytes => (
+                fsl_foundation::stop_record::StopCause::InputLimit,
+                fsl_foundation::stop_record::StopUnit::Bytes,
+                offered.bytes,
+                None,
+            ),
+            fsl_replay::ProbabilityDocumentLimit::StorageBytes => (
+                fsl_foundation::stop_record::StopCause::StorageLimit,
+                fsl_foundation::stop_record::StopUnit::Bytes,
+                offered.storage_bytes,
+                None,
+            ),
+            fsl_replay::ProbabilityDocumentLimit::States => (
+                fsl_foundation::stop_record::StopCause::SearchLimit,
+                fsl_foundation::stop_record::StopUnit::Count,
+                offered.states as u64,
+                Some(fsl_foundation::stop_record::RoutePosition {
+                    kind: "state",
+                    index: offered.states as u64,
+                }),
+            ),
+            fsl_replay::ProbabilityDocumentLimit::Edges => (
+                fsl_foundation::stop_record::StopCause::SearchLimit,
+                fsl_foundation::stop_record::StopUnit::Count,
+                offered.edges as u64,
+                Some(fsl_foundation::stop_record::RoutePosition {
+                    kind: "edge",
+                    index: offered.edges as u64,
+                }),
+            ),
+            fsl_replay::ProbabilityDocumentLimit::RationalBits => (
+                fsl_foundation::stop_record::StopCause::ValueLimit,
+                fsl_foundation::stop_record::StopUnit::Bits,
+                offered.scalar_bits,
+                None,
+            ),
             fsl_replay::ProbabilityDocumentLimit::Rank => unreachable!(),
         };
         assert!(
             matches!(
                 actual,
                 Err(fsl_replay::ProbabilityDocumentError::Stopped(ref stop))
-                    if stop.cause == cause && stop.setting == Some(expected.setting())
+                    if stop.cause == cause
+                        && stop.setting == Some(expected.setting())
+                        && stop.bound == Some(bound)
+                        && stop.position == position
+                        && stop.needed.as_ref().is_some_and(|needed|
+                            needed.unit == unit
+                                && matches!(
+                                    needed.amount,
+                                    filament_exact::Needed::Exact(n)
+                                        | filament_exact::Needed::AtLeast(n) if n > bound
+                                ))
             ),
             "{expected:?}: {actual:?}"
         );

@@ -2370,6 +2370,20 @@ fn only_an_interval_documents_scalar_bound_widens_and_names_its_own_setting() {
             setting
         );
     }
+    assert_eq!(
+        ProbabilityDocumentLimits::interval_scalar_needed(filament_exact::Needed::Exact(33)),
+        filament_exact::Needed::Exact(3)
+    );
+    assert_eq!(
+        ProbabilityDocumentLimits::interval_scalar_needed(filament_exact::Needed::AtLeast(33)),
+        filament_exact::Needed::AtLeast(3)
+    );
+    assert_eq!(
+        ProbabilityDocumentLimits::interval_scalar_needed(
+            filament_exact::Needed::Unrepresentable
+        ),
+        filament_exact::Needed::AtLeast(u64::MAX / 16 + 1)
+    );
 }
 
 /// FR-281 "Engine refusals": a document-storage budget or a cancel that stops a

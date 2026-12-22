@@ -150,6 +150,18 @@ impl<'bounds> Exec<'bounds> {
         self.finish(record)
     }
 
+    /// Build a common record for a configured route limit, preserving this
+    /// context's current position.
+    pub fn limit_exceeded(
+        &self,
+        cause: StopCause,
+        setting: &'static str,
+        bound: u64,
+        needed: StopNeeded,
+    ) -> Box<StopRecord> {
+        self.finish(StopRecord::limit(cause, setting, bound, needed))
+    }
+
     /// The common record for a kernel stop, filled with this context's
     /// position.
     ///

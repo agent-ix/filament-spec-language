@@ -6880,22 +6880,30 @@ fn interval_failure(
     subject: SubjectLimits<'_>,
     exec: &ItemExec<'_>,
 ) -> EngineReport {
-    let scalar_stop = matches!(
-        &error,
-        ProbabilityDocumentError::Limit {
+    match error {
+        ProbabilityDocumentError::Stopped(mut record)
+            if record.setting == Some("exact_prob.max_rational_bits") =>
+        {
+            let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
+            if limit == ModelCheckLimit::ExactProbMaxPrecisionBits {
+                record.setting = Some(limit.setting());
+                record.bound = Some(value);
+                if let Some(needed) = &mut record.needed {
+                    needed.amount = ProbabilityDocumentLimits::interval_scalar_needed(needed.amount);
+                }
+            }
+            stopped(&record)
+        }
+        error @ ProbabilityDocumentError::Limit {
             limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
             ..
-        } | ProbabilityDocumentError::IntegerText { .. }
-    ) || matches!(
-        &error,
-        ProbabilityDocumentError::Stopped(stop)
-            if stop.setting.as_deref() == Some("exact_prob.max_rational_bits")
-    );
-    if !scalar_stop {
-        return document_failure(error, subject, exec);
+        }
+        | error @ ProbabilityDocumentError::IntegerText { .. } => {
+            let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
+            settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
+        }
+        error => document_failure(error, subject, exec),
     }
-    let (limit, value) = ProbabilityDocumentLimits::interval_scalar_setting(limits);
-    settled(ExactProbBuildIssue::Limit { limit, value }, subject, exec)
 }
 
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
