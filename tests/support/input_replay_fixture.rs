@@ -117,7 +117,7 @@ pub(crate) fn settle_plugin_request(
     fsl_replay::settle::plugin_counterexample_record(
         index,
         backend,
-        fsl_replay::ReplayJob::new_with_owner(
+        fsl_replay::ReplayJob::new(
             fsl_replay::decode_replay_request(wire, limits),
             &packages,
             limits,

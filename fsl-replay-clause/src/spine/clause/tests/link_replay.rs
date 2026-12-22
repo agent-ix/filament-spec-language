@@ -27,12 +27,15 @@ fn replay_frame(
 ) -> Result<FrameReplayResult, fsl_replay_certificate_check::execute::refusal::ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    let mut owner = fsl_eval::context::EvalContext::route_root_with_storage(
+    crate::replay_frame(
+        wire,
+        &packages,
+        envelope,
+        limits,
         fixture.bounds(),
-        fixture.storage().clone(),
-        fsl_replay_spine::route::STORAGE_SETTINGS,
-    );
-    crate::replay_frame(wire, &packages, envelope, limits, &mut owner)
+        fixture.storage(),
+        fixture.bounds().cancel(),
+    )
 }
 
 const PACKAGE: &str = "test/orders";

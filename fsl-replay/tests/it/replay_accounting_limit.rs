@@ -56,7 +56,7 @@ fn execute_as_source(
         fixture.bounds(),
         filament_eval::StorageLimits::default(),
     );
-    let result = fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
+    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
         Ok(request),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits,
@@ -88,7 +88,7 @@ fn replay_rejects_an_admission_over_the_job_limit_without_an_s1_override() {
         fixture.bounds(),
         filament_eval::StorageLimits::default(),
     );
-    assert!(fsl_replay::replay(fsl_replay::ReplayJob::new_with_owner(
+    assert!(fsl_replay::replay(fsl_replay::ReplayJob::new(
         Ok(admit()),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         ReplayLimits::default(),

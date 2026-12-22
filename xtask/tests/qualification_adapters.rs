@@ -79,7 +79,7 @@ fn fixture_replay(
     };
     fsl_replay::replay(fsl_replay::ReplayJob {
         route,
-        ..fsl_replay::ReplayJob::new_with_owner(request, packages, limits, &mut ctx, output_owner, &storage)
+        ..fsl_replay::ReplayJob::new(request, packages, limits, &mut ctx, output_owner, &storage)
     })
 }
 

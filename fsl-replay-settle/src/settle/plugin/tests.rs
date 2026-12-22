@@ -1072,7 +1072,7 @@ fn settle(
             plugin_counterexample_record(
                 RequestIndex::new(0),
                 plugin(),
-                fsl_replay_engine::execute::ReplayJob::new_with_owner(
+                fsl_replay_engine::execute::ReplayJob::new(
                     request,
                     &packages,
                     limits,
