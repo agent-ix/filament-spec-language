@@ -762,8 +762,7 @@ impl Charger<'_> {
     fn charge(&mut self, limit: PlanLimit) -> Result<(), ChargeFailure> {
         let count = match limit {
             PlanLimit::MaxStates => &mut self.explored.states,
-            PlanLimit::MaxCertificateEntries
-            | PlanLimit::MaxStateKeyBytes => {
+            PlanLimit::MaxCertificateEntries | PlanLimit::MaxStateKeyBytes => {
                 return Ok(());
             }
         };
@@ -1843,10 +1842,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     }
 
     fn canonicalize_scenario(
-        &self,
+        &mut self,
         scenario: &mut PlanScenario,
     ) -> Result<(), Stop<O::Stop, O::Retained>> {
-        let route = route::RouteParts::of(self.ctx);
         let mut keyed = Vec::new();
         for outcome in scenario.outcomes.drain(..) {
             self.poll()?;
@@ -1874,6 +1872,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 if self.state_key(&previous.state)? == state_key
                     && previous.monitors == outcome.monitors
                 {
+                    let route = route::RouteParts::of(self.ctx);
                     previous.probability = route::rational(
                         RationalArithmetic::Add(&previous.probability, &outcome.probability),
                         &route,
@@ -2683,7 +2682,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             Stop::Cause(self.ops.timed_region_stop(original.into(), self.ctx))
         })?;
         for step in steps {
-            self.poll()?;
+            self.ctx
+                .bounds()
+                .poll()
+                .map_err(|stop| kernel_stop(self.ctx, stop))?;
             let (receiver, arguments) = self.ops.native_values(step).ok_or_else(|| {
                 Stop::Cause(
                     self.ops.timed_region_stop(
