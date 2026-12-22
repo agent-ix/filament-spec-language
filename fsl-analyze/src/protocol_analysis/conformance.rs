@@ -1577,23 +1577,7 @@ fn recording_native_stop_terminal<A: std::fmt::Debug>(
         );
     }
     let header = prepared.header_mut();
-    let terminal = if let Some((setting, amount, locus)) =
-        super::recording::RecordingRefusal::native_prefix_limit(failure)
-    {
-        assert!(header.set_static("kind", setting.kind().catalog_cause()));
-        assert!(header.set_u128("actual", amount));
-        assert!(header.set_static("setting", setting.name()));
-        if let Some(locus) = locus {
-            assert!(header.set_static("native_form", locus.form));
-        }
-        fsl_replay_base::proof_result::TerminalStorage::declined_with(
-            index,
-            backend,
-            fsl_replay::ProofRefusalCause::Refused,
-            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
-            catalog,
-        )
-    } else {
+    let terminal = {
         match failure {
             P::Key(K::Unsupported(_)) | P::Expansion(X::Key(K::Unsupported(_))) => {
                 fsl_replay_base::proof_result::TerminalStorage::unsupported(
@@ -3378,19 +3362,6 @@ impl CatalogCoded for ConformanceReplayRefusal {
             }
             match refusal {
                 fsl_replay::ReplayRefusal::NativeProtocolKey(original) => {
-                    if let Some((setting, actual, locus)) =
-                        super::recording::RecordingRefusal::native_prefix_limit(original)
-                    {
-                        let mut fields = std::collections::BTreeMap::from([
-                            ("setting", setting.name().to_owned()),
-                            ("actual", actual.to_string()),
-                            ("kind", setting.kind().catalog_cause().to_owned()),
-                        ]);
-                        if let Some(locus) = locus {
-                            fields.insert("native_form", locus.form.to_owned());
-                        }
-                        return Some(fields);
-                    }
                     if let fsl_replay::NativeProtocolPrefixRefusal::Key(
                         fsl_eval::simulation::model::ModelKeyError::Encoding(
                             fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
