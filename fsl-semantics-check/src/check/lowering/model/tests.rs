@@ -357,34 +357,43 @@ fn an_unreached_selected_member_type_keeps_its_selection_site() {
     );
 }
 
-/// FR-093-AC-80: every node that only a selected member's type reaches, a
-/// bound leaf under `Int[0, 10]` among them, takes the selection site, never
-/// the root that resolves to no region.
+/// FR-093-AC-80: every node that only a selected member's type reaches, the
+/// bound leaves under `Int[0, 10]` and under a many-valued `Text[0, 8; nfc]`
+/// among them, takes the selection site, never the root that resolves to no
+/// region.
 #[trace("FR-093-AC-80")]
 #[test]
 fn nodes_reached_only_through_a_selected_member_type_take_its_selection_site() {
-    let (_, graph, occurrences) = lower_selected_member(
-        ValueTypeRef::Native(NativeValueType::Integer),
-        int(0, 10),
-        false,
-    );
-    assert!(
-        graph
-            .nodes()
-            .any(|node| node.node_tag() == NodeTag::BoundedDomain),
-        "the member type carries a bound leaf"
-    );
-    for node in graph.nodes() {
-        if matches!(node.node_tag(), NodeTag::Model | NodeTag::Relation) {
-            continue;
-        }
-        assert_eq!(
-            generated_sites(&occurrences, &node.key()),
-            vec![type_declaration("M")],
-            "{:?} {}",
-            node.node_tag(),
-            node.semantic_form()
+    let text = filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc)
+        .expect("bounded text type");
+    let text_set = crate::check::test_exact::collection_of(filament_exact::CollectionType::new(
+        filament_exact::CollectionKind::Set,
+        ValueType::Text(text),
+        None,
+    ));
+    for (member_ref, member) in [
+        (ValueTypeRef::Native(NativeValueType::Integer), int(0, 10)),
+        (ValueTypeRef::Native(NativeValueType::Text), text_set),
+    ] {
+        let (_, graph, occurrences) = lower_selected_member(member_ref, member, false);
+        assert!(
+            graph
+                .nodes()
+                .any(|node| node.node_tag() == NodeTag::BoundedDomain),
+            "the member type carries a bound leaf"
         );
+        for node in graph.nodes() {
+            if matches!(node.node_tag(), NodeTag::Model | NodeTag::Relation) {
+                continue;
+            }
+            assert_eq!(
+                generated_sites(&occurrences, &node.key()),
+                vec![type_declaration("M")],
+                "{:?} {}",
+                node.node_tag(),
+                node.semantic_form()
+            );
+        }
     }
 }
 

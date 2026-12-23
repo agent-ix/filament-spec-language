@@ -157,7 +157,7 @@ fn positive_vector(report: &Value) -> &Value {
 /// clause-population census. The fixture README residuals are for the R6
 /// package.
 #[test]
-#[trace("FR-1060-AC-1")]
+#[trace("FR-1060-AC-1", "FR-093-AC-80")]
 fn independent_original_positive_corpus_matches_whole_expected_value() {
     let fixture = positive_packet();
     let report = execute(&fixture);
