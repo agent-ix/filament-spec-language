@@ -126,8 +126,8 @@ use fsl_eval::automaton::{
 use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
-    claim_start, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass,
-    TimedState, TimedStop, TimedSubjectRefusal, TimedSystem, TimedVacuity,
+    claim_start, GuardedStep, LettersRefusal, ModelSimState, ModelSystem, PlaceConstraint,
+    TerminalClass, TimedState, TimedStop, TimedSubjectRefusal, TimedSystem, TimedVacuity,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::diagnostic::{Code, StageFailure};
@@ -176,6 +176,8 @@ mod obligation_tests;
 mod owned_operation_tests;
 #[cfg(test)]
 mod provision_identity_tests;
+#[cfg(test)]
+mod subject_stop_tests;
 
 type CandidateRow = (
     usize,
@@ -1011,6 +1013,76 @@ fn at_edge(edge: usize) -> CertificateLocus {
     }
 }
 
+/// FR-245: a kernel stop met while the subjects are read is the check's
+/// stopped verdict. A refusal carrying no stop the route records stays the
+/// refusal `otherwise`.
+fn stopped_or<O>(
+    stop: Option<filament_exact::Stop>,
+    exec: &(impl Settle + ?Sized),
+    otherwise: ZoneCertificateRefusal<O>,
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
+    match stop.map(|stop| exec.record(stop)) {
+        Some(Ok(record)) => Ok(ZoneCertificateVerdict::Stopped(exact_ops::stopped_cause(
+            record,
+        ))),
+        _ => Err(otherwise),
+    }
+}
+
+/// Why the subjects did not open: the stop that interrupted opening them,
+/// which `open_systems` reports as [`SubjectRefusal::Stopped`], else the
+/// refusal.
+fn open_refused<O>(
+    refusal: SubjectRefusal,
+    exec: &(impl Settle + ?Sized),
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
+    match refusal {
+        SubjectRefusal::Stopped(stop) => stopped_or(
+            stop.kernel_stop().cloned(),
+            exec,
+            ZoneCertificateRefusal::NativeConstruction(stop),
+        ),
+        refusal => Err(subject_refusal(refusal)),
+    }
+}
+
+/// A timed reading's refusal, or the stop that interrupted the reading.
+fn timed_subject_refused<O>(
+    refusal: TimedSubjectRefusal,
+    exec: &(impl Settle + ?Sized),
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
+    let stop = match &refusal {
+        TimedSubjectRefusal::Cancelled(cause) => {
+            Some(filament_exact::Stop::Cancelled { cause: *cause })
+        }
+        TimedSubjectRefusal::Construction(stop) => stop.kernel_stop().cloned(),
+        TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
+            Some(stop.clone())
+        }
+        _ => None,
+    };
+    stopped_or(
+        stop,
+        exec,
+        ZoneCertificateRefusal::TimedSubject(Box::new(refusal)),
+    )
+}
+
+/// Letters that could not be prepared: the preparation's stop, else
+/// undecided.
+fn letters_refused<O>(
+    refusal: LettersRefusal,
+    exec: &(impl Settle + ?Sized),
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
+    let stop = match refusal {
+        LettersRefusal::Stopped(stop)
+        | LettersRefusal::ReferenceBindingsAdmission(AdmissionFailure::Stopped(stop)) => Some(stop),
+        LettersRefusal::PackagePlanProjection(refusal) => refusal.stop().cloned(),
+        _ => None,
+    };
+    stopped_or(stop, exec, ZoneCertificateRefusal::Undecided)
+}
+
 /// Why a refinement's subjects do not open, as the check's refusal.
 fn subject_refusal<O>(refusal: SubjectRefusal) -> ZoneCertificateRefusal<O> {
     match refusal {
@@ -1425,6 +1497,7 @@ fn certificate_timed_subject<'s, 'a>(
 #[implements("FR-245-AC-16")]
 #[implements("FR-245-AC-18", "FR-125-AC-13", "FR-125-AC-23")]
 #[implements("FR-245-AC-19")]
+#[implements("FR-245-AC-8")]
 #[implements("FR-230-AC-78")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     request: &mut ZoneCertificateRequest<'_>,
@@ -1613,14 +1686,16 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             // The identities above establish that both roles name this same
             // package. Reuse the checker-owned source declarations for both.
             // A byte projection can omit the untimed side of a mixed model.
-            let mut systems = open_systems(
+            let mut systems = match open_systems(
                 &refinement,
                 &simulation,
                 source,
                 abstract_initial.to_vec(),
                 exec,
-            )
-            .map_err(subject_refusal)?;
+            ) {
+                Ok(systems) => systems,
+                Err(refusal) => return open_refused(refusal, exec),
+            };
             systems.concrete = systems.concrete.with_identity_limits(request.identity);
             systems.abstract_system = systems
                 .abstract_system
@@ -1636,17 +1711,23 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             )
         }
         _ => {
-            system = ModelSystem::new(simulation, exec)
-                .map_err(|failure| ZoneCertificateRefusal::Admission(Box::new(failure)))?
-                .with_identity_limits(request.identity);
+            system = match ModelSystem::new(simulation, exec) {
+                Ok(system) => system,
+                // A stop during admission is no verdict about the subject.
+                Err(AdmissionFailure::Stopped(stop)) => return kernel_settled(stop, exec),
+                Err(failure) => return Err(ZoneCertificateRefusal::Admission(Box::new(failure))),
+            }
+            .with_identity_limits(request.identity);
             (&system, None)
         }
     };
     if free_delay && refined.is_none() {
         return Err(ZoneCertificateRefusal::UnsupportedItem);
     }
-    let timed = certificate_timed_subject(concrete, request, free_delay, exec)
-        .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?;
+    let timed = match certificate_timed_subject(concrete, request, free_delay, exec) {
+        Ok(timed) => timed,
+        Err(refusal) => return timed_subject_refused(refusal, exec),
+    };
     let probe = |exec: &EvalContext<'_>| {
         timed
             .visit_initials(|_| Err(()), exec)
@@ -1698,12 +1779,21 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             task_check::Route::NoRelease(operations) => release_ops = Some(operations),
         }
     }
-    let auxiliary_timed = auxiliary_source(refined.as_ref(), &timed, exec)?;
-    let letters = own_clause
+    let auxiliary_timed = match auxiliary_source(refined.as_ref(), &timed, exec) {
+        Ok(auxiliary) => auxiliary,
+        Err(ZoneCertificateRefusal::TimedSubject(refusal)) => {
+            return timed_subject_refused(*refusal, exec)
+        }
+        Err(refusal) => return Err(refusal),
+    };
+    let letters = match own_clause
         .as_ref()
         .map(|clause| clause.letters(concrete, concrete.identity_limits(), &*exec))
         .transpose()
-        .map_err(|_| ZoneCertificateRefusal::Undecided)?;
+    {
+        Ok(letters) => letters,
+        Err(refusal) => return letters_refused(refusal, exec),
+    };
     let mut live = None;
     let (claim, window) = match request.item.clone() {
         CertifiedItem::Clause { .. } => {
