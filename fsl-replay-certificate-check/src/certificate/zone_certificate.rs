@@ -1425,6 +1425,7 @@ fn certificate_timed_subject<'s, 'a>(
 #[implements("FR-245-AC-16")]
 #[implements("FR-245-AC-18", "FR-125-AC-13", "FR-125-AC-23")]
 #[implements("FR-245-AC-19")]
+#[implements("FR-245-AC-8")]
 #[implements("FR-230-AC-78")]
 fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     request: &mut ZoneCertificateRequest<'_>,
@@ -1613,14 +1614,20 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             // The identities above establish that both roles name this same
             // package. Reuse the checker-owned source declarations for both.
             // A byte projection can omit the untimed side of a mixed model.
-            let mut systems = open_systems(
+            let mut systems = match open_systems(
                 &refinement,
                 &simulation,
                 source,
                 abstract_initial.to_vec(),
                 exec,
-            )
-            .map_err(subject_refusal)?;
+            ) {
+                Ok(systems) => systems,
+                Err(SubjectRefusal::Admission(failure)) => match *failure {
+                    AdmissionFailure::Stopped(stop) => return kernel_settled(stop, exec),
+                    failure => return Err(ZoneCertificateRefusal::Admission(Box::new(failure))),
+                },
+                Err(refusal) => return Err(subject_refusal(refusal)),
+            };
             systems.concrete = systems.concrete.with_identity_limits(request.identity);
             systems.abstract_system = systems
                 .abstract_system
@@ -1636,9 +1643,13 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             )
         }
         _ => {
-            system = ModelSystem::new(simulation, exec)
-                .map_err(|failure| ZoneCertificateRefusal::Admission(Box::new(failure)))?
-                .with_identity_limits(request.identity);
+            system = match ModelSystem::new(simulation, exec) {
+                Ok(system) => system,
+                // A stop during admission is no verdict about the subject.
+                Err(AdmissionFailure::Stopped(stop)) => return kernel_settled(stop, exec),
+                Err(failure) => return Err(ZoneCertificateRefusal::Admission(Box::new(failure))),
+            }
+            .with_identity_limits(request.identity);
             (&system, None)
         }
     };

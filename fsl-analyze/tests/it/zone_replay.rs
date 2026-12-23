@@ -865,22 +865,32 @@ fn each_timed_verdict_row_settles_as_stated() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancel);
-    let cancelled = crate::zone_search::claim_result(
-        &four,
-        ZoneCheckLimits::default(),
-        fixture.bounds().cancel(),
-    );
+    let cancelled = claim(&four, ZoneCheckLimits::default(), fixture.bounds().cancel());
+    let record = settle_zone_check(
+        ZoneItem::Outcome(&cancelled),
+        settlement_request(
+            &four,
+            fsl_replay::CertifiedItem::Clause {
+                claim: crate::zone_search::claim_occurrence(&four),
+            },
+            Default::default(),
+            ExplorationLimits::default(),
+        ),
+        &mut output_admission,
+        &mut fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
+    )
+    .expect("a stopped run settles");
     assert!(
         matches!(
-            &cancelled,
-            Err(crate::zone_search::ZoneFixtureFailure::Check(
-                fsl_analyze::zone_check::ZoneCheckRefusal::Stopped(
-                    fsl_analyze::zone_check::ZoneStop::Cancelled
-                )
-            ))
+            record.value().incomplete_cause(),
+            Some(IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Requested
+            })
         ),
-        "the typed cancellation reaches the fixture caller: {cancelled:?}"
+        "{:?}",
+        record.value()
     );
+    assert_eq!(record.value().category(), Category::Incomplete);
 
     // The success bases.
     for basis in [
