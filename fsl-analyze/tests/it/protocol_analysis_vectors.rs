@@ -161,6 +161,7 @@ fn execute(context: &Value, case: &Value) -> Value {
             .to_owned(),
     );
     let index = RequestIndex::new(0);
+    let read = fixture.native_read();
     let item = match analysis["kind"].as_str().expect("analysis kind") {
         "local-projection" => projection_item(
             index,
@@ -186,7 +187,7 @@ fn execute(context: &Value, case: &Value) -> Value {
         "realizability" => {
             let request = RealizabilityRequest {
                 protocol: named(
-                    &fixture.admitted,
+                    read.admitted(),
                     context["protocol_subject"]["protocol"]
                         .as_str()
                         .expect("selected protocol"),
@@ -208,7 +209,12 @@ fn execute(context: &Value, case: &Value) -> Value {
                 assessed_root: Some(root),
                 budget: RunBudget::default(),
             };
-            realizability_item(index, &fixture.admitted, request, *fixture_context.bounds().limits())
+            realizability_item(
+                index,
+                read.admitted(),
+                fixture.bind_native(&read, request),
+                *fixture_context.bounds().limits(),
+            )
         }
         other => panic!("unserved vector kind {other}"),
     };
