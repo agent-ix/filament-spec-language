@@ -115,7 +115,7 @@ fn native_caller_descriptor_is_not_selected_beside_a_genuine_function() {
     )
     .unwrap();
     std::fs::write(fixture.corpus.join("inputs/manifest-selection.txt"), include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/initial/manifest-selection.txt")).unwrap();
-    fixture.value["vectors"].as_array_mut().unwrap().push(json!({"id":"native-caller-no-function","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"input","path":"inputs/i11-descriptor.json"},{"kind":"bytes","path":"inputs/manifest-selection.txt"}]}}));
+    fixture.value["vectors"].as_array_mut().unwrap().push(json!({"id":"native-caller-no-function","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"input","path":"inputs/i11-descriptor.json"},{"kind":"bytes","path":"inputs/manifest-selection.txt"}]},"expected":{"disposition":"value","value":null}}));
     fixture.write();
     let interpreter = Interpreter;
     let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &interpreter, None)];

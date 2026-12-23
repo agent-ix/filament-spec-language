@@ -261,7 +261,7 @@ fn owner_fixtures_are_not_selected_beside_a_genuine_function_parity_call() {
     )
     .unwrap();
     let mut corpus = fixture.value.clone();
-    corpus["vectors"].as_array_mut().unwrap().push(json!({"id":"real-function-neighbor","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"source","path":"function.native"},{"kind":"call","path":"call.json"}]}}));
+    corpus["vectors"].as_array_mut().unwrap().push(json!({"id":"real-function-neighbor","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"source","path":"function.native"},{"kind":"call","path":"call.json"}]},"expected":{"disposition":"value","value":null}}));
     fs::write(
         fixture.corpus.join("query-owner.json"),
         br#"{"fixture":"closed-population-query"}"#,
@@ -269,7 +269,7 @@ fn owner_fixtures_are_not_selected_beside_a_genuine_function_parity_call() {
     .unwrap();
     // Intake selection is deliberately not admission: the genuine corpus
     // adapter owns this query descriptor's missing-coordinate refusal.
-    corpus["vectors"].as_array_mut().unwrap().push(json!({"id":"query-owner-domain","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"input","path":"query-owner.json"}]}}));
+    corpus["vectors"].as_array_mut().unwrap().push(json!({"id":"query-owner-domain","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"input","path":"query-owner.json"}]},"expected":{"disposition":"value","value":null}}));
     fs::write(
         fixture.corpus.join("complete-v1.json"),
         serde_json::to_vec(&corpus).unwrap(),
