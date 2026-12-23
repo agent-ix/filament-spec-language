@@ -336,7 +336,10 @@ fn build_with_expected_refusal(
     let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
     let graph = fsl_analyze::zone_check::explore_task_symbolic(
         &automaton,
-        fsl_analyze::zone_check::ZoneCheckLimits::default(),
+        fsl_analyze::zone_check::ZoneCheckLimits {
+            max_check_work: Some(100_000_000),
+            ..fsl_analyze::zone_check::ZoneCheckLimits::default()
+        },
         &mut exec,
         <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
     )
@@ -748,7 +751,10 @@ fn the_recomputed_periodic_certificate_is_accepted() {
 }
 
 pub(crate) fn correctness_limits() -> CertificateCheckLimits {
-    CertificateCheckLimits::default()
+    CertificateCheckLimits {
+        max_check_work: crate::task_product_producer::TASK_PRODUCT_CORRECTNESS_WORK_BOUND,
+        ..CertificateCheckLimits::default()
+    }
 }
 
 fn edit(
@@ -756,7 +762,7 @@ fn edit(
     claim: &str,
     change: impl FnOnce(&mut Certificate),
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>> {
-    edit_with_limits(world, claim, CertificateCheckLimits::default(), change)
+    edit_with_limits(world, claim, correctness_limits(), change)
 }
 
 fn edit_with_limits(
