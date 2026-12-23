@@ -6846,9 +6846,8 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
     cancel.cancel(CancelCause::Requested);
     assert!(matches!(
         stopped(&run("Unused", &unlimited, &cancel), "pre-cancelled"),
-        IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        }
+        IncompleteCause::Stopped { stop }
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 
     // The state and edge limits are named with their value.
@@ -6857,20 +6856,16 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
     };
     assert!(matches!(
         stopped(&run("Unused", &one_state, &Cancel::new()), "states"),
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxStates,
-            value: 1,
-            required: None,
-        }
+        IncompleteCause::Stopped { stop }
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                && stop.bound == Some(1)
     ));
     let one_edge = |limits: &mut ModelCheckLimits| limits.limits.max_transitions = 1;
     assert!(matches!(
         stopped(&run("Unused", &one_edge, &Cancel::new()), "edges"),
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxTransitions,
-            value: 1,
-            required: None,
-        }
+        IncompleteCause::Stopped { stop }
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxTransitions.setting())
+                && stop.bound == Some(1)
     ));
 
     // Arithmetic.
@@ -6913,9 +6908,8 @@ fn fair_eventual_stops_settle_incomplete_and_an_unused_constraint_changes_nothin
             &run("Unused", &unlimited, fixture.bounds().cancel()),
             "deadline"
         ),
-        IncompleteCause::Cancelled {
-            source: CancelCause::Deadline
-        }
+        IncompleteCause::Stopped { stop }
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
 }
 
@@ -7063,9 +7057,10 @@ fn a_live_storage_bound_refuses_below_the_bytes_the_product_retains() {
                 assert_eq!(record.cause, StopCause::StorageLimit);
                 assert_eq!(record.bound, Some(bound));
             }
-            Err(BudgetedProductError::Key(fsl_eval::simulation::model::ModelKeyError::Stopped(
-                filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { bound: stopped, .. }),
-            ))) => assert_eq!(stopped, bound),
+            Err(BudgetedProductError::Key(fsl_eval::simulation::model::ModelKeyError::Stopped(stop))) => {
+                assert_eq!(stop.cause, StopCause::StorageLimit);
+                assert_eq!(stop.bound, Some(bound));
+            }
             other => panic!("{bound}: expected a storage stop, got {other:?}"),
         }
         assert!(live <= bound, "{bound}: retained {live}");

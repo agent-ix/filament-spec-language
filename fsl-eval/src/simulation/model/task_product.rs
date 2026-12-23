@@ -10,14 +10,14 @@ use filament_checked::model::task::{
     CheckedTaskSet as TaskSet, Criticality, SchedulingPolicy, Task, Wcet,
 };
 use filament_checked::model::temporal::TimeSourceKind;
-use filament_exact::{Rational, Stop, StorageBox};
+use filament_exact::{Rational, Stop, StopRecord, StorageBox};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval_kernel::try_sort_by;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
 
-use super::{GuardedStep, ModelKeyError, TimedState, TimedStop, TimedSystem};
+use super::{ExpansionFailure, GuardedStep, ModelKeyError, TimedState, TimedStop, TimedSystem};
 use crate::context::EvalContext;
 use crate::temporal::Numbers;
 
@@ -130,9 +130,7 @@ pub struct TaskProductPlan<'a> {
 /// fixed-work premises hold. This is a projection over the provider record.
 pub(crate) fn fixed_work(task: &Task) -> Option<&Rational> {
     match (task.wcet(), task.criticality()) {
-        (Wcet::Single(wcet), Criticality::Lo)
-            if task.bcet() == wcet && positive(wcet) =>
-        {
+        (Wcet::Single(wcet), Criticality::Lo) if task.bcet() == wcet && positive(wcet) => {
             Some(wcet)
         }
         (Wcet::Dual { lo, hi }, Criticality::Hi)
@@ -367,6 +365,12 @@ pub enum TaskProductReplayRefusal {
     /// Source expansion or delay evaluation stopped before replay completed.
     #[error("the timed source stopped while replaying the task product")]
     TimedSource(super::TimedStop),
+    /// Native allocation failed while deriving the replay key.
+    #[error("task-product replay allocation failed for {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
+    /// An invariant fault occurred while deriving the replay key.
+    #[error("task-product replay fault: {0}")]
+    Fault(filament_semantic_value::catalog::CatalogCode),
     /// A source activation selected continuous task data outside the exact
     /// fixed-work, zero-jitter replay slice.
     #[error("the task product has an unresolved demand or jitter choice")]
@@ -382,14 +386,26 @@ pub enum TaskProductStateKeyRefusal {
     /// A checked task transition identity has no canonical wire value.
     #[error("a checked task transition has no canonical identity")]
     TransitionIdentity,
+    /// Native allocation of the task-product key failed.
+    #[error("task-product key allocation failed for {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
+    /// An invariant fault occurred while constructing the task-product key.
+    #[error("task-product key fault: {0}")]
+    Fault(filament_semantic_value::catalog::CatalogCode),
     /// A bounded comparison or rendering stopped under the caller's bounds.
     #[error("keying the task-product state stopped")]
-    Stopped(Stop),
+    Stopped(StopRecord),
 }
 
 impl From<Stop> for TaskProductStateKeyRefusal {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        match ExpansionFailure::from_stop(stop) {
+            ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            ExpansionFailure::Fault(code) => Self::Fault(code),
+        }
     }
 }
 
@@ -824,13 +840,17 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             let live = self
                 .source
                 .live(place, state.source.discrete(), ctx)
-                .map_err(|stop| match stop.into_kernel_stop() {
-                    Ok(stop) => TaskProductStateKeyRefusal::Stopped(stop),
-                    Err(_) => TaskProductStateKeyRefusal::Source(
-                        fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
-                            "timed source clock place".to_owned(),
-                        ),
-                    ),
+                .map_err(|stop| match stop {
+                    ExpansionFailure::Stopped(record) => {
+                        TaskProductStateKeyRefusal::Stopped(record)
+                    }
+                    ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
+                        TaskProductStateKeyRefusal::Source(
+                            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
+                                "timed source clock place".to_owned(),
+                            ),
+                        )
+                    }
                 })?;
             if !live {
                 key.push('-');
@@ -1080,8 +1100,8 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 let occurrence = state.occurrences[bound.task_index];
                 let deadline = numbers.add(&state.now, task.deadline()).map_err(stopped)?;
                 let deadline = held(deadline, ctx).map_err(stopped)?;
-                let jitter = held(numbers.copy(task.jitter()).map_err(stopped)?, ctx)
-                    .map_err(stopped)?;
+                let jitter =
+                    held(numbers.copy(task.jitter()).map_err(stopped)?, ctx).map_err(stopped)?;
                 let identity = TaskTransitionIdentity {
                     action: TaskTransitionAction::Activate,
                     task_set: self.plan.task_set.name().to_owned(),
@@ -1419,7 +1439,16 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         ctx: &mut EvalContext<'_>,
         mut observe: impl FnMut(usize, &TaskProductState) -> Result<(), TaskProductReplayRefusal>,
     ) -> Result<Vec<TaskProductState>, TaskProductReplayRefusal> {
-        let stopped = |stop: Stop| TaskProductReplayRefusal::TimedSource(TimedStop::from(stop));
+        let stopped = |stop: StopRecord| {
+            TaskProductReplayRefusal::TimedSource(TimedStop::Expansion(ExpansionFailure::Stopped(
+                stop,
+            )))
+        };
+        let kernel_stop = |stop: Stop| {
+            TaskProductReplayRefusal::TimedSource(TimedStop::Expansion(
+                ExpansionFailure::from_stop(stop),
+            ))
+        };
         let moved = |refusal: TaskProductMoveRefusal| match refusal {
             TaskProductMoveRefusal::TimedSource(stop) => {
                 TaskProductReplayRefusal::TimedSource(stop)
@@ -1430,6 +1459,10 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         };
         let keyed = |refusal: TaskProductStateKeyRefusal| match refusal {
             TaskProductStateKeyRefusal::Stopped(stop) => stopped(stop),
+            TaskProductStateKeyRefusal::Allocation { requested_bytes } => {
+                TaskProductReplayRefusal::Allocation { requested_bytes }
+            }
+            TaskProductStateKeyRefusal::Fault(code) => TaskProductReplayRefusal::Fault(code),
             TaskProductStateKeyRefusal::Source(_)
             | TaskProductStateKeyRefusal::TransitionIdentity => {
                 TaskProductReplayRefusal::Transition
@@ -1452,7 +1485,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 return Err(member_refusal(
                     step_index,
                     "/delay",
-                    rational_display(&recorded.delay, &Numbers::of(ctx)).map_err(stopped)?,
+                    rational_display(&recorded.delay, &Numbers::of(ctx)).map_err(kernel_stop)?,
                     "a delay the rebuilt product admits",
                 ));
             };
@@ -1495,7 +1528,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                             let group_delay = &trace.steps[at].delay;
                             if !group_delay.is_zero() {
                                 let shown = rational_display(group_delay, &Numbers::of(ctx))
-                                    .map_err(stopped)?;
+                                    .map_err(kernel_stop)?;
                                 return Err(member_refusal(at, "/delay", shown, "0"));
                             }
                             self.check_static(at, supplied)?;
@@ -1519,7 +1552,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                             step_index,
                             "/delay",
                             rational_display(&recorded.delay, &Numbers::of(ctx))
-                                .map_err(stopped)?,
+                                .map_err(kernel_stop)?,
                             "a positive terminal-stutter delay",
                         ));
                     }
@@ -1570,7 +1603,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 }
                 TaskProductTransition::Task(identity) => {
                     self.check_static(step_index, identity)?;
-                    let derived = self.scheduler_steps(&state, ctx).map_err(stopped)?;
+                    let derived = self.scheduler_steps(&state, ctx).map_err(kernel_stop)?;
                     let mut same_action = derived
                         .iter()
                         .filter(|step| step.identity.action == identity.action)
@@ -1623,9 +1656,9 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 ));
             }
             let numbers = Numbers::of(ctx);
-            let elapsed = numbers.sub(&state.now, &start.now).map_err(stopped)?;
+            let elapsed = numbers.sub(&state.now, &start.now).map_err(kernel_stop)?;
             if elapsed.is_zero() || elapsed.numerator().is_negative() {
-                let elapsed = rational_display(&elapsed, &numbers).map_err(stopped)?;
+                let elapsed = rational_display(&elapsed, &numbers).map_err(kernel_stop)?;
                 return Err(TaskProductReplayRefusal::Member {
                     step: None,
                     member: "/loop".to_owned(),
@@ -1905,7 +1938,7 @@ impl<'a> TaskProductPlan<'a> {
                     Arrival::Sporadic { min_interarrival } => min_interarrival,
                 };
                 let max_jobs = candidate_max_jobs(interarrival, task.deadline(), &numbers)
-                    .map_err(|stop| TaskProductPlanRefusal::Stopped(ModelKeyError::Stopped(stop)))?
+                    .map_err(|stop| TaskProductPlanRefusal::Stopped(ModelKeyError::from(stop)))?
                     .ok_or(TaskProductPlanRefusal::TaskQueueBoundOverflow)?;
                 let releases = releases
                     .iter()
@@ -2028,15 +2061,15 @@ pub(super) fn source_clock_maxima(
     ctx: &EvalContext<'_>,
 ) -> Result<Vec<StorageBox<Rational>>, ModelKeyError> {
     let numbers = Numbers::of(ctx);
-    let zero = held_zero(ctx).map_err(ModelKeyError::Stopped)?;
+    let zero = held_zero(ctx).map_err(ModelKeyError::from)?;
     let mut maxima = vec![zero; source.model().clocks().len()];
     for constraint in source.compared_constraints_with_budget(ctx)? {
         if let Some(maximum) = maxima.get_mut(constraint.clock().index()) {
             let order = numbers.order(constraint.bound(), maximum);
-            if order.map_err(ModelKeyError::Stopped)? == Ordering::Greater {
+            if order.map_err(ModelKeyError::from)? == Ordering::Greater {
                 let bound = numbers.copy(constraint.bound());
-                *maximum = held(bound.map_err(ModelKeyError::Stopped)?, ctx)
-                    .map_err(ModelKeyError::Stopped)?;
+                *maximum =
+                    held(bound.map_err(ModelKeyError::from)?, ctx).map_err(ModelKeyError::from)?;
             }
         }
     }

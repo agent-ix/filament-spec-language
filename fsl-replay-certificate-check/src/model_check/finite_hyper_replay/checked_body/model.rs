@@ -854,7 +854,10 @@ impl<'a> Model<'a, '_> {
         ) {
             Ok(true) => Ok((slot, !witnesses.is_empty())),
             Ok(false) => Err(refuse()),
-            Err(EnvironmentError::Stopped(stop)) => Err(Halt::Stop(stop)),
+            Err(EnvironmentError::Stopped(stop)) => Err(match self.exec.stop_record(stop.clone(), None) {
+                Some(record) => Halt::Recorded(record),
+                None => Halt::Stop(stop),
+            }),
             Err(EnvironmentError::Failure(failure)) => {
                 Err(invariant(slot_admission::fault_identifier(&failure)))
             }
@@ -889,7 +892,9 @@ fn manifest_halt(
     identifier: &'static str,
 ) -> impl FnOnce(fsl_semantics::model::observation::AdmissionFailure) -> Halt {
     move |failure| match failure {
-        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => Halt::Stop(stop),
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+            Halt::Recorded(stop)
+        }
         fsl_semantics::model::observation::AdmissionFailure::Refused(_)
         | fsl_semantics::model::observation::AdmissionFailure::Incomplete(_)
         | fsl_semantics::model::observation::AdmissionFailure::Fault(_) => invariant(identifier),

@@ -263,9 +263,8 @@ fn source_and_strict_bare_key_work_stops_on_a_small_builder_budget() {
             assert!(
                 matches!(
                     encode(low - 1),
-                    Err(ModelKeyError::Stopped(Stop::Physical(
-                        PhysicalStop::WorkspaceLimit { .. }
-                    )))
+                    Err(ModelKeyError::Stopped(record))
+                        if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
                 ),
                 "one byte below the held bytes is the storage stop"
             );
@@ -282,14 +281,13 @@ fn source_and_strict_bare_cancel_before_key_work_keeps_the_observed_cause() {
             let cancel = Cancel::new();
             cancel.cancel(CancelCause::Requested);
             let bounds = Bounds::new(crate::test_support::value_limits(), cancel);
-            assert_eq!(
+            assert!(matches!(
                 with_storage(&bounds, 1 << 20, |ctx| {
                     system.state_key_bytes_with_budget(&state, IdentityLimits::default(), ctx)
                 }),
-                Err(ModelKeyError::Stopped(Stop::Cancelled {
-                    cause: CancelCause::Requested
-                }))
-            );
+                Err(ModelKeyError::Stopped(record))
+                    if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+            ));
         }
     });
 }

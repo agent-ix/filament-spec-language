@@ -49,7 +49,6 @@ use super::refinement_protocol::{
     subject::{with_bound_systems, with_source_abstract_world},
 };
 use filament_semantic_value::catalog::InternalFault;
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -60,6 +59,7 @@ use fsl_engine_kernel::model_check::refinement_liveness::{
     abstract_classes, candidate_lasso_has_fair_run,
 };
 use fsl_engine_kernel::model_check::refinement_protocol_system::AbstractProtocolSystem;
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Vertex,
 };
@@ -71,9 +71,10 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTarget};
 use fsl_eval::simulation::{
-    ExpansionStop, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
+    ExpansionFailure, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
     TransitionSystem,
 };
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
 use fsl_replay_base::certificate::simulation::vocabulary::{
     CertifiedEdge, CertifiedPosition, ConcreteFairness, ConcreteTransition, SimulationCertificate,
@@ -103,7 +104,7 @@ use fsl_replay_base::refinement::vocabulary::{
     AbstractClass, AbstractInitial, CandidateFairState, CandidateFairStep, CandidateLivenessError,
     ProtocolSystemsRefusal, SubjectRefusal,
 };
-use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 use ix_trace_rs::implements;
 
 use super::check::{not_simulated, widen, BOUND_POSITIONS};
@@ -255,7 +256,7 @@ struct Failure {
 enum End {
     Violated(Box<Failure>),
     Undecided(SafetyUndecided),
-    Stopped(Box<IncompleteCause>, Option<ReachedLimit>),
+    Stopped(Box<StopRecord>),
     Fault(InternalFault),
     Refusal(ModelCheckRefusal),
 }
@@ -310,16 +311,8 @@ fn settle_refinement_stop(
         return result;
     };
     match super::check::settle_stop::<ConcreteTransition>(Err(refusal), ctx)? {
-        ModelCheckOutcome::Stopped {
-            cause,
-            limit,
-            stats,
-        } => Ok(RefinementOutcome {
-            safety: SafetyOutcome::Stopped {
-                cause,
-                limit,
-                stats,
-            },
+        ModelCheckOutcome::Stopped { stop, stats } => Ok(RefinementOutcome {
+            safety: SafetyOutcome::Stopped { stop, stats },
             liveness: None,
         }),
         _ => Err(fault("a-settled-refusal-is-a-stop")),
@@ -381,11 +374,7 @@ fn check_with_world(
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => {
             Ok(RefinementOutcome {
                 safety: SafetyOutcome::Stopped {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: widen(limit),
-                    }),
+                    stop: ModelCheckLimit::MaxStates.stop_record(widen(limit), None),
                     stats: RunStats::default(),
                 },
                 liveness: None,
@@ -423,17 +412,10 @@ fn check_with_world(
                 ..RunStats::default()
             };
             let simulation = &request.concrete.simulation;
-            let safety = match expansion_end(
-                stop,
-                simulation.limits.expansion.max_candidates,
-                ctx,
-            ) {
+            let safety = match expansion_end(stop, simulation.limits.expansion.max_candidates, ctx)
+            {
                 End::Fault(fault) => SafetyOutcome::Fault { fault, stats },
-                End::Stopped(cause, limit) => SafetyOutcome::Stopped {
-                    cause: *cause,
-                    limit,
-                    stats,
-                },
+                End::Stopped(stop) => SafetyOutcome::Stopped { stop: *stop, stats },
                 End::Undecided(_) | End::Violated(_) | End::Refusal(_) => {
                     return Err(fault("the-abstract-initial-states-build"));
                 }
@@ -558,9 +540,8 @@ fn check_opened(
                 Ok(None) => match run.protocol_assumption_strengthening(ctx) {
                     Ok(()) if run.fingerprint.is_some() => run.fingerprint_complete(),
                     Ok(()) => SafetyOutcome::HoldsUncertified { stats: run.stats() },
-                    Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                        cause: *cause,
-                        limit,
+                    Err(End::Stopped(stop)) => SafetyOutcome::Stopped {
+                        stop: *stop,
                         stats: run.stats(),
                     },
                     Err(End::Fault(fault)) => SafetyOutcome::Fault {
@@ -577,9 +558,8 @@ fn check_opened(
                         stats: run.stats(),
                     },
                 },
-                Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                    cause: *cause,
-                    limit,
+                Err(End::Stopped(stop)) => SafetyOutcome::Stopped {
+                    stop: *stop,
                     stats: run.stats(),
                 },
                 Err(End::Fault(fault)) => SafetyOutcome::Fault {
@@ -609,9 +589,8 @@ fn check_opened(
                 cause,
                 stats: run.stats(),
             },
-            Err(End::Stopped(cause, limit)) => SafetyOutcome::Stopped {
-                cause: *cause,
-                limit,
+            Err(End::Stopped(stop)) => SafetyOutcome::Stopped {
+                stop: *stop,
                 stats: run.stats(),
             },
             Err(End::Fault(fault)) => SafetyOutcome::Fault {
@@ -663,6 +642,9 @@ fn refused_key(error: StateKeyError, ctx: &EvalContext<'_>, invariant: &'static 
     match error {
         StateKeyError::Encoding(_) => fault(invariant).into(),
         StateKeyError::Stopped(stop) => kernel_end(stop, ctx, invariant),
+        StateKeyError::NotAStop(stop) => {
+            expansion_end(super::liveness::non_stop_expansion(stop), 0, ctx)
+        }
     }
 }
 
@@ -702,24 +684,18 @@ impl Roots<'_> {
 
 /// An expansion stop: a named budget settles V-7 naming it, a carried route
 /// stop settles as its own record, a broken invariant is a fault.
-fn expansion_end(stop: ExpansionStop, max_candidates: u64, ctx: &EvalContext<'_>) -> End {
+fn expansion_end(stop: ExpansionFailure, max_candidates: u64, ctx: &EvalContext<'_>) -> End {
     match super::check::expansion_stopped(stop, ctx, max_candidates) {
         Err(refusal) => End::Refusal(refusal),
-        Ok(Some((cause, limit))) => End::Stopped(Box::new(cause), limit),
+        Ok(Some(stop)) => End::Stopped(Box::new(stop)),
         Ok(None) => End::Fault(InternalFault::new("refinement-check", "model-expansion")),
     }
 }
 
 /// A kernel stop of the route, settled as the run's stopped end; a stop the
 /// route cannot record is the broken invariant `invariant`.
-fn kernel_end(stop: filament_exact::Stop, ctx: &EvalContext<'_>, invariant: &'static str) -> End {
-    match exec::record(ctx, stop) {
-        Ok(record) => {
-            let (cause, limit) = exec::incomplete(record);
-            End::Stopped(Box::new(cause), limit)
-        }
-        Err(_) => End::Fault(InternalFault::new("refinement-check", invariant)),
-    }
+fn kernel_end(stop: StopRecord, _ctx: &EvalContext<'_>, _invariant: &'static str) -> End {
+    End::Stopped(Box::new(stop))
 }
 
 /// A state key `error`: an encoding refusal is the broken invariant
@@ -728,6 +704,9 @@ fn key_end(error: StateKeyError, ctx: &EvalContext<'_>, invariant: &'static str)
     match error {
         StateKeyError::Encoding(_) => End::Fault(InternalFault::new("refinement-check", invariant)),
         StateKeyError::Stopped(stop) => kernel_end(stop, ctx, invariant),
+        StateKeyError::NotAStop(stop) => {
+            expansion_end(super::liveness::non_stop_expansion(stop), 0, ctx)
+        }
     }
 }
 
@@ -836,7 +815,8 @@ impl Run<'_, '_> {
     fn concrete_key(&self, state: &ConcreteState, ctx: &EvalContext<'_>) -> Result<Vec<u8>, End> {
         let (key, _) = match state {
             ConcreteState::Model(state) => {
-                self.concrete.state_key(state, IdentityLimits::default(), ctx)
+                self.concrete
+                    .state_key(state, IdentityLimits::default(), ctx)
             }
             ConcreteState::Protocol(state) => self
                 .concrete_protocol
@@ -1103,8 +1083,12 @@ impl Run<'_, '_> {
                         )));
                     }
                     Taken::Stutter => {
-                        let key =
-                            candidate_key(protocol, candidate, ctx, "protocol-candidate-state-key")?;
+                        let key = candidate_key(
+                            protocol,
+                            candidate,
+                            ctx,
+                            "protocol-candidate-state-key",
+                        )?;
                         if target_keys.contains(&key) {
                             if let Some(target) = by_product_key.get(&(target_product, key)) {
                                 graph[source].edges.push(CandidateEdge {
@@ -1216,8 +1200,12 @@ impl Run<'_, '_> {
                         }
                     }
                     Taken::ProtocolPathRefs(paths) => {
-                        let start_key =
-                            candidate_key(protocol, candidate, ctx, "protocol-candidate-state-key")?;
+                        let start_key = candidate_key(
+                            protocol,
+                            candidate,
+                            ctx,
+                            "protocol-candidate-state-key",
+                        )?;
                         let mut seen_path_nodes = BTreeSet::<usize>::new();
                         for path in paths.iter().filter(|path| path.seed.start_key == start_key) {
                             let mut from = source;
@@ -2052,11 +2040,12 @@ impl Run<'_, '_> {
         let concrete_initial = fsl_eval::simulation::StateKey::from_canonical_bytes(
             self.nodes[root_node.product].key.clone(),
         );
-        let (protocol_initial, _) = protocol
-            .state_key(&root_node.candidate, ctx)
-            .map_err(|error| {
-                refused_key(error, ctx, "assumption-witness-protocol-initial-has-a-key")
-            })?;
+        let (protocol_initial, _) =
+            protocol
+                .state_key(&root_node.candidate, ctx)
+                .map_err(|error| {
+                    refused_key(error, ctx, "assumption-witness-protocol-initial-has-a-key")
+                })?;
         let mut steps = Vec::with_capacity(edges.len());
         for (_, edge) in edges {
             let Some(post) = candidates.get(edge.target) else {
@@ -2065,11 +2054,9 @@ impl Run<'_, '_> {
             let concrete_post = fsl_eval::simulation::StateKey::from_canonical_bytes(
                 self.nodes[post.product].key.clone(),
             );
-            let (protocol_post, _) = protocol
-                .state_key(&post.candidate, ctx)
-                .map_err(|error| {
-                    refused_key(error, ctx, "assumption-witness-protocol-post-has-a-key")
-                })?;
+            let (protocol_post, _) = protocol.state_key(&post.candidate, ctx).map_err(|error| {
+                refused_key(error, ctx, "assumption-witness-protocol-post-has-a-key")
+            })?;
             let protocol_transition = edge
                 .protocol
                 .as_ref()
@@ -2441,7 +2428,13 @@ impl Run<'_, '_> {
     }
 
     fn poll(ctx: &EvalContext<'_>) -> Result<(), End> {
-        exec::poll(ctx).map_err(|stop| kernel_end(stop, ctx, "a-cancelled-run-has-a-cause"))
+        exec::poll(ctx).map_err(|stop| match exec::record(ctx, stop) {
+            Ok(record) => kernel_end(*record, ctx, "a-cancelled-run-has-a-cause"),
+            Err(_) => End::Fault(InternalFault::new(
+                "refinement-check",
+                "a-cancelled-run-has-a-cause",
+            )),
+        })
     }
 
     /// The safety outcome an end of the run settles; a refusal stays one.
@@ -2450,11 +2443,7 @@ impl Run<'_, '_> {
         Ok(match end {
             End::Refusal(refusal) => return Err(refusal),
             End::Undecided(cause) => SafetyOutcome::Undecided { cause, stats },
-            End::Stopped(cause, limit) => SafetyOutcome::Stopped {
-                cause: *cause,
-                limit,
-                stats,
-            },
+            End::Stopped(stop) => SafetyOutcome::Stopped { stop: *stop, stats },
             End::Fault(fault) => SafetyOutcome::Fault { fault, stats },
             End::Violated(failure) => SafetyOutcome::Violated {
                 counterexample: Box::new(self.counterexample(*failure)),
@@ -2464,15 +2453,12 @@ impl Run<'_, '_> {
     }
 
     fn stopped(limit: ModelCheckLimit, value: u64) -> End {
-        End::Stopped(
-            Box::new(IncompleteCause::ResourceExhausted),
-            Some(ReachedLimit { limit, value }),
-        )
+        End::Stopped(Box::new(limit.stop_record(value, None)))
     }
 
     /// An expansion stop: a named budget settles V-7 naming it, a broken
     /// invariant is a fault, any other stop settles V-7 with no limit.
-    fn expansion_stop(&self, stop: ExpansionStop, ctx: &EvalContext<'_>) -> End {
+    fn expansion_stop(&self, stop: ExpansionFailure, ctx: &EvalContext<'_>) -> End {
         expansion_end(stop, self.max_candidates, ctx)
     }
 
@@ -2956,10 +2942,7 @@ impl Run<'_, '_> {
                 SafetyUndecided::Undetermined(Undetermined::UndecidedSuccessor),
             )),
             StepVerdict::NativeConstruction(stop) => Err(self.expansion_stop(stop, ctx)),
-            StepVerdict::Stopped(reached) => Err(End::Stopped(
-                Box::new(IncompleteCause::ResourceExhausted),
-                Some(reached),
-            )),
+            StepVerdict::Stopped(stop) => Err(End::Stopped(Box::new(stop))),
             StepVerdict::Fault(fault) => Err(End::Fault(fault)),
         }
     }
@@ -3161,9 +3144,8 @@ impl Run<'_, '_> {
                 cause: UndecidedCause::UndecidedSuccessor,
                 stats: self.stats(),
             }),
-            Err(End::Stopped(cause, limit)) => Ok(ModelCheckOutcome::Stopped {
-                cause: *cause,
-                limit,
+            Err(End::Stopped(stop)) => Ok(ModelCheckOutcome::Stopped {
+                stop: *stop,
                 stats: self.stats(),
             }),
             Err(End::Fault(fault)) => Err(ModelCheckRefusal::Fault(fault)),
@@ -3567,11 +3549,8 @@ impl Run<'_, '_> {
                                 numbered: &abstract_numbers,
                                 constraints: &abstract_constraints,
                             };
-                            let failing = self.first_unsatisfied_fairness_prefix(
-                                &context,
-                                &idempotent,
-                                ctx,
-                            )?;
+                            let failing =
+                                self.first_unsatisfied_fairness_prefix(&context, &idempotent, ctx)?;
                             return self.hidden_counterexample(start, &next_path, failing);
                         }
                         let fair_candidate = if self.abstract_protocol.is_some() {
@@ -4340,9 +4319,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::super::fair_summary::at_least_as_fair_for_test as at_least_as_fair;
-    use super::cas_fixture::{
-        cas_refines_counter, failing_compensation, key, World, SPEC,
-    };
+    use super::cas_fixture::{cas_refines_counter, failing_compensation, key, World, SPEC};
     use super::*;
     use crate::model_check::refinement_protocol::step::ClosureSearch;
 

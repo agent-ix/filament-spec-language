@@ -676,7 +676,7 @@ pub(crate) struct ParentSlot<T> {
 /// Why a parent slot could not be read.
 pub(crate) enum ParentSlotFailure {
     /// A conformance walk reached its ancestor-edge ceiling.
-    Incomplete(crate::model::accounting::NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The staged admission refused the read.
     Pending(filament_semantic_value::declaration::PendingFieldFailure),
     /// Keeping a parent's declared type stopped under the bounds.
@@ -689,9 +689,9 @@ impl From<Stop> for ParentSlotFailure {
     }
 }
 
-impl From<crate::model::accounting::NormalizationStepLimit> for ParentSlotFailure {
-    fn from(incomplete: crate::model::accounting::NormalizationStepLimit) -> Self {
-        Self::Incomplete(incomplete)
+impl From<fsl_foundation::stop_record::StopRecord> for ParentSlotFailure {
+    fn from(stop: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Incomplete(stop)
     }
 }
 

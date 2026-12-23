@@ -271,7 +271,7 @@ fn a_layer_refusal_is_prohibited() {
         [fsl_replay_spine::spine::RefusalCause {
             code: Code::UnsupportedConstruct,
             cause: Some("declaration-form"),
-            limit: None,
+            stop: None,
         }]
     );
 }

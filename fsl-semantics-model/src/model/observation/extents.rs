@@ -316,7 +316,7 @@ fn table_fault(refusal: TableRefusal<DeclarationKey>) -> AdmissionFailure {
     match refusal {
         TableRefusal::DuplicateRelationshipKey(_) => fault("navigation-table-duplicate-key"),
         TableRefusal::UnknownEndType { .. } => fault("navigation-table-unknown-end-type"),
-        TableRefusal::Stopped(stop) => AdmissionFailure::Stopped(stop),
+        TableRefusal::Stopped(stop) => AdmissionFailure::stopped(stop),
     }
 }
 
@@ -326,7 +326,7 @@ fn manifest_fault(failure: ManifestFailure<DeclarationKey>) -> AdmissionFailure 
         ManifestFailure::UnknownCoveredType { .. } => {
             fault("population-manifest-unknown-covered-type")
         }
-        ManifestFailure::Stopped(stop) => AdmissionFailure::Stopped(stop),
+        ManifestFailure::Stopped(stop) => AdmissionFailure::stopped(stop),
     }
 }
 
@@ -381,7 +381,7 @@ fn extent_refusal(
                 .and_then(|actual| Ok((actual, type_name(types, declared_type, bounds, storage)?)));
             let (actual, declared) = match names {
                 Ok(names) => names,
-                Err(stop) => return AdmissionFailure::Stopped(stop),
+                Err(stop) => return AdmissionFailure::stopped(stop),
             };
             refuse(
                 admission_record(Code::InvalidRuntimeInput, "wrong-value-kind")
@@ -418,7 +418,7 @@ fn extent_refusal(
                 .with("relationship", relationship.node)
                 .with("end", end_name(side)),
         ),
-        ExtentRefusal::Stopped(stop) => AdmissionFailure::Stopped(stop),
+        ExtentRefusal::Stopped(stop) => AdmissionFailure::stopped(stop),
     }
 }
 

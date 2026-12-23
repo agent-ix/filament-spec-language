@@ -42,7 +42,7 @@ use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureNumberEx
 use fsl_replay::{
     IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember, MemoryCause,
     ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
-    ModelTraceRefusal, ModelTraceReplayResult, ReachedLimit, ReplayLimits,
+    ModelTraceRefusal, ModelTraceReplayResult, ReplayLimits,
     ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity, TemporalCounterexample,
     TerminalValue, UndecidedCause,
 };
@@ -2250,31 +2250,24 @@ fn assert_candidate_stop(
         (refusal.code().as_str(), refusal.cause()),
         ("resource_exhausted", "insufficient-next-charge")
     );
-    let reached = ReachedLimit {
-        limit: ModelCheckLimit::MaxCandidates,
-        value: bound,
-    };
     let record = case.deadlock_within(selection, bound, absent, output_owner, |outcome| {
         let ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(limit),
+            stop,
             stats,
         } = outcome
         else {
             panic!("{outcome:?}");
         };
-        assert_eq!(*limit, reached);
+        assert_eq!(stop.setting, Some(ModelCheckLimit::MaxCandidates.setting()));
+        assert_eq!(stop.bound, Some(bound));
         assert_eq!(stats.product_states, 0);
     });
     assert!(matches!(record.value().native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxCandidates,
-            value,
-            required: None,
-        }) if *value == bound
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxCandidates.setting())
+                && stop.bound == Some(bound)
     ));
-    assert_eq!(record.limit_reached(), Some(reached));
-    assert_eq!(reached.limit.setting(), "expansion.max_candidates");
+    assert_eq!(ModelCheckLimit::MaxCandidates.setting(), "expansion.max_candidates");
 }
 
 /// EN-1's enabled classification of `SB`'s attempts over the initial state

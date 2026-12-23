@@ -42,7 +42,7 @@ use fsl_eval::simulation::model::{
     BoundApplication, ClauseOutcome, ContractClause, ContractClauseKind, ModelFinding,
     ModelSimState, ModelSystem, OperationCases,
 };
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::exec::Exec;
 use fsl_foundation::node_wire::WireNodeId;
@@ -166,11 +166,12 @@ pub fn select_contract(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
     exec: &Exec<'_>,
-) -> Result<Result<ContractClaim, ContractSelection>, Stop> {
+) -> Result<Result<ContractClaim, ContractSelection>, ExpansionFailure> {
     match select(package, claim, exec) {
         Ok(claim) => Ok(Ok(claim)),
         Err(Selected::Refused(selection)) => Ok(Err(selection)),
-        Err(Selected::Stopped(stop)) => Err(stop),
+        Err(Selected::Stopped(stop)) => Err(ExpansionFailure::Stopped(stop)),
+        Err(Selected::Failure(failure)) => Err(failure),
     }
 }
 
@@ -178,7 +179,8 @@ pub fn select_contract(
 /// the route.
 enum Selected {
     Refused(ContractSelection),
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
+    Failure(ExpansionFailure),
 }
 
 impl From<ContractSelection> for Selected {
@@ -197,7 +199,12 @@ fn item_elements(
     Ok(package
         .checker_record()
         .item_elements(claim, exec.bounds(), exec.storage().budget())
-        .map_err(Selected::Stopped)?
+        .map_err(|stop| match exec.stop_record(stop) {
+            Ok(record) => Selected::Stopped(*record),
+            Err(filament_exact::NotAStop(stop)) => {
+                Selected::Failure(ExpansionFailure::from_stop(stop))
+            }
+        })?
         .transpose()
         .map_err(ContractSelection::Fault)?
         .unwrap_or_default())
@@ -722,6 +729,13 @@ pub fn contract_target_document(
                         }
                     }
                     ContractStateError::Unspelled => Unspelled("contract state"),
+                    ContractStateError::Allocation { requested_bytes } => {
+                        crate::CounterexampleWireError::KernelFailure(filament_exact::NotAStop(
+                            filament_exact::Stop::Physical(
+                                filament_exact::PhysicalStop::Allocation { requested_bytes },
+                            ),
+                        ))
+                    }
                     ContractStateError::Stopped(stop) => {
                         crate::CounterexampleWireError::Stopped(stop)
                     }
@@ -911,7 +925,7 @@ fn contract_target_read_document(
         Ok(pre) => pre,
         Err(fsl_eval::simulation::model::ModelRestoreError::Key(
             fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
-        )) => return Err(ContractCheckError::stopped(stop)),
+        )) => return Err(ContractCheckError::Expansion(ExpansionFailure::Stopped(stop))),
         Err(_) => return Ok(ReadDocument::NotReproduced(None)),
     };
     let case = match document.obligation {
@@ -1001,7 +1015,7 @@ fn contract_target_read_document(
         let written = match contract_target_document(target, &found, ctx) {
             Ok(written) => written,
             Err(crate::CounterexampleWireError::Stopped(stop)) => {
-                return Err(ContractCheckError::stopped(stop));
+                return Err(ContractCheckError::Expansion(ExpansionFailure::Stopped(stop)));
             }
             Err(_) => continue,
         };
@@ -1067,7 +1081,9 @@ fn contract_target_state_record(
         .contract_item_reads(&target.claim.claim, ctx)
     {
         Ok(reads) => reads,
-        Err(ContractStateError::Stopped(stop)) => return Err(ContractCheckError::stopped(stop)),
+        Err(ContractStateError::Stopped(stop)) => {
+            return Err(ContractCheckError::Expansion(ExpansionFailure::Stopped(stop)))
+        }
         Err(_) => return Ok(None),
     };
     let mut record = match target
@@ -1075,12 +1091,16 @@ fn contract_target_state_record(
         .contract_state_record(state, context, object, &reads, ctx)
     {
         Ok(record) => record,
-        Err(ContractStateError::Stopped(stop)) => return Err(ContractCheckError::stopped(stop)),
+        Err(ContractStateError::Stopped(stop)) => {
+            return Err(ContractCheckError::Expansion(ExpansionFailure::Stopped(stop)))
+        }
         Err(_) => return Ok(None),
     };
     match fsl_eval::simulation::model::respell_references(&mut record) {
         Ok(()) => Ok(Some(record)),
-        Err(ContractStateError::Stopped(stop)) => Err(ContractCheckError::stopped(stop)),
+        Err(ContractStateError::Stopped(stop)) => {
+            Err(ContractCheckError::Expansion(ExpansionFailure::Stopped(stop)))
+        }
         Err(_) => Ok(None),
     }
 }
@@ -1347,7 +1367,17 @@ fn contract_target_bound(
             let Some(arguments) = target
                 .concrete
                 .contract_arguments_of(declaring, name, &wire, ctx)
-                .map_err(ContractCheckError::stopped)?
+                .map_err(|error| match error {
+                    ContractStateError::Stopped(stop) => {
+                        ContractCheckError::Expansion(ExpansionFailure::Stopped(stop))
+                    }
+                    ContractStateError::Allocation { requested_bytes } => {
+                        ContractCheckError::Expansion(ExpansionFailure::Allocation {
+                            requested_bytes,
+                        })
+                    }
+                    _ => ContractCheckError::Fault(fault("contract-arguments-are-spelled")),
+                })?
             else {
                 return Ok(None);
             };
@@ -2130,16 +2160,10 @@ fn contract_target_judge(
             return Ok(());
         }
         StepVerdict::NativeConstruction(stop) => return Err(ContractCheckError::Expansion(stop)),
-        StepVerdict::Stopped(_) => {
-            return Err(ContractCheckError::Expansion(ExpansionStop {
-                allocation_requested: None,
-                cause: filament_semantic_value::catalog::CatalogCode::new(
-                    "resource_exhausted",
-                    "insufficient-next-charge",
-                ),
-                limit: None,
-                kernel: None,
-            }));
+        StepVerdict::Stopped(stop) => {
+            return Err(ContractCheckError::Expansion(ExpansionFailure::Stopped(
+                stop,
+            )));
         }
         StepVerdict::Fault(fault) => return Err(ContractCheckError::Fault(fault)),
     };
@@ -2185,7 +2209,7 @@ pub enum ContractCheckError {
     /// Preserve the complete original expansion stop, including physical
     /// allocation metadata when no configured limit was involved.
     #[error("contract construction stopped: {0:?}")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// The original evaluator or contract-walk invariant failed.
     #[error("internal fault: {0:?}")]
     Fault(InternalFault),
@@ -2197,8 +2221,8 @@ impl From<InternalFault> for ContractCheckError {
     }
 }
 
-impl From<ExpansionStop> for ContractCheckError {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ContractCheckError {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Expansion(stop)
     }
 }
@@ -2209,7 +2233,7 @@ impl From<ExpansionStop> for ContractCheckError {
 fn unreproduced(error: ContractCheckError) -> Result<(), ContractCheckError> {
     match error {
         ContractCheckError::Expansion(stop)
-            if stop.allocation_requested.is_none() && stop.kernel_stop().is_none() =>
+            if stop.allocation_requested().is_none() && stop.stop_record().is_none() =>
         {
             Ok(())
         }
@@ -2220,7 +2244,7 @@ fn unreproduced(error: ContractCheckError) -> Result<(), ContractCheckError> {
 impl ContractCheckError {
     /// A kernel stop of the route, carried whole.
     pub(crate) fn stopped(stop: Stop) -> Self {
-        Self::Expansion(ExpansionStop::from_stop(stop))
+        Self::Expansion(ExpansionFailure::from_stop(stop))
     }
 }
 
@@ -2228,7 +2252,9 @@ impl ContractCheckError {
 /// failure is a broken invariant of the admitted input.
 fn admission(failure: AdmissionFailure) -> ContractCheckError {
     match failure {
-        AdmissionFailure::Stopped(stop) => ContractCheckError::stopped(stop),
+        AdmissionFailure::Stopped(stop) => {
+            ContractCheckError::Expansion(ExpansionFailure::Stopped(stop))
+        }
         AdmissionFailure::Fault(fault) => ContractCheckError::Fault(fault),
         AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => {
             ContractCheckError::Fault(fault("contract-operations-are-admitted"))
@@ -2264,6 +2290,11 @@ fn key_error(
         fsl_eval::simulation::StateKeyError::Encoding(_) => {
             ContractCheckError::Fault(fault(invariant))
         }
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => ContractCheckError::stopped(stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+            ContractCheckError::Expansion(ExpansionFailure::Stopped(stop))
+        }
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+            ContractCheckError::Expansion(crate::state_key_failure(failure))
+        }
     }
 }

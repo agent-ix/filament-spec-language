@@ -70,16 +70,17 @@ use crate::refinement::{
     ProtocolRelationError, ProtocolStateRelation, RefinementFailure, RefinementPosition,
     RefinementSystems, RowClockStep, StepVerdict, Taken, Undetermined,
 };
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-mod subject;
-mod initial_hypotheses;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 mod concrete;
+mod initial_hypotheses;
+mod subject;
 use concrete::model_trace;
 use fsl_replay_base::certificate::simulation::vocabulary::{ConcreteTransition, ProtocolCandidate};
 mod failure;
-use failure::settle_failure;
 use crate::result::DisagreementCause;
+use failure::settle_failure;
 pub use subject::RefinementReplayRequest;
 use subject::{
     with_systems as with_replay_systems, with_systems_accounted as with_replay_systems_accounted,
@@ -95,7 +96,7 @@ pub enum ProtocolAssumptionReplaySettlement {
     /// Replay disagreed with the typed witness.
     Inconclusive(DisagreementCause),
     /// A replay expansion reached a caller limit.
-    Stopped(ReachedLimit),
+    Stopped(StopRecord),
 }
 
 /// The contract-operation key a protocol-expansion `undecided_locus` names,
@@ -211,7 +212,12 @@ fn protocol_assumption_witness_on(
     grow(&mut paired_transitions, positions, ctx)?;
     paired_keys.push((
         witness.path.concrete_initial.clone(),
-        protocol_key_of(protocol, &candidate, "assumption-replay-protocol-state-has-a-key", ctx)?,
+        protocol_key_of(
+            protocol,
+            &candidate,
+            "assumption-replay-protocol-state-has-a-key",
+            ctx,
+        )?,
     ));
     concrete_states.push((concrete.clone(), concrete_candidate.clone()));
     protocol_states.push(candidate.clone());
@@ -222,7 +228,12 @@ fn protocol_assumption_witness_on(
         protocol_states.push(candidate.clone());
         paired_keys.push((
             witness.path.concrete_initial.clone(),
-            protocol_key_of(protocol, &candidate, "assumption-replay-protocol-state-has-a-key", ctx)?,
+            protocol_key_of(
+                protocol,
+                &candidate,
+                "assumption-replay-protocol-state-has-a-key",
+                ctx,
+            )?,
         ));
     }
     let initial_closure_len = paired_transitions.len();
@@ -234,8 +245,13 @@ fn protocol_assumption_witness_on(
             .cloned();
         if let (Some(owner), Some(state)) = (&systems.concrete_protocol, &concrete_candidate) {
             if let Some(ConcreteTransition::Protocol(transition)) = &step.concrete {
-                let expansion = protocol_successors(owner, state, ctx)
-                    .map_err(|stop| super::graph_replay::expansion_fault(ctx, stop, "assumption-replay-concrete-protocol-expands"))?;
+                let expansion = protocol_successors(owner, state, ctx).map_err(|stop| {
+                    super::graph_replay::expansion_fault(
+                        ctx,
+                        stop,
+                        "assumption-replay-concrete-protocol-expands",
+                    )
+                })?;
                 let mut reached = None;
                 for (edge, next) in expansion.successors {
                     if crate::certificate::simulation::protocol_step_matches(&edge, transition)
@@ -267,7 +283,13 @@ fn protocol_assumption_witness_on(
             let expansion = systems
                 .concrete
                 .successors(&concrete, ctx)
-                .map_err(|stop| super::graph_replay::expansion_fault(ctx, stop, "assumption-replay-concrete-expansion-succeeds"))?;
+                .map_err(|stop| {
+                    super::graph_replay::expansion_fault(
+                        ctx,
+                        stop,
+                        "assumption-replay-concrete-expansion-succeeds",
+                    )
+                })?;
             let mut reached = None;
             for (enabled, next) in expansion.successors {
                 if enabled != *transition {
@@ -303,8 +325,13 @@ fn protocol_assumption_witness_on(
         }
 
         let protocol_transition = if let Some(identity) = &step.protocol {
-            let expansion = protocol_successors(protocol, &candidate, ctx)
-                .map_err(|stop| super::graph_replay::expansion_fault(ctx, stop, "assumption-replay-protocol-expansion-succeeds"))?;
+            let expansion = protocol_successors(protocol, &candidate, ctx).map_err(|stop| {
+                super::graph_replay::expansion_fault(
+                    ctx,
+                    stop,
+                    "assumption-replay-protocol-expansion-succeeds",
+                )
+            })?;
             let mut reached = None;
             for (transition, next) in expansion.successors {
                 if protocol_transition_key(protocol, &transition).is_ok_and(|key| key == *identity)
@@ -338,7 +365,13 @@ fn protocol_assumption_witness_on(
         paired_keys.push((
             step.concrete_post.clone(),
             protocol_state_key(protocol, &candidate, ctx)
-                .map_err(|error| super::graph_replay::key_fault(ctx, error, "assumption-replay-protocol-state-has-a-key"))?
+                .map_err(|error| {
+                    super::graph_replay::key_fault(
+                        ctx,
+                        error,
+                        "assumption-replay-protocol-state-has-a-key",
+                    )
+                })?
                 .0,
         ));
     }
@@ -400,7 +433,13 @@ fn protocol_assumption_witness_on(
                 ));
             };
             let reproduced = if let Some(expected) = protocol_undetermined_locus(locus) {
-                let expansion = protocol_successors(protocol, &candidate, ctx).map_err(|stop| super::graph_replay::expansion_fault(ctx, stop, "assumption-replay-protocol-undetermined-expansion-succeeds"))?;
+                let expansion = protocol_successors(protocol, &candidate, ctx).map_err(|stop| {
+                    super::graph_replay::expansion_fault(
+                        ctx,
+                        stop,
+                        "assumption-replay-protocol-undetermined-expansion-succeeds",
+                    )
+                })?;
                 expansion.findings.iter().any(|finding| {
                     matches!(finding, ModelFinding::ContractUndetermined { transition, clause, .. }
                         if expected == format!("{clause}:{}", transition.operation()))
@@ -528,7 +567,7 @@ type InitialClosure = (
 /// Why the initial closure of an assumption witness ended without a path.
 enum InitialClosureStop {
     /// The replay's transition or retained-byte allowance ran out.
-    Limit(ReachedLimit),
+    Limit(StopRecord),
     /// A cancel or deadline stopped the run; it decides nothing. The
     /// route's cancel handle names the cause.
     Cancelled,
@@ -600,7 +639,9 @@ fn protocol_initial_closure(
     let (mapped_key, _) = systems
         .abstract_system
         .state_key_of(&visible, ctx)
-        .map_err(|error| super::graph_replay::key_fault(ctx, error, "assumption-replay-mapped-initial-has-a-key"))?;
+        .map_err(|error| {
+            super::graph_replay::key_fault(ctx, error, "assumption-replay-mapped-initial-has-a-key")
+        })?;
     let internal: BTreeSet<_> = refinement.abstract_internal_names().collect();
     let mut queue = VecDeque::new();
     let mut seen = BTreeSet::new();
@@ -624,15 +665,18 @@ fn protocol_initial_closure(
                 }
             }
         }
-        let Some((key, _)) =
-            key_read(ctx, systems.abstract_system.state_key_of(&root_visible, ctx))?
+        let Some((key, _)) = key_read(
+            ctx,
+            systems.abstract_system.state_key_of(&root_visible, ctx),
+        )?
         else {
             continue;
         };
         if key != mapped_key {
             continue;
         }
-        let Some((protocol_key, _)) = key_read(ctx, protocol_state_key(protocol, &root, ctx))? else {
+        let Some((protocol_key, _)) = key_read(ctx, protocol_state_key(protocol, &root, ctx))?
+        else {
             continue;
         };
         let root_bytes = crate::refinement::closure_path_node_bytes(&protocol_key);
@@ -645,13 +689,19 @@ fn protocol_initial_closure(
     }
     let mut expanded = 0_u64;
     while let Some((root, state, path)) = queue.pop_front() {
-        let (key, _) = protocol_state_key(protocol, &state, ctx)
-            .map_err(|error| super::graph_replay::key_fault(ctx, error, "assumption-replay-protocol-state-has-a-key"))?;
+        let (key, _) = protocol_state_key(protocol, &state, ctx).map_err(|error| {
+            super::graph_replay::key_fault(ctx, error, "assumption-replay-protocol-state-has-a-key")
+        })?;
         if key == target {
             return Ok(Some((root, path)));
         }
-        let expansion = protocol_successors(protocol, &state, ctx)
-            .map_err(|stop| super::graph_replay::expansion_fault(ctx, stop, "assumption-replay-protocol-initial-expands"))?;
+        let expansion = protocol_successors(protocol, &state, ctx).map_err(|stop| {
+            super::graph_replay::expansion_fault(
+                ctx,
+                stop,
+                "assumption-replay-protocol-initial-expands",
+            )
+        })?;
         // Every successor the expansion yields is a transition expanded.
         protocol_charge_replay(
             protocol,
@@ -666,8 +716,13 @@ fn protocol_initial_closure(
             if !internal.contains(class.as_str()) {
                 continue;
             }
-            let (next_key, _) = protocol_state_key(protocol, &next, ctx)
-                .map_err(|error| super::graph_replay::key_fault(ctx, error, "assumption-replay-protocol-state-has-a-key"))?;
+            let (next_key, _) = protocol_state_key(protocol, &next, ctx).map_err(|error| {
+                super::graph_replay::key_fault(
+                    ctx,
+                    error,
+                    "assumption-replay-protocol-state-has-a-key",
+                )
+            })?;
             let node_bytes = crate::refinement::closure_path_node_bytes(&next_key);
             if !seen.insert(next_key) {
                 continue;
@@ -702,8 +757,11 @@ fn key_read(
     match key {
         Ok(key) => Ok(Some(key)),
         Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
-            Err(super::replay::stop_refusal(ctx, stop))
+            Err(ReplayRefusal::Stopped(Box::new(stop)))
         }
+        Err(fsl_eval::simulation::StateKeyError::NotAStop(failure)) => Err(
+            ReplayRefusal::NativeExpansion(crate::state_key_failure(failure)),
+        ),
         Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => Ok(None),
     }
 }
@@ -714,38 +772,29 @@ fn grow<T>(values: &mut Vec<T>, extra: usize, ctx: &EvalContext<'_>) -> Result<(
         .map_err(|stop| super::replay::stop_refusal(ctx, stop))
 }
 
-/// The step verdict of an expansion stop, after a kernel stop other than a
-/// semantic one is carried: [`stop_verdict`] reads every other stop.
+/// The step verdict of an expansion failure; portable stops keep their record.
 fn kernel_verdict(
-    ctx: &EvalContext<'_>,
+    _ctx: &EvalContext<'_>,
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
 ) -> Result<StepVerdict, ReplayRefusal> {
-    if stop
-        .kernel
-        .as_deref()
-        .is_some_and(|kernel| !matches!(kernel, filament_exact::Stop::Semantic(_)))
-    {
-        return Err(super::graph_replay::expansion_fault(
-            ctx,
-            stop,
-            "a-kernel-stop-is-carried",
-        ));
-    }
     Ok(stop_verdict(system, stop))
 }
 
 /// A mapping's expansion stop: a kernel stop other than a semantic one is
 /// carried; any other leaves the mapping unread.
 fn mapping_stop(
-    ctx: &EvalContext<'_>,
-    stop: fsl_eval::simulation::ExpansionStop,
+    _ctx: &EvalContext<'_>,
+    stop: fsl_eval::simulation::ExpansionFailure,
 ) -> Result<(), ReplayRefusal> {
-    match stop.kernel {
-        Some(kernel) if !matches!(*kernel, filament_exact::Stop::Semantic(_)) => {
-            Err(super::replay::stop_refusal(ctx, *kernel))
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            Err(ReplayRefusal::Stopped(Box::new(record)))
         }
-        _ => Ok(()),
+        stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+            Err(ReplayRefusal::NativeExpansion(stop))
+        }
+        fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(()),
     }
 }
 
@@ -824,18 +873,27 @@ fn assumption_lasso_matches(
                         if let (Some(owner), Some(state)) = (&systems.concrete_protocol, candidate)
                         {
                             protocol_successors(owner, state, ctx)
-                                .map_err(|stop| super::graph_replay::expansion_fault(ctx, stop, "assumption-replay-concrete-protocol-expands"))?
+                                .map_err(|stop| {
+                                    super::graph_replay::expansion_fault(
+                                        ctx,
+                                        stop,
+                                        "assumption-replay-concrete-protocol-expands",
+                                    )
+                                })?
                                 .successors
                                 .into_iter()
-                                .any(|(edge, _)| {
-                                    edge.applied_application()
-                                        .is_some_and(matches)
-                                })
+                                .any(|(edge, _)| edge.applied_application().is_some_and(matches))
                         } else {
                             systems
                                 .concrete
                                 .successors(state, ctx)
-                                .map_err(|stop| super::graph_replay::expansion_fault(ctx, stop, "assumption-replay-concrete-lasso-expands"))?
+                                .map_err(|stop| {
+                                    super::graph_replay::expansion_fault(
+                                        ctx,
+                                        stop,
+                                        "assumption-replay-concrete-lasso-expands",
+                                    )
+                                })?
                                 .successors
                                 .iter()
                                 .any(|(edge, _)| matches(edge))
@@ -868,8 +926,13 @@ fn assumption_lasso_matches(
                     let Some(state) = protocol_states.get(index) else {
                         return Ok(false);
                     };
-                    let expansion = protocol_successors(protocol, state, ctx)
-                        .map_err(|stop| super::graph_replay::expansion_fault(ctx, stop, "assumption-replay-protocol-lasso-expands"))?;
+                    let expansion = protocol_successors(protocol, state, ctx).map_err(|stop| {
+                        super::graph_replay::expansion_fault(
+                            ctx,
+                            stop,
+                            "assumption-replay-protocol-lasso-expands",
+                        )
+                    })?;
                     // An `each` identity naming no member is vacuous only
                     // while no loop step or successor belongs to its class.
                     if identity.granularity == FairnessGranularity::Each
@@ -945,7 +1008,7 @@ enum Found {
     /// A check could not decide.
     Undetermined,
     /// A budget stopped a check.
-    Stopped(ReachedLimit),
+    Stopped(StopRecord),
 }
 
 /// FR-145: replay `payload` against the checked declaration and subject
@@ -1040,9 +1103,9 @@ pub fn replay_initial_refinement_query(
                 count: states.len(),
             })
         })?;
-        if let Some(reading) = initial_hypotheses::check(
-            request.package, declaration, &concrete, state, ctx, output,
-        )? {
+        if let Some(reading) =
+            initial_hypotheses::check(request.package, declaration, &concrete, state, ctx, output)?
+        {
             return Ok(reading);
         }
         let verdict = check_initial(
@@ -1083,7 +1146,7 @@ fn initial_verdict(
         }
         StepVerdict::Undetermined(cause) => {
             match crate::certificate::simulation::stop_of_undetermined(&cause) {
-                Some(stop) => Err(super::replay::stop_refusal(ctx, stop)),
+                Some(stop) => Err(ReplayRefusal::Stopped(Box::new(stop))),
                 None => Ok(RefinementTraceSettlement::Inconclusive(no_value_cause())),
             }
         }
@@ -1092,7 +1155,6 @@ fn initial_verdict(
         ))),
     }
 }
-
 
 #[cfg(test)]
 #[path = "refinement_replay/initial_verdict_tests.rs"]
@@ -1132,7 +1194,9 @@ pub fn replay_protocol_assumption_witness(
         request,
         ctx,
         ProtocolAssumptionReplaySettlement::Stopped,
-        |refinement, systems, ctx| protocol_assumption_witness_on(refinement, systems, witness, ctx),
+        |refinement, systems, ctx| {
+            protocol_assumption_witness_on(refinement, systems, witness, ctx)
+        },
     )
 }
 
@@ -1293,14 +1357,7 @@ fn timed_refinement_trace_on(
         ctx,
     )
     .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
-    replay_refinement_trace_with_time_source(
-        refinement,
-        systems,
-        payload,
-        exploration,
-        &timed,
-        ctx,
-    )
+    replay_refinement_trace_with_time_source(refinement, systems, payload, exploration, &timed, ctx)
 }
 
 /// FR-900-AC-5: replay a refinement counterexample over an untimed concrete
@@ -1321,14 +1378,7 @@ fn free_delay_refinement_trace_on(
         ctx,
     )
     .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
-    replay_refinement_trace_with_time_source(
-        refinement,
-        systems,
-        payload,
-        exploration,
-        &timed,
-        ctx,
-    )
+    replay_refinement_trace_with_time_source(refinement, systems, payload, exploration, &timed, ctx)
 }
 
 #[implements("FR-145-AC-9", "FR-237-AC-17")]
@@ -1360,13 +1410,7 @@ fn replay_refinement_trace_with_time_source(
         replay_abstract_timed_failure(refinement, systems, payload, &positions, timed, ctx)?
     {
         if &failure != recorded {
-            return settle_failure(
-                recorded,
-                &payload.kind,
-                Found::Failed(failure),
-                mapped,
-                ctx,
-            );
+            return settle_failure(recorded, &payload.kind, Found::Failed(failure), mapped, ctx);
         }
         let Some(index) = failure
             .position()
@@ -1435,15 +1479,9 @@ fn settle_timed_continuation(
             RefinementTraceSettlement::Inconclusive(disagreement(Category::Success))
         }
         Ok(Closure::Stopped { states, .. }) => RefinementTraceSettlement::Stopped(if states {
-            ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: widen(exploration.max_states),
-            }
+            ModelCheckLimit::MaxStates.stop_record(widen(exploration.max_states), None)
         } else {
-            ReachedLimit {
-                limit: ModelCheckLimit::MaxTransitions,
-                value: widen(exploration.max_transitions),
-            }
+            ModelCheckLimit::MaxTransitions.stop_record(widen(exploration.max_transitions), None)
         }),
         Err(_) => RefinementTraceSettlement::Inconclusive(no_value_cause()),
     })
@@ -1464,9 +1502,9 @@ fn invariant_reading(
         let state = systems
             .abstract_system
             .pre_state(candidate.clone(), systems.abstract_system.declared_anchor());
-        let invariants = timed
-            .invariants(&state, ctx)
-            .map_err(|stop| super::graph_replay::timed_fault(ctx, stop, "timed-abstract-invariant"))?;
+        let invariants = timed.invariants(&state, ctx).map_err(|stop| {
+            super::graph_replay::timed_fault(ctx, stop, "timed-abstract-invariant")
+        })?;
         for constraint in &invariants {
             if !constraint
                 .holds(clocks, ctx.bounds(), ctx.builder())
@@ -1528,15 +1566,15 @@ fn replay_abstract_timed_failure(
     .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
     let bounded = |stop| super::replay::stop_refusal(ctx, stop);
     let mut zeros = Vec::new();
-    crate::certificate::exact_ops::growth(&mut zeros, timed.places().len(), &*ctx).map_err(bounded)?;
+    crate::certificate::exact_ops::growth(&mut zeros, timed.places().len(), &*ctx)
+        .map_err(bounded)?;
     for _ in timed.places() {
         zeros.push(
             crate::certificate::exact_ops::whole(&filament_exact::Integer::zero(), &*ctx)
                 .map_err(bounded)?,
         );
     }
-    let mut clocks =
-        ClockValuation::new(zeros, ctx.bounds(), ctx.builder()).map_err(bounded)?;
+    let mut clocks = ClockValuation::new(zeros, ctx.bounds(), ctx.builder()).map_err(bounded)?;
     let Some(first) = positions.first() else {
         return Ok(None);
     };
@@ -1646,10 +1684,9 @@ fn replay_abstract_timed_failure(
                 let state = systems
                     .abstract_system
                     .pre_state(candidate.clone(), systems.abstract_system.declared_anchor());
-                for abstract_step in timed
-                    .guarded_steps(&state, ctx)
-                    .map_err(|stop| super::graph_replay::timed_fault(ctx, stop, "timed-abstract-guard"))?
-                {
+                for abstract_step in timed.guarded_steps(&state, ctx).map_err(|stop| {
+                    super::graph_replay::timed_fault(ctx, stop, "timed-abstract-guard")
+                })? {
                     if transitions.contains(abstract_step.transition()) {
                         selected = Some(abstract_step);
                         break 'candidates;
@@ -1700,12 +1737,22 @@ fn replay_abstract_timed_failure(
                         )));
                     }
                     clocks = selected
-                .reset(&clocks, ctx.bounds(), ctx.builder())
-                .map_err(|stop| super::replay::stop_refusal(ctx, stop))?;
+                        .reset(&clocks, ctx.bounds(), ctx.builder())
+                        .map_err(|stop| super::replay::stop_refusal(ctx, stop))?;
                 }
                 Ok(RowClockStep::Disagree) => return Ok(None),
                 Err(crate::refinement::RowClockError::Stopped(stop)) => {
-                    return Err(super::replay::stop_refusal(ctx, stop));
+                    return Err(match stop {
+                        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                            ReplayRefusal::Stopped(Box::new(record))
+                        }
+                        stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                            native_construction(stop)
+                        }
+                        fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                            fault("timed-abstract-guard")
+                        }
+                    });
                 }
                 Err(_) => return Err(fault("timed-abstract-guard")),
             }
@@ -1932,13 +1979,8 @@ fn settle_positions(
                         }
                     }
                     _ => Some(
-                        initial_history(
-                            refinement,
-                            &systems.concrete,
-                            position.state.state(),
-                            ctx,
-                        )
-                        .map_err(|stop| super::replay::stop_refusal(ctx, stop))?,
+                        initial_history(refinement, &systems.concrete, position.state.state(), ctx)
+                            .map_err(|stop| super::replay::stop_refusal(ctx, stop))?,
                     ),
                 };
                 if let Some(history) = history {
@@ -1990,7 +2032,10 @@ fn settle_positions(
                 (Some(protocol), Some(candidate)) => {
                     protocol_successors(protocol, candidate, ctx).map(|e| e.findings)
                 }
-                (None, None) => systems.concrete.successors(&last.state, ctx).map(|e| e.findings),
+                (None, None) => systems
+                    .concrete
+                    .successors(&last.state, ctx)
+                    .map(|e| e.findings),
                 _ => return Err(fault("concrete-prefix-has-the-selected-alphabet")),
             };
             match findings {
@@ -2103,7 +2148,13 @@ fn protocol_relation_edges(
                     &evaluation.site.locus,
                 ) {
                     evaluation.site.state_key = protocol_state_key(owner, state, ctx)
-                        .map_err(|error| super::graph_replay::key_fault(ctx, error, "concrete-protocol-state-has-a-key"))?
+                        .map_err(|error| {
+                            super::graph_replay::key_fault(
+                                ctx,
+                                error,
+                                "concrete-protocol-state-has-a-key",
+                            )
+                        })?
                         .1;
                 }
                 return Ok(Err(Found::Undefined(evaluation)));
@@ -2314,14 +2365,15 @@ fn replay_lasso(
     let abstract_fairness: Vec<_> = refinement.abstract_operation_fairness().cloned().collect();
     // A timed abstract subject enables its classes over the instants of the
     // loop, not at its positions alone (FR-899 "Timed subjects").
-    let segments =
-        match timed_loop_segments(refinement, systems, payload, lasso, loop_trail, loop_taken, ctx)? {
-            TimedLoop::Untimed => None,
-            TimedLoop::Segments(segments) => Some(segments),
-            TimedLoop::Unreadable => {
-                return Ok(RefinementTraceSettlement::Inconclusive(no_value_cause()));
-            }
-        };
+    let segments = match timed_loop_segments(
+        refinement, systems, payload, lasso, loop_trail, loop_taken, ctx,
+    )? {
+        TimedLoop::Untimed => None,
+        TimedLoop::Segments(segments) => Some(segments),
+        TimedLoop::Unreadable => {
+            return Ok(RefinementTraceSettlement::Inconclusive(no_value_cause()));
+        }
+    };
     let hidden = refinement
         .objects()
         .any(|object| !object.hidden().is_empty());
@@ -2349,10 +2401,17 @@ fn replay_lasso(
                         let (key, _) = systems
                             .abstract_system
                             .state_key_of(candidate, ctx)
-                            .map_err(|error| super::graph_replay::key_fault(ctx, error, "hidden-liveness-candidate-has-a-state-key"))?;
+                            .map_err(|error| {
+                                super::graph_replay::key_fault(
+                                    ctx,
+                                    error,
+                                    "hidden-liveness-candidate-has-a-state-key",
+                                )
+                            })?;
                         let expansion = match systems.abstract_system.expand_state(candidate, ctx) {
                             Ok(expansion) => expansion,
-                            Err(stop) => match kernel_verdict(ctx, &systems.abstract_system, stop)? {
+                            Err(stop) => match kernel_verdict(ctx, &systems.abstract_system, stop)?
+                            {
                                 StepVerdict::NativeConstruction(stop) => {
                                     return Err(native_construction(stop))
                                 }
@@ -2610,21 +2669,16 @@ fn replay_lasso(
                 scope,
                 ctx,
             )?;
-            candidate_lasso_has_fair_run(
-                &candidate_positions,
-                &candidate_steps,
-                &constraints,
-                ctx,
-            )
-            .map_err(|error| match error {
-                crate::refinement::CandidateLivenessError::Fairness(
-                    fsl_eval::fairness::FairnessError::Cancelled,
-                ) => match ctx.poll() {
-                    Err(record) => ReplayRefusal::Stopped(record),
-                    Ok(()) => fault("a-cancelled-candidate-filter-has-its-original-cause"),
-                },
-                _ => fault("candidate-lasso-check-replays"),
-            })
+            candidate_lasso_has_fair_run(&candidate_positions, &candidate_steps, &constraints, ctx)
+                .map_err(|error| match error {
+                    crate::refinement::CandidateLivenessError::Fairness(
+                        fsl_eval::fairness::FairnessError::Cancelled,
+                    ) => match ctx.poll() {
+                        Err(record) => ReplayRefusal::Stopped(record),
+                        Ok(()) => fault("a-cancelled-candidate-filter-has-its-original-cause"),
+                    },
+                    _ => fault("candidate-lasso-check-replays"),
+                })
         };
         // FR-899's naming rule: the first constraint every candidate cycle
         // violates on its own; when each is satisfiable alone, the least
@@ -2828,7 +2882,15 @@ fn timed_loop_segments(
         Ok(Ok(Some(segments))) => Ok(TimedLoop::Segments(segments)),
         Ok(Ok(None)) => Ok(TimedLoop::Unreadable),
         Ok(Err(unread)) => Err(fault(unread.label())),
-        Err(stop) => Err(super::replay::stop_refusal(ctx, stop)),
+        Err(fsl_eval::simulation::ExpansionFailure::Stopped(record)) => {
+            Err(ReplayRefusal::Stopped(Box::new(record)))
+        }
+        Err(stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }) => {
+            Err(native_construction(stop))
+        }
+        Err(fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+            Err(fault("timed-loop-stop"))
+        }
     }
 }
 
@@ -2889,22 +2951,9 @@ fn replay_protocol_divergence(
 #[implements("FR-145-AC-10")]
 fn expansion_stop(
     protocol: &crate::refinement::protocol_system::vocabulary::AbstractProtocolSystem<'_>,
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
     ctx: &EvalContext<'_>,
 ) -> Result<Found, ReplayRefusal> {
-    // A kernel stop other than a semantic one is carried, never read as a
-    // candidate limit.
-    if stop
-        .kernel
-        .as_deref()
-        .is_some_and(|kernel| !matches!(kernel, filament_exact::Stop::Semantic(_)))
-    {
-        return Err(super::graph_replay::expansion_fault(
-            ctx,
-            stop,
-            "a-kernel-stop-is-carried",
-        ));
-    }
     match kernel_verdict(ctx, protocol_model(protocol), stop)? {
         StepVerdict::NativeConstruction(stop) => Err(native_construction(stop)),
         StepVerdict::Stopped(reached) => Ok(Found::Stopped(reached)),
@@ -2973,7 +3022,7 @@ enum Enabledness {
     /// A contract conjunction of the abstract model was undecided.
     Undecided,
     /// A budget stopped the expansion.
-    Stopped(ReachedLimit),
+    Stopped(StopRecord),
 }
 
 /// The abstract constraints a replayed candidate run must satisfy: the first
@@ -3082,7 +3131,16 @@ fn protocol_hidden_graph(
                 Err(settlement) => return Ok(ProtocolHiddenGraph::Settled(settlement)),
             };
             grow(&mut candidates, 1, ctx)?;
-            candidates.push((ordinal, protocol_key_of(protocol, candidate, "hidden-liveness-protocol-candidate-has-a-state-key", ctx)?, enabled));
+            candidates.push((
+                ordinal,
+                protocol_key_of(
+                    protocol,
+                    candidate,
+                    "hidden-liveness-protocol-candidate-has-a-state-key",
+                    ctx,
+                )?,
+                enabled,
+            ));
         }
         grow(&mut positions, 1, ctx)?;
         positions.push(candidates);
@@ -3098,7 +3156,12 @@ fn protocol_hidden_graph(
         let reaches = |key: &Vec<u8>| target.iter().any(|(_, candidate, _)| candidate == key);
         let mut rows = Vec::new();
         for (pre_candidate, candidate) in source.abstract_protocol_states.iter().enumerate() {
-            let pre = protocol_key_of(protocol, candidate, "hidden-liveness-protocol-candidate-has-a-state-key", ctx)?;
+            let pre = protocol_key_of(
+                protocol,
+                candidate,
+                "hidden-liveness-protocol-candidate-has-a-state-key",
+                ctx,
+            )?;
             match taken {
                 Taken::Stutter => {
                     if reaches(&pre) {
@@ -3107,13 +3170,24 @@ fn protocol_hidden_graph(
                     }
                 }
                 Taken::Protocol(transitions) => {
-                    let expansion = protocol_successors(protocol, candidate, ctx)
-                        .map_err(|stop| super::graph_replay::expansion_fault(ctx, stop, "hidden-liveness-protocol-candidate-expands"))?;
+                    let expansion =
+                        protocol_successors(protocol, candidate, ctx).map_err(|stop| {
+                            super::graph_replay::expansion_fault(
+                                ctx,
+                                stop,
+                                "hidden-liveness-protocol-candidate-expands",
+                            )
+                        })?;
                     for (transition, post) in expansion.successors {
                         if !transitions.contains(&transition) {
                             continue;
                         }
-                        let post = protocol_key_of(protocol, &post, "hidden-liveness-protocol-candidate-has-a-state-key", ctx)?;
+                        let post = protocol_key_of(
+                            protocol,
+                            &post,
+                            "hidden-liveness-protocol-candidate-has-a-state-key",
+                            ctx,
+                        )?;
                         if reaches(&post) {
                             grow(&mut rows, 1, ctx)?;
                             rows.push((
@@ -3205,13 +3279,16 @@ fn protocol_hidden_graph(
                             node = endpoint.previous.as_deref();
                         }
                         while let Some(current) = node {
-                            let enabled =
-                                match protocol_enabled_at(protocol, current.candidate.as_ref(), ctx)? {
-                                    Ok(enabled) => enabled,
-                                    Err(settlement) => {
-                                        return Ok(ProtocolHiddenGraph::Settled(settlement));
-                                    }
-                                };
+                            let enabled = match protocol_enabled_at(
+                                protocol,
+                                current.candidate.as_ref(),
+                                ctx,
+                            )? {
+                                Ok(enabled) => enabled,
+                                Err(settlement) => {
+                                    return Ok(ProtocolHiddenGraph::Settled(settlement));
+                                }
+                            };
                             let enabled: BTreeSet<_> = enabled.into_iter().collect();
                             enabled_union.extend(enabled.iter().cloned());
                             enabled_intersection = Some(match enabled_intersection.take() {
@@ -3307,7 +3384,10 @@ fn replay_candidate_constraints(
             FairnessGranularity::Each => {
                 grow(&mut constraints, covered.len(), ctx)?;
                 constraints.extend(covered.into_iter().map(|identity| {
-                    crate::certificate::fairness::enablement_constraint(constraint.kind(), [identity])
+                    crate::certificate::fairness::enablement_constraint(
+                        constraint.kind(),
+                        [identity],
+                    )
                 }));
             }
         }
@@ -3374,128 +3454,130 @@ mod tests {
     #[test]
     fn the_replay_candidate_graph_applies_no_failed_compensation_attempt() {
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        let world = failing_compensation();
-        let systems = open_protocol_systems(
-            &world.refinement(),
-            &world.concrete_request(),
-            world.package(),
-            vec![world.abstract_initial()],
-            ModelInstance {
-                population: key(SPEC, "counters"),
-                key: "c".to_owned(),
-            },
-            &[],
-            ctx,
-        )
-        .expect("the compensating protocol opens");
-        let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
-        let state = systems
-            .concrete
-            .initial_states(ctx)
-            .expect("the fixture native initial domain constructs")[0]
-            .clone();
-        let StepVerdict::Passes { post: initial, .. } = check_protocol_initial(
-            &world.refinement(),
-            &systems.concrete,
-            &systems.abstract_system,
-            protocol,
-            0,
-            state.state(),
-            ctx,
-        )
-        .expect("initial states settle")
-        .verdict
-        else {
-            panic!("the root maps");
-        };
-        let (transition, post) = systems
-            .concrete
-            .successors(&state, ctx)
-            .expect("the concrete state expands")
-            .successors
-            .into_iter()
-            .next()
-            .expect("bump is enabled");
-        let StepVerdict::Passes { post: after, taken } = check_protocol_step(
-            &world.refinement(),
-            &systems.concrete,
-            &systems.abstract_system,
-            protocol,
-            &initial,
-            &ConcreteStep {
-                position: 1,
-                transition: Some(&ConcreteTransition::Model(transition.clone())),
-                post: &post,
-            },
-            ctx,
-        )
-        .verdict
-        else {
-            panic!("bump passes");
-        };
+            let world = failing_compensation();
+            let systems = open_protocol_systems(
+                &world.refinement(),
+                &world.concrete_request(),
+                world.package(),
+                vec![world.abstract_initial()],
+                ModelInstance {
+                    population: key(SPEC, "counters"),
+                    key: "c".to_owned(),
+                },
+                &[],
+                ctx,
+            )
+            .expect("the compensating protocol opens");
+            let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
+            let state = systems
+                .concrete
+                .initial_states(ctx)
+                .expect("the fixture native initial domain constructs")[0]
+                .clone();
+            let StepVerdict::Passes { post: initial, .. } = check_protocol_initial(
+                &world.refinement(),
+                &systems.concrete,
+                &systems.abstract_system,
+                protocol,
+                0,
+                state.state(),
+                ctx,
+            )
+            .expect("initial states settle")
+            .verdict
+            else {
+                panic!("the root maps");
+            };
+            let (transition, post) = systems
+                .concrete
+                .successors(&state, ctx)
+                .expect("the concrete state expands")
+                .successors
+                .into_iter()
+                .next()
+                .expect("bump is enabled");
+            let StepVerdict::Passes { post: after, taken } = check_protocol_step(
+                &world.refinement(),
+                &systems.concrete,
+                &systems.abstract_system,
+                protocol,
+                &initial,
+                &ConcreteStep {
+                    position: 1,
+                    transition: Some(&ConcreteTransition::Model(transition.clone())),
+                    post: &post,
+                },
+                ctx,
+            )
+            .verdict
+            else {
+                panic!("bump passes");
+            };
 
-        let paths = match taken.as_ref() {
-            Taken::ProtocolTraces(paths) => paths.clone(),
-            Taken::ProtocolPathRefs(paths) => paths.iter().map(|path| path.to_trace()).collect(),
-            other => panic!("bump takes protocol traces: {other:?}"),
-        };
+            let paths = match taken.as_ref() {
+                Taken::ProtocolTraces(paths) => paths.clone(),
+                Taken::ProtocolPathRefs(paths) => {
+                    paths.iter().map(|path| path.to_trace()).collect()
+                }
+                other => panic!("bump takes protocol traces: {other:?}"),
+            };
 
-        let ProtocolHiddenGraph::Built(_, steps) =
-            protocol_hidden_graph(protocol, &[*initial, *after], &[*taken], ctx)
-                .expect("the candidate graph rebuilds")
-        else {
-            panic!("the candidate graph is built");
-        };
-        let fairness: Vec<_> = world
-            .refinement()
-            .abstract_operation_fairness()
-            .cloned()
-            .collect();
-        let classes = abstract_classes(&systems.abstract_system, &fairness, &[])
-            .expect("both constraints name declared operations");
-        let [add, inc] = classes.as_slice() else {
-            panic!("one class per constraint: {classes:?}");
-        };
-        let rows: Vec<_> = steps.iter().flatten().collect();
-        let mut failed = 0;
-        for path in paths.iter().filter(|path| {
-            path.transitions
-                .iter()
-                .any(|step| step.kind() == StepKind::CFail)
-        }) {
-            let end = path.candidate_keys.last().unwrap_or(&path.start_key);
-            assert!(
-                rows.iter()
-                    .any(|row| row.1 == path.start_key && row.3 == *end),
-                "a path that fails the compensation of inc has no row"
-            );
-            failed += 1;
-        }
-        assert!(failed > 0, "some path fails the compensation of inc");
-        let applied: Vec<&ModelTransition> = rows
-            .iter()
-            .flat_map(|row| {
-                row.2
+            let ProtocolHiddenGraph::Built(_, steps) =
+                protocol_hidden_graph(protocol, &[*initial, *after], &[*taken], ctx)
+                    .expect("the candidate graph rebuilds")
+            else {
+                panic!("the candidate graph is built");
+            };
+            let fairness: Vec<_> = world
+                .refinement()
+                .abstract_operation_fairness()
+                .cloned()
+                .collect();
+            let classes = abstract_classes(&systems.abstract_system, &fairness, &[])
+                .expect("both constraints name declared operations");
+            let [add, inc] = classes.as_slice() else {
+                panic!("one class per constraint: {classes:?}");
+            };
+            let rows: Vec<_> = steps.iter().flatten().collect();
+            let mut failed = 0;
+            for path in paths.iter().filter(|path| {
+                path.transitions
                     .iter()
-                    .chain(row.5.iter().filter_map(|hop| hop.1.as_ref()))
-            })
-            .collect();
-        assert!(
-            applied
+                    .any(|step| step.kind() == StepKind::CFail)
+            }) {
+                let end = path.candidate_keys.last().unwrap_or(&path.start_key);
+                assert!(
+                    rows.iter()
+                        .any(|row| row.1 == path.start_key && row.3 == *end),
+                    "a path that fails the compensation of inc has no row"
+                );
+                failed += 1;
+            }
+            assert!(failed > 0, "some path fails the compensation of inc");
+            let applied: Vec<&ModelTransition> = rows
                 .iter()
-                .any(|taken| crate::refinement::abstract_class_covers(add, taken)),
-            "{applied:?}"
-        );
-        assert!(
-            !applied
+                .flat_map(|row| {
+                    row.2
+                        .iter()
+                        .chain(row.5.iter().filter_map(|hop| hop.1.as_ref()))
+                })
+                .collect();
+            assert!(
+                applied
+                    .iter()
+                    .any(|taken| crate::refinement::abstract_class_covers(add, taken)),
+                "{applied:?}"
+            );
+            assert!(
+                !applied
+                    .iter()
+                    .any(|taken| crate::refinement::abstract_class_covers(inc, taken)),
+                "{applied:?}"
+            );
+            assert!(rows.iter().any(|row| row
+                .5
                 .iter()
-                .any(|taken| crate::refinement::abstract_class_covers(inc, taken)),
-            "{applied:?}"
-        );
-        assert!(rows.iter().any(|row| row
-            .5
-            .iter()
-            .any(|hop| { crate::refinement::abstract_class_is_enabled_in(inc, &hop.0) })));
+                .any(|hop| { crate::refinement::abstract_class_is_enabled_in(inc, &hop.0) })));
         });
     }
 
@@ -3505,144 +3587,144 @@ mod tests {
     #[test]
     fn replay_keeps_the_first_internal_transition_of_an_empty_any_seed() {
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
-        let world = failing_compensation();
-        let systems = open_protocol_systems(
-            &world.refinement(),
-            &world.concrete_request(),
-            world.package(),
-            vec![world.abstract_initial()],
-            ModelInstance {
-                population: key(SPEC, "counters"),
-                key: "c".to_owned(),
-            },
-            &[],
-            ctx,
-        )
-        .expect("the compensating protocol opens");
-        let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
-        let state = systems
-            .concrete
-            .initial_states(ctx)
-            .expect("the fixture native initial domain constructs")[0]
-            .clone();
-        let StepVerdict::Passes { post: initial, .. } = check_protocol_initial(
-            &world.refinement(),
-            &systems.concrete,
-            &systems.abstract_system,
-            protocol,
-            0,
-            state.state(),
-            ctx,
-        )
-        .expect("initial states settle")
-        .verdict
-        else {
-            panic!("the root maps");
-        };
-        let (concrete_transition, concrete_post) = systems
-            .concrete
-            .successors(&state, ctx)
-            .expect("the concrete state expands")
-            .successors
-            .into_iter()
-            .find(|(step, _)| {
-                step.operation() == operation_identity_text(&key(CAS, "Counter/bump")).unwrap()
-            })
-            .expect("bump is enabled");
-        let StepVerdict::Passes { post, taken } = check_protocol_step(
-            &world.refinement(),
-            &systems.concrete,
-            &systems.abstract_system,
-            protocol,
-            &initial,
-            &ConcreteStep {
-                position: 1,
-                transition: Some(&ConcreteTransition::Model(concrete_transition)),
-                post: &concrete_post,
-            },
-            ctx,
-        )
-        .verdict
-        else {
-            panic!("the concrete step passes");
-        };
-        let Taken::ProtocolPathRefs(paths) = taken.as_ref() else {
-            panic!("the concrete step carries shared protocol paths: {taken:?}");
-        };
-        let fairness: Vec<_> = world
-            .refinement()
-            .abstract_operation_fairness()
-            .cloned()
-            .collect();
-        let classes = abstract_classes(&systems.abstract_system, &fairness, &[])
-            .expect("the protocol fairness operations are declared");
-        let [add, inc] = classes.as_slice() else {
-            panic!("one class per fairness constraint: {classes:?}");
-        };
-        let path = paths
-            .iter()
-            .find(|path| {
-                path.seed
-                    .transitions
-                    .first()
-                    .and_then(|transition| transition.applied_application())
-                    .is_some_and(|transition| {
-                        crate::refinement::abstract_class_covers(add, transition)
-                    })
-            })
-            .expect("the concrete add has a protocol path");
-        let expected_first = path.seed.transitions[0].clone();
-        let expected_candidate = path.seed.candidates[0].clone();
-        let expected_key = path.seed.candidate_keys[0].clone();
-        assert!(crate::refinement::abstract_class_covers(
-            add,
-            expected_first
-                .applied_application()
-                .expect("the expected path first takes add")
-        ));
-        assert!(!crate::refinement::abstract_class_covers(
-            inc,
-            expected_first
-                .applied_application()
-                .expect("the expected path first takes add")
-        ));
-        let empty_seed = ProtocolTrace {
-            start: path.seed.start.clone(),
-            start_key: path.seed.start_key.clone(),
-            transitions: Vec::new(),
-            candidates: Vec::new(),
-            candidate_keys: Vec::new(),
-        };
-        let path_ref = ProtocolPathRef {
-            seed: std::sync::Arc::new(empty_seed),
-            tail: Some(std::sync::Arc::new(ProtocolPathNode {
-                previous: None,
-                transition: std::sync::Arc::new(expected_first),
-                candidate: std::sync::Arc::new(expected_candidate),
-                candidate_key: expected_key,
-            })),
-        };
-        let empty_seed_taken = Taken::ProtocolPathRefs(vec![path_ref.clone()]);
-        let ProtocolHiddenGraph::Built(_, steps) = protocol_hidden_graph(
-            protocol,
-            &[*initial, *post],
-            std::slice::from_ref(&empty_seed_taken),
-            ctx,
-        )
-        .expect("the replay candidate graph rebuilds") else {
-            panic!("the candidate graph is built");
-        };
-        let rows: Vec<_> = steps.iter().flatten().collect();
-        assert!(
-            rows.iter().any(|row| {
-                row.1 == path_ref.seed.start_key
-                    && row.3 == path_ref.endpoint_key()
-                    && row.2.as_ref().is_some_and(|transition| {
-                        crate::refinement::abstract_class_covers(add, transition)
-                    })
-            }),
-            "replay counts the expected add application in the first-taken slot"
-        );
+            let world = failing_compensation();
+            let systems = open_protocol_systems(
+                &world.refinement(),
+                &world.concrete_request(),
+                world.package(),
+                vec![world.abstract_initial()],
+                ModelInstance {
+                    population: key(SPEC, "counters"),
+                    key: "c".to_owned(),
+                },
+                &[],
+                ctx,
+            )
+            .expect("the compensating protocol opens");
+            let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
+            let state = systems
+                .concrete
+                .initial_states(ctx)
+                .expect("the fixture native initial domain constructs")[0]
+                .clone();
+            let StepVerdict::Passes { post: initial, .. } = check_protocol_initial(
+                &world.refinement(),
+                &systems.concrete,
+                &systems.abstract_system,
+                protocol,
+                0,
+                state.state(),
+                ctx,
+            )
+            .expect("initial states settle")
+            .verdict
+            else {
+                panic!("the root maps");
+            };
+            let (concrete_transition, concrete_post) = systems
+                .concrete
+                .successors(&state, ctx)
+                .expect("the concrete state expands")
+                .successors
+                .into_iter()
+                .find(|(step, _)| {
+                    step.operation() == operation_identity_text(&key(CAS, "Counter/bump")).unwrap()
+                })
+                .expect("bump is enabled");
+            let StepVerdict::Passes { post, taken } = check_protocol_step(
+                &world.refinement(),
+                &systems.concrete,
+                &systems.abstract_system,
+                protocol,
+                &initial,
+                &ConcreteStep {
+                    position: 1,
+                    transition: Some(&ConcreteTransition::Model(concrete_transition)),
+                    post: &concrete_post,
+                },
+                ctx,
+            )
+            .verdict
+            else {
+                panic!("the concrete step passes");
+            };
+            let Taken::ProtocolPathRefs(paths) = taken.as_ref() else {
+                panic!("the concrete step carries shared protocol paths: {taken:?}");
+            };
+            let fairness: Vec<_> = world
+                .refinement()
+                .abstract_operation_fairness()
+                .cloned()
+                .collect();
+            let classes = abstract_classes(&systems.abstract_system, &fairness, &[])
+                .expect("the protocol fairness operations are declared");
+            let [add, inc] = classes.as_slice() else {
+                panic!("one class per fairness constraint: {classes:?}");
+            };
+            let path = paths
+                .iter()
+                .find(|path| {
+                    path.seed
+                        .transitions
+                        .first()
+                        .and_then(|transition| transition.applied_application())
+                        .is_some_and(|transition| {
+                            crate::refinement::abstract_class_covers(add, transition)
+                        })
+                })
+                .expect("the concrete add has a protocol path");
+            let expected_first = path.seed.transitions[0].clone();
+            let expected_candidate = path.seed.candidates[0].clone();
+            let expected_key = path.seed.candidate_keys[0].clone();
+            assert!(crate::refinement::abstract_class_covers(
+                add,
+                expected_first
+                    .applied_application()
+                    .expect("the expected path first takes add")
+            ));
+            assert!(!crate::refinement::abstract_class_covers(
+                inc,
+                expected_first
+                    .applied_application()
+                    .expect("the expected path first takes add")
+            ));
+            let empty_seed = ProtocolTrace {
+                start: path.seed.start.clone(),
+                start_key: path.seed.start_key.clone(),
+                transitions: Vec::new(),
+                candidates: Vec::new(),
+                candidate_keys: Vec::new(),
+            };
+            let path_ref = ProtocolPathRef {
+                seed: std::sync::Arc::new(empty_seed),
+                tail: Some(std::sync::Arc::new(ProtocolPathNode {
+                    previous: None,
+                    transition: std::sync::Arc::new(expected_first),
+                    candidate: std::sync::Arc::new(expected_candidate),
+                    candidate_key: expected_key,
+                })),
+            };
+            let empty_seed_taken = Taken::ProtocolPathRefs(vec![path_ref.clone()]);
+            let ProtocolHiddenGraph::Built(_, steps) = protocol_hidden_graph(
+                protocol,
+                &[*initial, *post],
+                std::slice::from_ref(&empty_seed_taken),
+                ctx,
+            )
+            .expect("the replay candidate graph rebuilds") else {
+                panic!("the candidate graph is built");
+            };
+            let rows: Vec<_> = steps.iter().flatten().collect();
+            assert!(
+                rows.iter().any(|row| {
+                    row.1 == path_ref.seed.start_key
+                        && row.3 == path_ref.endpoint_key()
+                        && row.2.as_ref().is_some_and(|transition| {
+                            crate::refinement::abstract_class_covers(add, transition)
+                        })
+                }),
+                "replay counts the expected add application in the first-taken slot"
+            );
         });
     }
 }

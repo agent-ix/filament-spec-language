@@ -308,7 +308,10 @@ fn a_warm_source_memo_observes_requested_and_deadline_cancellation() {
         );
         assert!(
             matches!(&stopped, Err(TimedStop::Expansion(stop))
-                if matches!(stop.kernel_stop(), Some(filament_exact::Stop::Cancelled { cause: actual }) if *actual == cause)),
+                if stop.stop_record().is_some_and(|record| match cause {
+                    CancelCause::Requested => record.cause == fsl_foundation::stop_record::StopCause::Cancelled,
+                    CancelCause::Deadline => record.cause == fsl_foundation::stop_record::StopCause::Deadline,
+                })),
             "{stopped:?}"
         );
         assert_eq!(
@@ -366,7 +369,7 @@ fn stopped_candidate_expansions_are_not_retained_and_exact_boundary_reuses() {
                     panic!("one below the candidate boundary must stop");
                 };
                 assert_eq!(
-                    stop.limit,
+                    stop.limit(),
                     Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
                 );
             }

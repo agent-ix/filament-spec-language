@@ -19,8 +19,10 @@ use filament_checked::CheckedNode;
 use filament_exact::{
     Bounds, EffectiveId, NodeKey, ObjectReference, Stop, StorageBudget, Value, ValueType,
 };
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_semantics::model::footprint::{
     derive_attempt_footprint_fallback_with_reference_literals,
     derive_selected_footprint_with_reference_literals, reference_literals_of,
@@ -38,7 +40,7 @@ use crate::model_subject::ModelInstance;
 use super::encode::{parse_optional_reference, parse_reference};
 use super::walk::stop;
 use super::{Application, BodyReads, ModelSimState, ModelSystem, ReferenceBinding, BROKEN};
-use crate::simulation::expansion::{Expansion, ExpansionStop};
+use crate::simulation::expansion::{Expansion, ExpansionFailure};
 use crate::simulation::footprint::{Footprint, Location};
 
 mod diagnostic;
@@ -58,10 +60,16 @@ pub enum FootprintError {
     /// The package declares no state clause of the name.
     #[error("the package declares no state constraint of that name")]
     UnknownConstraint,
+    /// The native allocator refused the requested bytes.
+    #[error("native footprint allocation failed for {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
+    /// The kernel refused for a reason outside a portable stop record.
+    #[error("footprint kernel fault: {0:?}")]
+    Fault(CatalogCode),
     /// Cancellation, a value limit or a storage limit stopped the derivation;
     /// the stop is carried unchanged and is no verdict about the transition.
     #[error("footprint derivation stopped: {0:?}")]
-    Stopped(Stop),
+    Stopped(StopRecord),
 }
 
 impl From<FootprintDerivationError> for FootprintError {
@@ -69,12 +77,28 @@ impl From<FootprintDerivationError> for FootprintError {
         match error {
             FootprintDerivationError::Refused(refusal) => Self::Refused(refusal),
             FootprintDerivationError::Stopped(stop) => Self::Stopped(stop),
+            FootprintDerivationError::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            FootprintDerivationError::Fault(_) => Self::Fault(BROKEN),
         }
     }
 }
 
 impl From<Stop> for FootprintError {
     fn from(stop: Stop) -> Self {
+        match ExpansionFailure::from_stop(stop) {
+            ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            ExpansionFailure::Fault(code) => Self::Fault(code),
+        }
+    }
+}
+
+impl From<StopRecord> for FootprintError {
+    fn from(stop: StopRecord) -> Self {
         Self::Stopped(stop)
     }
 }
@@ -83,7 +107,7 @@ impl From<Stop> for FootprintError {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum DiagnosticFootprintError {
     Footprint(FootprintError),
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     Fault(filament_semantic_value::catalog::InternalFault),
 }
 
@@ -110,7 +134,7 @@ impl FootprintViolation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WithinStop {
     /// The expansion stopped as `successors` stops it.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// A transition has no footprint to enforce.
     Footprint(FootprintError),
     /// A step read outside its footprint.
@@ -157,7 +181,7 @@ impl Enforcement<'_> {
         arguments: &[(String, Value)],
         transition: &ModelTransition,
         ctx: &EvalContext<'_>,
-    ) -> Result<Footprint, ExpansionStop> {
+    ) -> Result<Footprint, ExpansionFailure> {
         let bound: Vec<(String, Option<ObjectReference>)> = arguments
             .iter()
             .map(|(name, value)| (name.clone(), referenced(value).cloned()))
@@ -179,8 +203,12 @@ impl Enforcement<'_> {
                 Err(stop(BROKEN))
             }
             Err(FootprintDerivationError::Stopped(original)) => {
-                Err(ExpansionStop::from_stop(original))
+                Err(ExpansionFailure::Stopped(original))
             }
+            Err(FootprintDerivationError::Allocation { requested_bytes }) => {
+                Err(ExpansionFailure::Allocation { requested_bytes })
+            }
+            Err(FootprintDerivationError::Fault(_)) => Err(ExpansionFailure::Fault(BROKEN)),
         }
     }
 
@@ -238,7 +266,7 @@ impl<'c, 'e> ReadCheck<'c, 'e> {
     /// `runtime_invariant`/`established-invariant-broken` for the first read
     /// outside the footprint; the violation is kept for
     /// [`ModelSystem::successors_within`].
-    pub(super) fn verify(&self) -> Result<(), ExpansionStop> {
+    pub(super) fn verify(&self) -> Result<(), ExpansionFailure> {
         for read in self.log.reads() {
             let (observation, location) = self.location_of(read)?;
             let admitted = match observation {
@@ -261,7 +289,7 @@ impl<'c, 'e> ReadCheck<'c, 'e> {
         Ok(())
     }
 
-    fn location_of(&self, read: ObservedRead) -> Result<(Observation, Location), ExpansionStop> {
+    fn location_of(&self, read: ObservedRead) -> Result<(Observation, Location), ExpansionFailure> {
         match read {
             ObservedRead::Field {
                 observation,
@@ -724,7 +752,15 @@ impl<'a> ModelSystem<'a> {
         let derived = match derived {
             Ok(symbolic) => Ok(symbolic),
             Err(FootprintDerivationError::Refused(refusal)) => Err(refusal),
-            Err(FootprintDerivationError::Stopped(stop)) => return Err(stop.into()),
+            Err(FootprintDerivationError::Stopped(stop)) => {
+                return Err(FootprintDerivationError::Stopped(stop))
+            }
+            Err(FootprintDerivationError::Allocation { requested_bytes }) => {
+                return Err(FootprintDerivationError::Allocation { requested_bytes })
+            }
+            Err(FootprintDerivationError::Fault(invariant)) => {
+                return Err(FootprintDerivationError::Fault(invariant))
+            }
         };
         let footprint = derived
             .as_ref()
@@ -966,7 +1002,7 @@ impl<'a> ModelSystem<'a> {
             literals,
         }: BodyReads,
         ctx: &EvalContext<'_>,
-    ) -> Result<BTreeSet<Location>, Stop> {
+    ) -> Result<BTreeSet<Location>, StopRecord> {
         self.add_literal_memberships(&literals, &mut symbolic);
         let mut found = BTreeSet::new();
         for location in symbolic
@@ -986,7 +1022,7 @@ impl<'a> ModelSystem<'a> {
         location: Location,
         found: &mut BTreeSet<Location>,
         ctx: &EvalContext<'_>,
-    ) -> Result<(), Stop> {
+    ) -> Result<(), StopRecord> {
         match location {
             Location::AnyField { field } => {
                 match self.universe_declaring(&field, ctx.bounds(), ctx.builder())? {
@@ -1073,7 +1109,7 @@ impl<'a> ModelSystem<'a> {
         }: BodyReads,
         over: Option<&ObjectReference>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<BTreeSet<Location>>, Stop> {
+    ) -> Result<Option<BTreeSet<Location>>, StopRecord> {
         self.add_literal_memberships(&literals, &mut symbolic);
         if over.is_none() && !symbolic.is_empty() {
             return Ok(None);
@@ -1323,14 +1359,14 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// The kernel stop of forming the instance's reference under `ctx`.
+    /// The canonical stop record of forming the instance's reference under `ctx`.
     pub fn atom_locations(
         &self,
         reads: &BTreeSet<SymbolicLocation>,
         instance: &ModelInstance,
         state: &ModelSimState,
         ctx: &EvalContext<'_>,
-    ) -> Result<BTreeSet<Location>, Stop> {
+    ) -> Result<BTreeSet<Location>, StopRecord> {
         let held = state
             .state()
             .populations
@@ -1384,20 +1420,25 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] as `successors` returns it, or
+    /// An [`ExpansionFailure`] as `successors` returns it, or
     /// `runtime_invariant`/`established-invariant-broken` when a step reads
     /// outside its footprint or a transition has none.
     pub fn successors_enforced(
         &self,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<ModelTransition, ModelSimState, super::ModelFinding>, ExpansionStop> {
+    ) -> Result<Expansion<ModelTransition, ModelSimState, super::ModelFinding>, ExpansionFailure>
+    {
         self.successors_within(state, &|_| BTreeSet::new(), ctx)
             .map_err(|stopped| match stopped {
                 WithinStop::Expansion(stop) => stop,
                 WithinStop::Footprint(FootprintError::Stopped(original)) => {
-                    ExpansionStop::from_stop(original)
+                    ExpansionFailure::Stopped(original)
                 }
+                WithinStop::Footprint(FootprintError::Allocation { requested_bytes }) => {
+                    ExpansionFailure::Allocation { requested_bytes }
+                }
+                WithinStop::Footprint(FootprintError::Fault(code)) => ExpansionFailure::Fault(code),
                 WithinStop::Footprint(_) | WithinStop::Violation(_) => stop(BROKEN),
             })
     }

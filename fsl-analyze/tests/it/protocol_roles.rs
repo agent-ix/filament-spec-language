@@ -241,7 +241,7 @@ impl World {
         let root = TestRoot::new();
         let mut exec = root.exec();
         settle_protocol_check(
-            outcome,
+            &outcome,
             fsl_replay::ProtocolSettlementRequest {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
@@ -1719,14 +1719,9 @@ fn liveness_refuses_before_settling_the_crossing_protocol_root() {
     assert!(
         matches!(
             outcome,
-            ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: ModelCheckLimit::MaxStates,
-                    value: 1,
-                }),
-                ..
-            }
+            ModelCheckOutcome::Stopped { stop, .. }
+                if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                    && stop.bound == Some(1)
         ),
         "{outcome:?}"
     );

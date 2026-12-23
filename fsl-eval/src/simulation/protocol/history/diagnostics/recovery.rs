@@ -23,7 +23,7 @@ use super::{
     field_setup_slot, point_fault, prepare_first_native_context, LoadBufferingDiagnostics,
     PreparedFieldProducts, SetupStop,
 };
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::model::{
     DiagnosticValueBuild, DiagnosticValueConstructor, ExpansionLimits, ModelSystem,
 };
@@ -209,7 +209,7 @@ fn constructing<T>(
     model: &ModelSystem<'_>,
     producers: &mut Producers<'_>,
     session: SessionLimits,
-    use_constructor: impl FnOnce(&DiagnosticValueConstructor<'_>) -> Result<T, ExpansionStop>,
+    use_constructor: impl FnOnce(&DiagnosticValueConstructor<'_>) -> Result<T, ExpansionFailure>,
 ) -> Result<T, SetupStop> {
     if let Some(cause) = model.take_diagnostic_stop() {
         return Err(native_cause(cause));
@@ -226,12 +226,7 @@ fn constructing<T>(
             if held.is_none() {
                 *held = Some(original);
             }
-            Err(ExpansionStop {
-                cause: crate::simulation::model::EXHAUSTED,
-                limit: None,
-                allocation_requested: None,
-                kernel: None,
-            })
+            Err(ExpansionFailure::fault(crate::simulation::model::EXHAUSTED))
         }
         Err(ValueConstructionStop::Expansion(original)) => Err(original),
     });

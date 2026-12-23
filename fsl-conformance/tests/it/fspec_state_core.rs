@@ -107,8 +107,16 @@ enum Observed {
     Completed(bool),
     Refused(String),
     Incomplete(String),
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     Other(String),
+}
+
+fn record_stop(stop: Stop) -> fsl_foundation::stop_record::StopRecord {
+    fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+    )
+    .expect("the fixture stop is a common outcome stop")
 }
 
 fn observe_admission(failure: &AdmissionFailure) -> Observed {
@@ -140,8 +148,10 @@ fn observe(disposition: &ClauseDisposition) -> Observed {
             Observed::Incomplete("resource_exhausted".to_owned())
         }
         ClauseDisposition::ArgumentRefusal(refusal) => match refusal.as_ref() {
-            RunRefusal::Cancelled(cause) => Observed::Stopped(Stop::Cancelled { cause: *cause }),
-            RunRefusal::KernelStop(stop) => Observed::Stopped(stop.clone()),
+            RunRefusal::Cancelled(cause) => {
+                Observed::Stopped(fsl_foundation::stop_record::StopRecord::interruption(*cause))
+            }
+            RunRefusal::KernelStop(stop) => Observed::Stopped(record_stop(stop.clone())),
             _ => Observed::Other(format!("{disposition:?}")),
         },
         // A fault is pinned by its stable stage and invariant, not by Debug text.
@@ -196,8 +206,11 @@ fn compare(wanted: &Observed, actual: &Observed) -> Settled {
             (wanted, actual),
             (
                 Observed::Incomplete(code),
-                Observed::Stopped(Stop::Cancelled { cause: CancelCause::Requested }),
+                Observed::Stopped(stop),
             ) if code == "cancelled"
+                && *stop == fsl_foundation::stop_record::StopRecord::interruption(
+                    CancelCause::Requested,
+                )
         )
     {
         Settled::Matched
@@ -515,7 +528,7 @@ fn run_with_cancel(run: Run, cancel: Cancel) -> Result<Observed, String> {
             fixture.storage(),
         ) {
             Ok(packages) => packages,
-            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(stop)),
+            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(record_stop(stop))),
             Err(refusal) => return Err(format!("the model package: {refusal:?}")),
         },
         None => ModelPackageInput::new(),
@@ -744,7 +757,7 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
             fixture.storage(),
         ) {
             Ok(packages) => packages,
-            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(stop)),
+            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(record_stop(stop))),
             Err(refusal) => return Err(format!("the model package: {refusal:?}")),
         },
         None => ModelPackageInput::new(),
@@ -793,8 +806,10 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
 fn refusal_of(failure: spine::FrontEndFailure) -> Observed {
     match spine::refusal_or_fault(failure) {
         Ok(refusal) => Observed::Refused(refusal.code().as_str().to_owned()),
-        Err(spine::FrontEndStop::Cancelled(cause)) => Observed::Stopped(Stop::Cancelled { cause }),
-        Err(spine::FrontEndStop::Kernel(stop)) => Observed::Stopped(stop),
+        Err(spine::FrontEndStop::Cancelled(cause)) => Observed::Stopped(
+            fsl_foundation::stop_record::StopRecord::interruption(cause),
+        ),
+        Err(spine::FrontEndStop::Kernel(stop)) => Observed::Stopped(record_stop(stop)),
         Err(spine::FrontEndStop::Fault(fault)) => Observed::Other(format!(
             "InternalFault stage={} invariant={}",
             fault.stage(),

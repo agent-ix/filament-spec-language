@@ -26,12 +26,12 @@ use super::document::{
 use super::helpers::object_reference;
 use super::relationships::{first_link_change, LinkFinding, RawEntry};
 use super::{
-    caller_budget_record, fault, refuse, view_of, AdmissionFailure, AdmissionRecord, DocumentRef,
+    fault, refuse, view_of, AdmissionFailure, AdmissionRecord, DocumentRef,
     FrameChange, FrameVerdict, FrameWitness, LinkDifference, ModelView, PopulationKey,
     SelectedObject, SnapshotValue,
 };
 use crate::model::accounting::{
-    StepVisit, ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
+    StepVisit, ModelNormalizationLimits, NormalizationStage,
     NormalizationSteps, NormalizationVisitFailure,
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
@@ -255,8 +255,9 @@ fn field_name<'a>(pre: &'a WireSide<'_>, object: &str, field: &'a DeclarationKey
 /// Why [`decide_frame`] stopped before a decision: a denied frame charge,
 /// or the kernel stop of a field comparison.
 enum FrameDenial {
-    StepVisit(NormalizationStepLimit),
+    StepVisit(fsl_foundation::stop_record::StopRecord),
     Stopped(Stop),
+    Compared(super::RecordFailure),
 }
 
 impl From<NormalizationVisitFailure> for FrameDenial {
@@ -277,7 +278,7 @@ enum FrameStop<'a> {
     /// [`decide_frame`]'s first finding.
     Decision(Box<Decision<'a>>),
     /// A `frame.write` or `frame.redefines-link` charge the meter denied.
-    Denied(NormalizationStepLimit),
+    Denied(fsl_foundation::stop_record::StopRecord),
     /// Step 5's first changed relationship instance.
     Link(Box<LinkFinding>),
 }
@@ -346,7 +347,7 @@ fn run<'a>(
         context.bounds,
         context.storage,
     )
-    .map_err(|stop| FrameStop::Admission(Box::new(AdmissionFailure::Stopped(stop))))?;
+    .map_err(|stop| FrameStop::Admission(Box::new(AdmissionFailure::stopped(stop))))?;
     let mut meter = NormalizationSteps::new(context.limits)
         .with_cancel(context.bounds.cancel().clone());
     let mut created = Vec::new();
@@ -378,7 +379,7 @@ fn run<'a>(
                     context.bounds,
                     context.storage,
                 )
-                .map_err(FrameDenial::Stopped)
+                .map_err(FrameDenial::Compared)
             },
             &mut |charge| {
                 let point = match charge {
@@ -402,9 +403,10 @@ fn run<'a>(
                 return Err(FrameStop::Denied(incomplete))
             }
             Err(DecisionStop::Denied(FrameDenial::Stopped(stop))) => {
-                return Err(FrameStop::Admission(Box::new(AdmissionFailure::Stopped(
-                    stop,
-                ))))
+                return Err(FrameStop::Admission(Box::new(AdmissionFailure::stopped(stop))))
+            }
+            Err(DecisionStop::Denied(FrameDenial::Compared(failure))) => {
+                return Err(FrameStop::Admission(Box::new(failure.into())))
             }
         };
 
@@ -468,7 +470,7 @@ pub(super) fn enforce(
             decision.population,
             &decision.pre,
         )),
-        FrameStop::Denied(incomplete) => refuse(budget_record(&incomplete)),
+        FrameStop::Denied(stop) => AdmissionFailure::Stopped(stop),
         FrameStop::Link(link) => refuse(
             super::admission_record(Code::FrameViolation, "unauthorized-change")
                 .with("population", link.source.population.as_str())
@@ -553,7 +555,7 @@ pub(super) fn enforce_contexts<'a>(
                 context.bounds,
                 context.storage,
             )
-            .map_err(FrameDenial::Stopped)
+            .map_err(FrameDenial::Compared)
         },
         &mut |charge| {
             let point = match charge {
@@ -567,11 +569,12 @@ pub(super) fn enforce_contexts<'a>(
     ) {
         Ok(_) => Ok(()),
         Err(DecisionStop::Denied(FrameDenial::StepVisit(incomplete))) => {
-            Err(refuse(budget_record(&incomplete)))
+            Err(AdmissionFailure::Stopped(incomplete))
         }
         Err(DecisionStop::Denied(FrameDenial::Stopped(stop))) => {
-            Err(AdmissionFailure::Stopped(stop))
+            Err(AdmissionFailure::stopped(stop))
         }
+        Err(DecisionStop::Denied(FrameDenial::Compared(failure))) => Err(failure.into()),
         Err(DecisionStop::Refused(refusal)) => {
             let record = super::admission_record(refusal.code, refusal.cause.as_str())
                 .with("machine", pre_raw.machine.clone());
@@ -653,7 +656,7 @@ pub(super) fn verdict(
         // The first denied charge ends the check with the caller's budget
         // record and no frame verdict.
         FrameStop::Denied(incomplete) => {
-            return Ok(FrameVerdict::Refused(budget_record(&incomplete)))
+            return Ok(FrameVerdict::Stopped(incomplete))
         }
         FrameStop::Link(link) => {
             let LinkFinding {
@@ -757,10 +760,6 @@ pub(super) fn verdict(
 
 /// `incomplete` as the admission record of the caller-budget refusal
 /// [`enforce`] raises for it.
-fn budget_record(incomplete: &NormalizationStepLimit) -> AdmissionRecord {
-    caller_budget_record(&incomplete.denial())
-}
-
 /// A wire field value with the type its slot declares.
 struct TypedRaw<'a> {
     value: &'a SnapshotValue,
@@ -776,7 +775,7 @@ fn typed_values_equal<'t>(
     field_type: &dyn Fn(&str, &str) -> Option<&'t ValueType>,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<bool, Stop> {
+) -> Result<bool, super::RecordFailure> {
     match (left, right) {
         (None, None) => Ok(true),
         (Some(left), Some(right)) => left.value.equals_by(

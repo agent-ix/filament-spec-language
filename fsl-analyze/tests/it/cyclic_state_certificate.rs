@@ -41,11 +41,8 @@ fn is_incomplete_limit(
 ) -> bool {
     matches!(
         record.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: actual_limit,
-            value: actual_value,
-            required: None,
-        })) if *actual_limit == limit && *actual_value == value
+        Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+            if stop.setting == Some(limit.setting()) && stop.bound == Some(value)
     )
 }
 

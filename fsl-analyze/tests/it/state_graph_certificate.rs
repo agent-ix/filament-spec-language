@@ -422,10 +422,8 @@ fn the_checker_rejects_altered_rank_certificates() {
 
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 2;
-    let stopped = TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-        limit: ModelCheckLimit::MaxStates,
-        value: 2,
-        required: None,
+    let stopped = TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+        stop: Box::new(ModelCheckLimit::MaxStates.stop_record(2, None)),
     });
     crate::state_graph::assert_certificate_fields(
         &(checked(&certificate, &limits)),
@@ -790,10 +788,8 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
             &certificate,
             &limits,
         )),
-        &(TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 8,
-            required: None,
+        &(TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(8, None)),
         })),
         &mut graph_output_owner,
     );
@@ -821,10 +817,8 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
             &certificate,
             &limits,
         )),
-        &(TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxTransitions,
-            value: 1,
-            required: None,
+        &(TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::MaxTransitions.stop_record(1, None)),
         })),
         &mut graph_output_owner,
     );
@@ -842,8 +836,10 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
             &ModelCheckLimits::default(),
             fixture.bounds().cancel(),
         )),
-        &(TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
+        &(TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                CancelCause::Requested,
+            )),
         })),
         &mut graph_output_owner,
     );

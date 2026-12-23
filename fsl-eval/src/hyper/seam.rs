@@ -107,7 +107,7 @@ pub struct MatchIncomplete {
     /// The index of the conjunct, as for [`MatchReading::Undefined`].
     pub conjunct: usize,
     /// The kernel stop, a value limit, a storage limit or a cancellation.
-    pub stop: Stop,
+    pub stop: fsl_foundation::stop_record::StopRecord,
 }
 
 /// One atom slot's binding (FR-487 "Evaluating an atom").

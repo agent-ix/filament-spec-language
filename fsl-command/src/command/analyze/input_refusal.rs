@@ -110,6 +110,20 @@ fn package_input_refusal_inner(
         refusal.to_string()
     };
     match refusal {
+        PendingPackageForm::Stopped(record) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(Box::new(record))))
+        }
+        PendingPackageForm::Allocation { requested_bytes } => RunCause::NativeConstruction {
+            requested: requested_bytes,
+            location: None,
+        },
+        PendingPackageForm::Fault(code) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::from_code(code.code())
+                .unwrap_or(fsl_foundation::Code::RuntimeInvariant),
+            cause: Some(code.cause().to_owned()),
+            pointer: None,
+            message,
+        },
         PendingPackageForm::PlanProjection(original) => {
             use fsl_package::{
                 BareProtocolPreparationError as Projection, PlanSynthesisReadFailure as Plan,
@@ -118,13 +132,11 @@ fn package_input_refusal_inner(
                 Plan::Input(original) => preparation_cause(original),
                 Plan::Shape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(
                     original,
-                )) => {
-                    package_input_refusal_inner(
-                        PendingPackageForm::Model(original),
-                        package,
-                        stop_cause,
-                    )
-                }
+                )) => package_input_refusal_inner(
+                    PendingPackageForm::Model(original),
+                    package,
+                    stop_cause,
+                ),
                 Plan::Shape(_) => RunCause::AnalyzePackage {
                     code: fsl_foundation::Code::InvalidModelBinding,
                     cause: Some("malformed-declaration".to_owned()),
@@ -139,13 +151,11 @@ fn package_input_refusal_inner(
                     package,
                     stop_cause,
                 ),
-                Plan::Projection(Projection::ForeignWorld) => {
-                    package_input_refusal_inner(
-                        PendingPackageForm::InvalidBinding,
-                        package,
-                        stop_cause,
-                    )
-                }
+                Plan::Projection(Projection::ForeignWorld) => package_input_refusal_inner(
+                    PendingPackageForm::InvalidBinding,
+                    package,
+                    stop_cause,
+                ),
                 Plan::Projection(Projection::Native(original)) => match *original {
                     fsl_foundation::budget::DiagnosticStop::Allocation { requested, .. } => {
                         RunCause::NativeConstruction {
@@ -205,9 +215,9 @@ fn package_input_refusal_inner(
                 message: failure.to_string(),
             },
         },
-        PendingPackageForm::Model(fsl_semantics::model::observation::AdmissionFailure::Stopped(
-            stop,
-        )) => stop_cause(stop),
+        PendingPackageForm::Model(
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+        ) => super::super::ctx_stop_record(stop),
         PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),
@@ -424,7 +434,9 @@ pub(in crate::command) fn input_stop_cause(
             }
         }
         other @ (Stop::ValueLimit { .. }
-        | Stop::Physical(PhysicalStop::WorkspaceLimit { .. } | PhysicalStop::Capacity { .. })
+        | Stop::Physical(
+            PhysicalStop::WorkspaceLimit { .. } | PhysicalStop::Capacity { .. },
+        )
         | Stop::Semantic(_)) => RunCause::NativeStop(other),
     }
 }

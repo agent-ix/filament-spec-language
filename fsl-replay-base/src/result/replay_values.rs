@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Data returned by replaying state-graph and protocol evidence.
 
-use crate::result::terminal_data::ReachedLimit;
+use fsl_foundation::stop_record::StopRecord;
 use crate::result::DisagreementCause;
 use fsl_eval::simulation::StateKey;
 
@@ -13,7 +13,7 @@ pub enum GraphReplaySettlement {
     /// The evidence disagrees with the engine.
     Inconclusive(DisagreementCause),
     /// Replay stopped at a limit.
-    Stopped(ReachedLimit),
+    Stopped(StopRecord),
 }
 
 /// Result of replaying state-graph evidence.

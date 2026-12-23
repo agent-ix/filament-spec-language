@@ -5952,11 +5952,8 @@ mod tests {
     #[trace("FR-940-AC-39")]
     #[test]
     fn source_guard_constructor_rejects_empty_alternatives() {
-        let context = crate::check::test_exact::effective_id(
-            None,
-            "source/test",
-            "ix://source/test/Call",
-        );
+        let context =
+            crate::check::test_exact::effective_id(None, "source/test", "ix://source/test/Call");
         let operation = filament_checked::construct::clause_operation(
             context.clone(),
             filament_checked::construct::operation_declaration(
@@ -6397,14 +6394,9 @@ mod tests {
             // reference to every level, so none is dropped.
             std::mem::forget(copy_template(&part));
             let drafted = with_located(|located| {
-                draft_part(
-                    located,
-                    part.0,
-                    part.1,
-                    crate::check::test_exact::exact(),
-                )
+                draft_part(located, part.0, part.1, crate::check::test_exact::exact())
             })
-                .expect("a part of presences");
+            .expect("a part of presences");
             let mut levels = 0;
             let mut at = &drafted;
             while let Some((_, each, parts)) = at.families.first() {

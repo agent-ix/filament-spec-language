@@ -20,9 +20,7 @@ use crate::check::Edge;
 use std::collections::BTreeMap;
 
 use filament_checked::construct;
-use filament_checked::model::protocol::{
-    CheckedRelationship, ConnectionDirection,
-};
+use filament_checked::model::protocol::{CheckedRelationship, ConnectionDirection};
 use filament_exact::ValueType;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -119,7 +117,10 @@ fn relationship_export<'a>(
 ) -> Result<(&'a AdmittedModel, &'a RelationshipRecord), SemanticCheckRefusal> {
     let target = &relationship.target;
     let model = target.name.split_once("::").and_then(|(alias, name)| {
-        Some((scope.declared_model(models, &protocol.name.name, alias)?, name))
+        Some((
+            scope.declared_model(models, &protocol.name.name, alias)?,
+            name,
+        ))
     });
     let export = match model {
         Some((model, name)) => Some((
@@ -304,8 +305,10 @@ pub(crate) fn check(
                 ),
             ))
         });
-        let (connection_ends, connection) =
-            connection.map_or((None, None), |(ends, connection)| (Some(ends), Some(connection)));
+        let (connection_ends, connection) = connection
+            .map_or((None, None), |(ends, connection)| {
+                (Some(ends), Some(connection))
+            });
         let ends = match (
             end(&record.source.type_identity),
             end(&record.target.type_identity),

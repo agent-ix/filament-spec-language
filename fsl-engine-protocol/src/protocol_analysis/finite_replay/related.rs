@@ -56,11 +56,11 @@ pub(super) fn stale_step<S, M: MemoryModel>(
                     Some(cause) => {
                         #[cfg(feature = "test-support")]
                         super::visit(super::Event::CandidateCancelled);
-                        ReplayFault::Cancelled(cause)
+                        ReplayFault::kernel(filament_exact::Stop::Cancelled { cause })
                     }
                     None => ReplayFault::expansion(stop, formula),
                 },
-                ReplayFault::kernel,
+                |record| ReplayFault::Incomplete(Box::new(record)),
             ),
             ctx,
         );
@@ -68,10 +68,13 @@ pub(super) fn stale_step<S, M: MemoryModel>(
         // an expansion stop. Neither that denial nor a failed observer charge
         // may be displaced by cancellation at the next poll.
         if let Some(stop) = system.model().finite_replay_stop() {
-            return Err(ReplayFault::kernel(stop.clone()));
+            return Err(ReplayFault::Incomplete(Box::new(stop.clone())));
         }
         #[cfg(feature = "test-support")]
-        if matches!(&failure, Err(ReplayFault::Kernel(_))) {
+        if matches!(
+            &failure,
+            Err(ReplayFault::Incomplete(_) | ReplayFault::Stopped(_))
+        ) {
             super::visit(super::Event::DiagnosticDenied);
         }
         let failure = failure?;

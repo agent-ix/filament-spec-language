@@ -12,6 +12,35 @@
 
 #![forbid(unsafe_code)]
 
+pub(crate) fn state_key_failure(
+    failure: fsl_foundation::stop_record::NotAStop,
+) -> fsl_eval::simulation::ExpansionFailure {
+    use filament_exact::{PhysicalStop, Stop};
+    use fsl_eval::simulation::ExpansionFailure;
+    match failure.0 {
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+            ExpansionFailure::allocation(requested_bytes)
+        }
+        Stop::Physical(PhysicalStop::Capacity { .. }) => ExpansionFailure::fault(
+            filament_semantic_value::catalog::CatalogCode::new(
+                "resource_exhausted",
+                "reservation-size-overflow",
+            ),
+        ),
+        Stop::Semantic(_) => ExpansionFailure::fault(
+            filament_semantic_value::catalog::CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken",
+            ),
+        ),
+        Stop::Cancelled { .. }
+        | Stop::ValueLimit { .. }
+        | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            unreachable!("portable kernel stops carry StopRecord")
+        }
+    }
+}
+
 #[cfg(test)]
 extern crate self as fsl_replay_certificate_check;
 

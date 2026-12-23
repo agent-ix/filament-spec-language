@@ -10,12 +10,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState};
-use fsl_eval::simulation::{Cut, Expansion, ExpansionStop};
+use fsl_eval::simulation::{Cut, Expansion, ExpansionFailure};
 
 /// How a scripted state ends its expansion.
 pub enum Script {
     /// The expansion stops.
-    Stop(ExpansionStop),
+    Stop(ExpansionFailure),
     /// The expansion records one more finding.
     Finding(ModelFinding),
 }
@@ -46,8 +46,8 @@ impl Drop for Scripted {
 /// `result`, the expansion of `state`, as the script ends it.
 pub(crate) fn apply<T, S>(
     state: &ModelSimState,
-    result: Result<(Expansion<T, S, ModelFinding>, Cut), ExpansionStop>,
-) -> Result<(Expansion<T, S, ModelFinding>, Cut), ExpansionStop> {
+    result: Result<(Expansion<T, S, ModelFinding>, Cut), ExpansionFailure>,
+) -> Result<(Expansion<T, S, ModelFinding>, Cut), ExpansionFailure> {
     let rule = RULE.with(|slot| slot.borrow().clone());
     let Some(script) = rule.and_then(|rule| rule(state)) else {
         return result;
@@ -65,8 +65,8 @@ pub(crate) fn apply<T, S>(
 #[cfg(feature = "test-support")]
 pub fn apply_for_test<T, S>(
     state: &ModelSimState,
-    result: Result<(Expansion<T, S, ModelFinding>, Cut), ExpansionStop>,
-) -> Result<(Expansion<T, S, ModelFinding>, Cut), ExpansionStop> {
+    result: Result<(Expansion<T, S, ModelFinding>, Cut), ExpansionFailure>,
+) -> Result<(Expansion<T, S, ModelFinding>, Cut), ExpansionFailure> {
     apply(state, result)
 }
 

@@ -72,7 +72,7 @@ pub(crate) enum PlanReaderError {
     PackageUnsupported(String),
     /// An original native model constructor stopped before a domain existed.
     #[error("native model construction stopped: {0:?}")]
-    Native(fsl_eval::simulation::ExpansionStop),
+    Native(fsl_eval::simulation::ExpansionFailure),
     /// An admitted source form whose plan adapter is not implemented yet.
     #[error("source planning of {form} is not yet implemented")]
     UnsupportedForm {
@@ -113,12 +113,18 @@ pub(crate) enum PlanReaderError {
     /// The route's bounds, storage or cancellation stopped construction. It
     /// establishes nothing about the plan.
     #[error("plan reader construction stopped")]
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
-impl From<Stop> for PlanReaderError {
-    fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+impl From<Box<fsl_foundation::stop_record::StopRecord>> for PlanReaderError {
+    fn from(stop: Box<fsl_foundation::stop_record::StopRecord>) -> Self {
+        Self::Stopped(*stop)
+    }
+}
+
+impl From<filament_exact::Stop> for PlanReaderError {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Native(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
     }
 }
 
@@ -1599,6 +1605,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
                     Err(RuleStop::from_stop(exec, stop))
                 }
+                filament_eval::FamilyOutcome::Stopped(stop) => Err(stop.into()),
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Undefined(_),
                 ) => Ok(Evaluated::Undefined),
@@ -1628,11 +1635,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 ),
             ),
             PolicyStateError::IdentityLimit { value } => RuleStop::IdentityLimit { value },
-            PolicyStateError::Stopped(stop) => RuleStop::from_stop(exec, stop),
-            PolicyStateError::Cancelled(cause) => RuleStop::Cancelled(cause),
+            PolicyStateError::Stopped(stop) => RuleStop::from(Box::new(stop)),
             PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Stopped(
                 stop,
-            )) => RuleStop::from_stop(exec, stop),
+            )) => RuleStop::from(Box::new(stop)),
             PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Encoding(
                 original @ fsl_foundation::diagnostic::EncodingRefusal::Limit(_),
             )) => RuleStop::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original)),
@@ -1645,7 +1651,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 },
             ))
             | PolicyStateError::Encoding(filament_canonical::Error::Allocation { requested }) => {
-                let stop = fsl_eval::simulation::ExpansionStop::allocation(requested);
+                let stop = fsl_eval::simulation::ExpansionFailure::allocation(requested);
                 RuleStop::NativeConstruction(stop)
             }
             other => RuleStop::NativePolicy(other),
@@ -1825,7 +1831,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                             Ok(AtomReading::False) => false,
                             Ok(AtomReading::Undefined(_)) => return Ok(MonitorStep::Reject),
                             Err(AtomStop::Stopped(stop)) => {
-                                return Err(RuleStop::from_stop(exec, stop));
+                                return Err(stop.into());
                             }
                             Err(AtomStop::Encoding(original)) => {
                                 return Err(RuleStop::Temporal(

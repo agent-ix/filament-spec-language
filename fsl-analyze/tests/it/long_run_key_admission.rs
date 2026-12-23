@@ -124,10 +124,8 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
     let record = TerminalRecord::incomplete(
         RequestIndex::new(0),
         BackendId::new("en-5"),
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::IdentityInputBytes,
-            value: 0,
-            required: None,
+        IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::IdentityInputBytes.stop_record(0, None)),
         },
     );
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -244,9 +242,9 @@ fn caller_storage_remains_live_across_raw_key_operations() {
         .state_key_bytes_with_budget(&initial, IdentityLimits::default(), &exec)
         .unwrap_err();
     assert!(
-        matches!(error, ModelKeyError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-            bound: actual, ..
-        })) if actual == bound)
+        matches!(error, ModelKeyError::Stopped(record)
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && record.bound == Some(bound))
     );
     assert_eq!(item.storage().live(), bound, "a denied allocation is not retained");
     drop(held);
@@ -351,9 +349,9 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
     assert_eq!(item.storage().live(), retained);
     let held = item.storage().reserve(bound - retained).expect("occupy the remaining storage");
     assert!(
-        matches!(encode(), Err(ModelKeyError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-            bound: actual, ..
-        }))) if actual == bound)
+        matches!(encode(), Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && record.bound == Some(bound))
     );
     assert_eq!(item.storage().live(), bound, "the denied staging allocation is not retained");
     drop(held);

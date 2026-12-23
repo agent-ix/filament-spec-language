@@ -63,6 +63,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
 use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_replay_base::certificate::product::vocabulary::ProductEvidence;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::{
@@ -79,7 +80,7 @@ use fsl_replay_base::model_check::state_graph::{
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay_base::proof_result::state_graph_record::RunEnd;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use ix_trace_rs::implements;
 
@@ -558,15 +559,10 @@ impl<'a> Run<'_, 'a, '_> {
     ) -> Result<Result<Vec<fsl_eval::simulation::StateKey>, RunEnd>, ModelCheckRefusal> {
         let states = match self.system.initial_states(ctx) {
             Ok(states) => states,
-            Err(stop) if matches!(stop.kernel_stop(), Some(Stop::Cancelled { .. })) => {
-                let Some(Stop::Cancelled { cause }) = stop.kernel_stop() else {
-                    return Err(fault("a-cancelled-initial-stop-has-a-cause"));
-                };
-                let end = Halt {
-                    cause: IncompleteCause::Cancelled { source: *cause },
-                    limit: None,
-                }
-                .into_end(ctx)?;
+            Err(fsl_eval::simulation::ExpansionFailure::Stopped(record))
+                if matches!(record.cause, StopCause::Cancelled | StopCause::Deadline) =>
+            {
+                let end = Halt::Stopped(record).into_end(ctx)?;
                 return Ok(Err(end));
             }
             Err(stop) => {
@@ -698,10 +694,9 @@ impl<'a> Run<'_, 'a, '_> {
             |state, key| {
                 if cancel.poll() {
                     if let Some(source) = cancel.cause() {
-                        stop = Some(Ok(Halt {
-                            cause: IncompleteCause::Cancelled { source },
-                            limit: None,
-                        }));
+                        stop = Some(Ok(Halt::Incomplete(IncompleteCause::Stopped {
+                            stop: Box::new(StopRecord::interruption(source)),
+                        })));
                         return true;
                     }
                 }
@@ -727,10 +722,7 @@ impl<'a> Run<'_, 'a, '_> {
             }
             // A bound or an interruption of the walk stops phase 0.
             Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
-                return match exec::record(ctx, stop) {
-                    Ok(record) => Ok(Err(halt_of(record))),
-                    Err(other) => Err(stopped_refusal(other)),
-                };
+                return Ok(Err(Halt::Stopped(stop)));
             }
             Err(_) => return Err(fault("phase-zero-walk-samples")),
         };
@@ -832,10 +824,9 @@ impl<'a> Run<'_, 'a, '_> {
             }
             TemporalOutcome::Incomplete(record) => return Ok(Err(halt_of(record))),
             TemporalOutcome::WindowLimitReached(_) => {
-                return Ok(Err(cancelled(ctx).unwrap_or(Halt {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: None,
-                })));
+                return Ok(Err(
+                    cancelled(ctx).unwrap_or(Halt::Incomplete(IncompleteCause::ResourceExhausted))
+                ));
             }
             _ => return Err(fault("the-evaluator-reads-the-candidate-on-a-lasso")),
         }
@@ -952,8 +943,7 @@ impl<'a> Run<'_, 'a, '_> {
             Ok(product) => product,
             Err(fsl_eval::automaton::AutomatonError::StateLimit { limit }) => {
                 return Ok(Explored::Halted(
-                    stopped(ModelCheckLimit::MaxAutomatonStates, limit)
-                        .into_end(ctx)?,
+                    stopped(ModelCheckLimit::MaxAutomatonStates, limit).into_end(ctx)?,
                 ))
             }
             Err(fsl_eval::automaton::AutomatonError::Cancelled(_)) => {
@@ -974,8 +964,7 @@ impl<'a> Run<'_, 'a, '_> {
             Ok(spill) => spill,
             Err(bytes) => {
                 return Ok(Explored::Halted(
-                    stopped(ModelCheckLimit::SpillMemoryBytes, bytes)
-                        .into_end(ctx)?,
+                    stopped(ModelCheckLimit::SpillMemoryBytes, bytes).into_end(ctx)?,
                 ))
             }
         };
@@ -1031,25 +1020,19 @@ impl<'a> Run<'_, 'a, '_> {
                         widen(spent.max_transitions),
                     ),
                 };
-                (
-                    RunEnd::Stopped {
-                        cause: IncompleteCause::ResourceExhausted,
-                        limit: Some(ReachedLimit { limit, value }),
-                    },
-                    false,
-                )
+                (RunEnd::Stopped(limit.stop_record(value, None)), false)
             }
             Outcome::Cancelled { .. } => (self.cancelled_end(None, ctx)?, false),
             Outcome::Stopped { .. } => (self.halt_end(&product, ctx)?, false),
         };
-        let end = end
-            .try_into_shared(ctx.bounds(), ctx.builder())
-            .map_err(
-                |(original, failure)| ModelCheckRefusal::GraphStopRetention {
-                    original: Box::new(original),
-                    failure,
-                },
-            )?;
+        let end =
+            end.try_into_shared(ctx.bounds(), ctx.builder())
+                .map_err(
+                    |(original, failure)| ModelCheckRefusal::GraphStopRetention {
+                        original: Box::new(original),
+                        failure,
+                    },
+                )?;
         Ok(Explored::Product(
             Box::new(Product {
                 product,
@@ -1073,17 +1056,12 @@ impl<'a> Run<'_, 'a, '_> {
             .cancel
             .cause()
             .ok_or_else(|| fault("a-cancelled-run-has-a-cause"))?;
-        if let Some(end @ RunEnd::StoppedShared { cause, limit: None }) = prior {
-            if matches!(cause.as_ref().as_ref(), IncompleteCause::Cancelled { source: held } if *held == source)
-            {
+        if let Some(end @ RunEnd::StoppedShared { stop }) = prior {
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled {
                 return retained_end(end);
             }
         }
-        Halt {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
-        }
-        .into_end(ctx)
+        Halt::Stopped(StopRecord::interruption(source)).into_end(ctx)
     }
 
     /// The end a product's recorded halt settles.
@@ -1101,19 +1079,12 @@ impl<'a> Run<'_, 'a, '_> {
             // A bound or an interruption is the route's own stop record.
             ProductHalt::Stopped(stop)
             | ProductHalt::Atom(fsl_eval::model_subject::AtomStop::Stopped(stop)) => {
-                match exec::record(ctx, stop) {
-                    Ok(record) => halt_of(record),
-                    Err(other) => return Err(stopped_refusal(other)),
-                }
+                Halt::Stopped(stop)
             }
-            ProductHalt::Cancelled(source) => Halt {
-                cause: IncompleteCause::Cancelled { source },
-                limit: None,
-            },
-            ProductHalt::ConstraintFamilyIncomplete(cause) => Halt {
-                cause: IncompleteCause::FamilySemanticIncomplete(cause),
-                limit: None,
-            },
+            ProductHalt::Cancelled(source) => Halt::Stopped(StopRecord::interruption(source)),
+            ProductHalt::ConstraintFamilyIncomplete(cause) => {
+                Halt::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause))
+            }
             ProductHalt::Automaton(limit) => stopped(ModelCheckLimit::MaxAutomatonStates, limit),
             ProductHalt::AutomatonKey(error) => return Err(HyperRefusal::Automaton(error).into()),
             ProductHalt::Atom(stop) => return Err(super::atom_halt(stop, ctx)),
@@ -1525,7 +1496,9 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
         }
         match analyze(&fair.graph, &within, &fair.constraints, self.run.cancel) {
             Ok(analyses) => Ok(Ok(analyses)),
-            Err(FairnessError::Cancelled) => Ok(Err(self.run.cancelled_end(Some(self.end), ctx)?)),
+            Err(FairnessError::Cancelled) => {
+                Ok(Err(self.run.cancelled_end(Some(self.end), ctx)?))
+            }
             Err(FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop) => {
                 Err(fault("the-fairness-graph-is-built-from-retained-states"))
             }
@@ -1869,13 +1842,7 @@ fn decide_closed(
                     Err(other) => return Err(stopped_refusal(other)),
                 },
                 ClosedStop::Executions { limit } => (
-                    RunEnd::Stopped {
-                        cause: IncompleteCause::ResourceExhausted,
-                        limit: Some(ReachedLimit {
-                            limit: ModelCheckLimit::MaxStates,
-                            value: widen(limit),
-                        }),
-                    },
+                    RunEnd::Stopped(ModelCheckLimit::MaxStates.stop_record(widen(limit), None)),
                     BTreeSet::new(),
                 ),
                 ClosedStop::Expansion(stop) => (
@@ -1883,14 +1850,12 @@ fn decide_closed(
                     BTreeSet::new(),
                 ),
             };
-            let end = end
-                .try_into_shared(ctx.bounds(), ctx.builder())
-                .map_err(
-                    |(original, failure)| ModelCheckRefusal::GraphStopRetention {
-                        original: Box::new(original),
-                        failure,
-                    },
-                )?;
+            let end = end.try_into_shared(ctx.bounds(), ctx.builder()).map_err(
+                |(original, failure)| ModelCheckRefusal::GraphStopRetention {
+                    original: Box::new(original),
+                    failure,
+                },
+            )?;
             return Ok(SingleExistentialRun {
                 phase0_started: false,
                 run_end: None,
@@ -1919,7 +1884,7 @@ fn decide_closed(
     let initials = system
         .try_initial(ctx)
         .map_err(|stop| {
-            if stop.kernel_stop().is_some() {
+            if stop.stop_record().is_some() {
                 ModelCheckRefusal::StateUnobservable(stop)
             } else {
                 not_simulated(fsl_eval::simulation::NotSimulated::native_construction(
@@ -2015,43 +1980,31 @@ fn decide_closed(
                     // A reading that stopped settles no witness: the search is
                     // incomplete, never a trap.
                     ClosedVerdict::Incomplete(record) => {
-                        let halt = halt_of(record);
-                        stopped = Some(RunEnd::Stopped {
-                            cause: halt.cause,
-                            limit: halt.limit,
-                        });
+                        stopped = Some(RunEnd::Stopped(*record));
                         break 'initials;
                     }
                     ClosedVerdict::Stopped { stop, .. } => {
-                        let halt = match exec::record(ctx, stop) {
-                            Ok(record) => halt_of(record),
+                        let record = match exec::record(ctx, stop) {
+                            Ok(record) => record,
                             Err(other) => return Err(stopped_refusal(other)),
                         };
-                        stopped = Some(RunEnd::Stopped {
-                            cause: halt.cause,
-                            limit: halt.limit,
-                        });
+                        stopped = Some(RunEnd::Stopped(*record));
                         break 'initials;
                     }
                     ClosedVerdict::FamilyIncomplete(cause) => {
-                        stopped = Some(RunEnd::Stopped {
-                            cause: IncompleteCause::FamilySemanticIncomplete(cause),
-                            limit: None,
-                        });
+                        stopped = Some(RunEnd::Incomplete(
+                            IncompleteCause::FamilySemanticIncomplete(cause),
+                        ));
                         break 'initials;
                     }
                     ClosedVerdict::FamilyIncompleteShared(cause) => {
-                        stopped = Some(RunEnd::Stopped {
-                            cause: IncompleteCause::SharedFamilySemanticIncomplete(cause),
-                            limit: None,
-                        });
+                        stopped = Some(RunEnd::Incomplete(
+                            IncompleteCause::SharedFamilySemanticIncomplete(cause),
+                        ));
                         break 'initials;
                     }
                     ClosedVerdict::MatchUndetermined { .. } => {
-                        stopped = Some(RunEnd::Stopped {
-                            cause: IncompleteCause::ResourceExhausted,
-                            limit: None,
-                        });
+                        stopped = Some(RunEnd::Incomplete(IncompleteCause::ResourceExhausted));
                         break 'initials;
                     }
                     ClosedVerdict::UniversalUnmatched

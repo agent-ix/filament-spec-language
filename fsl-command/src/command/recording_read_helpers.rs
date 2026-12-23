@@ -313,7 +313,7 @@ pub(super) fn finish_recording_acquisition_headers(
                         }
                         Prefix::Key(Key::Stopped(stop))
                         | Prefix::Expansion(Expansion::Key(Key::Stopped(stop))) => {
-                            valid &= write_kernel_stop(header, stop);
+                            valid &= write_stop_record(header, stop);
                         }
                         Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
                         | Prefix::Expansion(Expansion::Key(Key::Encoding(
@@ -322,10 +322,10 @@ pub(super) fn finish_recording_acquisition_headers(
                             valid &= header.set_numeric("requested", *requested as u128);
                         }
                         Prefix::Expansion(Expansion::Expansion(stop)) => {
-                            if let Some(requested) = stop.allocation_requested {
+                            if let Some(requested) = stop.allocation_requested() {
                                 valid &= header.set_numeric("requested", requested as u128);
                             }
-                            if let Some(limit) = stop.limit {
+                            if let Some(limit) = stop.limit() {
                                 valid &= header.set_static("resource", limit.limit_name());
                             }
                         }
@@ -430,4 +430,21 @@ pub(super) fn finish_recording_acquisition_headers(
         ),
         code.category(),
     )
+}
+
+fn write_stop_record(
+    header: &mut fsl_replay::outcome::RecordingHeaderStorage,
+    stop: &fsl_foundation::stop_record::StopRecord,
+) -> bool {
+    let mut valid = header.set_static("source", stop.cause.as_str());
+    if let Some(setting) = stop.setting {
+        valid &= header.set_static("setting", setting);
+    }
+    if let Some(bound) = stop.bound {
+        valid &= header.set_u128("bound", u128::from(bound));
+    }
+    if let Some(needed) = stop.needed {
+        valid &= write_stop_amount(header, "actual", needed.amount);
+    }
+    valid
 }

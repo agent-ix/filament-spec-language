@@ -871,17 +871,13 @@ fn the_case_budget_settles_incomplete_naming_max_cases() {
         0,
     );
     let record = run(&world, &clause(&world, "Small"), Some(2));
-    let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, value, .. }) =
+    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) =
         terminal(&record)
     else {
         panic!("expected limit-reached: {:?}", terminal(&record));
     };
-    assert_eq!(*limit, ModelCheckLimit::ContractCheckMaxCases);
-    assert_eq!(
-        (limit.as_str(), limit.setting()),
-        ("max_cases", "contract_check.max_cases")
-    );
-    assert_eq!(*value, 2);
+    assert_eq!(stop.setting, Some(ModelCheckLimit::ContractCheckMaxCases.setting()));
+    assert_eq!(stop.bound, Some(2));
     let engines = Engines::fsl().unwrap();
     let descriptor = engines
         .registrations()

@@ -31,7 +31,7 @@ pub(super) fn bindings(
     source: Option<&fsl_package::BarePackage<'_>>,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Bindings, Stop> {
+) -> Result<Bindings, fsl_eval::simulation::ExpansionFailure> {
     let mut bindings = Bindings::new();
     for (position, (target, &original)) in targets.iter().zip(indices).enumerate() {
         let ProviderTarget::Value(target) = target else {

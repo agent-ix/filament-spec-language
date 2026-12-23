@@ -24,7 +24,8 @@ use super::{
     EXHAUSTED,
 };
 use crate::context::EvalContext;
-use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
+use crate::simulation::expansion::{Expansion, ExpansionFailure, ExpansionLimit};
+use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
 
 /// Retain original chooser paths/population metadata through the same actual
 /// diagnostic owner, whether the chooser belongs to a Walk or stored OVER.
@@ -61,31 +62,47 @@ pub(super) fn fund_reference_origins(
 }
 
 /// A stop with `cause`.
-pub(super) const fn stop(cause: filament_semantic_value::catalog::CatalogCode) -> ExpansionStop {
-    ExpansionStop {
-        allocation_requested: None,
-        cause,
-        limit: None,
-        kernel: None,
-    }
+pub(super) const fn stop(cause: filament_semantic_value::catalog::CatalogCode) -> ExpansionFailure {
+    ExpansionFailure::Fault(cause)
 }
 
 /// `resource_exhausted`/`insufficient-next-charge` naming the budget `limit`
 /// that ran out.
-pub(super) const fn exhausted(limit: ExpansionLimit) -> ExpansionStop {
-    ExpansionStop {
-        allocation_requested: None,
-        cause: EXHAUSTED,
-        limit: Some(limit),
-        kernel: None,
-    }
+pub(super) fn exhausted(limit: ExpansionLimit, bound: u64, needed: u64) -> ExpansionFailure {
+    let (cause, setting, unit) = match limit {
+        ExpansionLimit::ValueLimit(kind) => (
+            StopCause::ValueLimit,
+            fsl_foundation::stop_record::limit_setting(kind),
+            StopUnit::of_limit(kind),
+        ),
+        ExpansionLimit::Storage(class) => (
+            StopCause::StorageLimit,
+            match class {
+                filament_exact::StorageClass::Workspace => "storage.workspace_bytes",
+                filament_exact::StorageClass::Builder => "storage.builder_bytes",
+                filament_exact::StorageClass::Pending => "storage.pending_bytes",
+                filament_exact::StorageClass::Retained => "storage.retained_bytes",
+                filament_exact::StorageClass::Cache => "storage.cache_bytes",
+            },
+            StopUnit::Bytes,
+        ),
+        ExpansionLimit::MaxCandidates => (
+            StopCause::SearchLimit,
+            "expansion.max_candidates",
+            StopUnit::Count,
+        ),
+    };
+    let mut record = StopRecord::named_limit(cause, setting, bound, u128::from(needed), unit);
+    record.needed = Some(fsl_foundation::stop_record::StopNeeded {
+        amount: filament_exact::Needed::Exact(needed),
+        unit,
+    });
+    ExpansionFailure::Stopped(record)
 }
 
-/// The expansion's stop for a kernel `stop`: cancellation keeps the cause the
-/// handle observed, and a value or storage bound keeps its limit, bound and
-/// needed amount.
-pub(super) fn stopped(stop: filament_exact::Stop) -> ExpansionStop {
-    ExpansionStop::from_stop(stop)
+/// Keep a caller-owned canonical record as the expansion's exact stop.
+pub(super) fn stopped(record: StopRecord) -> ExpansionFailure {
+    ExpansionFailure::Stopped(record)
 }
 
 /// Poll the route's cancellation.
@@ -93,8 +110,8 @@ pub(super) fn stopped(stop: filament_exact::Stop) -> ExpansionStop {
 /// # Errors
 ///
 /// The expansion stop carrying the observed cancel or deadline cause.
-pub(super) fn poll(ctx: &EvalContext<'_>) -> Result<(), ExpansionStop> {
-    ctx.bounds().poll().map_err(stopped)
+pub(super) fn poll(ctx: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
+    ctx.bounds().poll().map_err(ExpansionFailure::from_stop)
 }
 
 /// The candidates one expansion has generated, against its bound
@@ -103,7 +120,7 @@ pub(super) fn poll(ctx: &EvalContext<'_>) -> Result<(), ExpansionStop> {
 /// This is not an FR-255 allowance and is not `fsl_foundation::budget::Budget`
 /// (QSL-3573): it counts the candidates of ONE expansion and starts at zero
 /// for each, where the shared `Budget` is cumulative over a whole item; its
-/// stop is an [`ExpansionStop`] that the expansion callers settle as an
+/// stop is an [`ExpansionFailure`] that the expansion callers settle as an
 /// incomplete case (FR-752), not a `LimitExceeded`. Each count takes one
 /// dispatch of the route's step counter, which also polls cancellation. Its
 /// bound is the `expansion.max_candidates` the caller's limits give; it adds
@@ -171,7 +188,7 @@ impl CandidateCount {
     /// The route's cancellation stop, or
     /// `resource_exhausted`/`insufficient-next-charge` when the count would
     /// exceed the bound.
-    pub(crate) fn charge(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionStop> {
+    pub(crate) fn charge(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionFailure> {
         self.charge_count(1, ctx)
     }
     /// The candidates counted so far.
@@ -188,15 +205,19 @@ impl CandidateCount {
         &mut self,
         count: usize,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         self.charge_count(u64::try_from(count).unwrap_or(u64::MAX), ctx)
     }
 
     #[implements("FR-226-AC-13")]
-    fn charge_count(&mut self, count: u64, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionStop> {
+    fn charge_count(
+        &mut self,
+        count: u64,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(), ExpansionFailure> {
         if let Err(stop) = ctx.begin_dispatch() {
             self.remember_diagnostic_stop(fsl_foundation::budget::BudgetStop::from(stop.clone()));
-            return Err(stopped(stop));
+            return Err(ExpansionFailure::from_stop(stop));
         }
         if let Some(max) = self.max.filter(|max| count > max.saturating_sub(self.used)) {
             if self.diagnostic_stop.is_some() {
@@ -208,7 +229,11 @@ impl CandidateCount {
                     ),
                 ));
             }
-            return Err(exhausted(ExpansionLimit::MaxCandidates));
+            return Err(exhausted(
+                ExpansionLimit::MaxCandidates,
+                max,
+                self.used.saturating_add(count),
+            ));
         }
         self.used = self.used.saturating_add(count);
         Ok(())
@@ -244,7 +269,7 @@ pub(crate) struct DiagnosticRecommendation;
 /// Consume an original accepted call while its native frame remains borrowed.
 /// The caller funds any actual retained data before promoting those originals.
 pub(crate) type DiagnosticRecommendationVisitor<'visitor> =
-    dyn Fn(DiagnosticRecommendation) -> Result<(), ExpansionStop> + 'visitor;
+    dyn Fn(DiagnosticRecommendation) -> Result<(), ExpansionFailure> + 'visitor;
 
 /// Borrowed native data after the selected postconditions hold, before a
 /// successor or result text is allocated. The actual row retains population
@@ -264,23 +289,23 @@ pub(crate) type DispatchVisitor<'s> = dyn Fn(
         &ObjectReference,
         &[(String, Value)],
         &ModelTransition,
-    ) -> Result<std::ops::ControlFlow<()>, ExpansionStop>
+    ) -> Result<std::ops::ControlFlow<()>, ExpansionFailure>
     + 's;
 
 /// Consume one borrowed native outcome. The caller admits any retained data
 /// through its actual diagnostic owner before promoting the original values.
 pub(crate) type DiagnosticOutcomeVisitor<'s> =
-    dyn for<'o> Fn(DiagnosticOutcome<'o>) -> Result<(), ExpansionStop> + 's;
+    dyn for<'o> Fn(DiagnosticOutcome<'o>) -> Result<(), ExpansionFailure> + 's;
 
 /// The actual diagnostic owner's construction and adoption of the original
 /// native chooser's already-funded raw occurrence storage.
 pub(crate) type DiagnosticOriginConstructor<'s> =
-    dyn Fn(Vec<ReferenceOccurrence>) -> Result<ReferenceOrigins, ExpansionStop> + 's;
+    dyn Fn(Vec<ReferenceOccurrence>) -> Result<ReferenceOrigins, ExpansionFailure> + 's;
 
 /// The native receiver view constructed from the actual row's admitted P.
 /// It uses the same origin/value owner outside a unique value-build loan.
 pub(crate) type DiagnosticReceiverOrigin<'owner> =
-    dyn Fn(&filament_exact::NodeKey) -> Result<ReferenceOrigins, ExpansionStop> + 'owner;
+    dyn Fn(&filament_exact::NodeKey) -> Result<ReferenceOrigins, ExpansionFailure> + 'owner;
 
 /// Move a stopped clause's actual cause AND evaluation point before unwinding
 /// the native walk. The scalar accounting slot alone cannot carry that point.
@@ -289,7 +314,7 @@ pub(crate) type DiagnosticClauseStop<'s> = dyn Fn(
             fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
             filament_eval::CallFailure,
         >,
-    ) -> ExpansionStop
+    ) -> ExpansionFailure
     + 's;
 
 /// Hold the actual current native clause result in the SAME first-stop owner
@@ -355,7 +380,7 @@ pub(crate) type DiagnosticValueBuild<'build> = dyn for<'c> FnMut(
     ) -> Result<Option<Value>, super::ModelKeyExpansionError>
     + 'build;
 
-pub(crate) type DiagnosticValueConstructor<'owner> = dyn for<'build> Fn(&mut DiagnosticValueBuild<'build>) -> Result<Option<Value>, ExpansionStop>
+pub(crate) type DiagnosticValueConstructor<'owner> = dyn for<'build> Fn(&mut DiagnosticValueBuild<'build>) -> Result<Option<Value>, ExpansionFailure>
     + 'owner;
 
 /// What an expansion reads: the system, the expanded state, its observation
@@ -431,7 +456,8 @@ pub(super) enum ResultPolicy {
 /// The presence of each guarded clock place a timed model's post-state
 /// holds, which the timed subject derives from it (FR-230 "Presence is
 /// derived").
-pub(super) type PostPresence<'s> = &'s dyn Fn(&ModelState) -> Result<PlacePresences, ExpansionStop>;
+pub(super) type PostPresence<'s> =
+    &'s dyn Fn(&ModelState) -> Result<PlacePresences, ExpansionFailure>;
 
 impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     /// Move the point row associated with the actual first undecided native
@@ -463,7 +489,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     pub(super) fn stop_diagnostic_clause(
         &self,
         original: fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
-    ) -> ExpansionStop {
+    ) -> ExpansionFailure {
         if let Err(original) = self.restore_diagnostic_selection() {
             return original;
         }
@@ -473,7 +499,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         }
     }
 
-    pub(super) fn restore_diagnostic_selection(&self) -> Result<(), ExpansionStop> {
+    pub(super) fn restore_diagnostic_selection(&self) -> Result<(), ExpansionFailure> {
         if let Some(selection) = self.diagnostic_selection.borrow_mut().take() {
             let Some(accounting) = self.system.diagnostic_budget.as_ref() else {
                 return Err(stop(BROKEN));
@@ -517,7 +543,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         fsl_foundation::diagnostic::DiagnosticEvaluation<
             fsl_semantics::model::object_environment::ReferenceOrigins,
         >,
-        ExpansionStop,
+        ExpansionFailure,
     > {
         let points = self.diagnostic_points.ok_or_else(|| stop(BROKEN))?;
         points.clear_invocation();
@@ -573,7 +599,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
             fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
             filament_semantic_value::catalog::InternalFault,
         >,
-        ExpansionStop,
+        ExpansionFailure,
     > {
         let points = self.diagnostic_points.ok_or_else(|| stop(BROKEN))?;
         points.clear_invocation();
@@ -640,7 +666,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
             fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>,
             filament_semantic_value::catalog::InternalFault,
         >,
-        ExpansionStop,
+        ExpansionFailure,
     > {
         let points = self.diagnostic_points.ok_or_else(|| stop(BROKEN))?;
         points.clear_invocation();
@@ -726,9 +752,9 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     }
 
     #[implements("FR-226-AC-13")]
-    pub(super) fn origin_failure(error: ReferenceOriginProjectionError) -> ExpansionStop {
+    pub(super) fn origin_failure(error: ReferenceOriginProjectionError) -> ExpansionFailure {
         match error {
-            ReferenceOriginProjectionError::Stopped(cause) => stopped(cause),
+            ReferenceOriginProjectionError::Stopped(cause) => ExpansionFailure::from_stop(cause),
             ReferenceOriginProjectionError::Allocation { .. }
             | ReferenceOriginProjectionError::SizeOverflow => stop(EXHAUSTED),
             ReferenceOriginProjectionError::Unavailable { .. }
@@ -740,7 +766,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     pub(super) fn population_choices<'p>(
         &self,
         populations: impl ExactSizeIterator<Item = &'p DeclarationKey>,
-    ) -> Result<Vec<filament_exact::NodeKey>, ExpansionStop> {
+    ) -> Result<Vec<filament_exact::NodeKey>, ExpansionFailure> {
         let bytes = populations
             .len()
             .checked_mul(std::mem::size_of::<filament_exact::NodeKey>())
@@ -760,14 +786,14 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     pub(super) fn population_choice(
         &self,
         population: &DeclarationKey,
-    ) -> Result<filament_exact::NodeKey, ExpansionStop> {
+    ) -> Result<filament_exact::NodeKey, ExpansionFailure> {
         population_choice(self.system, population)
     }
 
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
     pub(super) fn diagnostic_reference_choices(
         &self,
-    ) -> Result<(Vec<ObjectReference>, Vec<filament_exact::NodeKey>), ExpansionStop> {
+    ) -> Result<(Vec<ObjectReference>, Vec<filament_exact::NodeKey>), ExpansionFailure> {
         let bytes = self
             .rows
             .len()
@@ -789,7 +815,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     pub(super) fn reference_choice(
         &self,
         reference: &ObjectReference,
-    ) -> Result<ObjectReference, ExpansionStop> {
+    ) -> Result<ObjectReference, ExpansionFailure> {
         let object = reference.object().as_str();
         self.origin_funding(object.len())
             .map_err(Self::origin_failure)?;
@@ -802,7 +828,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         value_type: &filament_exact::ValueType,
         objects: &[ObjectReference],
         populations: &[filament_exact::NodeKey],
-    ) -> Result<Option<super::domain::Domain>, ExpansionStop> {
+    ) -> Result<Option<super::domain::Domain>, ExpansionFailure> {
         let Some(clocks) =
             self.system
                 .clock_reference_choices_for(value_type, self.clock_selectors, self)?
@@ -843,7 +869,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     pub(super) fn diagnostic_build<T>(
         &self,
         mut build: impl FnMut(&EvalContext<'_>) -> Result<T, super::ModelKeyExpansionError>,
-    ) -> Result<T, ExpansionStop> {
+    ) -> Result<T, ExpansionFailure> {
         let construct = self
             .diagnostic_value_constructor
             .ok_or_else(|| stop(BROKEN))?;
@@ -866,7 +892,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         prepare: &mut impl FnMut(
             &mut super::domain::values::Values<'_>,
         ) -> Result<T, super::ModelKeyExpansionError>,
-    ) -> Result<T, ExpansionStop> {
+    ) -> Result<T, ExpansionFailure> {
         prepare_native_values(
             self.system,
             self.diagnostic_value_constructor
@@ -878,21 +904,21 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     pub(super) fn diagnostic_support_domain(
         &self,
         support: &super::probabilistic::RandomSupport,
-    ) -> Result<super::domain::Domain, ExpansionStop> {
+    ) -> Result<super::domain::Domain, ExpansionFailure> {
         self.diagnostic_build(|ctx| super::domain::Domain::listed_with_origins(support, ctx))
     }
 
     pub(super) fn diagnostic_domain_len(
         &self,
         domain: &super::domain::Domain,
-    ) -> Result<u128, ExpansionStop> {
+    ) -> Result<u128, ExpansionFailure> {
         self.diagnostic_build(|ctx| domain.len_with_origins(ctx))
     }
 
     pub(super) fn diagnostic_odometer(
         &self,
         domains: &[super::domain::Domain],
-    ) -> Result<super::domain::Odometer, ExpansionStop> {
+    ) -> Result<super::domain::Odometer, ExpansionFailure> {
         self.diagnostic_odometer_by(domains.len(), |index| {
             self.diagnostic_domain_len(&domains[index])
         })
@@ -902,8 +928,8 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     pub(super) fn diagnostic_odometer_by(
         &self,
         count: usize,
-        mut radix: impl FnMut(usize) -> Result<u128, ExpansionStop>,
-    ) -> Result<super::domain::Odometer, ExpansionStop> {
+        mut radix: impl FnMut(usize) -> Result<u128, ExpansionFailure>,
+    ) -> Result<super::domain::Odometer, ExpansionFailure> {
         let construct = self
             .diagnostic_value_constructor
             .ok_or_else(|| stop(BROKEN))?;
@@ -933,7 +959,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     pub(super) fn diagnostic_odometer_from_radices(
         &self,
         radices: Vec<u128>,
-    ) -> Result<super::domain::Odometer, ExpansionStop> {
+    ) -> Result<super::domain::Odometer, ExpansionFailure> {
         let construct = self
             .diagnostic_value_constructor
             .ok_or_else(|| stop(BROKEN))?;
@@ -956,7 +982,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     pub(super) fn diagnostic_next_digits(
         &self,
         odometer: &mut super::domain::Odometer,
-    ) -> Result<Option<Vec<u128>>, ExpansionStop> {
+    ) -> Result<Option<Vec<u128>>, ExpansionFailure> {
         let construct = self
             .diagnostic_value_constructor
             .ok_or_else(|| stop(BROKEN))?;
@@ -977,7 +1003,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         &self,
         domain: &super::domain::Domain,
         count: usize,
-    ) -> Result<Vec<u128>, ExpansionStop> {
+    ) -> Result<Vec<u128>, ExpansionFailure> {
         use super::domain::values::Values;
         let construct = self
             .diagnostic_value_constructor
@@ -1082,7 +1108,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         &self,
         domain: &super::domain::Domain,
         index: u128,
-    ) -> Result<Option<(Value, ReferenceOrigins)>, ExpansionStop> {
+    ) -> Result<Option<(Value, ReferenceOrigins)>, ExpansionFailure> {
         let Some((value, references)) =
             self.diagnostic_build(|ctx| domain.nth_with_origins(index, ctx))?
         else {
@@ -1101,7 +1127,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         field: &fsl_semantics::model::state::StateField,
         objects: &[ObjectReference],
         populations: &[filament_exact::NodeKey],
-    ) -> Result<Option<super::domain::Domain>, ExpansionStop> {
+    ) -> Result<Option<super::domain::Domain>, ExpansionFailure> {
         if self
             .system
             .clock_counts
@@ -1122,7 +1148,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         &self,
         value_type: &filament_exact::ValueType,
         objects: &[ObjectReference],
-    ) -> Result<Option<super::domain::Domain>, ExpansionStop> {
+    ) -> Result<Option<super::domain::Domain>, ExpansionFailure> {
         self.system.value_domain_with_clock_selectors(
             value_type,
             objects,
@@ -1136,7 +1162,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         type_key: &DeclarationKey,
         field: &fsl_semantics::model::state::StateField,
         objects: &[ObjectReference],
-    ) -> Result<Option<super::domain::Domain>, ExpansionStop> {
+    ) -> Result<Option<super::domain::Domain>, ExpansionFailure> {
         self.system.field_domain_with_clock_selectors(
             type_key,
             field,
@@ -1149,7 +1175,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     pub(super) fn visit(
         &self,
         event: super::NativeCandidateEvent<'_>,
-    ) -> Result<super::NativeCandidateControl, ExpansionStop> {
+    ) -> Result<super::NativeCandidateControl, ExpansionFailure> {
         let Some(visitor) = self.candidate_visitor else {
             return Ok(super::NativeCandidateControl::Continue);
         };
@@ -1182,7 +1208,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
     /// # Errors
     ///
     /// The expansion stop carrying the observed cancel or deadline cause.
-    pub(super) fn poll(&self) -> Result<(), ExpansionStop> {
+    pub(super) fn poll(&self) -> Result<(), ExpansionFailure> {
         poll(&self.ctx())
     }
 
@@ -1201,7 +1227,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         row: &Row,
         application: &Application,
         select: impl Fn(filament_exact::NodeKey) -> bool,
-    ) -> Result<Selected<'c>, ExpansionStop> {
+    ) -> Result<Selected<'c>, ExpansionFailure> {
         let cached = self.unselected(row, application)?;
         Ok(Selected {
             preconditions: cached
@@ -1228,7 +1254,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         row: &Row,
         application: &Application,
         select: impl Fn(filament_exact::NodeKey) -> bool,
-    ) -> Result<Selected<'c>, ExpansionStop> {
+    ) -> Result<Selected<'c>, ExpansionFailure> {
         let cached = self.unselected(row, application)?;
         let mut selected = self.selected(row, application, select)?;
         selected
@@ -1247,7 +1273,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         &self,
         row: &Row,
         application: &Application,
-    ) -> Result<Rc<Selected<'s>>, ExpansionStop> {
+    ) -> Result<Rc<Selected<'s>>, ExpansionFailure> {
         use filament_semantic_value::location::OperationClauseKind;
         if let Some(selected) = self
             .selected_cache
@@ -1311,7 +1337,7 @@ impl<'s, 'a, 'b> Walk<'s, 'a, 'b> {
         row: &Row,
         declaring: EffectiveId,
         name: &str,
-    ) -> Result<Vec<&'c ClauseInfo>, ExpansionStop> {
+    ) -> Result<Vec<&'c ClauseInfo>, ExpansionFailure> {
         let ctx = self.ctx();
         let mut applicable = Vec::new();
         for clause in group {
@@ -1440,7 +1466,7 @@ struct OrdinaryRows<'c, 'b> {
 }
 
 impl RowConstruction for OrdinaryRows<'_, '_> {
-    type Error = ExpansionStop;
+    type Error = ExpansionFailure;
     fn visit(&mut self) -> Result<(), Self::Error> {
         poll(self.ctx)
     }
@@ -1613,7 +1639,7 @@ pub fn rows_of(
     system: &ModelSystem<'_>,
     state: &ModelState,
     ctx: &EvalContext<'_>,
-) -> Result<Vec<Row>, ExpansionStop> {
+) -> Result<Vec<Row>, ExpansionFailure> {
     rows_of_using(
         system,
         state,
@@ -1632,7 +1658,7 @@ pub(super) fn prepare_diagnostic_metadata<T>(
     prepare: &mut impl FnMut(
         &mut super::domain::values::Values<'_>,
     ) -> Result<T, super::ModelKeyExpansionError>,
-) -> Result<T, ExpansionStop> {
+) -> Result<T, ExpansionFailure> {
     system
         .diagnostic_budget
         .as_ref()
@@ -1656,7 +1682,7 @@ pub(super) fn diagnostic_rows_with_absent(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     construct: &DiagnosticValueConstructor<'_>,
-) -> Result<Vec<Row>, ExpansionStop> {
+) -> Result<Vec<Row>, ExpansionFailure> {
     let mut rows = diagnostic_rows_of(system, state.state(), construct)?;
     let mut absent = None;
     construct(&mut |ctx, _session, _budget| {
@@ -1669,7 +1695,7 @@ pub(super) fn diagnostic_rows_with_absent(
 
 /// The expansion's stop for a failed model admission: a kernel stop stays
 /// that stop, and every other failure means the admitted model is broken.
-fn reference_failure(failure: AdmissionFailure) -> ExpansionStop {
+fn reference_failure(failure: AdmissionFailure) -> ExpansionFailure {
     match failure {
         AdmissionFailure::Stopped(original) => stopped(original),
         AdmissionFailure::Refused(_)
@@ -1682,7 +1708,7 @@ pub(super) fn diagnostic_rows_of(
     system: &ModelSystem<'_>,
     state: &ModelState,
     construct: &DiagnosticValueConstructor<'_>,
-) -> Result<Vec<Row>, ExpansionStop> {
+) -> Result<Vec<Row>, ExpansionFailure> {
     prepare_diagnostic_metadata(system, construct, &mut |values| {
         rows_of_using(system, state, &mut FundedRows { values })
     })
@@ -1697,10 +1723,10 @@ pub(super) fn walk_of<'s, 'a, 'b>(
     state: &'s ModelSimState,
     enforcement: Option<&'s Enforcement<'s>>,
     ctx: &'s mut EvalContext<'b>,
-) -> Result<Walk<'s, 'a, 'b>, ExpansionStop> {
+) -> Result<Walk<'s, 'a, 'b>, ExpansionFailure> {
     let precheck = system
         .native_precheck_observation(state, ctx.bounds(), ctx.builder())
-        .map_err(ExpansionStop::from)?;
+        .map_err(ExpansionFailure::from)?;
     let observation = match precheck {
         Some(Ok(original)) => Cow::Borrowed(original),
         Some(Err(_original)) => return Err(stop(BROKEN)),
@@ -1709,7 +1735,7 @@ pub(super) fn walk_of<'s, 'a, 'b>(
                 .observation_of_state(state, ctx.bounds(), ctx.builder())
                 .map_err(|failure| match failure {
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stopped) => {
-                        ExpansionStop::from(stopped)
+                        ExpansionFailure::from(stopped)
                     }
                     _ => stop(BROKEN),
                 })?,
@@ -1729,7 +1755,7 @@ pub(super) fn walk_with_observation<'s, 'a, 'b>(
     observation: Cow<'s, Observation>,
     enforcement: Option<&'s Enforcement<'s>>,
     ctx: &'s mut EvalContext<'b>,
-) -> Result<Walk<'s, 'a, 'b>, ExpansionStop> {
+) -> Result<Walk<'s, 'a, 'b>, ExpansionFailure> {
     let rows = rows_of(system, state.state(), ctx)?;
     Ok(walk_with_prepared_rows(
         system,
@@ -1748,7 +1774,7 @@ pub(super) fn diagnostic_walk_with_observation<'s, 'a, 'b>(
     enforcement: Option<&'s Enforcement<'s>>,
     construct: &'s DiagnosticValueConstructor<'s>,
     ctx: &'s mut EvalContext<'b>,
-) -> Result<Walk<'s, 'a, 'b>, ExpansionStop> {
+) -> Result<Walk<'s, 'a, 'b>, ExpansionFailure> {
     let accounting = system
         .diagnostic_budget
         .as_ref()
@@ -1874,7 +1900,7 @@ pub(super) fn expand_state(
     state: &ModelSimState,
     enforcement: Option<&Enforcement<'_>>,
     ctx: &mut EvalContext<'_>,
-) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure> {
     expand(
         system,
         state,
@@ -1891,7 +1917,7 @@ pub(super) fn expand_relation_state(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     ctx: &mut EvalContext<'_>,
-) -> Result<ModelExpansion, ExpansionStop> {
+) -> Result<ModelExpansion, ExpansionFailure> {
     expand(
         system,
         state,
@@ -1913,7 +1939,7 @@ pub(super) fn expand_state_omitting_clause(
     state: &ModelSimState,
     clause: &filament_exact::NodeKey,
     ctx: &mut EvalContext<'_>,
-) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure> {
     expand(
         system,
         state,
@@ -1936,7 +1962,7 @@ pub(super) fn expand_state_for_test(
     state: &ModelSimState,
     omitted_clause: Option<&filament_exact::NodeKey>,
     ctx: &mut EvalContext<'_>,
-) -> Result<ModelExpansion, ExpansionStop> {
+) -> Result<ModelExpansion, ExpansionFailure> {
     expand(
         system,
         state,
@@ -1962,7 +1988,7 @@ pub(super) fn expand_enabled<'s>(
     state: &'s ModelSimState,
     post_presence: Option<PostPresence<'s>>,
     ctx: &mut EvalContext<'_>,
-) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
+) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionFailure> {
     expand_enabled_with_clock_selectors(system, state, post_presence, None, ctx)
 }
 
@@ -1972,7 +1998,7 @@ pub(super) fn expand_enabled_with_clock_selectors<'s>(
     post_presence: Option<PostPresence<'s>>,
     clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
     ctx: &mut EvalContext<'_>,
-) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
+) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionFailure> {
     expand_enabled_counted(system, state, post_presence, clock_selectors, None, ctx)
 }
 
@@ -1984,7 +2010,7 @@ pub(super) fn expand_enabled_counted<'s>(
     clock_selectors: Option<&'s super::domain::ClockSelectorMaxima>,
     candidates: Option<&'s std::cell::Cell<u64>>,
     ctx: &mut EvalContext<'_>,
-) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
+) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionFailure> {
     expand_enabled_with_context(
         system,
         state,
@@ -2006,7 +2032,7 @@ pub(super) fn expand_enabled_with_context<'s>(
     candidates: Option<&'s std::cell::Cell<u64>>,
     key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
     ctx: &mut EvalContext<'_>,
-) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
+) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionFailure> {
     let mut enabled = Vec::new();
     let expansion = expand(
         system,
@@ -2030,7 +2056,7 @@ pub(super) fn expand_enabled_with_key_policy<'s>(
     state: &'s ModelSimState,
     key_policy: &'s dyn super::key_budget::KeyPolicy,
     ctx: &mut EvalContext<'_>,
-) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionStop> {
+) -> Result<(ModelExpansion, Vec<frames::EnabledVector>), ExpansionFailure> {
     let mut enabled = Vec::new();
     let expansion = expand(
         system,
@@ -2064,7 +2090,7 @@ fn expand<'s>(
     selection: ExpansionSelection<'s>,
     key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
     ctx: &mut EvalContext<'_>,
-) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure> {
     // FR-120: every expansion entry point runs the bound check first, so an
     // expansion never meets a granted field with no finite domain.
     if cfg!(debug_assertions) {
@@ -2207,7 +2233,7 @@ fn contract_finding_order(
     walk: Option<&Walk<'_, '_, '_>>,
     left: &ContractFinding,
     right: &ContractFinding,
-) -> Result<std::cmp::Ordering, ExpansionStop> {
+) -> Result<std::cmp::Ordering, ExpansionFailure> {
     let poll = || walk.map_or(Ok(()), Walk::poll);
     poll()?;
     let order = left.transition.cmp(&right.transition);
@@ -2229,7 +2255,7 @@ fn contract_finding_order(
 pub(super) fn sorted_contract_findings_at(
     walk: &Walk<'_, '_, '_>,
     mut contract: Vec<ContractFinding>,
-) -> Result<Vec<ModelFinding>, ExpansionStop> {
+) -> Result<Vec<ModelFinding>, ExpansionFailure> {
     if walk.diagnostic_value_constructor.is_none() {
         return Ok(sorted_contract_findings(contract));
     }
@@ -2278,7 +2304,7 @@ pub(super) fn identities_of(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     ctx: &mut EvalContext<'_>,
-) -> Result<Vec<ModelTransition>, ExpansionStop> {
+) -> Result<Vec<ModelTransition>, ExpansionFailure> {
     let mut walk = walk_of(system, state, None, ctx)?;
     let absent = absent_rows(system, state, &walk.ctx())?;
     walk.rows.extend(absent);
@@ -2303,7 +2329,7 @@ pub(super) fn absent_rows(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     ctx: &EvalContext<'_>,
-) -> Result<Vec<Row>, ExpansionStop> {
+) -> Result<Vec<Row>, ExpansionFailure> {
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let mut rows = Vec::new();
     for population in &system.populations {
@@ -2380,7 +2406,7 @@ pub(super) fn construct_native_value(
     build: &mut impl FnMut(
         &mut super::domain::values::Values<'_>,
     ) -> Result<Option<Value>, super::ModelKeyExpansionError>,
-) -> Result<Option<Value>, ExpansionStop> {
+) -> Result<Option<Value>, ExpansionFailure> {
     system
         .diagnostic_budget
         .as_ref()
@@ -2402,7 +2428,7 @@ pub(super) fn prepare_native_values<T>(
     prepare: &mut impl FnMut(
         &mut super::domain::values::Values<'_>,
     ) -> Result<T, super::ModelKeyExpansionError>,
-) -> Result<T, ExpansionStop> {
+) -> Result<T, ExpansionFailure> {
     prepare_diagnostic_metadata(system, construct, prepare)
 }
 
@@ -2410,7 +2436,7 @@ pub(super) fn prepare_native_values<T>(
 pub(super) fn population_choice(
     system: &ModelSystem<'_>,
     population: &DeclarationKey,
-) -> Result<filament_exact::NodeKey, ExpansionStop> {
+) -> Result<filament_exact::NodeKey, ExpansionFailure> {
     let identity = fsl_semantics::model::key::ModelNodeIdentity::new(
         &population.package,
         "relation",
@@ -2430,7 +2456,7 @@ pub(super) fn population_choice(
                 None,
                 fsl_foundation::budget::BudgetStop::from(failure.clone()).into(),
             );
-            stopped(failure)
+            ExpansionFailure::from_stop(failure)
         })
 }
 
@@ -2438,7 +2464,7 @@ pub(super) fn population_choice(
 pub(super) fn copied_population_choice(
     system: &ModelSystem<'_>,
     population: &filament_exact::NodeKey,
-) -> Result<filament_exact::NodeKey, ExpansionStop> {
+) -> Result<filament_exact::NodeKey, ExpansionFailure> {
     fund_reference_origins(system, std::mem::size_of::<filament_exact::NodeKey>())
         .map_err(Walk::origin_failure)?;
     Ok(population.clone())

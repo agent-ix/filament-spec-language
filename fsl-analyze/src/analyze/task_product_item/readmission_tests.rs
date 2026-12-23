@@ -361,10 +361,8 @@ fn a_readmission_stop_keeps_the_index_native_limit_and_entered_stage() {
             stop_address
         );
         let cancel = filament_exact::Cancel::new();
-        let route_root = analysis::AnalyzeLimits::published(
-            analysis::DeadlineSupply::Unbounded,
-        )
-        .route_root(&cancel);
+        let route_root = analysis::AnalyzeLimits::published(analysis::DeadlineSupply::Unbounded)
+            .route_root(&cancel);
         let exec = route_root.exec();
         let (records, counterexamples, recording_settlements) =
             analysis::split_records_over_retaining(records, Some(&world.package), &exec);

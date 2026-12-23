@@ -447,19 +447,17 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     serial_limit.limits.max_samples = 1_000;
     let serial_limited = run(serial_limit, &mut WorkerSampler::service(1, 5));
     let StatisticalOutcome::Stopped {
-        stop:
-            StatisticalStop::PreflightLimit {
-                limit: StatisticalLimit::MaxSamples,
-                value: 1_000,
-                required,
-            },
+        stop: StatisticalStop::Stopped(stop),
         partial,
         ..
     } = &serial_limited
     else {
         panic!("expected the serial Okamoto preflight limit, got {serial_limited:?}");
     };
-    assert_eq!(*required, fixture_integer_value(9_210_341));
+    assert_eq!(stop.setting, Some(StatisticalLimit::MaxSamples.setting()));
+    assert_eq!(stop.bound, Some(1_000));
+    assert!(stop.needed.as_ref().is_some_and(|needed|
+        needed.amount == filament_exact::Needed::Exact(9_210_341)));
     assert_eq!((partial.samples, partial.draws), (0, 0));
     let mut serial_limited = fsl_replay::settle::statistical_terminal_record(
         settle(serial_limited),
@@ -491,17 +489,15 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     serial_limit_request.limits.max_samples = 100;
     let serial_limited = run(serial_limit_request, &mut WorkerSampler::balanced_p95(1));
     let StatisticalOutcome::Stopped {
-        stop:
-            StatisticalStop::Limit {
-                limit: StatisticalLimit::MaxSamples,
-                value: 100,
-            },
+        stop: StatisticalStop::Stopped(stop),
         partial: serial_partial,
         ..
     } = &serial_limited
     else {
         panic!("expected the serial max-samples stop, got {serial_limited:?}");
     };
+    assert_eq!(stop.setting, Some(StatisticalLimit::MaxSamples.setting()));
+    assert_eq!(stop.bound, Some(100));
     assert_eq!((serial_partial.samples, serial_partial.draws), (100, 100));
     let mut serial_limited = fsl_replay::settle::statistical_terminal_record(
         settle(serial_limited),
@@ -517,17 +513,15 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     let mut parallel_sampler = WorkerSampler::balanced_p95(4);
     let parallel_limited = run(parallel_limit_request, &mut parallel_sampler);
     let StatisticalOutcome::Stopped {
-        stop:
-            StatisticalStop::Limit {
-                limit: StatisticalLimit::MaxSamples,
-                value: 100,
-            },
+        stop: StatisticalStop::Stopped(stop),
         partial: parallel_partial,
         ..
     } = &parallel_limited
     else {
         panic!("expected the parallel max-samples stop, got {parallel_limited:?}");
     };
+    assert_eq!(stop.setting, Some(StatisticalLimit::MaxSamples.setting()));
+    assert_eq!(stop.bound, Some(100));
     assert_eq!(
         (parallel_partial.samples, parallel_partial.draws),
         (100, 100)

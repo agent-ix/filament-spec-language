@@ -77,7 +77,7 @@ pub use declaration::{
     PlannerDeclaration, SchedulingPremise, SlotBacking, SlotRole,
 };
 pub use entry::{
-    read_analyze_record, read_result_entry, EntryCause, LimitFacts, ProviderParty, ResultEntry,
+    read_analyze_record, read_result_entry, EntryCause, ProviderParty, ResultEntry,
     ResultEntryRefusal, TaskSearchEdge, TaskSearchEvidence, TaskSearchFrontier, TaskSearchNode,
 };
 pub use from_admitted::{

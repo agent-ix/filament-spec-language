@@ -13,8 +13,8 @@ use fsl_foundation::diagnostic::EncodingRefusal;
 #[implements("FR-230-AC-78")]
 pub(in crate::simulation::model) fn funded<T>(
     ctx: &EvalContext<'_>,
-    run: impl FnOnce(&dyn KeyPolicy) -> Result<T, ExpansionStop>,
-) -> Result<T, ExpansionStop> {
+    run: impl FnOnce(&dyn KeyPolicy) -> Result<T, ExpansionFailure>,
+) -> Result<T, ExpansionFailure> {
     let result = {
         let scope = key_budget::KeyScope::new(Default::default(), ctx);
         scope.finish(run(&scope))
@@ -23,9 +23,9 @@ pub(in crate::simulation::model) fn funded<T>(
         ModelKeyExpansionError::Expansion(stop) => stop,
         ModelKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Allocation {
             requested,
-        })) => ExpansionStop::allocation(requested),
+        })) => ExpansionFailure::allocation(requested),
         ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
-            super::super::walk::stopped(stop)
+            ExpansionFailure::Stopped(stop)
         }
         ModelKeyExpansionError::Key(_) => stop(BROKEN),
     })
@@ -55,7 +55,7 @@ fn holders<'a>(
     system: &'a ModelSystem<'_>,
     state: &'a ModelSimState,
     policy: &dyn KeyPolicy,
-) -> Result<Vec<Holder<'a>>, ExpansionStop> {
+) -> Result<Vec<Holder<'a>>, ExpansionFailure> {
     let mut holders = Vec::new();
     for (population, objects) in &state.state().populations {
         policy.poll()?;
@@ -115,7 +115,7 @@ fn materialize(
     policy: &dyn KeyPolicy,
     ctx: &EvalContext<'_>,
     dimension: usize,
-) -> Result<TimedState, ExpansionStop> {
+) -> Result<TimedState, ExpansionFailure> {
     let p = Some(policy);
     key_budget::admit_state_clone(state, p)?;
     let mut next = state.clone();
@@ -137,7 +137,7 @@ fn materialize(
             }
             match filament_exact::form(sequence, lengths, ctx.bounds(), ctx.builder()) {
                 Outcome::Completed(value) => value,
-                Outcome::Stopped(stop) => return Err(super::super::walk::stopped(stop)),
+                Outcome::Stopped(stop) => return Err(ExpansionFailure::from_stop(stop)),
             }
         } else {
             let n = Integer::from(count);
@@ -156,7 +156,7 @@ fn materialize(
     let numbers = Numbers::of(ctx);
     let clocks =
         ClockValuation::from_fn(dimension, ctx.bounds(), ctx.builder(), |_| numbers.zero())
-            .map_err(super::super::walk::stopped)?;
+            .map_err(ExpansionFailure::from)?;
     Ok(TimedState::new(next, clocks))
 }
 
@@ -167,8 +167,8 @@ fn layer<E>(
     holders: &[Holder<'_>],
     total: u64,
     policy: &dyn KeyPolicy,
-    emit: &mut impl FnMut(&[Digit]) -> Result<Result<(), E>, ExpansionStop>,
-) -> Result<Result<(), E>, ExpansionStop> {
+    emit: &mut impl FnMut(&[Digit]) -> Result<Result<(), E>, ExpansionFailure>,
+) -> Result<Result<(), E>, ExpansionFailure> {
     let mut stack: Vec<Digit> = Vec::new();
     let mut cursor: (usize, Option<u64>, u64) = (0, None, total);
     loop {
@@ -248,7 +248,7 @@ impl TimedSystem<'_, '_> {
         state: &ModelSimState,
         policy: Option<&dyn KeyPolicy>,
         ctx: &EvalContext<'_>,
-    ) -> Result<super::super::domain::ClockSelectorMaxima, ExpansionStop> {
+    ) -> Result<super::super::domain::ClockSelectorMaxima, ExpansionFailure> {
         let mut selectors = self.clock_selectors.clone();
         if !self.has_nested_banks() {
             return Ok(selectors);
@@ -327,7 +327,7 @@ impl TimedSystem<'_, '_> {
             for state in self.initial(ctx)? {
                 ctx.bounds()
                     .poll()
-                    .map_err(|stop| TimedStop::Expansion(super::super::walk::stopped(stop)))?;
+                    .map_err(|stop| TimedStop::Expansion(ExpansionFailure::from_stop(stop)))?;
                 if let Err(done) = accept(state) {
                     return Ok(Err(done));
                 }
@@ -357,14 +357,18 @@ impl TimedSystem<'_, '_> {
         &self,
         policy: Option<&dyn KeyPolicy>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<TimedState>, ExpansionStop> {
+    ) -> Result<Vec<TimedState>, ExpansionFailure> {
         let collect = |policy: &dyn KeyPolicy| {
             let mut result = Vec::new();
             let outcome = self.nested_initials(policy, ctx, &mut |state, excess| {
                 if u64::try_from(result.len()).unwrap_or(u64::MAX)
                     >= self.system.limits.max_candidates
                 {
-                    return Err(Some(exhausted(ExpansionLimit::MaxCandidates)));
+                    return Err(Some(exhausted(
+                        ExpansionLimit::MaxCandidates,
+                        self.system.limits.max_candidates,
+                        self.system.limits.max_candidates.saturating_add(1),
+                    )));
                 }
                 if let Err(error) = reserve(Some(policy), &mut result, 1) {
                     return Err(Some(error));
@@ -393,7 +397,7 @@ impl TimedSystem<'_, '_> {
         policy: &dyn KeyPolicy,
         ctx: &EvalContext<'_>,
         emit: &mut impl FnMut(TimedState, bool) -> Result<(), E>,
-    ) -> Result<Result<(), E>, ExpansionStop> {
+    ) -> Result<Result<(), E>, ExpansionFailure> {
         let mut total = 0;
         loop {
             policy.poll()?;

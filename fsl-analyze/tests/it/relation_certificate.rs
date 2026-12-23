@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-163: HP-1 certificates checked independently of retained engine graphs.
 
-use filament_checked::model::hyper::CheckedModelRelation;
 use crate::route::TestRoot;
+use filament_checked::model::hyper::CheckedModelRelation;
 use filament_exact::Cancel;
 use fsl_analyze::model_check::{
     check_model_relation, ModelRelationCheckRequest, ModelRelationOutcome,
@@ -87,7 +87,11 @@ impl Fixture {
             .iter()
             .map(|_| fsl_eval::model_subject::ModelSubject {
                 simulation: subject.simulation.clone(),
-                proof_bounds: subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                proof_bounds: subject
+                    .proof_bounds
+                    .iter()
+                    .map(FixtureCheckedCopy::fixture_copy)
+                    .collect(),
             })
             .collect()
     }
@@ -118,8 +122,15 @@ impl Fixture {
                 .subjects()
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
-                        .expect("the subject retains its checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("the subject retains its checked owner")
                 })
                 .collect(),
             claim: self.package.checked().step_relations()[0]
@@ -485,11 +496,9 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
     };
     assert!(matches!(
         &cause,
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxRelationTuples,
-            value: 63,
-            required: None,
-        }
+        IncompleteCause::Stopped { stop }
+            if stop.setting == Some(ModelCheckLimit::MaxRelationTuples.setting())
+                && stop.bound == Some(63)
     ));
     assert_eq!(tuple.count, 64);
     let false_at_last = Fixture::new(Vault::Secure,
@@ -520,22 +529,16 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
     );
     let record = fixture.settle(proof.clone(), tight, &mut output_admission);
     let (
-        Some(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required,
-        }),
-        IncompleteCause::LimitReached {
-            limit: expected_limit,
-            value: expected_value,
-            required: expected_required,
+        Some(IncompleteCause::Stopped { stop }),
+        IncompleteCause::Stopped {
+            stop: expected_stop,
         },
     ) = (record.value().incomplete_cause(), &cause)
     else {
         panic!("both the checker and settlement preserve their exact limit stop");
     };
-    assert_eq!(limit, expected_limit);
-    assert_eq!(value, expected_value);
+    assert_eq!(stop.setting, expected_stop.setting);
+    assert_eq!(stop.bound, expected_stop.bound);
     assert_eq!(required, expected_required);
     assert_eq!(record.count(), Some(64));
     assert!(record.counterexample().is_none());
@@ -799,7 +802,8 @@ fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
             Box::new(record),
             root.bounds(),
             exec.builder(),
-        ).expect("the checked rejection retains its original cause for the writer");
+        )
+        .expect("the checked rejection retains its original cause for the writer");
         let cause = written_cause(terminal.into_value(), &mut output_admission);
         assert_eq!(
             cause,
@@ -925,13 +929,15 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
         "relation Result using v over (x: V::Vault::step, y: V::Vault::step) { true }",
     ));
     let subjects = fixture.subjects();
-    let system =
-        ModelSystem::for_alias(subjects[0].simulation.clone(), "V", &mut exec).expect("result-bearing system");
+    let system = ModelSystem::for_alias(subjects[0].simulation.clone(), "V", &mut exec)
+        .expect("result-bearing system");
     let state = system
         .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let ordinary = system.successors(&state, &mut exec).expect("ordinary successors");
+    let ordinary = system
+        .successors(&state, &mut exec)
+        .expect("ordinary successors");
     let all = system
         .relation_successors(&state, &mut exec)
         .expect("all result successors");
@@ -993,11 +999,9 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
     assert!(
         matches!(
             denied.relation_successors(&state, &mut exec),
-            Err(fsl_eval::simulation::ExpansionStop {
-                allocation_requested: None,
-                limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
-                ..
-            })
+            Err(fsl_eval::simulation::ExpansionFailure::Stopped(record))
+                if record.setting == Some(fsl_replay::ModelCheckLimit::MaxCandidates.setting())
+                    && record.bound == Some(2)
         ),
         "a partially enumerated result set must stop without returning success"
     );
@@ -1025,33 +1029,21 @@ fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
             ..ModelCheckLimits::default()
         };
         let ProductClosureCheck::Stopped {
-            cause:
-                IncompleteCause::LimitReached {
-                    limit: checked_limit,
-                    value,
-                    required,
-                },
+            cause: IncompleteCause::Stopped { stop },
             tuple,
         } = fixture.check(&proof, limits).expect("graph limit")
         else {
             panic!("the graph checker preserves the exact stopped row");
         };
-        assert_eq!(checked_limit, limit);
-        assert_eq!(value, 1);
-        assert_eq!(required, None);
+        assert_eq!(stop.setting, Some(limit.setting()));
+        assert_eq!(stop.bound, Some(1));
         assert!(tuple.is_none());
         let record = fixture.settle(proof.clone(), limits, &mut output_admission);
-        let Some(IncompleteCause::LimitReached {
-            limit: actual_limit,
-            value,
-            required,
-        }) = record.value().incomplete_cause()
-        else {
+        let Some(IncompleteCause::Stopped { stop }) = record.value().incomplete_cause() else {
             panic!("the settlement retains the exact graph stop");
         };
-        assert_eq!(*actual_limit, limit);
-        assert_eq!(*value, 1);
-        assert_eq!(*required, None);
+        assert_eq!(stop.setting, Some(limit.setting()));
+        assert_eq!(stop.bound, Some(1));
         assert_eq!(record.count(), None);
         assert!(record.counterexample().is_none());
     }
@@ -1078,7 +1070,10 @@ fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
         stop.cause,
         fsl_foundation::stop_record::StopCause::Cancelled
     );
-    assert!(tuple.is_none(), "cancellation has no partially checked tuple");
+    assert!(
+        tuple.is_none(),
+        "cancellation has no partially checked tuple"
+    );
     assert_eq!(
         cancelled_root.bounds().cancel().cause(),
         Some(filament_exact::CancelCause::Requested),
@@ -1183,17 +1178,17 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
             ];
             for outcome in [check, adapted] {
                 let ProductClosureCheck::Stopped {
-                    cause:
-                        IncompleteCause::LimitReached {
-                            limit: ModelCheckLimit::MaxRelationTuples,
-                            value: 63,
-                            required: None,
-                        },
+                    cause: IncompleteCause::Stopped { stop: record },
                     tuple: Some(stop),
                 } = outcome
                 else {
                     panic!("expected a tuple-limit stop at 63, got {outcome:?}");
                 };
+                assert_eq!(
+                    record.setting,
+                    Some(ModelCheckLimit::MaxRelationTuples.setting())
+                );
+                assert_eq!(record.bound, Some(63));
                 assert_eq!(stop.count, 64);
                 assert_eq!(stop.first_unpaid.transitions, expected);
             }
@@ -1204,12 +1199,7 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
         .transitions
         .remove(0);
     assert!(matches!(
-        check_model_relation_closure(
-            &request,
-            &tampered,
-            &ModelCheckLimits::default(),
-            &mut exec
-        ),
+        check_model_relation_closure(&request, &tampered, &ModelCheckLimits::default(), &mut exec),
         Err(fsl_replay::ProductClosureRefusal::Input("execution-edges"))
     ));
 }

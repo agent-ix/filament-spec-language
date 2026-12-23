@@ -129,6 +129,9 @@ pub enum ClauseItemRefusal {
     /// Bounded package reading stopped before producing a clause.
     #[error("the bounded clause read stopped: {0:?}")]
     Stopped(filament_exact::Stop),
+    /// Package-form reading retained the canonical stop or native failure.
+    #[error("the package clause read failed: {0:?}")]
+    Native(fsl_eval::simulation::ExpansionFailure),
     /// The selected package clause retains the builder's exact refusal.
     #[error(transparent)]
     Build(fsl_semantics::source::PackageClauseRefusal),
@@ -167,6 +170,15 @@ impl From<fsl_eval::simulation::model::PendingClauseForm> for ClauseItemRefusal 
             }
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
                 Self::Stopped(stop)
+            }
+            PendingClauseForm::Stopped(stop) => Self::Native(
+                fsl_eval::simulation::ExpansionFailure::Stopped(stop),
+            ),
+            PendingClauseForm::Allocation { requested_bytes } => Self::Native(
+                fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes },
+            ),
+            PendingClauseForm::Fault(code) => {
+                Self::Native(fsl_eval::simulation::ExpansionFailure::Fault(code))
             }
             PendingClauseForm::Build(refusal) => Self::Build(refusal),
             PendingClauseForm::Use(refusal) => Self::Use(refusal),
@@ -451,7 +463,10 @@ impl<'a> ClauseSubject<'a> {
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            input: self.input.clone().with_session_limits(self.limits.evaluation),
+            input: self
+                .input
+                .clone()
+                .with_session_limits(self.limits.evaluation),
             packages: self.binding.packages,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
@@ -979,12 +994,15 @@ pub(crate) fn selected_model_subject_occurrence(
 /// The replay refusal of a kernel `stop` met while preparing a replay: its
 /// portable record, or the native construction failure a stop that is no
 /// bound stop is.
-pub(super) fn replay_stop(stop: filament_exact::Stop, exec: &EvalContext<'_>) -> ReplayRefusal {
-    match exec.portable_stop(stop, None) {
-        Ok(record) => ReplayRefusal::Stopped(record),
-        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-            ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionStop::from_stop(stop))
+pub(super) fn replay_stop(
+    stop: impl Into<fsl_eval::simulation::ExpansionFailure>,
+    _exec: &EvalContext<'_>,
+) -> ReplayRefusal {
+    match stop.into() {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            ReplayRefusal::Stopped(Box::new(record))
         }
+        failure => ReplayRefusal::NativeExpansion(failure),
     }
 }
 
@@ -1388,6 +1406,10 @@ pub(super) fn clause_name(
 fn clause_refusal(refusal: ClauseItemRefusal) -> ReplayRefusal {
     match refusal {
         ClauseItemRefusal::Stopped(stop) => ReplayRefusal::ValueMaterialization(stop),
+        ClauseItemRefusal::Native(fsl_eval::simulation::ExpansionFailure::Stopped(record)) => {
+            ReplayRefusal::Stopped(Box::new(record))
+        }
+        ClauseItemRefusal::Native(failure) => ReplayRefusal::NativeExpansion(failure),
         _ => ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")),
     }
 }
@@ -1883,7 +1905,10 @@ impl<'a> PackageClauseSubject<'a> {
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            input: self.input.clone().with_session_limits(self.limits.evaluation),
+            input: self
+                .input
+                .clone()
+                .with_session_limits(self.limits.evaluation),
             packages: self.binding.packages,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
@@ -2508,7 +2533,10 @@ impl<'a> PackageProtocolWork<'a> {
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
         ModelSimulationRequest {
-            input: self.input.clone().with_session_limits(self.limits.evaluation),
+            input: self
+                .input
+                .clone()
+                .with_session_limits(self.limits.evaluation),
             packages: self.binding.packages,
             snapshots: self.binding.snapshots,
             initial: self.binding.initial.clone(),
@@ -2675,7 +2703,10 @@ mod tests {
             assert_eq!(system.identity_limits().input_bytes, selected);
             let result = system.encoded_state_key(&state, system.identity_limits(), &exec);
             if selected >= exact {
-                assert_eq!(result.unwrap_or_else(|error| std::panic::panic_any(error)), expected);
+                assert_eq!(
+                    result.unwrap_or_else(|error| std::panic::panic_any(error)),
+                    expected
+                );
             } else {
                 let Err(fsl_eval::simulation::StateKeyError::Encoding(EncodingRefusal::Limit(
                     limit,
@@ -2713,7 +2744,7 @@ mod tests {
             context.bounds(),
             context.builder(),
         )
-            .unwrap_or_else(|error| std::panic::panic_any(error));
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
@@ -2739,9 +2770,15 @@ protocol Flow using p over (input: M::Widget) on origin {
         )
         .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
-        let models = select(&parsed, &packages, spine.model, context.bounds(), context.builder())
-            .unwrap_or_else(|error| std::panic::panic_any(error))
-            .into_value();
+        let models = select(
+            &parsed,
+            &packages,
+            spine.model,
+            context.bounds(),
+            context.builder(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
+        .into_value();
         let checked = check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -2785,9 +2822,8 @@ protocol Flow using p over (input: M::Widget) on origin {
             source_observation: None,
         };
         let unavailable = UnavailableEmission::default();
-        let clock_selections =
-            acquire_clock_selections(inputs.package, inputs.provision)
-                .unwrap_or_else(|error| std::panic::panic_any(error));
+        let clock_selections = acquire_clock_selections(inputs.package, inputs.provision)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let fault = match complete_provision(
             crate::provider::package_provision_for_analysis(
                 inputs.package,
@@ -2839,7 +2875,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             context.bounds(),
             context.builder(),
         )
-            .expect("the existing Widget model admits");
+        .expect("the existing Widget model admits");
         let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
@@ -2869,9 +2905,15 @@ protocol Flow using p over (input: M::Widget) on origin {
         )
         .expect("the configured Await source parses")
         .into_value();
-        let models = select(&parsed, &packages, spine.model, context.bounds(), context.builder())
-            .expect("the fixture model is selected")
-            .into_value();
+        let models = select(
+            &parsed,
+            &packages,
+            spine.model,
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("the fixture model is selected")
+        .into_value();
         let checked = check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -3002,7 +3044,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             context.bounds(),
             context.builder(),
         )
-            .expect("the replay package identities");
+        .expect("the replay package identities");
         let node = graph
             .wire_id(
                 keys.nodes()

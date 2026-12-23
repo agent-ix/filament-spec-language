@@ -13,10 +13,10 @@ use fsl_semantics::model::state::{StateObject, StateObjects};
 use ix_trace_rs::implements;
 
 use super::{KeyPolicy, ModelKeyError};
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 
 #[implements("FR-204-AC-45")]
-fn admit(policy: Option<&dyn KeyPolicy>, bytes: usize) -> Result<(), ExpansionStop> {
+fn admit(policy: Option<&dyn KeyPolicy>, bytes: usize) -> Result<(), ExpansionFailure> {
     if let Some(policy) = policy {
         if bytes == usize::MAX {
             return Err(policy.fail(ModelKeyError::SizeOverflow));
@@ -27,7 +27,7 @@ fn admit(policy: Option<&dyn KeyPolicy>, bytes: usize) -> Result<(), ExpansionSt
 }
 
 #[implements("FR-204-AC-45")]
-fn visit(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
+fn visit(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionFailure> {
     if let Some(policy) = policy {
         policy.poll()?;
     }
@@ -38,7 +38,7 @@ fn visit(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
 pub(in crate::simulation::model) fn text(
     value: &str,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     visit(policy)?;
     admit(policy, value.len())
 }
@@ -47,7 +47,7 @@ pub(in crate::simulation::model) fn text(
 pub(in crate::simulation::model) fn declaration(
     value: &DeclarationKey,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     text(&value.package, policy)?;
     text(&value.node, policy)
 }
@@ -58,7 +58,7 @@ pub(in crate::simulation::model) fn declaration(
 pub(in crate::simulation::model) fn reference(
     value: &ObjectReference,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     text(reference_text(value), policy)
 }
 
@@ -68,13 +68,13 @@ pub(in crate::simulation::model) fn reference(
 fn bounded<T>(
     policy: Option<&dyn KeyPolicy>,
     copy: impl FnOnce(&Bounds, &StorageBudget) -> Result<T, Stop>,
-) -> Result<T, ExpansionStop> {
+) -> Result<T, ExpansionFailure> {
     match policy {
         Some(policy) => copy(policy.bounds(), policy.storage())
-            .map_err(|stop| policy.fail(ModelKeyError::Stopped(stop))),
+            .map_err(|stop| policy.fail(ModelKeyError::from(stop))),
         None => {
             let ordinary = super::OrdinaryBounds::new();
-            copy(ordinary.bounds(), ordinary.storage()).map_err(ExpansionStop::from_stop)
+            copy(ordinary.bounds(), ordinary.storage()).map_err(ExpansionFailure::from_stop)
         }
     }
 }
@@ -84,7 +84,7 @@ fn bounded<T>(
 pub(in crate::simulation::model) fn value(
     value: &Value,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<Value, ExpansionStop> {
+) -> Result<Value, ExpansionFailure> {
     bounded(policy, |bounds, storage| {
         value.checked_copy(bounds, storage)
     })
@@ -95,7 +95,7 @@ pub(in crate::simulation::model) fn value(
 pub(in crate::simulation::model) fn rational(
     value: &Rational,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<Rational, ExpansionStop> {
+) -> Result<Rational, ExpansionFailure> {
     bounded(policy, |bounds, storage| {
         value.checked_copy(bounds, storage)
     })
@@ -105,7 +105,7 @@ pub(in crate::simulation::model) fn rational(
 pub(in crate::simulation::model) fn admit_transition_clone(
     value: &filament_semantic_value::model_transition::ModelTransition,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     visit(policy)?;
     text(value.operation(), policy)?;
     if let Some(receiver) = value.receiver() {
@@ -120,7 +120,7 @@ pub(in crate::simulation::model) fn admit_transition_clone(
 }
 
 #[implements("FR-204-AC-45")]
-fn map<K, V>(len: usize, policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
+fn map<K, V>(len: usize, policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionFailure> {
     visit(policy)?;
     // The existing map owner accounts a complete branching node per entry.
     let bytes = super::super::retained::map::<K, V>(len)
@@ -199,7 +199,7 @@ fn shallow_value(value: &Value) -> ShallowValue<'_> {
 fn effect(
     value: &super::super::StepEffect,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     admit(
         policy,
         value
@@ -281,7 +281,7 @@ fn state_fields(value: &fsl_semantics::model::state::ModelState) -> StateFields<
 pub(in crate::simulation::model) fn admit_state_clone(
     value: &super::super::ModelSimState,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     if policy.is_none() {
         return Ok(());
     }
@@ -313,7 +313,7 @@ pub(in crate::simulation::model) fn admit_object_mut(
     key: &str,
     field: &DeclarationKey,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     let Some(policy) = policy else {
         return Ok(());
     };
@@ -651,18 +651,11 @@ fn own_refusal(
 /// stop is plain data.
 #[implements("FR-895-AC-55")]
 pub(crate) fn own_stop(
-    value: &filament_exact::Stop,
+    _value: &fsl_foundation::stop_record::StopRecord,
     scope: &OwnershipScope<'_>,
 ) -> Result<(), ModelKeyError> {
-    use filament_exact::{SemanticStop, Stop};
     scope.visit()?;
-    match value {
-        Stop::Semantic(SemanticStop::Refused(refusal)) => own_refusal(refusal, scope),
-        Stop::Semantic(_)
-        | Stop::ValueLimit { .. }
-        | Stop::Cancelled { .. }
-        | Stop::Physical(_) => Ok(()),
-    }
+    Ok(())
 }
 
 #[implements("FR-895-AC-54", "FR-895-AC-55")]
@@ -766,19 +759,17 @@ mod ownership_tests {
         let short = test_route::context(&bounds, owned - 1);
         assert!(matches!(
             own_value(&value, &OwnershipScope::new(&short)),
-            Err(ModelKeyError::Stopped(Stop::Physical(
-                PhysicalStop::WorkspaceLimit { .. }
-            )))
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ));
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
         let bounds = test_route::bounds(cancel);
         let ctx = test_route::context(&bounds, 1 << 20);
-        assert_eq!(
+        assert!(matches!(
             own_value(&value, &OwnershipScope::new(&ctx)),
-            Err(ModelKeyError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            }))
-        );
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ));
     }
 }

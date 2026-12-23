@@ -746,7 +746,10 @@ fn run_model(
             return stopped(ClauseDisposition::Admit(failure), admitted);
         }
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return stopped(super::carried_stop(ctx, stop), admitted);
+            return stopped(
+                ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop))),
+                admitted,
+            );
         }
         Err(_) => return fault("model-clause-has-letters"),
     };
@@ -913,6 +916,11 @@ pub(super) fn decisive_over(
             })?
     };
     match &evaluation.evaluation.outcome {
+        FamilyOutcome::Stopped(stop) => {
+            return Err(DecisiveUseRefusal::Disposition(Box::new(
+                ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop.clone()))),
+            )));
+        }
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))) => {}
         // The evaluator's stop is carried with its own record of where it
         // stopped; a cancellation stays the run's cancellation.

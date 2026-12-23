@@ -8,8 +8,12 @@ use ix_trace_rs::implements;
 fn schedule_occurrence(
     claim: &filament_checked::model::task::CheckedScheduleClaim,
     exec: &EvalContext<'_>,
-) -> Result<Option<filament_semantic_value::provenance::OccurrenceKey>, filament_exact::Stop> {
+) -> Result<
+    Option<filament_semantic_value::provenance::OccurrenceKey>,
+    fsl_eval::simulation::ExpansionFailure,
+> {
     fsl_semantics::source::schedule_claim_occurrence(claim, exec.bounds(), exec.builder())
+        .map_err(fsl_eval::simulation::ExpansionFailure::from_stop)
 }
 
 /// The recompiled identity, a checker fault, or the kernel stop that ended
@@ -22,7 +26,7 @@ pub(super) fn recompiled_item_identity(
     source: Option<&CheckedPackage>,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     exec: &EvalContext<'_>,
-) -> Result<Result<ItemIdentity, CheckerFault>, filament_exact::Stop> {
+) -> Result<Result<ItemIdentity, CheckerFault>, fsl_eval::simulation::ExpansionFailure> {
     let identity = if let Some(source) = source {
         match item.clone() {
             CertifiedItem::Clause { claim } => {

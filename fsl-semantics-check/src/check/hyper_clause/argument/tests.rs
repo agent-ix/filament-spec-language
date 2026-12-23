@@ -38,19 +38,38 @@ fn argument_joins_preserve_cumulative_work_and_storage_denials() {
     .unwrap();
     let limits = ModelNormalizationLimits::default();
     let crate::model::normalize::NormalizeOutcome::Completed(view) =
-        crate::model::normalize::normalize(&package, limits, crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+        crate::model::normalize::normalize(
+            &package,
+            limits,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
     else {
         panic!("switch fixture normalizes")
     };
-    let types = crate::check::model_type_environment("M", &view, crate::check::test_exact::bounds(), crate::check::test_exact::storage()).unwrap();
+    let types = crate::check::model_type_environment(
+        "M",
+        &view,
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
+    )
+    .unwrap();
     let model = StateModel::from_views(
         [view],
-        types.checked_copy(crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+        types
+            .checked_copy(
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            )
             .expect("within the fixture limits"),
         ModelNormalizationLimits::default(),
     );
     let operations = model
-        .operation_table(&Default::default(), crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+        .operation_table(
+            &Default::default(),
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
         .unwrap();
     let key = DeclarationKey {
         package: "test/orders".into(),
@@ -66,7 +85,10 @@ fn argument_joins_preserve_cumulative_work_and_storage_denials() {
             "flag",
             &ValueType::Boolean,
             charge,
-            (crate::check::test_exact::bounds(), crate::check::test_exact::storage()),
+            (
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            ),
         )
     };
     let (mut work, mut storage) = (0, 0);

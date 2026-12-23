@@ -1602,22 +1602,29 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
             cause: None,
             limit: None,
         },
-        fsl_replay::RunEnd::Stopped { cause, limit } => RunEndJson {
+        fsl_replay::RunEnd::Stopped(stop) => RunEndJson {
             kind: "stopped",
-            cause: Some(cause.as_str()),
-            limit: limit.as_ref().map(|reached| ModelCheckLimitJson {
-                limit: reached.limit.as_str(),
-                value: reached.value,
+            cause: Some(stop.cause.as_str()),
+            limit: stop.setting.zip(stop.bound).map(|(limit, value)| ModelCheckLimitJson {
+                limit,
+                value,
             }),
         },
-        fsl_replay::RunEnd::StoppedShared { cause, limit } => RunEndJson {
+        fsl_replay::RunEnd::StoppedShared { stop } => RunEndJson {
             kind: "stopped",
-            cause: Some(cause.as_str()),
-            limit: limit.as_ref().map(|reached| ModelCheckLimitJson {
-                limit: reached.limit.as_str(),
-                value: reached.value,
+            cause: Some(stop.cause.as_str()),
+            limit: stop.setting.zip(stop.bound).map(|(limit, value)| ModelCheckLimitJson {
+                limit,
+                value,
             }),
         },
+        fsl_replay::RunEnd::Incomplete(_) | fsl_replay::RunEnd::IncompleteShared { .. } => {
+            RunEndJson {
+                kind: "incomplete",
+                cause: None,
+                limit: None,
+            }
+        }
     };
     ModelCheckGraphJson {
         nodes: view
@@ -2165,7 +2172,7 @@ mod tests {
             _ctx: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<
             fsl_eval::simulation::Expansion<String, usize, usize>,
-            fsl_eval::simulation::ExpansionStop,
+            fsl_eval::simulation::ExpansionFailure,
         > {
             let successors = if state + 1 < self.0 {
                 vec![(String::from("step"), state + 1)]
@@ -2792,13 +2799,9 @@ mod tests {
         (
             vec![node(b"{\"a\":1}", 0), node(b"{\"a\":2}", 1)],
             std::collections::BTreeMap::new(),
-            fsl_replay::RunEnd::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxStates,
-                    value: 2,
-                }),
-            },
+            fsl_replay::RunEnd::Stopped(
+                fsl_replay::ModelCheckLimit::MaxStates.stop_record(2, None),
+            ),
         )
     }
 

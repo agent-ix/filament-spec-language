@@ -198,15 +198,30 @@ pub enum FootprintDerivationError {
     /// The original static FR-155/FR-383 footprint refusal.
     #[error(transparent)]
     Refused(#[from] FootprintRefusal),
-    /// Cancellation, a storage limit or an allocation failure stopped the
-    /// derivation; the stop is carried unchanged.
+    /// Cancellation or a value or storage limit stopped the derivation; the
+    /// canonical stop record is carried unchanged.
     #[error("footprint derivation stopped: {0:?}")]
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
+    /// The native allocator refused a specific request.
+    #[error("footprint derivation allocation failed for {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
+    /// The kernel returned a non-stop refusal at a bounded operation.
+    #[error("footprint derivation invariant failed: {0}")]
+    Fault(&'static str),
 }
 
 impl From<Stop> for FootprintDerivationError {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        match fsl_foundation::stop_record::StopRecord::from_kernel(
+            stop,
+            fsl_foundation::Setting::ModelDerivationFacts.name(),
+        ) {
+            Ok(stop) => Self::Stopped(stop),
+            Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(
+                PhysicalStop::Allocation { requested_bytes },
+            ))) => Self::Allocation { requested_bytes },
+            Err(_) => Self::Fault("non-stop-kernel-refusal"),
+        }
     }
 }
 

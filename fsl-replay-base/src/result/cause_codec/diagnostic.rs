@@ -7,7 +7,7 @@ use fsl_foundation::value_wire::ValueWireError;
 use fsl_foundation::Code;
 use ix_trace_rs::implements;
 
-use crate::shared_wire::diagnostic::{stop_allocation_bytes, stop_catalog};
+use crate::shared_wire::diagnostic::stop_allocation_bytes;
 
 use super::{CauseCodecError, EnvironmentFailure, IncompleteProjectionNativeFailure};
 
@@ -57,7 +57,7 @@ impl CauseCodecError {
             return crate::shared_wire::diagnostic::output_admission_catalog(failure);
         }
         if let Some(stop) = self.stop() {
-            return stop_catalog(stop);
+            return crate::shared_wire::diagnostic::kernel_stop_catalog(stop);
         }
         let allocation = (Code::ResourceExhausted, "allocation-failed");
         let capacity = (Code::ResourceExhausted, "reservation-size-overflow");

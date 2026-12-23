@@ -145,7 +145,9 @@ pub(super) fn recheck_protocol(
                 "protocol-over-reference-not-resolved",
             )
         }
-        Err(stop) => return from_refusal(&ReplayRefusal::NativeExpansion(stop)),
+        Err(stop) => {
+            return from_refusal(&ReplayRefusal::NativeExpansion(stop.into()))
+        }
     };
     let expected_wire = ProtocolWire {
         protocol: protocol_binding.protocol.clone(),
@@ -197,7 +199,7 @@ pub(super) fn recheck_protocol(
     ) {
         Ok(document) => document,
         Err(fsl_replay::outcome::CounterexampleWireError::Stopped(stop)) => {
-            return super::driver::recheck_kernel_stop(stop);
+            return super::driver::recheck_stop_record(&stop);
         }
         Err(_) => {
             return Recheck::Fault {
@@ -241,10 +243,9 @@ pub(super) fn recheck_protocol(
             ModelTraceObservation::FamilyIncompleteShared(incomplete) => {
                 refused(&incomplete.code, &incomplete.cause)
             }
-            ModelTraceObservation::Stopped { reached, .. } => Recheck::Refused {
-                code: "resource_exhausted".to_owned(),
-                cause: reached.limit.setting().to_owned(),
-            },
+            ModelTraceObservation::Stopped { stop, .. } => {
+                super::driver::recheck_stop_record(&stop)
+            }
         },
         Err(refusal)
             if refusal.code() == Code::InvalidRuntimeInput

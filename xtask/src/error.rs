@@ -432,7 +432,7 @@ pub enum Error {
     QualificationRefusal(String),
     /// A bounded qualification route stopped before making a decision.
     #[error("qualification stopped: {0:?}")]
-    QualificationStopped(Box<filament_exact::Stop>),
+    QualificationStopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// A qualification product error, retaining its original display and exit contract.
     #[error(transparent)]
     Qualification(#[from] fsl_qualification::error::Error),

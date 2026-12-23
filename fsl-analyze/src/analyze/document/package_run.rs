@@ -2369,10 +2369,21 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
 
     /// The run's stop for a shared resolver's stopped selection: its kernel
     /// stop, else the route's own stop.
-    fn expansion_stopped(&self, stop: fsl_eval::simulation::ExpansionStop) -> PackageRunError {
-        match stop.kernel {
-            Some(kernel) => self.stopped(*kernel),
-            None => self.refused(),
+    fn expansion_stopped(&self, stop: fsl_eval::simulation::ExpansionFailure) -> PackageRunError {
+        match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                AnalyzeDocumentError::Stopped(Box::new(record)).into()
+            }
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                AnalyzeDocumentError::NativeConstruction(Box::new(
+                    fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                        requested: requested_bytes,
+                        location: None,
+                    },
+                ))
+                .into()
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(_) => AnalyzeDocumentError::Fault.into(),
         }
     }
 
@@ -2772,6 +2783,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         )
         .map_err(|refusal| match refusal {
             ClauseItemRefusal::Stopped(stop) => self.stopped(stop),
+            ClauseItemRefusal::Native(failure) => self.expansion_stopped(failure),
             ClauseItemRefusal::Use(refusal) => {
                 PackageRunError::from(AnalyzeDocumentError::ReferenceOutput(Box::new(
                     fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal)),
@@ -5204,6 +5216,9 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
         PendingPackageForm::SourceModel(fault) if fault.operation_effect_cause().is_some() => {
             PackageRunError::SourceOperationEffect(fault)
         }
+        PendingPackageForm::Stopped(_)
+        | PendingPackageForm::Allocation { .. }
+        | PendingPackageForm::Fault(_) => PackageRunError::Input(refusal),
         refusal @ (PendingPackageForm::InvalidBinding
         | PendingPackageForm::World(_)
         | PendingPackageForm::ImportedUse(_)
@@ -5612,7 +5627,7 @@ fn append_protocol_defaults(
         ) {
             Ok(input) => input,
             Err(error) => match error.into_stop() {
-                Ok(stop) => return Err(stop),
+                Ok(stop) => return Err(stop.into()),
                 Err(_) => return Ok(None),
             },
         };

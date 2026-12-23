@@ -199,9 +199,12 @@ fn enumerate_controlled(
         poll_cancel(cancel)?;
         let reading = system
             .state_predicates(state, &[(predicate, binding)], &mut meter.ctx_mut())
-            .map_err(|mut stop| match stop.kernel.take() {
-                Some(kernel) => meter.stop_error(*kernel),
-                None => {
+            .map_err(|stop| match stop {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(Box::new(record))
+                }
+                stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
                     failure(crate::ExactProbBuildIssue::Expansion(stop));
                     ExactProbabilityGraphError::ExpansionRefused.into()
                 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use filament_exact::CancelCause;
 #[cfg(test)]
 use crate::model_check::state_graph::RunEnd;
 #[cfg(test)]
@@ -27,10 +28,15 @@ fn retained_refinement_parity_rejects_other_original_settlements() {
     use std::sync::Arc;
 
     for settlement in [
-        RefinementTraceSettlement::Stopped(crate::ReachedLimit {
-            limit: crate::ModelCheckLimit::MaxStates,
-            value: 7,
-        }),
+        RefinementTraceSettlement::Stopped(
+            crate::ModelCheckLimit::MaxStates.stop_record(
+                7,
+                Some(fsl_foundation::stop_record::StopNeeded {
+                    amount: filament_exact::Needed::Exact(8),
+                    unit: fsl_foundation::stop_record::StopUnit::Count,
+                }),
+            ),
+        ),
         RefinementTraceSettlement::Reproduced {
             failure: crate::model_check::counterexample::RefinementFailure::InitialNotAbstract {
                 initial: 7,
@@ -721,7 +727,20 @@ fn replay_verdict_disagreement_reads_as_replay_parity() {
 #[test]
 fn cancelled_terminal_records_keep_requested_and_deadline_sources() {
     for source in [CancelCause::Requested, CancelCause::Deadline] {
-        let value = TerminalValue::Incomplete(IncompleteCause::Cancelled { source });
+        let stop = fsl_foundation::stop_record::StopRecord {
+            cause: source.into(),
+            setting: (source == CancelCause::Deadline)
+                .then_some(fsl_foundation::stop_record::DEADLINE_SETTING),
+            bound: None,
+            needed: None,
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        };
+        let value = TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(stop.clone()),
+        });
         let input = BackendProviderSource {
             backend_identity: "model-provider".to_owned(),
             items: vec![TerminalRecord::from_value(RequestIndex::new(0), value)],
@@ -731,10 +750,10 @@ fn cancelled_terminal_records_keep_requested_and_deadline_sources() {
         assert_eq!(envelopes[0].category(), Category::Incomplete);
         assert!(matches!(
             envelopes[0].record().value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: retained })
-                if *retained == source
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop: retained })
+                if retained.as_ref() == &stop
         ));
-        assert_eq!(IncompleteCause::Cancelled { source }.as_str(), "cancelled");
+        assert_eq!(IncompleteCause::Stopped { stop: Box::new(stop) }.as_str(), "stopped");
     }
 }
 
@@ -767,7 +786,11 @@ fn tc_769_refuted_terminal_record_is_violation_exit_10() {
             code: DeclineCode::Fsl(Code::MissingDeclaration),
         },
         TerminalValue::Unsupported(UnavailabilityCause::SolverAbsent),
-        TerminalValue::Incomplete(IncompleteCause::TimedOut),
+        TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::search_limit(
+                "test.stop", 1, 2,
+            )),
+        }),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency)),
         TerminalValue::Failed,
     ] {

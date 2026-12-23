@@ -23,7 +23,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::{
     classify_accesses, ClassificationMode, ProtocolRefusal, ResolvedMemory, WeakAccesses,
 };
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
@@ -192,7 +192,7 @@ pub(crate) fn subject_of<'a>(
     )
 }
 
-type SelectionStop = (ExpansionStop, Option<u64>);
+type SelectionStop = (ExpansionFailure, Option<u64>);
 
 /// Item execution settings do not change the obligations selected for a request.
 #[implements("FR-224-AC-9")]
@@ -213,12 +213,11 @@ fn race_candidate(
 ) -> Result<bool, SelectionStop> {
     match scan {
         Ok(accesses) => Ok(!accesses.non_atomic().is_empty()),
-        Err(ProtocolRefusal::InitialStop(stop)) => {
-            let bound = stop.limit.and_then(|limit| match limit {
-                ExpansionLimit::MaxCandidates => Some(max_candidates),
-                ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => None,
-            });
-            Err((stop, bound))
+        Err(ProtocolRefusal::Stopped(record)) => {
+            let bound = (record.setting == Some("expansion.max_candidates")
+                && record.bound == Some(max_candidates))
+            .then_some(max_candidates);
+            Err((ExpansionFailure::Stopped(record), bound))
         }
         Err(_) => Ok(false),
     }
@@ -276,7 +275,7 @@ pub(super) fn package_race_candidate<'a>(
     limits: &AnalyzeLimits,
     protocol: &ProtocolBinding,
     exec: &mut EvalContext<'_>,
-) -> Result<Option<Result<bool, SelectionStop>>, filament_exact::Stop> {
+) -> Result<Option<Result<bool, SelectionStop>>, ExpansionFailure> {
     use fsl_eval::simulation::model::ProtocolDefinition;
     use fsl_eval::simulation::protocol::{Capacities, PackageProtocolProgram};
 
@@ -294,29 +293,24 @@ pub(super) fn package_race_candidate<'a>(
     let model = match ModelSystem::new(selected.model.simulation.clone(), exec) {
         Ok(model) => model,
         Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-            return Err(stop);
+            return Err(stop.into());
         }
         Err(_) => return Ok(None),
     };
     let input = &selected.model.simulation.input;
-    let Some(ProtocolDefinition::Package(form)) = input.protocol_definition(&selected.protocol) else {
+    let Some(ProtocolDefinition::Package(form)) = input.protocol_definition(&selected.protocol)
+    else {
         return Ok(None);
     };
-    let program = match PackageProtocolProgram::with_memory(
-        input,
-        *form,
-        selected.memory.clone(),
-        exec,
-    ) {
-        Ok(program) => program,
-        Err(refusal) => {
-            return Ok(Some(race_candidate(
-                bound,
-                Err(refusal.into_protocol()),
-            )));
-        }
-    };
-    let capacities = match Capacities::admit_input(input, &selected.protocol, &selected.capacities) {
+    let program =
+        match PackageProtocolProgram::with_memory(input, *form, selected.memory.clone(), exec) {
+            Ok(program) => program,
+            Err(refusal) => {
+                return Ok(Some(race_candidate(bound, Err(refusal.into_protocol()))));
+            }
+        };
+    let capacities = match Capacities::admit_input(input, &selected.protocol, &selected.capacities)
+    {
         Ok(capacities) => capacities,
         Err(refusal) => return Ok(Some(race_candidate(bound, Err(refusal.into())))),
     };

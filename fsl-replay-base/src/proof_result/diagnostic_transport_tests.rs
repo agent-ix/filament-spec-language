@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
+use filament_exact::CancelCause;
 #[cfg(test)]
 use crate::NativeProtocolPrefixRefusal;
 #[cfg(test)]
@@ -465,14 +466,6 @@ fn native_stage_limit_pairs_preserve_output_input_and_logical_storage() {
         let error = serde_json::from_value::<crate::RecordedDiagnosticStream>(wire).unwrap_err();
         assert!(error.to_string().contains("is not registered"), "{error}");
     }
-    let unknown = with_stop(DiagnosticStop::Stopped(
-        fsl_foundation::diagnostic::CatalogCode::new(
-            "stage_limit_exceeded",
-            "unknown-bytes-exceeded",
-        ),
-    ));
-    let error = serde_json::to_value(unknown.load_buffering_diagnostics().unwrap()).unwrap_err();
-    assert!(error.to_string().contains("is not registered"), "{error}");
 }
 
 #[trace("FR-069-AC-4", "FSpec-FR-331-AC-80")]

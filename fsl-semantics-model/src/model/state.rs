@@ -1180,7 +1180,7 @@ pub enum RetainedModelFailure {
         /// Index of the original owner whose meter denied the inspection.
         owner: usize,
         /// The original normalization refusal, unchanged.
-        incomplete: crate::model::accounting::NormalizationStepLimit,
+        incomplete: fsl_foundation::stop_record::StopRecord,
     },
     /// The invocation's bounds stopped wrapper work or refused its storage.
     #[error("retained model wrapper charge was stopped")]
@@ -1580,9 +1580,9 @@ impl StateModel {
         Self::from_retained_parts(&selected, types(), owners, None).map_err(|failure| match failure
         {
             RetainedModelFailure::Normalization { incomplete, .. } => {
-                AdmissionFailure::Refused(Box::new(
+                AdmissionFailure::Stopped(
                     crate::model::observation::normalization_limit_record(&incomplete),
-                ))
+                )
             }
             RetainedModelFailure::Allocation => AdmissionFailure::Refused(Box::new(
                 admission_record(fsl_foundation::Code::ResourceExhausted, "allocation-failed")
@@ -1601,7 +1601,7 @@ impl StateModel {
                     "wrong-model-selection",
                 )))
             }
-            RetainedModelFailure::Stopped(stop) => AdmissionFailure::Stopped(stop),
+            RetainedModelFailure::Stopped(stop) => AdmissionFailure::stopped(stop),
         })
     }
 

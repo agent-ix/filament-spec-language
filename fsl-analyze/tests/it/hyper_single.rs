@@ -37,7 +37,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     Certification, ExistentialInstanceOutcome, ExistentialOutcome, IncompleteCause,
     InconclusiveCause, LassoWitness, ModelCheckLimit, ModelCheckLimits, ModelLasso, ModelPath,
-    OpenCause, ProductClosure, ProductClosureRequest, ProofBasis, ReachedLimit, ResultLabel,
+    OpenCause, ProductClosure, ProductClosureRequest, ProofBasis, ResultLabel,
     RunEnd, SettlementBasis, StateGraphMethod, TerminalValue, WitnessSource,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
@@ -1004,11 +1004,9 @@ fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
     assert_eq!(stopped.record.basis(), SettlementBasis::Unavailable);
     assert!(matches!(
         stopped.record.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            ..
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(1)
     ));
 
     let mut loop_removed = world
@@ -1405,7 +1403,7 @@ fn a_witnessed_outcome_needs_a_completed_run_with_no_open_node() {
 }
 
 fn assert_shared_limit(end: &RunEnd, expected: ModelCheckLimit, value: u64) {
-    let RunEnd::StoppedShared { cause, limit } = end else {
+    let RunEnd::StoppedShared { cause, stop } = end else {
         panic!("expected the shared run stop, got {end:?}");
     };
     assert!(
@@ -1413,12 +1411,10 @@ fn assert_shared_limit(end: &RunEnd, expected: ModelCheckLimit, value: u64) {
         "{cause:?}"
     );
     assert_eq!(
-        *limit,
-        Some(ReachedLimit {
-            limit: expected,
-            value
-        })
+        stop.setting,
+        Some(expected.setting())
     );
+    assert_eq!(stop.bound, Some(value));
 }
 
 /// The claim of the first test with the default `witness_samples` and
@@ -2599,9 +2595,7 @@ fn settlement_ac_6_stopped_run_is_unchecked_or_incomplete() {
     let settled = settle_instance(&world, run, limits);
     assert!(matches!(
         settled.record.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            ..
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
     ));
 }

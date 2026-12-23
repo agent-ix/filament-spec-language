@@ -1349,11 +1349,9 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     );
     assert!(matches!(
         limited.terminal().expect("settled").value(),
-        fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
-            value: 1,
-            ..
-        })
+        fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::IdentityInputBytes.setting())
+                && stop.bound == Some(1)
     ));
 }
 

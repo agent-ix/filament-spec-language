@@ -6,7 +6,8 @@ use fsl_eval::simulation::InitialStream as _;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::stop_record::StopCause;
 use fsl_replay_base::model_check::counterexample::ModelStep;
-use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 /// The actual global-conformance selection, distinct from a deadlock item.
@@ -38,12 +39,7 @@ pub enum GlobalConformanceScan {
     /// An enabled Finish would leave an exactly-once delivery pending.
     Pending(Box<TemporalCounterexample<ProtocolTransition>>),
     /// Checking could not cover the system under the original resources.
-    Stopped {
-        /// Original limit or cancellation cause.
-        cause: IncompleteCause,
-        /// The exact bound that was reached, if any.
-        limit: Option<ReachedLimit>,
-    },
+    Stopped(StopRecord),
 }
 
 impl GlobalConformanceRequest<'_, '_> {
@@ -151,10 +147,13 @@ pub fn check_global_conformance_pending(
             if matches!(record.cause, StopCause::Cancelled | StopCause::Deadline) =>
         {
             match ctx.bounds().cancel().tripped() {
-                Some(source) => Ok(GlobalConformanceScan::Stopped {
-                    cause: IncompleteCause::Cancelled { source },
-                    limit: None,
-                }),
+                Some(source) => Ok(GlobalConformanceScan::Stopped(
+                    StopRecord::from_kernel(
+                        filament_exact::Stop::Cancelled { cause: source },
+                        "storage.workspace_bytes",
+                    )
+                    .expect("cancellation is a common stop record"),
+                )),
                 None => Err(ReplayRefusal::Stopped(record)),
             }
         }
@@ -276,13 +275,21 @@ fn scan<M: MemoryModel>(
     while let Some(&index) = queue.get(queued) {
         queued += 1;
         if let Some(source) = ctx.bounds().cancel().cause() {
-            return Ok(GlobalConformanceScan::Stopped {
-                cause: IncompleteCause::Cancelled { source },
-                limit: None,
-            });
+            return Ok(GlobalConformanceScan::Stopped(
+                StopRecord::from_kernel(
+                    filament_exact::Stop::Cancelled { cause: source },
+                    "storage.workspace_bytes",
+                )
+                .expect("cancellation is a common stop record"),
+            ));
         }
         if expanded == request.limits.limits.max_states {
-            return cut(owner, ModelCheckLimit::MaxStates, expanded);
+            return cut(
+                owner,
+                ModelCheckLimit::MaxStates,
+                u64::try_from(request.limits.limits.max_states).unwrap_or(u64::MAX),
+                expanded.saturating_add(1),
+            );
         }
         expanded += 1;
         let (expansion, _) = system
@@ -331,7 +338,12 @@ fn scan<M: MemoryModel>(
         }
         for (transition, state) in expansion.successors {
             if transitions == request.limits.limits.max_transitions {
-                return cut(owner, ModelCheckLimit::MaxTransitions, transitions);
+                return cut(
+                    owner,
+                    ModelCheckLimit::MaxTransitions,
+                    u64::try_from(request.limits.limits.max_transitions).unwrap_or(u64::MAX),
+                    transitions.saturating_add(1),
+                );
             }
             transitions += 1;
             let key = native_wire::global_state_key(system, &state, ctx)?;
@@ -397,18 +409,21 @@ fn retain_binding(
 fn cut(
     owner: &mut OutputAdmission,
     limit: ModelCheckLimit,
-    value: usize,
+    bound: u64,
+    needed: usize,
 ) -> Result<GlobalConformanceScan, ReplayRefusal> {
     owner
         .admit_projected_nodes(1)
         .map_err(ReplayRefusal::OutputAdmission)?;
-    Ok(GlobalConformanceScan::Stopped {
-        cause: IncompleteCause::ResourceExhausted,
-        limit: Some(ReachedLimit {
-            limit,
-            value: u64::try_from(value).unwrap_or(u64::MAX),
-        }),
-    })
+    Ok(GlobalConformanceScan::Stopped(limit.stop_record(
+            bound,
+            Some(fsl_foundation::stop_record::StopNeeded {
+                amount: filament_exact::Needed::Exact(
+                    u64::try_from(needed).unwrap_or(u64::MAX),
+                ),
+                unit: fsl_foundation::stop_record::StopUnit::Count,
+            }),
+        )))
 }
 
 fn reserve<T>(

@@ -227,6 +227,9 @@ pub fn replay_finite_hyper_refutation(
                 Err(filament_eval::CallFailure::Cancelled(cause)) => {
                     return Err(crate::model_check::replay::cancelled(ctx, cause).into())
                 }
+                Err(filament_eval::CallFailure::Stopped(stop)) => {
+                    return Err(ReplayRefusal::Stopped(stop).into())
+                }
                 Err(filament_eval::CallFailure::Fault(fault)) => {
                     return Err(ReplayRefusal::Fault(fault).into())
                 }
@@ -258,6 +261,9 @@ pub fn replay_finite_hyper_refutation(
                         Err(_) => fault("a-finite-hyper-body-stops-or-completes"),
                     }
                     .into());
+                }
+                FamilyOutcome::Stopped(stop) => {
+                    return Err(ReplayRefusal::Stopped(Box::new(stop)).into())
                 }
                 _ => return Ok(Truth::Incomplete),
             }

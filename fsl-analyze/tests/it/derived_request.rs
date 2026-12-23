@@ -539,12 +539,10 @@ fn an_untimed_subjects_deadlock_item_settles_on_en1() {
         settle(&one),
         (
             backend,
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxStates,
-                value: 1,
-                required: None,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
         ) if backend == en1::BACKEND_ID
+            && stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+            && stop.bound == Some(1)
     ));
 
     let opted_out = case(&counter_body("terminal Halt using v on M any;\n"), &[0]);

@@ -24,8 +24,10 @@ pub(super) fn stopped(stop: filament_exact::Stop) -> RecordingRefusal {
     })
 }
 
-fn recorded_stop(record: Box<StopRecord>) -> RecordingRefusal {
-    RecordingRefusal::native_prefix_failure(super::NativeProtocolPrefixRefusal::RecordedStop(record))
+pub(super) fn recorded_stop(record: Box<StopRecord>) -> RecordingRefusal {
+    RecordingRefusal::native_prefix_failure(super::NativeProtocolPrefixRefusal::RecordedStop(
+        record,
+    ))
 }
 
 fn carry_call_stop(refusal: RunRefusal) -> Result<RunRefusal, RecordingRefusal> {
@@ -149,7 +151,7 @@ fn source_requirement(
                             Ok(other) => {
                                 Err(non_temporal(name, format!("ArgumentRefusal({other:?})")))
                             }
-                        }
+                        },
                     }
                 }
                 (_, Ok(_)) if inactive => Ok(TemporalVerdict::Inactive),

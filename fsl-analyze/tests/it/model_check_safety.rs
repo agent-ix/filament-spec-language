@@ -37,7 +37,7 @@ use fsl_eval::temporal::{AtomReading, LetterStop, TemporalPosition};
 use fsl_replay::{
     settle_model_check, CounterexampleKind, DisagreementCause, IncompleteCause, ModelCheckItem,
     ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceObservation,
-    ModelTraceSubject, ModelTraceValue, ProofCertificate, ReachedLimit, ReplayLimits,
+    ModelTraceSubject, ModelTraceValue, ProofCertificate, ReplayLimits,
     SmtEncodingLimits, TemporalCounterexample, TerminalValue, UndefinedEvaluation, UndefinedLocus,
     UndefinedSite,
 };
@@ -1101,22 +1101,12 @@ fn a_long_interval_materializes_automaton_states_as_the_product_reaches_them() {
         tight,
     )
     .expect("checked");
-    let ModelCheckOutcome::Stopped {
-        cause,
-        limit,
-        stats,
-    } = outcome
+    let ModelCheckOutcome::Stopped { stop, stats } = outcome
     else {
         panic!("expected a stopped run, got {outcome:?}");
     };
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-    assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxAutomatonStates,
-            value: 50
-        })
-    );
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxAutomatonStates.setting()));
+    assert_eq!(stop.bound, Some(50));
     assert_eq!(stats.automaton_states, 50);
 
     let outcome = checked(&world, 0, &["s"], vec![healthy(true), healthy(false)]);

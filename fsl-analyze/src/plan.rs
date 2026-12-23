@@ -105,7 +105,7 @@ pub enum PlanRefusal {
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// A bounded model-based preflight operation stopped.
     #[error("model-based plan preflight stopped: {0:?}")]
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// The model-based preflight could not classify the requested value domain.
     #[error("model-based plan preflight refused: {0}")]
     ModelBasedTest(Box<fsl_eval::simulation::model::ModelBasedTestError>),
@@ -192,13 +192,18 @@ impl CatalogCoded for PlanRefusal {
     }
 }
 
-fn stop_catalog(stop: &filament_exact::Stop) -> CatalogCode {
-    match stop {
-        filament_exact::Stop::Cancelled { .. } => CatalogCode::new("cancelled", "caller-cancelled"),
-        filament_exact::Stop::ValueLimit { .. }
-        | filament_exact::Stop::Semantic(_)
-        | filament_exact::Stop::Physical(_) => {
-            CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+fn stop_catalog(stop: &fsl_foundation::stop_record::StopRecord) -> CatalogCode {
+    match stop.cause {
+        fsl_foundation::stop_record::StopCause::Cancelled
+        | fsl_foundation::stop_record::StopCause::Deadline => {
+            CatalogCode::new("cancelled", stop.cause.as_str())
+        }
+        fsl_foundation::stop_record::StopCause::ValueLimit
+        | fsl_foundation::stop_record::StopCause::StorageLimit
+        | fsl_foundation::stop_record::StopCause::SearchLimit
+        | fsl_foundation::stop_record::StopCause::LiveFrames
+        | fsl_foundation::stop_record::StopCause::InputLimit => {
+            CatalogCode::new("resource_exhausted", stop.cause.as_str())
         }
     }
 }

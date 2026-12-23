@@ -2356,7 +2356,7 @@ pub(in crate::probability_certificate) fn replay(
                 let members = match system.instances(value_type, meter.bounds(), meter.storage()) {
                     Ok(members) => members,
                     Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
-                        return Err(from_document(meter.stop_error(stop)));
+                        return Err(from_document(meter.stop_record_error(stop)));
                     }
                     Err(_) => return Err(Error::Refused),
                 };
@@ -2364,7 +2364,7 @@ pub(in crate::probability_certificate) fn replay(
                 for member in &members {
                     let written = system
                         .written_reference(object.clone(), member, meter.bounds(), meter.storage())
-                        .map_err(|stop| from_document(meter.stop_error(stop)))?;
+                        .map_err(|stop| from_document(meter.stop_record_error(stop)))?;
                     if written.is_ok_and(|reference| &reference == instance) {
                         known = true;
                         break;

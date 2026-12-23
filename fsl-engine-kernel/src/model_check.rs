@@ -14,5 +14,36 @@ pub mod refinement_liveness;
 pub mod refinement_protocol_system;
 pub mod refusal;
 pub mod scc;
+
+/// Classify a state-key failure which is not a portable stop record.
+pub(crate) fn state_key_failure(
+    failure: fsl_foundation::stop_record::NotAStop,
+) -> fsl_eval::simulation::ExpansionFailure {
+    use filament_exact::{PhysicalStop, Stop};
+    match failure.0 {
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+            fsl_eval::simulation::ExpansionFailure::allocation(requested_bytes)
+        }
+        Stop::Physical(PhysicalStop::Capacity { .. }) => {
+            fsl_eval::simulation::ExpansionFailure::fault(
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "resource_exhausted",
+                    "reservation-size-overflow",
+                ),
+            )
+        }
+        Stop::Semantic(_) => fsl_eval::simulation::ExpansionFailure::fault(
+            filament_semantic_value::catalog::CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken",
+            ),
+        ),
+        Stop::Cancelled { .. }
+        | Stop::ValueLimit { .. }
+        | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            unreachable!("portable kernel stops carry StopRecord")
+        }
+    }
+}
 #[cfg(any(test, feature = "test-support"))]
 pub mod scripted;

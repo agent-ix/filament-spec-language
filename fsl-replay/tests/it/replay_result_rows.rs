@@ -20,7 +20,7 @@ use fsl_replay::protocol_analysis::{
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::{
     EvaluatedValue, GraphReplayResult, GraphReplaySettlement, InputArmResult, ModelCheckLimit,
-    ObservedTemporalKind, ObservedTemporalResult, ReachedLimit, ReplayResult, ReplayResultVerdict,
+    ObservedTemporalKind, ObservedTemporalResult, ReplayResult, ReplayResultVerdict,
     WitnessArmResult, WitnessCheck,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
@@ -368,10 +368,7 @@ fn a_state_graph_replay_writes_its_row() {
     assert_eq!(written["first_target"], Value::Null, "{written}");
 
     let stopped = ReplayResult::ModelGraph(GraphReplayResult {
-        settlement: GraphReplaySettlement::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-        }),
+        settlement: GraphReplaySettlement::Stopped(ModelCheckLimit::MaxStates.stop_record(1, None)),
         evaluated_predicates: vec![],
         closure_nodes: None,
         first_target: None,

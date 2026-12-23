@@ -21,7 +21,8 @@ use super::{
     ImportRefusal,
 };
 
-pub use crate::outcome::front_end_refusal::{ReachedLimit, RefusalCause};
+pub use crate::outcome::front_end_refusal::RefusalCause;
+pub use fsl_foundation::stop_record::StopRecord;
 
 /// The refinement class of one gate observation (ADR-017 RF-2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,13 +56,16 @@ pub struct Classification {
 
 impl Classification {
 
-    /// For an `incomplete` class, the limit each limit cause names and that
-    /// limit's value, in cause order; empty for every other class.
-    pub fn limits(&self) -> Vec<ReachedLimit> {
+    /// For an `incomplete` class, its common stop records in cause order;
+    /// empty for every other class.
+    pub fn stops(&self) -> Vec<StopRecord> {
         if self.class != RefinementClass::Incomplete {
             return Vec::new();
         }
-        self.causes.iter().filter_map(|cause| cause.limit).collect()
+        self.causes
+            .iter()
+            .filter_map(|cause| cause.stop.clone())
+            .collect()
     }
 }
 
@@ -267,7 +271,7 @@ pub fn classify_outcome(outcome: &CallOutcome) -> Classification {
         CallOutcome::Incomplete(incomplete) => Classification::new(
             Incomplete,
             vec![RefusalCause::new(Code::ResourceExhausted, None)
-                .reaching(Some(accounting_limit(incomplete)))],
+                .stopped(Some(accounting_limit(incomplete)))],
         ),
         CallOutcome::FamilyIncomplete(_) => Classification::new(Incomplete, Vec::new()),
         CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_) => {
@@ -276,9 +280,6 @@ pub fn classify_outcome(outcome: &CallOutcome) -> Classification {
     }
 }
 
-fn accounting_limit(incomplete: &CallIncomplete) -> ReachedLimit {
-    ReachedLimit {
-        name: incomplete.stop.setting.unwrap_or(incomplete.stop.cause.as_str()),
-        bound: incomplete.stop.bound.unwrap_or(0),
-    }
+fn accounting_limit(incomplete: &CallIncomplete) -> StopRecord {
+    incomplete.stop.clone()
 }

@@ -21,7 +21,12 @@ fn node_key(
     owner
         .package()
         .node_key(node, exec.bounds(), exec.storage().budget())
-        .map_err(Selected::Stopped)
+        .map_err(|stop| match exec.stop_record(stop) {
+            Ok(record) => Selected::Stopped(*record),
+            Err(filament_exact::NotAStop(stop)) => {
+                Selected::Failure(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
+            }
+        })
 }
 
 /// Select an authored contract from its admitted row and original model input.

@@ -454,7 +454,9 @@ fn admit(
                 other => return Err(other),
             },
             Err(Stopped::Supplied(failure)) => return stopped(index, failure),
-            Err(Stopped::Kernel(stop)) => return Err(crate::execute::stop_refusal(ctx, stop)),
+            Err(Stopped::Kernel(stop)) => {
+                return Err(ReplayRefusal::Stopped(Box::new(stop)))
+            }
         };
         let value = converted
             .values

@@ -741,7 +741,8 @@ fn temporal_clause_has_reference_literal(
         let Some(atom) = formula.node_id(index) else {
             continue;
         };
-        let body_has_literal = node.conditions()
+        let body_has_literal = node
+            .conditions()
             .get(&atom.index())
             .map(|(body, slots)| (body.root(), *slots))
             .map(|(root, _)| node_has_reference_literal(graph, root, bounds))
@@ -750,18 +751,14 @@ fn temporal_clause_has_reference_literal(
         let aggregate_has_literal = if body_has_literal {
             false
         } else if let Some(conditions) = node
-                .aggregates()
-                .get(&atom.index())
-                .map(|aggregate| aggregate.read())
+            .aggregates()
+            .get(&atom.index())
+            .map(|aggregate| aggregate.read())
         {
-            let conditions = [
-                conditions.value,
-                conditions.filter,
-                conditions.predicate,
-            ]
-            .into_iter()
-            .flatten()
-            .chain([conditions.threshold]);
+            let conditions = [conditions.value, conditions.filter, conditions.predicate]
+                .into_iter()
+                .flatten()
+                .chain([conditions.threshold]);
             let mut found = false;
             for (root, _) in conditions {
                 bounds.poll()?;

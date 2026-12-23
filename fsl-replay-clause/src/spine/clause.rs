@@ -947,8 +947,8 @@ impl ClauseDisposition {
             | Self::SnapshotAdmission {
                 failure: AdmissionFailure::Stopped(stop),
                 ..
-            } => match stop {
-                filament_exact::Stop::Cancelled { .. } => {
+            } => match stop.cause {
+                fsl_foundation::stop_record::StopCause::Cancelled => {
                     fsl_foundation::diagnostic::Code::Cancelled.category()
                 }
                 _ => fsl_foundation::diagnostic::Code::ResourceExhausted.category(),
@@ -2103,7 +2103,7 @@ pub enum ValueInvariantsBatchFailure {
     Admission(fsl_semantics::model::observation::AdmissionFailure),
     /// The item's value limits, storage or cancel stopped the evaluation;
     /// the stop is carried, never a verdict.
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// Evaluation refused or faulted.
     Evaluation(filament_eval::CallFailure),
     /// Exact typed value-path ordering could not complete under this item's
@@ -2138,6 +2138,10 @@ pub enum ValueInvariantsBatchFailure {
 /// The package route's typed reason that no model-check input could be built.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReplayPendingPackageFormKind {
+    /// Native allocation failed while constructing the package form.
+    Allocation,
+    /// A non-stop kernel fault interrupted package-form construction.
+    Fault,
     /// The input no longer retains its original invocation binding.
     InvalidBinding,
     /// Admitted task premises could not be joined to the selected model.
@@ -2188,6 +2192,19 @@ impl ValueInvariantsBatchFailure {
             other => other,
         };
         let kind = match &refusal {
+            Pending::Stopped(stop) => return Self::Stopped(stop.clone()),
+            Pending::Allocation { .. } => {
+                return Self::ModelInput(Box::new(ReplayPendingPackageForm {
+                    kind: ReplayPendingPackageFormKind::Allocation,
+                    message: refusal.to_string(),
+                }));
+            }
+            Pending::Fault(_) => {
+                return Self::ModelInput(Box::new(ReplayPendingPackageForm {
+                    kind: ReplayPendingPackageFormKind::Fault,
+                    message: refusal.to_string(),
+                }));
+            }
             Pending::InvalidBinding => ReplayPendingPackageFormKind::InvalidBinding,
             Pending::ImportedUse(_) | Pending::Preparation(_) | Pending::TimedProjection(_) => {
                 unreachable!("the original reader failure returns directly")
@@ -2579,7 +2596,17 @@ pub fn run_bare_value_invariants(
                     ValueInvariantsBatchFailure::PathComparison(failure)
                 }
                 fsl_eval::value::BareValueInvariantFailure::Stopped(stop) => {
-                    ValueInvariantsBatchFailure::Stopped(stop)
+                    match fsl_foundation::stop_record::StopRecord::from_kernel(
+                        stop,
+                        "value.invariants",
+                    ) {
+                        Ok(record) => ValueInvariantsBatchFailure::Stopped(record),
+                        Err(fsl_foundation::stop_record::NotAStop(_)) => {
+                            ValueInvariantsBatchFailure::Evaluation(filament_eval::CallFailure::Fault(
+                                InternalFault::new("value.invariants", "non-stop-kernel-failure"),
+                            ))
+                        }
+                    }
                 }
             })
         },
@@ -3576,7 +3603,9 @@ pub(crate) fn admission_disposition(
     refused: impl FnOnce(AdmissionFailure) -> ClauseDisposition,
 ) -> ClauseDisposition {
     match failure {
-        AdmissionFailure::Stopped(stop) => stopped_disposition(ctx, stop),
+        AdmissionFailure::Stopped(stop) => {
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Stopped(Box::new(stop))))
+        }
         failure => refused(failure),
     }
 }
@@ -3655,6 +3684,9 @@ fn state_clause_failure(
         }
         CallFailure::Cancelled(cause) => {
             ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
+        }
+        CallFailure::Stopped(stop) => {
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Stopped(stop)))
         }
         // Only a prepared entry on another backend or a prepare limit
         // returns these, and the checked interpreter returns neither.
@@ -4001,6 +4033,9 @@ fn frame_disposition(
         ) => ClauseDisposition::ArgumentRefusal(convert_call_failure(storage, ctx.route())),
         Err(CallFailure::Cancelled(cause)) => {
             ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
+        }
+        Err(CallFailure::Stopped(stop)) => {
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Stopped(stop)))
         }
         // Only a prepared entry on another backend or a prepare limit
         // returns these, and the checked interpreter returns neither.
@@ -4455,7 +4490,9 @@ fn run_function(
                 .in_world(package_name, Some(&world));
                 let read = forms.read(form, value_type);
                 if let Some(stop) = universe_stop.borrow_mut().take() {
-                    return Ok(report(stopped_disposition(ctx, stop)));
+                    return Ok(report(ClauseDisposition::ArgumentRefusal(Box::new(
+                        RunRefusal::Stopped(Box::new(stop)),
+                    ))));
                 }
                 match read {
                     Ok(value) => value,

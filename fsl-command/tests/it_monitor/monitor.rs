@@ -785,16 +785,12 @@ fn an_exhausted_integer_bit_bound_propagates_stop() {
     };
     assert!(matches!(
         *failure,
-        fsl_semantics::model::observation::AdmissionFailure::Stopped(
-            filament_exact::Stop::ValueLimit {
-                limit: filament_exact::LimitKind::IntegerBits,
-                bound: 0,
-                ..
-            }
-        )
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(record)
+            if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                && record.bound == Some(0)
     ));
 }
-/// FR-275: a cancelled request stops with its cause and no record.
+/// FR-275: a cancelled request stops with its canonical cancellation record.
 #[test]
 fn a_cancelled_request_stops_with_its_cause() {
     let mut world = world(&[("P", "", ALWAYS_SMALL)]);

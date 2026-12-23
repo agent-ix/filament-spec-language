@@ -601,6 +601,7 @@ fn assert_matches_vector(
     let expected = &case["outcome"]["results"][0];
     let result = expected["result"].as_str().unwrap();
     let mut undefined_reason = None;
+    let mut stopped_record = None;
     let found = violations(model);
     match terminal(&record) {
         TerminalValue::Proved {
@@ -642,13 +643,12 @@ fn assert_matches_vector(
                 None => assert!(undefined.is_none(), "{id}: a false goal names no locus"),
             }
         }
-        TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, value, .. }) => {
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => {
             let cause = &expected["cause"];
-            assert_eq!(cause["type"], "limit-reached", "{id}");
-            assert_eq!(cause["limit"], limit.as_str(), "{id}");
-            assert_eq!(cause["setting"], limit.setting(), "{id}");
-            assert_eq!(cause["value"], *value, "{id}");
-            assert_eq!(*limit, ModelCheckLimit::ValueCheckMaxCases, "{id}");
+            assert_eq!(cause["setting"], ModelCheckLimit::ValueCheckMaxCases.setting(), "{id}");
+            assert_eq!(cause["value"], stop.bound.unwrap_or_default(), "{id}");
+            assert_eq!(stop.setting, Some(ModelCheckLimit::ValueCheckMaxCases.setting()), "{id}");
+            stopped_record = Some(stop.as_ref());
         }
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_)) => {
             assert_eq!(expected["result"], "inconclusive", "{id}");
@@ -657,6 +657,15 @@ fn assert_matches_vector(
     }
     let item = serde_json::to_value(item_of(record, package, output_owner)).unwrap();
     assert_eq!(item["result"], result, "{id}: the result");
+    if let Some(stop) = stopped_record {
+        // FR-286 serializes every item stop as one common StopRecord.
+        assert_eq!(item["cause"]["kind"], "stopped", "{id}: {item}");
+        assert_eq!(
+            item["cause"]["stop"],
+            serde_json::to_value(stop.wire()).expect("StopRecordWire serializes"),
+            "{id}: {item}"
+        );
+    }
     if let Some(reason) = undefined_reason {
         assert_eq!(
             item["cause"]["kind"], "undefined-evaluation",
@@ -936,11 +945,9 @@ fn a_large_union_domain_stops_at_the_item_case_budget() {
     let (record, mut _record_output_owner) = run(&package, &key, "subject", Some(2));
     assert!(matches!(
         terminal(&record),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ValueCheckMaxCases,
-            value: 2,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ValueCheckMaxCases.setting())
+                && stop.bound == Some(2)
     ));
 }
 
@@ -1004,11 +1011,9 @@ fn recursive_function_body_evaluations_consume_the_item_case_budget() {
     .remove(0);
     assert!(matches!(
         terminal(&record),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ValueCheckMaxCases,
-            value: 5,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ValueCheckMaxCases.setting())
+                && stop.bound == Some(5)
     ));
 }
 
@@ -1369,9 +1374,9 @@ fn the_item_limit_replaces_the_descriptor_default_and_the_descriptor_default_app
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
     let limit = |record: &AnalyzeRecord| match terminal(record) {
-        TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, value, .. }) => {
-            assert_eq!(*limit, ModelCheckLimit::ValueCheckMaxCases);
-            Some(*value)
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => {
+            assert_eq!(stop.setting, Some(ModelCheckLimit::ValueCheckMaxCases.setting()));
+            stop.bound
         }
         TerminalValue::Proved { .. } => None,
         other => panic!("{other:?}"),
@@ -1441,7 +1446,7 @@ fn a_huge_domain_and_a_huge_budget_are_enumerated_lazily() {
     let (stopped, mut _stopped_output_owner) = run(&package, &wide, "wide", Some(1_000));
     assert!(matches!(
         terminal(&stopped),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached { value: 1_000, .. })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.bound == Some(1_000)
     ));
     let breaks = key_of(
         &package,
@@ -1540,7 +1545,8 @@ fn a_cancelled_run_is_incomplete_cancelled_and_evaluates_nothing() {
     .expect("the explicit analysis request admits its output");
     assert!(matches!(
         terminal(&records[0]),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 
@@ -2893,10 +2899,8 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     assert!(
         matches!(
             terminal(&record),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ValueCheckMaxCases,
-                ..
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ValueCheckMaxCases.setting())
         ),
         "{:?}",
         record.settlement
@@ -2947,7 +2951,8 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     .remove(0);
     assert!(matches!(
         terminal(&record),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 
@@ -2966,7 +2971,8 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     assert!(
         matches!(
             terminal(&record),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{:?}",
         record.settlement

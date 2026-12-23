@@ -1861,7 +1861,8 @@ fn general_each_limits_stop_at_the_original_paid_source_prefix_without_numeric_e
         .remove(0);
         let terminal = record.terminal().unwrap();
         assert!(
-            matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) if *limit == expected),
+            matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(expected.setting())),
             "setting {setting}: {record:#?}"
         );
         assert!(terminal.exact_certificate_document().is_none());

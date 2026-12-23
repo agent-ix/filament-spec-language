@@ -41,6 +41,6 @@ pub fn evaluate_funded_state_clause(
         None,
         filament_eval::SessionLimits::default(),
     )
-        .expect("funded clause reaches evaluation");
+    .expect("funded clause reaches evaluation");
     Ok((clause, result.evaluation))
 }

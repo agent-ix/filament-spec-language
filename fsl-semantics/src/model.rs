@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Explicit facade for ADR-041 rank-1 domain model paths.
 
+pub use fsl_semantics_model::model::StopRecord;
+
 /// Model-normalization limits and named limit stops.
 pub mod accounting {
     pub use fsl_semantics_model::model::accounting::{
         ModelNormalizationLimits, NormalizationLimitKind, NormalizationStage,
-        NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
+        NormalizationSteps, NormalizationVisitFailure,
     };
+    pub use fsl_semantics_model::model::StopRecord;
 }
 /// Admitted domain-package declarations indexed for native model linking.
 pub mod admitted {
@@ -241,7 +244,7 @@ pub mod origin {
 pub mod population {
     pub use fsl_semantics_model::model::population::{
         admit_binding, admit_binding_bounded, admit_invocation, admit_invocation_bound,
-        all_instances, decide_frame, lookup, AdmissionStage, AdmissionStepLimit,
+        all_instances, decide_frame, lookup, AdmissionStage,
         AdmissionLimitKind, AdmissionSteps, AdmissionOutcome, AllInstancesOutcome,
         BoundedAdmissionOutcome, FrameVisit, FrameDecision, FrameDelta, FrameObject, FrameStop,
         InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
@@ -249,6 +252,7 @@ pub mod population {
         PopulationId, PopulationMember, ReferenceKey, ReferenceSet, SubtypeClosureIncomplete,
         TypedReference,
     };
+    pub use fsl_semantics_model::model::StopRecord;
 }
 /// Resolution of aliased systems-model names against admitted effective declarations.
 pub mod qualified {

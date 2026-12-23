@@ -2539,7 +2539,7 @@ impl<'a> ClauseState<'a> {
             )
             .map_err(|failure| match failure {
                 fsl_semantics::model::observation::RecordFailure::Stopped(stop) => {
-                    refusal::stopped(ctx, stop)
+                    ClauseRefusal::Stopped(Box::new(stop))
                 }
                 fsl_semantics::model::observation::RecordFailure::Record(_) => mismatch(),
             })

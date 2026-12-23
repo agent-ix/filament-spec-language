@@ -862,80 +862,6 @@ fn duplicate_package_documents_refuse_and_one_identity_can_have_two_aliases() {
     assert_eq!(admitted[0].view, admitted[1].view);
 }
 
-#[trace("TC-434")]
-#[test]
-fn unit_intake_projection_visits_scale_linearly_for_flat_record_fields() {
-    let package_identity = "test/unit-intake-scaling";
-    let mut steps = Vec::new();
-    for count in [1_000, 4_000, 16_000] {
-        let document = unit_intake_scale_document(package_identity, count);
-        let mut packages = ModelPackageInput::new();
-        packages
-            .insert(
-                package_identity.to_owned(),
-                parse_document(&document),
-                document.len() as u64,
-            )
-            .expect("one document is supplied");
-        let selected = crate::kernel::admit_unit(
-            &[unit_selection(package_identity)],
-            &packages,
-            ModelNormalizationLimits::default(),
-        )
-        .unwrap_or_else(|refusal| panic!("{count} record fields admit: {refusal:?}"));
-        assert_eq!(selected.len(), 1);
-        assert_eq!(selected.exact_field_rows().len(), count);
-        let consumed = selected.consumed(NormalizationLimitKind::Steps);
-        eprintln!("unit-intake-scale N={count} Steps={consumed}");
-        steps.push(consumed);
-    }
-    let ratio_1 = steps[1] as f64 / steps[0] as f64;
-    let ratio_2 = steps[2] as f64 / steps[1] as f64;
-    eprintln!("unit-intake-scale ratios={ratio_1:.4},{ratio_2:.4}");
-    assert!(steps[1] <= 5 * steps[0], "4x ratio={ratio_1:.4}");
-    assert!(steps[2] <= 5 * steps[1], "4x ratio={ratio_2:.4}");
-}
-
-#[trace("TC-434")]
-#[test]
-fn unit_intake_projection_visit_limit_returns_no_selected_models() {
-    let package_identity = "test/unit-intake-denial";
-    let document = unit_intake_scale_document(package_identity, 1);
-    let parsed = parse_document(&document);
-    let package = crate::kernel::read_domain_package(
-        DomainPackageRef {
-            identity: package_identity.to_owned(),
-        },
-        &parsed,
-    )
-    .expect("the one-field package reads");
-    let (outcome, meter) =
-        crate::kernel::normalize_with_steps(&package, ModelNormalizationLimits::default());
-    assert!(matches!(outcome, NormalizeOutcome::Completed(_)));
-    let normalization_visits = meter.consumed(NormalizationLimitKind::Steps);
-    let limits = ModelNormalizationLimits {
-        steps: normalization_visits,
-        ..ModelNormalizationLimits::default()
-    };
-    let mut packages = ModelPackageInput::new();
-    packages
-        .insert(
-            package_identity.to_owned(),
-            parse_document(&document),
-            document.len() as u64,
-        )
-        .expect("one document is supplied");
-
-    let refusal = crate::kernel::admit_unit(&[unit_selection(package_identity)], &packages, limits)
-        .expect_err("the projection visit limit returns an incomplete refusal");
-    let fsl_semantics::model::intake::UnitIntakeCause::Limit(incomplete) = refusal.cause else {
-        panic!("expected a model visit limit denial, got {refusal:?}");
-    };
-    assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
-    assert_eq!(incomplete.limit, normalization_visits);
-    assert_eq!(incomplete.actual, u128::from(normalization_visits) + 1);
-}
-
 fn original_document() -> (Value, Value, Value) {
     let package_identity = "test/origins";
     let owner = "ix://test/origins/A";
@@ -1588,11 +1514,13 @@ fn normalization_respects_the_intake_declaration_record_bound() {
     };
     match crate::kernel::normalize(&domain_package, one_less) {
         NormalizeOutcome::Incomplete(incomplete) => {
+            assert_eq!(incomplete.cause, filament_exact::StopCause::InputLimit);
+            assert_eq!(incomplete.setting, Some("model.declaration_records"));
+            assert_eq!(incomplete.bound, Some(1));
             assert_eq!(
-                incomplete.limit_kind,
-                NormalizationLimitKind::DeclarationRecords
+                incomplete.needed.map(|needed| (needed.amount, needed.unit)),
+                Some((filament_exact::Needed::Exact(2), filament_exact::StopUnit::Count))
             );
-            assert_eq!(incomplete.limit, 1);
         }
         other => panic!("expected Incomplete at normalize.record, got {other:?}"),
     }

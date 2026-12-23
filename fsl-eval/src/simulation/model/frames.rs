@@ -58,7 +58,7 @@ use super::{
     ModelFinding, ModelSystem, StepEffect, WrittenSlots, BROKEN, EXHAUSTED,
 };
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::footprint::Footprint;
 use crate::simulation::key;
 use crate::value::PostTarget;
@@ -186,7 +186,7 @@ fn order_result_candidates(
     candidates: impl IntoIterator<Item = Value>,
     typing: Typing<'_>,
     ctx: &EvalContext<'_>,
-) -> Result<Vec<Value>, ExpansionStop> {
+) -> Result<Vec<Value>, ExpansionFailure> {
     // Coalesce equal results as they are keyed, and stop as soon as the
     // distinct results outnumber the limit: the limit is on distinct results,
     // so duplicates never count, and no key past it is encoded or retained.
@@ -195,7 +195,7 @@ fn order_result_candidates(
     let mut distinct = std::collections::BTreeMap::new();
     let mut leases = Vec::new();
     for value in candidates {
-        ctx.bounds().poll().map_err(ExpansionStop::from_stop)?;
+        ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         let mut sink = OrderedKeySink::new(ctx.builder());
         let mut reservation = OrderedKeyReservation::new(ctx.builder());
         if filament_canonical::encode_with_reservation(
@@ -207,7 +207,7 @@ fn order_result_candidates(
         .is_err()
         {
             let denied = reservation.denied.or(sink.denied);
-            return Err(denied.map_or_else(|| stop(BROKEN), ExpansionStop::from_stop));
+            return Err(denied.map_or_else(|| stop(BROKEN), ExpansionFailure::from_stop));
         }
         let (bytes, key_lease) = sink.finish();
         if distinct.contains_key(&bytes) {
@@ -217,7 +217,7 @@ fn order_result_candidates(
         leases.push(
             ctx.builder()
                 .reserve(retained)
-                .map_err(ExpansionStop::from_stop)?,
+                .map_err(ExpansionFailure::from_stop)?,
         );
         if let Some(key_lease) = key_lease {
             leases.push(key_lease);
@@ -241,7 +241,7 @@ fn order_result_candidates(
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| left_bytes.cmp(right_bytes)))
     })
-    .map_err(ExpansionStop::from_stop)?;
+    .map_err(ExpansionFailure::from_stop)?;
     if incomparable {
         return Err(stop(BROKEN));
     }
@@ -296,6 +296,7 @@ pub(super) mod test_context {
 
 #[cfg(test)]
 mod result_order_tests {
+    use crate::simulation::expansion::ExpansionFailure;
     use super::super::encode::Typing;
     use super::order_result_candidates;
     use super::test_context;
@@ -356,17 +357,9 @@ mod result_order_tests {
             &ctx,
         )
         .expect_err("the key must be admitted before its canonical buffer grows");
-        assert_eq!(
-            stopped.limit,
-            Some(crate::simulation::expansion::ExpansionLimit::Storage(
-                filament_exact::StorageClass::Builder
-            ))
-        );
-        assert_eq!(stopped.allocation_requested, None);
-        assert!(matches!(
-            stopped.kernel.as_deref(),
-            Some(filament_exact::Stop::Physical(_))
-        ));
+        assert!(matches!(stopped, ExpansionFailure::Stopped(ref stop)
+            if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && stop.setting == Some("storage.builder_bytes")));
     }
 
     /// Distinct results past the limit stop the ordering as soon as the
@@ -473,8 +466,11 @@ mod charged_build_tests {
             system.precondition_cases(&state, clause.identity, ctx)
         });
         assert_eq!(
-            stopped.err().map(|stop| stop.limit),
-            Some(Some(ExpansionLimit::MaxCandidates))
+            stopped
+                .err()
+                .and_then(|stop| stop.stop_record().cloned())
+                .map(|stop| stop.setting),
+            Some(Some("expansion.max_candidates"))
         );
         assert_eq!(
             VECTORS_BUILT.with(std::cell::Cell::get),
@@ -746,7 +742,7 @@ pub(super) fn text_limits() -> CanonicalLimits {
 }
 
 /// `value`'s canonical text.
-pub(super) fn text_of(value: &Value, typing: Typing<'_>) -> Result<String, ExpansionStop> {
+pub(super) fn text_of(value: &Value, typing: Typing<'_>) -> Result<String, ExpansionFailure> {
     value_enc(value, typing)
         .canonical_text(text_limits())
         .map_err(|_| stop(BROKEN))
@@ -760,7 +756,7 @@ fn transition_of(
     application: &Application,
     args: &[(String, Value)],
     typing: Typing<'_>,
-) -> Result<ModelTransition, ExpansionStop> {
+) -> Result<ModelTransition, ExpansionFailure> {
     let receiver = encode::reference_enc(&row.reference)
         .canonical_text(text_limits())
         .map_err(|_| stop(BROKEN))?;
@@ -784,7 +780,7 @@ fn transition_of(
 fn argument_domains(
     walk: &Walk<'_, '_, '_>,
     application: &Application,
-) -> Result<Vec<Domain>, ExpansionStop> {
+) -> Result<Vec<Domain>, ExpansionFailure> {
     let system = walk.system;
     let (mut references, populations) = if walk.diagnostic_origin_constructor.is_some() {
         let (references, populations) = walk.diagnostic_reference_choices()?;
@@ -801,7 +797,7 @@ fn argument_domains(
                 walk.ctx()
                     .bounds()
                     .poll()
-                    .map_err(ExpansionStop::from_stop)?;
+                    .map_err(ExpansionFailure::from_stop)?;
                 if references[next - 1] <= references[next] {
                     break;
                 }
@@ -827,7 +823,7 @@ fn argument_domains(
                     None => support
                         .values(&walk.ctx())
                         .map(|values| Some(Domain::Listed(values)))
-                        .map_err(super::walk::stopped),
+                        .map_err(ExpansionFailure::from_stop),
                 },
                 None => match &populations {
                     Some(populations) => {
@@ -837,7 +833,7 @@ fn argument_domains(
                 },
             }
         })
-        .collect::<Result<Option<Vec<_>>, ExpansionStop>>()?
+        .collect::<Result<Option<Vec<_>>, ExpansionFailure>>()?
         .ok_or_else(|| stop(BROKEN))
 }
 
@@ -851,15 +847,18 @@ fn argument_domains(
 /// The candidate-bound stop of [`CandidateCount::charge`], or what `build`
 /// returns.
 fn charged_build<T>(
-    charge: impl FnOnce() -> Result<(), ExpansionStop>,
-    build: impl FnOnce() -> Result<T, ExpansionStop>,
-) -> Result<T, ExpansionStop> {
+    charge: impl FnOnce() -> Result<(), ExpansionFailure>,
+    build: impl FnOnce() -> Result<T, ExpansionFailure>,
+) -> Result<T, ExpansionFailure> {
     charge()?;
     build()
 }
 
 /// The radices of `domains`, counted under the walk's bounds.
-fn domain_radices(walk: &Walk<'_, '_, '_>, domains: &[Domain]) -> Result<Vec<u128>, ExpansionStop> {
+fn domain_radices(
+    walk: &Walk<'_, '_, '_>,
+    domains: &[Domain],
+) -> Result<Vec<u128>, ExpansionFailure> {
     let mut radices = Vec::new();
     radices
         .try_reserve_exact(domains.len())
@@ -878,25 +877,28 @@ thread_local! {
 }
 
 /// `value` copied under the walk's bounds and builder storage.
-fn copied(walk: &Walk<'_, '_, '_>, value: &Value) -> Result<Value, ExpansionStop> {
+fn copied(walk: &Walk<'_, '_, '_>, value: &Value) -> Result<Value, ExpansionFailure> {
     let ctx = walk.ctx();
     value
         .checked_copy(ctx.bounds(), ctx.builder())
-        .map_err(ExpansionStop::from_stop)
+        .map_err(ExpansionFailure::from_stop)
 }
 
 /// `value` retained in a box whose bytes the walk's builder storage holds.
 fn boxed(
     walk: &Walk<'_, '_, '_>,
     value: Value,
-) -> Result<filament_exact::StorageBox<Value>, ExpansionStop> {
+) -> Result<filament_exact::StorageBox<Value>, ExpansionFailure> {
     let ctx = walk.ctx();
     filament_exact::StorageBox::admitted(value, ctx.bounds(), ctx.builder())
-        .map_err(ExpansionStop::from_stop)
+        .map_err(ExpansionFailure::from_stop)
 }
 
 /// `values` in order, copied under the walk's bounds.
-fn copied_values(walk: &Walk<'_, '_, '_>, values: &[Value]) -> Result<Vec<Value>, ExpansionStop> {
+fn copied_values(
+    walk: &Walk<'_, '_, '_>,
+    values: &[Value],
+) -> Result<Vec<Value>, ExpansionFailure> {
     let mut copies = Vec::new();
     copies
         .try_reserve_exact(values.len())
@@ -911,7 +913,7 @@ fn copied_values(walk: &Walk<'_, '_, '_>, values: &[Value]) -> Result<Vec<Value>
 fn argument_values(
     walk: &Walk<'_, '_, '_>,
     args: &[(String, Value)],
-) -> Result<Vec<Value>, ExpansionStop> {
+) -> Result<Vec<Value>, ExpansionFailure> {
     let mut values = Vec::new();
     values
         .try_reserve_exact(args.len())
@@ -926,7 +928,7 @@ fn argument_values(
 fn copied_arguments(
     walk: &Walk<'_, '_, '_>,
     args: &[(String, Value)],
-) -> Result<Vec<(String, Value)>, ExpansionStop> {
+) -> Result<Vec<(String, Value)>, ExpansionFailure> {
     let mut copies = Vec::new();
     copies
         .try_reserve_exact(args.len())
@@ -938,8 +940,8 @@ fn copied_arguments(
 }
 
 /// The expansion stop of a refused allocation of `count` values of `T`.
-fn room_stop<T>(count: usize) -> ExpansionStop {
-    ExpansionStop::allocation(count.saturating_mul(std::mem::size_of::<T>()))
+fn room_stop<T>(count: usize) -> ExpansionFailure {
+    ExpansionFailure::allocation(count.saturating_mul(std::mem::size_of::<T>()))
 }
 
 /// The argument vector `digits` selects from `domains`, by parameter name.
@@ -948,7 +950,7 @@ fn arguments_of(
     application: &Application,
     domains: &[Domain],
     digits: &[u128],
-) -> Result<Vec<(String, Value)>, ExpansionStop> {
+) -> Result<Vec<(String, Value)>, ExpansionFailure> {
     #[cfg(test)]
     VECTORS_BUILT.with(|built| built.set(built.get() + 1));
     let parameters = application.declaration.parameters();
@@ -971,12 +973,12 @@ fn arguments_of(
 fn reserve_builder(
     walk: &Walk<'_, '_, '_>,
     bytes: usize,
-) -> Result<filament_exact::StorageLease, ExpansionStop> {
+) -> Result<filament_exact::StorageLease, ExpansionFailure> {
     let bytes = u64::try_from(bytes).map_err(|_| stop(EXHAUSTED))?;
     walk.ctx()
         .builder()
         .reserve(bytes)
-        .map_err(ExpansionStop::from_stop)
+        .map_err(ExpansionFailure::from_stop)
 }
 
 #[implements("FR-226-AC-7", "FR-226-AC-9", "FR-226-AC-13")]
@@ -985,7 +987,7 @@ fn diagnostic_arguments_of(
     application: &Application,
     domains: &[Domain],
     digits: &[u128],
-) -> Result<DiagnosticArguments, ExpansionStop> {
+) -> Result<DiagnosticArguments, ExpansionFailure> {
     let count = domains.len();
     let bytes = count
         .checked_mul(std::mem::size_of::<(String, Value)>())
@@ -1028,7 +1030,7 @@ fn diagnostic_arguments_of(
 ///
 /// # Errors
 ///
-/// An [`ExpansionStop`] when the identities cannot be listed within the
+/// An [`ExpansionFailure`] when the identities cannot be listed within the
 /// candidate bound.
 pub(super) fn identities(
     walk: &Walk<'_, '_, '_>,
@@ -1036,7 +1038,7 @@ pub(super) fn identities(
     application: &Application,
     budget: &mut CandidateCount,
     out: &mut Vec<ModelTransition>,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     let domains = argument_domains(walk, application)?;
     let mut arguments = Odometer::new(domain_radices(walk, &domains)?);
     while let Some(digits) = arguments.next_digits() {
@@ -1064,7 +1066,7 @@ pub(super) fn identities(
 ///
 /// # Errors
 ///
-/// An [`ExpansionStop`] when the successor set cannot be known.
+/// An [`ExpansionFailure`] when the successor set cannot be known.
 pub(super) fn apply(
     walk: &Walk<'_, '_, '_>,
     row: &Row,
@@ -1072,7 +1074,7 @@ pub(super) fn apply(
     clauses: &Selected<'_>,
     budget: &mut CandidateCount,
     mut outputs: Outputs<'_>,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     let domains = argument_domains(walk, application)?;
     let frames = ArgumentFrames::default();
     let mut arguments = if walk.diagnostic_value_constructor.is_some() {
@@ -1147,7 +1149,7 @@ fn apply_argument(
     frames: &ArgumentFrames,
     budget: &mut CandidateCount,
     outputs: Outputs<'_>,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     let ApplicationContext {
         row,
         application,
@@ -1385,10 +1387,10 @@ fn map_key_order(
     walk: &Walk<'_, '_, '_>,
     left: &Value,
     right: &Value,
-) -> Result<std::cmp::Ordering, ExpansionStop> {
+) -> Result<std::cmp::Ordering, ExpansionFailure> {
     let ctx = walk.ctx();
     crate::value::compare_map_keys(left, right, ctx.bounds(), ctx.builder())
-        .map_err(ExpansionStop::from_stop)?
+        .map_err(ExpansionFailure::from_stop)?
         .ok_or_else(|| stop(BROKEN))
 }
 
@@ -1398,7 +1400,7 @@ fn map_key_order(
 fn outcome_key(
     walk: &Walk<'_, '_, '_>,
     state: &super::ModelSimState,
-) -> Result<Vec<u8>, ExpansionStop> {
+) -> Result<Vec<u8>, ExpansionFailure> {
     let ctx = walk.ctx();
     match walk.system.state_key(
         state,
@@ -1406,8 +1408,11 @@ fn outcome_key(
         &ctx,
     ) {
         Ok((bytes, _)) => Ok(bytes),
-        Err(key::StateKeyError::Stopped(stopped)) => Err(stopped.into()),
+        Err(key::StateKeyError::Stopped(stopped)) => Err(ExpansionFailure::Stopped(stopped)),
         Err(key::StateKeyError::Encoding(_)) => Err(stop(BROKEN)),
+        Err(key::StateKeyError::NotAStop(stop)) => {
+            Err(ExpansionFailure::from_stop(stop.0))
+        }
     }
 }
 
@@ -1595,14 +1600,14 @@ pub(super) fn visit_operation(
 ///
 /// # Errors
 ///
-/// An [`ExpansionStop`] when a precondition's evaluation stops.
+/// An [`ExpansionFailure`] when a precondition's evaluation stops.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn first_precondition(
     walk: &Walk<'_, '_, '_>,
     row: &Row,
     application: &Application,
     clauses: &Selected<'_>,
-) -> Result<Option<(ModelTransition, Option<String>)>, ExpansionStop> {
+) -> Result<Option<(ModelTransition, Option<String>)>, ExpansionFailure> {
     let domains = argument_domains(walk, application)?;
     let mut arguments = Odometer::new(domain_radices(walk, &domains)?);
     let Some(digits) = arguments.next_digits() else {
@@ -1647,7 +1652,7 @@ pub(super) struct PreconditionCase {
 ///
 /// # Errors
 ///
-/// An [`ExpansionStop`] when the budget runs out or an evaluation stops.
+/// An [`ExpansionFailure`] when the budget runs out or an evaluation stops.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
 pub(super) fn precondition_cases(
     walk: &Walk<'_, '_, '_>,
@@ -1655,7 +1660,7 @@ pub(super) fn precondition_cases(
     application: &Application,
     clause: &ClauseInfo,
     budget: &mut CandidateCount,
-) -> Result<Vec<PreconditionCase>, ExpansionStop> {
+) -> Result<Vec<PreconditionCase>, ExpansionFailure> {
     let domains = argument_domains(walk, application)?;
     let mut arguments = Odometer::new(domain_radices(walk, &domains)?);
     let mut cases = Vec::new();
@@ -1675,7 +1680,7 @@ pub(super) fn precondition_cases(
 ///
 /// # Errors
 ///
-/// An [`ExpansionStop`] when an evaluation stops.
+/// An [`ExpansionFailure`] when an evaluation stops.
 #[implements("FSpec-FR-485-AC-18")]
 pub(super) fn precondition_case_bound(
     walk: &Walk<'_, '_, '_>,
@@ -1684,7 +1689,7 @@ pub(super) fn precondition_case_bound(
     clause: &ClauseInfo,
     values: &[Value],
     budget: &mut CandidateCount,
-) -> Result<Vec<PreconditionCase>, ExpansionStop> {
+) -> Result<Vec<PreconditionCase>, ExpansionFailure> {
     let Some(args) = bound_arguments(walk, application, values)? else {
         return Ok(Vec::new());
     };
@@ -1706,7 +1711,7 @@ fn precondition_case(
     application: &Application,
     clause: &ClauseInfo,
     args: Vec<(String, Value)>,
-) -> Result<PreconditionCase, ExpansionStop> {
+) -> Result<PreconditionCase, ExpansionFailure> {
     let transition = transition_of(row, application, &args, walk.system.typing())?;
     let verdict = conjunction(walk, &[clause], |info| {
         pre_observations(walk, info, row, &args)
@@ -1738,12 +1743,12 @@ fn precondition_case(
 ///
 /// # Errors
 ///
-/// An [`ExpansionStop`] when a parameter domain cannot be built.
+/// An [`ExpansionFailure`] when a parameter domain cannot be built.
 fn bound_arguments(
     walk: &Walk<'_, '_, '_>,
     application: &Application,
     values: &[Value],
-) -> Result<Option<Vec<(String, Value)>>, ExpansionStop> {
+) -> Result<Option<Vec<(String, Value)>>, ExpansionFailure> {
     let parameters = application.declaration.parameters();
     if parameters.len() != values.len() {
         return Ok(None);
@@ -1771,7 +1776,7 @@ fn bound_arguments(
 ///
 /// # Errors
 ///
-/// An [`ExpansionStop`] when the candidate bound runs out or an evaluation
+/// An [`ExpansionFailure`] when the candidate bound runs out or an evaluation
 /// stops.
 #[implements("FSpec-FR-485-AC-18")]
 pub(super) fn apply_bound(
@@ -1782,7 +1787,7 @@ pub(super) fn apply_bound(
     values: &[Value],
     budget: &mut CandidateCount,
     outputs: Outputs<'_>,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     let Some(args) = bound_arguments(walk, application, values)? else {
         return Ok(());
     };
@@ -1852,7 +1857,7 @@ pub(super) fn identity_bytes(
     receiver: &ObjectReference,
     arguments: &[Value],
     typing: Typing<'_>,
-) -> Result<Vec<u8>, ExpansionStop> {
+) -> Result<Vec<u8>, ExpansionFailure> {
     let receiver = encode::reference_enc(receiver)
         .canonical_text(text_limits())
         .map_err(|_| stop(BROKEN))?;
@@ -1878,7 +1883,7 @@ fn diagnostic_value_origins(
     args: &[(String, Value)],
     origins: Option<&[ReferenceOrigins]>,
     result: Option<&ReferenceOrigins>,
-) -> Result<AdmittedValueOrigins, ExpansionStop> {
+) -> Result<AdmittedValueOrigins, ExpansionFailure> {
     let Some(origins) = origins else {
         return Ok(AdmittedValueOrigins::default());
     };
@@ -1908,7 +1913,7 @@ fn diagnostic_value_origins(
 fn clone_value_origins(
     walk: &Walk<'_, '_, '_>,
     origins: &AdmittedValueOrigins,
-) -> Result<AdmittedValueOrigins, ExpansionStop> {
+) -> Result<AdmittedValueOrigins, ExpansionFailure> {
     if walk.diagnostic_value_constructor.is_some() {
         super::diagnostic_frames::copied_origins(walk, origins)
     } else {
@@ -1925,7 +1930,7 @@ pub(super) fn pre_observations(
     clause: &ClauseInfo,
     row: &Row,
     args: &[(String, Value)],
-) -> Result<AdmittedObservations, ExpansionStop> {
+) -> Result<AdmittedObservations, ExpansionFailure> {
     Ok(AdmittedObservations {
         usage: AdmissionUsage::default(),
         clause: clause.identity.clone(),
@@ -2061,7 +2066,7 @@ impl Allowed {
         domain: &Domain,
         targets: &FieldTargets,
         scope: &NarrowScope<'_, '_, '_, '_>,
-    ) -> Result<Option<Self>, ExpansionStop> {
+    ) -> Result<Option<Self>, ExpansionFailure> {
         let walk = scope.walk();
         // FR-851: a bound narrows only an integer field with a finite range;
         // on any other field it is a conjunct like any other.
@@ -2084,7 +2089,7 @@ impl Allowed {
                 bounds.push((*operator, bound));
             }
         }
-        let admits = |value: &Integer| -> Result<bool, ExpansionStop> {
+        let admits = |value: &Integer| -> Result<bool, ExpansionFailure> {
             for (operator, bound) in &bounds {
                 if !operator.holds(narrowing_integer_order(scope, value, bound)?) {
                     return Ok(false);
@@ -2221,7 +2226,7 @@ impl Allowed {
 fn narrowing_values<T>(
     scope: &NarrowScope<'_, '_, '_, '_>,
     step: impl FnOnce(&mut super::domain::values::Values<'_>) -> Option<T>,
-) -> Result<T, ExpansionStop> {
+) -> Result<T, ExpansionFailure> {
     scope.with(|ctx| {
         let mut values = super::domain::values::Values::new(ctx);
         let result = step(&mut values);
@@ -2229,17 +2234,19 @@ fn narrowing_values<T>(
     })
 }
 
-fn narrowing_expansion_stop(error: super::ModelKeyExpansionError) -> ExpansionStop {
+fn narrowing_expansion_stop(error: super::ModelKeyExpansionError) -> ExpansionFailure {
     super::clock_domain::construction_stop(error)
 }
 
 /// The expansion stop of an admission that did not complete: a kernel stop
 /// keeps its cause; a refusal of an admitted model's own object is a broken
 /// invariant.
-fn admission_stop(failure: fsl_semantics::model::observation::AdmissionFailure) -> ExpansionStop {
+fn admission_stop(
+    failure: fsl_semantics::model::observation::AdmissionFailure,
+) -> ExpansionFailure {
     match failure {
         fsl_semantics::model::observation::AdmissionFailure::Stopped(stopped) => {
-            ExpansionStop::from_stop(stopped)
+            ExpansionFailure::Stopped(stopped)
         }
         _ => stop(BROKEN),
     }
@@ -2248,13 +2255,15 @@ fn admission_stop(failure: fsl_semantics::model::observation::AdmissionFailure) 
 /// The stop a failed package evaluation carries: its cancellation, the
 /// kernel stop of its storage, or its refused allocation. `None` for a
 /// refusal or fault, which the caller decides itself.
-fn call_failure_stop(failure: filament_eval::CallFailure) -> Option<ExpansionStop> {
+fn call_failure_stop(failure: filament_eval::CallFailure) -> Option<ExpansionFailure> {
     match failure {
-        filament_eval::CallFailure::Cancelled(_) => Some(crate::simulation::CANCELLED_STOP),
-        filament_eval::CallFailure::Storage { stop, .. } => Some(ExpansionStop::from_stop(stop)),
+        filament_eval::CallFailure::Cancelled(cause) => Some(ExpansionFailure::from_stop(
+            filament_exact::Stop::Cancelled { cause },
+        )),
+        filament_eval::CallFailure::Storage { stop, .. } => Some(ExpansionFailure::from_stop(stop)),
         filament_eval::CallFailure::Body(body) => match *body {
             filament_eval::BodyFailure::Allocation { requested_bytes } => {
-                Some(ExpansionStop::allocation(requested_bytes))
+                Some(ExpansionFailure::allocation(requested_bytes))
             }
             _ => None,
         },
@@ -2267,20 +2276,24 @@ fn call_failure_stop(failure: filament_eval::CallFailure) -> Option<ExpansionSto
 /// any refusal of the admitted model is a broken invariant.
 fn preparation_stop(
     error: fsl_semantics::model::observation::ObservationPreparationError,
-) -> ExpansionStop {
+) -> ExpansionFailure {
     use fsl_semantics::model::clock_reference::identity::IdentityError;
     use fsl_semantics::model::object_environment::ReferenceOriginProjectionError;
     use fsl_semantics::model::observation::{AdmissionFailure, ObservationPreparationError};
     match error {
-        ObservationPreparationError::Stopped(stopped)
-        | ObservationPreparationError::Native(AdmissionFailure::Stopped(stopped))
-        | ObservationPreparationError::ClockIdentity(IdentityError::Stopped(stopped)) => {
-            ExpansionStop::from_stop(stopped)
+        ObservationPreparationError::Stopped(stopped) => ExpansionFailure::from_stop(stopped),
+        ObservationPreparationError::Native(AdmissionFailure::Stopped(stopped)) => {
+            ExpansionFailure::Stopped(stopped)
+        }
+        ObservationPreparationError::ClockIdentity(IdentityError::Stopped(stopped)) => {
+            ExpansionFailure::from_stop(stopped)
         }
         ObservationPreparationError::Origins(origins) => match origins {
-            ReferenceOriginProjectionError::Stopped(stopped) => ExpansionStop::from_stop(stopped),
+            ReferenceOriginProjectionError::Stopped(stopped) => {
+                ExpansionFailure::from_stop(stopped)
+            }
             ReferenceOriginProjectionError::Allocation { requested } => {
-                ExpansionStop::allocation(requested)
+                ExpansionFailure::allocation(requested)
             }
             _ => stop(BROKEN),
         },
@@ -2288,9 +2301,9 @@ fn preparation_stop(
     }
 }
 
-fn narrowing_key_stop(error: super::ModelKeyError) -> ExpansionStop {
+fn narrowing_key_stop(error: super::ModelKeyError) -> ExpansionFailure {
     match error {
-        super::ModelKeyError::Stopped(stopped) => ExpansionStop::from_stop(stopped),
+        super::ModelKeyError::Stopped(stopped) => ExpansionFailure::Stopped(stopped),
         _ => stop(BROKEN),
     }
 }
@@ -2298,7 +2311,7 @@ fn narrowing_key_stop(error: super::ModelKeyError) -> ExpansionStop {
 fn narrowing_integer_copy(
     scope: &NarrowScope<'_, '_, '_, '_>,
     value: &Integer,
-) -> Result<Integer, ExpansionStop> {
+) -> Result<Integer, ExpansionFailure> {
     narrowing_values(scope, |values| values.integer_copy(value))
 }
 
@@ -2306,7 +2319,7 @@ fn narrowing_integer_add(
     scope: &NarrowScope<'_, '_, '_, '_>,
     left: &Integer,
     right: &Integer,
-) -> Result<Integer, ExpansionStop> {
+) -> Result<Integer, ExpansionFailure> {
     narrowing_values(scope, |values| values.integer_add(left, right))
 }
 
@@ -2316,17 +2329,17 @@ fn narrowing_integer_order(
     scope: &NarrowScope<'_, '_, '_, '_>,
     left: &Integer,
     right: &Integer,
-) -> Result<std::cmp::Ordering, ExpansionStop> {
+) -> Result<std::cmp::Ordering, ExpansionFailure> {
     scope
         .with(|ctx| ctx.bounds().poll())
-        .map_err(ExpansionStop::from_stop)?;
+        .map_err(ExpansionFailure::from_stop)?;
     Ok(left.cmp(right))
 }
 
 fn narrowing_integer_u64(
     scope: &NarrowScope<'_, '_, '_, '_>,
     value: &Integer,
-) -> Result<Option<u64>, ExpansionStop> {
+) -> Result<Option<u64>, ExpansionFailure> {
     narrowing_values(scope, |values| values.integer_u64(value))
 }
 
@@ -2336,7 +2349,7 @@ fn narrowing_room<T>(
     scope: &NarrowScope<'_, '_, '_, '_>,
     values: &mut Vec<T>,
     additional: usize,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     scope.with(|ctx| {
         let mut admission = super::domain::values::Values::new(ctx);
         let room = admission.room(values, additional);
@@ -2387,7 +2400,7 @@ struct Dimension<'f> {
 }
 
 impl Dimension<'_> {
-    fn radix(&self, walk: &Walk<'_, '_, '_>) -> Result<u128, ExpansionStop> {
+    fn radix(&self, walk: &Walk<'_, '_, '_>) -> Result<u128, ExpansionFailure> {
         match &self.allowed {
             Allowed::All => Ok(self
                 .domain
@@ -2399,7 +2412,7 @@ impl Dimension<'_> {
         }
     }
 
-    fn diagnostic_radix(&self, walk: &Walk<'_, '_, '_>) -> Result<u128, ExpansionStop> {
+    fn diagnostic_radix(&self, walk: &Walk<'_, '_, '_>) -> Result<u128, ExpansionFailure> {
         match &self.allowed {
             Allowed::All => Ok(walk
                 .diagnostic_domain_len(&self.domain)?
@@ -2435,7 +2448,7 @@ impl Dimension<'_> {
         &self,
         index: u128,
         walk: &Walk<'_, '_, '_>,
-    ) -> Result<Option<Option<Value>>, ExpansionStop> {
+    ) -> Result<Option<Option<Value>>, ExpansionFailure> {
         match self.domain_index(index) {
             None => Ok(None),
             Some(None) => Ok(Some(None)),
@@ -2499,7 +2512,7 @@ impl Run<'_, '_, '_, '_> {
             filament_semantic_value::declaration::FieldRef,
             ReferenceOrigins,
         )>,
-        ExpansionStop,
+        ExpansionFailure,
     > {
         let ctx = self.walk.ctx();
         self.walk
@@ -2524,7 +2537,7 @@ impl Run<'_, '_, '_, '_> {
         &self,
         field: &StateField,
         narrowing: Option<&Narrowing>,
-    ) -> Result<Option<Domain>, ExpansionStop> {
+    ) -> Result<Option<Domain>, ExpansionFailure> {
         let Some(targets) = narrowing.and_then(|narrowing| narrowing.get(&field.name)) else {
             return Ok(None);
         };
@@ -2538,13 +2551,13 @@ impl Run<'_, '_, '_, '_> {
                 let solved = Value::Decimal(
                     target
                         .checked_copy(bounds, storage)
-                        .map_err(ExpansionStop::from_stop)?,
+                        .map_err(ExpansionFailure::from_stop)?,
                 );
                 let mut values = Vec::new();
                 if field
                     .value_type
                     .admits(&solved, bounds, storage)
-                    .map_err(ExpansionStop::from_stop)?
+                    .map_err(ExpansionFailure::from_stop)?
                 {
                     values
                         .try_reserve_exact(1)
@@ -2568,7 +2581,7 @@ impl Run<'_, '_, '_, '_> {
     /// `deletes` entry, `deletes self` for the receiver, and `deletes p` for
     /// the argument bound to `p`.
     #[implements("FR-120-AC-3")]
-    fn deletable(&self) -> Result<Vec<&Row>, ExpansionStop> {
+    fn deletable(&self) -> Result<Vec<&Row>, ExpansionFailure> {
         let system = self.walk.system;
         let effect = self.effect();
         let ctx = self.walk.ctx();
@@ -2582,7 +2595,7 @@ impl Run<'_, '_, '_, '_> {
                 if system
                     .types
                     .conforms(candidate.type_id(), &target, ctx.bounds(), ctx.builder())
-                    .map_err(ExpansionStop::from_stop)?
+                    .map_err(ExpansionFailure::from_stop)?
                 {
                     by_type = true;
                     break;
@@ -2606,13 +2619,13 @@ impl Run<'_, '_, '_, '_> {
     /// that conforms to a `creates` entry and to a member type of the
     /// population (FR-120 "Post-states").
     #[implements("FR-120-AC-3")]
-    fn slots(&self) -> Result<Vec<Slot>, ExpansionStop> {
+    fn slots(&self) -> Result<Vec<Slot>, ExpansionFailure> {
         let system = self.walk.system;
         let ctx = self.walk.ctx();
         let (bounds, storage) = (ctx.bounds(), ctx.builder());
         let creatable = system
             .creatable_types(self.effect(), bounds, storage)
-            .map_err(ExpansionStop::from_stop)?;
+            .map_err(ExpansionFailure::from_stop)?;
         let mut slots = Vec::new();
         for (population, keys) in &system.universes {
             let members: Vec<_> = system
@@ -2632,7 +2645,7 @@ impl Run<'_, '_, '_, '_> {
                     if system
                         .types
                         .conforms(&identity, member, bounds, storage)
-                        .map_err(ExpansionStop::from_stop)?
+                        .map_err(ExpansionFailure::from_stop)?
                     {
                         conforms = true;
                         break;
@@ -2669,7 +2682,7 @@ impl Run<'_, '_, '_, '_> {
     /// or a non-integer bound), so that its findings and stops are the
     /// enumeration's.
     #[implements("FR-226-AC-13")]
-    fn narrowing(&self) -> Result<Option<Narrowing>, ExpansionStop> {
+    fn narrowing(&self) -> Result<Option<Narrowing>, ExpansionFailure> {
         let effect = self.effect();
         if self.postconditions.is_empty()
             || !effect.creates.is_empty()
@@ -2743,7 +2756,7 @@ impl Run<'_, '_, '_, '_> {
                         .ctx()
                         .bounds()
                         .poll()
-                        .map_err(ExpansionStop::from_stop)?;
+                        .map_err(ExpansionFailure::from_stop)?;
                     return Ok(None);
                 }
             };
@@ -2828,7 +2841,7 @@ impl Run<'_, '_, '_, '_> {
         budget: &mut CandidateCount,
         contract: &mut Vec<ContractFinding>,
         successors: &mut Vec<Applied>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         self.generate_candidates(budget, contract, successors, false)
     }
 
@@ -2840,7 +2853,7 @@ impl Run<'_, '_, '_, '_> {
         budget: &mut CandidateCount,
         contract: &mut Vec<ContractFinding>,
         successors: &mut Vec<Applied>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let initial = successors.len();
         self.generate_candidates(budget, contract, successors, true)?;
         Ok(successors.len() > initial)
@@ -2853,7 +2866,7 @@ impl Run<'_, '_, '_, '_> {
         contract: &mut Vec<ContractFinding>,
         successors: &mut Vec<Applied>,
         stop_after_first: bool,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let deletable = self.deletable()?;
         let slots = self.slots()?;
         let writable = self.writable()?;
@@ -2904,7 +2917,7 @@ impl Run<'_, '_, '_, '_> {
         budget: &mut CandidateCount,
         contract: &mut Vec<ContractFinding>,
         successors: &mut Vec<Applied>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let initial = successors.len();
         let system = self.walk.system;
         let mut leases = Vec::new();
@@ -3118,7 +3131,7 @@ impl Run<'_, '_, '_, '_> {
         created: &[u128],
         dimensions: &[Dimension<'f>],
         digits: &[u128],
-    ) -> Result<(ModelState, Option<Vec<ChosenFieldOrigins<'f>>>), ExpansionStop> {
+    ) -> Result<(ModelState, Option<Vec<ChosenFieldOrigins<'f>>>), ExpansionFailure> {
         let state = self.walk.state.state();
         let mut leases = Vec::new();
         let mut field_origins = if self.walk.diagnostic_origin_constructor.is_some() {
@@ -3236,7 +3249,10 @@ impl Run<'_, '_, '_, '_> {
 
     /// The frame decision for `candidate` against the state, per population
     /// in ascending order (FR-120 "Frame and observation seam").
-    fn decide(&self, candidate: &ModelState) -> Result<Result<Delta, FrameRefused>, ExpansionStop> {
+    fn decide(
+        &self,
+        candidate: &ModelState,
+    ) -> Result<Result<Delta, FrameRefused>, ExpansionFailure> {
         self.decide_touched(candidate, None)
     }
 
@@ -3248,7 +3264,7 @@ impl Run<'_, '_, '_, '_> {
         &self,
         candidate: &ModelState,
         touched: Option<&BTreeSet<&DeclarationKey>>,
-    ) -> Result<Result<Delta, FrameRefused>, ExpansionStop> {
+    ) -> Result<Result<Delta, FrameRefused>, ExpansionFailure> {
         let pre = self.walk.state.state();
         let empty = BTreeMap::new();
         let populations: BTreeSet<&DeclarationKey> = pre
@@ -3297,7 +3313,7 @@ impl Run<'_, '_, '_, '_> {
         &self,
         population: &DeclarationKey,
         before: &StateObjects,
-    ) -> Result<PopulationDecided, ExpansionStop> {
+    ) -> Result<PopulationDecided, ExpansionFailure> {
         let key = (self.references.clone(), population.clone());
         if let Some(decided) = self.frames.unchanged.borrow().get(&key) {
             return Ok(decided.clone());
@@ -3317,7 +3333,7 @@ impl Run<'_, '_, '_, '_> {
         population: &DeclarationKey,
         before: &StateObjects,
         after: &StateObjects,
-    ) -> Result<PopulationDecided, ExpansionStop> {
+    ) -> Result<PopulationDecided, ExpansionFailure> {
         let system = self.walk.system;
         let created: Vec<String> = after
             .keys()
@@ -3383,7 +3399,7 @@ impl Run<'_, '_, '_, '_> {
 
     /// [`Self::writable_fields`], decided once per application for the
     /// argument vectors that agree on their reference-valued arguments.
-    fn writable(&self) -> Result<Rc<WritableFields>, ExpansionStop> {
+    fn writable(&self) -> Result<Rc<WritableFields>, ExpansionFailure> {
         if let Some(writable) = self.frames.writable.borrow().get(&self.references) {
             return Ok(Rc::clone(writable));
         }
@@ -3399,7 +3415,7 @@ impl Run<'_, '_, '_, '_> {
     /// write, decided by [`decide_frame`] alone: a probe state changes that
     /// one field, and the frame decision accepts or refuses it.
     #[implements("FR-120-AC-1", "FR-120-AC-3")]
-    fn writable_fields(&self) -> Result<WritableFields, ExpansionStop> {
+    fn writable_fields(&self) -> Result<WritableFields, ExpansionFailure> {
         let system = self.walk.system;
         let pre = self.walk.state.state();
         let references = self.walk.references();
@@ -3507,7 +3523,7 @@ impl Run<'_, '_, '_, '_> {
         &self,
         candidate: &ModelState,
         delta: &Delta,
-    ) -> Result<StepEffect, ExpansionStop> {
+    ) -> Result<StepEffect, ExpansionFailure> {
         let system = self.walk.system;
         let pre = self.walk.state.state();
         let reference = |state: &ModelState, population: &DeclarationKey, key: &str| {
@@ -3597,7 +3613,7 @@ impl Run<'_, '_, '_, '_> {
         &self,
         post_references: &[ObjectReference],
         post_populations: Option<&[NodeKey]>,
-    ) -> Result<Option<OrderedResults>, ExpansionStop> {
+    ) -> Result<Option<OrderedResults>, ExpansionFailure> {
         let Some(result_type) = self.application.declaration.result() else {
             return Ok(None);
         };
@@ -3704,7 +3720,7 @@ impl Run<'_, '_, '_, '_> {
         result: Option<&Value>,
         result_origins: Option<&ReferenceOrigins>,
         field_origins: Option<&[ChosenFieldOrigins<'_>]>,
-    ) -> Result<Conjunction, ExpansionStop> {
+    ) -> Result<Conjunction, ExpansionFailure> {
         if self.postconditions.is_empty() && self.operation_postconditions.is_empty() {
             return Ok(Conjunction::True);
         }
@@ -3834,7 +3850,7 @@ impl Run<'_, '_, '_, '_> {
         mut candidate: ModelState,
         delta: &Delta,
         field_origins: &mut Option<Vec<ChosenFieldOrigins<'f>>>,
-    ) -> Result<(ModelState, Vec<WrittenSlots>), ExpansionStop> {
+    ) -> Result<(ModelState, Vec<WrittenSlots>), ExpansionFailure> {
         let system = self.walk.system;
         let mut leases = Vec::new();
         let mut written: Vec<WrittenSlots> = Vec::new();
@@ -3959,7 +3975,7 @@ impl Run<'_, '_, '_, '_> {
         candidate: &ModelState,
         effect: &StepEffect,
         field_origins: Option<&[ChosenFieldOrigins<'_>]>,
-    ) -> Result<Observation, ExpansionStop> {
+    ) -> Result<Observation, ExpansionFailure> {
         if self.walk.diagnostic_origin_constructor.is_some() {
             let fields = field_origins.ok_or_else(|| stop(BROKEN))?;
             let observation = {
@@ -4070,7 +4086,10 @@ impl Run<'_, '_, '_, '_> {
     }
 
     /// The observation of `candidate` under the walk's bounds.
-    fn candidate_observation(&self, candidate: &ModelState) -> Result<Observation, ExpansionStop> {
+    fn candidate_observation(
+        &self,
+        candidate: &ModelState,
+    ) -> Result<Observation, ExpansionFailure> {
         let ctx = self.walk.ctx();
         self.walk
             .system
@@ -4089,7 +4108,7 @@ impl Run<'_, '_, '_, '_> {
         delta: &Delta,
         info: &ClauseInfo,
         field_origins: Option<&[ChosenFieldOrigins<'_>]>,
-    ) -> Result<AdmittedObservations, ExpansionStop> {
+    ) -> Result<AdmittedObservations, ExpansionFailure> {
         let effect = self.effect_of(candidate, delta)?;
         let post = self.post_observation(candidate, &effect, field_origins)?;
         let value_origins =
@@ -4130,7 +4149,7 @@ impl Run<'_, '_, '_, '_> {
         info: &ClauseInfo,
         write: &CheckedClockCollectionWrite,
         field_origins: Option<&[ChosenFieldOrigins<'_>]>,
-    ) -> Result<ComputedCollection, ExpansionStop> {
+    ) -> Result<ComputedCollection, ExpansionFailure> {
         let system = self.walk.system;
         let observations = self.post_observations(candidate, delta, info, field_origins)?;
         // The context borrow ends with this statement: the refusal arm below
@@ -4157,7 +4176,7 @@ impl Run<'_, '_, '_, '_> {
                     .ctx()
                     .bounds()
                     .poll()
-                    .map_err(ExpansionStop::from_stop)?;
+                    .map_err(ExpansionFailure::from_stop)?;
                 Err(stop(COLLECTION_WRITE))
             }
             Ok(Some(WrittenCollection::ReadsPostState | WrittenCollection::Undecided(_))) => {
@@ -4166,7 +4185,7 @@ impl Run<'_, '_, '_, '_> {
                     .ctx()
                     .bounds()
                     .poll()
-                    .map_err(ExpansionStop::from_stop)?;
+                    .map_err(ExpansionFailure::from_stop)?;
                 Err(stop(COLLECTION_WRITE))
             }
         }
@@ -4181,7 +4200,7 @@ impl Run<'_, '_, '_, '_> {
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     #[implements("FR-226-AC-16")]
     #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn complete(&self, context: CompletionContext<'_>) -> Result<(), ExpansionStop> {
+    fn complete(&self, context: CompletionContext<'_>) -> Result<(), ExpansionFailure> {
         let CompletionContext {
             candidate: (candidate, written),
             delta,
@@ -4463,7 +4482,7 @@ fn float_probe_values(
     walk: &Walk<'_, '_, '_>,
     value_type: &ValueType,
     current: Option<&Value>,
-) -> Result<Vec<Value>, ExpansionStop> {
+) -> Result<Vec<Value>, ExpansionFailure> {
     if let ValueType::Decimal(decimal_type) = value_type {
         // A decimal type has no enumerable domain; its two coefficient
         // bounds at the least scale are members that differ from each other.
@@ -4481,7 +4500,7 @@ fn float_probe_values(
                     ctx.bounds(),
                     ctx.builder(),
                 )
-                .map_err(ExpansionStop::from_stop)?,
+                .map_err(ExpansionFailure::from_stop)?,
             );
             if current.is_none_or(|held| !values_equal(held, &value)) {
                 probes.push(value);
@@ -4513,14 +4532,14 @@ fn float_probe_values(
 /// occurrence and each result. ValueOccurrences bounds that one collection, and
 /// the occurrences retained so far accumulate over the invocation. Duplicate raw
 /// outcomes count until deduplication, so sorting cannot hide retained memory.
-fn retain_outcome(walk: &Walk<'_, '_, '_>, next: &Applied) -> Result<(), ExpansionStop> {
+fn retain_outcome(walk: &Walk<'_, '_, '_>, next: &Applied) -> Result<(), ExpansionFailure> {
     let scope = NarrowScope(walk);
     let add = |left: &Integer, right: &Integer| narrowing_integer_add(&scope, left, right);
-    let occurrences_of = |value: &Value| -> Result<Integer, ExpansionStop> {
+    let occurrences_of = |value: &Value| -> Result<Integer, ExpansionFailure> {
         let ctx = walk.ctx();
         value
             .occ(ctx.bounds(), ctx.builder())
-            .map_err(ExpansionStop::from_stop)
+            .map_err(ExpansionFailure::from_stop)
     };
     let one = Integer::one();
     let mut next_size = Integer::from(2_i64);
@@ -4543,14 +4562,16 @@ fn retain_outcome(walk: &Walk<'_, '_, '_>, next: &Applied) -> Result<(), Expansi
     let ctx = walk.ctx();
     let bound = ctx.bounds().limits().value_occurrences;
     if size.to_u64().is_none_or(|size| size > bound) {
-        return Err(ExpansionStop::from_stop(filament_exact::Stop::ValueLimit {
-            limit: filament_exact::LimitKind::ValueOccurrences,
-            bound,
-            needed: size.to_u64().map_or(
-                filament_exact::Needed::Unrepresentable,
-                filament_exact::Needed::Exact,
-            ),
-        }));
+        return Err(ExpansionFailure::from_stop(
+            filament_exact::Stop::ValueLimit {
+                limit: filament_exact::LimitKind::ValueOccurrences,
+                bound,
+                needed: size.to_u64().map_or(
+                    filament_exact::Needed::Unrepresentable,
+                    filament_exact::Needed::Exact,
+                ),
+            },
+        ));
     }
     drop(ctx);
     walk.retained_occurrences.replace(size);
@@ -4591,7 +4612,7 @@ fn is_closed(
     references: &[ObjectReference],
     system: &ModelSystem<'_>,
     ctx: &EvalContext<'_>,
-) -> Result<bool, ExpansionStop> {
+) -> Result<bool, ExpansionFailure> {
     let mut named = Vec::new();
     for object in candidate
         .populations
@@ -4624,7 +4645,7 @@ fn is_closed(
         for owner in references {
             if clocks
                 .contains(reference, owner, system.types, ctx.bounds(), ctx.builder())
-                .map_err(ExpansionStop::from_stop)?
+                .map_err(ExpansionFailure::from_stop)?
             {
                 owned = true;
                 break;
@@ -4646,7 +4667,7 @@ pub(super) fn collect_references<'v>(
     out: &mut Vec<&'v ObjectReference>,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     let mut pending = vec![value];
     while let Some(value) = pending.pop() {
         // Children are pushed in reverse, so the first child is visited next.
@@ -4657,7 +4678,7 @@ pub(super) fn collect_references<'v>(
             Value::Collection(collection) => pending.extend(collection.elements()),
             Value::Map(map) => {
                 let Some(entries) = crate::value::ordered_map_entries(map, bounds, storage)
-                    .map_err(ExpansionStop::from_stop)?
+                    .map_err(ExpansionFailure::from_stop)?
                 else {
                     return Err(stop(BROKEN));
                 };
@@ -4945,7 +4966,7 @@ pub(super) mod shapes {
 #[cfg(test)]
 mod collect_references_tests {
     use super::shapes::{self, on_small_stack, Rng};
-    use super::{collect_references, stop, ExpansionStop, BROKEN};
+    use super::{collect_references, stop, ExpansionFailure, BROKEN};
     use filament_exact::{ObjectReference, Value};
     use ix_trace_rs::trace;
 
@@ -4953,7 +4974,7 @@ mod collect_references_tests {
     fn recursive<'v>(
         value: &'v Value,
         out: &mut Vec<&'v ObjectReference>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         match value {
             Value::Reference(reference) => out.push(reference),
             Value::Option(option) => {
@@ -4970,7 +4991,7 @@ mod collect_references_tests {
                 let bounds = super::test_context::bounds();
                 let ctx = super::test_context::root(&bounds);
                 let entries = crate::value::ordered_map_entries(map, ctx.bounds(), ctx.builder())
-                    .map_err(ExpansionStop::from_stop)?;
+                    .map_err(ExpansionFailure::from_stop)?;
                 let Some(entries) = entries else {
                     return Err(stop(BROKEN));
                 };

@@ -3520,15 +3520,14 @@ fn select_names_the_intake_limit_for_an_oversize_document() {
     };
     assert_eq!(refusal.code(), Code::ResourceExhausted);
     assert_eq!(refusal.cause(), Some("intake-limit-exceeded"));
-    assert_eq!(
-        refusal.fields(),
-        Some(BTreeMap::from([
-            ("kind", "input-bytes-exceeded".to_owned()),
-            ("bound", (size - 1).to_string()),
-            ("actual", size.to_string()),
-            ("setting", "intake.input_bytes".to_owned()),
-        ]))
-    );
+    let stop = refusal
+        .stop_record()
+        .expect("the intake limit carries its canonical stop record");
+    assert_eq!(stop.setting, Some("intake.input_bytes"));
+    assert_eq!(stop.bound, Some(size - 1));
+    assert!(stop
+        .needed
+        .is_some_and(|needed| needed.unit == fsl_foundation::stop_record::StopUnit::Bytes));
     let mut zero = limits.model;
     zero.intake = fsl_foundation::IntakeLimits::default().with_input_bytes(0);
     let Err(StageFailure::Refused(refusal)) = select(&parsed, &packages, zero, &Cancel::new())
@@ -3536,17 +3535,13 @@ fn select_names_the_intake_limit_for_an_oversize_document() {
         panic!("a nonempty document exceeds the zero intake limit");
     };
     assert_eq!(refusal.code(), Code::ResourceExhausted);
+    let stop = refusal
+        .stop_record()
+        .expect("zero intake limit carries its canonical stop record");
+    assert_eq!(stop.setting, Some("intake.input_bytes"));
     assert_eq!(
-        refusal
-            .fields()
-            .and_then(|fields| fields.get("setting").cloned()),
-        Some("intake.input_bytes".to_owned())
-    );
-    assert_eq!(
-        refusal
-            .fields()
-            .and_then(|fields| fields.get("actual").cloned()),
-        Some(size.to_string())
+        stop.needed.map(|needed| needed.unit),
+        Some(fsl_foundation::stop_record::StopUnit::Bytes)
     );
 }
 
@@ -3951,12 +3946,8 @@ enum Reached {
     Output,
     /// It stopped at a limit.
     Limit(LimitExceeded),
-    /// It refused `resource_exhausted`: a ceiling of the caller's budget
-    /// (ADR-014 section 1), with the cause and the typed fields it carries.
-    Budget {
-        cause: Option<&'static str>,
-        fields: BTreeMap<&'static str, String>,
-    },
+    /// It stopped at a caller-budget ceiling with its canonical record.
+    Budget(fsl_foundation::stop_record::StopRecord),
 }
 
 fn reached<T>(outcome: Result<Staged<T>, FrontEndFailure>) -> Reached {
@@ -3964,12 +3955,11 @@ fn reached<T>(outcome: Result<Staged<T>, FrontEndFailure>) -> Reached {
         Ok(_) => Reached::Output,
         Err(StageFailure::Limit(limit)) => Reached::Limit(limit),
         Err(StageFailure::Refused(refusal)) if refusal.code() == Code::ResourceExhausted => {
-            Reached::Budget {
-                cause: refusal.cause(),
-                fields: refusal
-                    .fields()
-                    .expect("a caller-budget refusal carries fields"),
-            }
+            Reached::Budget(
+                refusal
+                    .stop_record()
+                    .expect("a caller-budget refusal carries its stop record"),
+            )
         }
         Err(other) => panic!("expected an output or a limit, got {other:?}"),
     }
@@ -4005,8 +3995,8 @@ fn smallest_admitted(field: Setting, high: u64, run: &impl Fn(u64) -> Reached) -
                 assert_eq!(limit.setting(), field, "limit at {middle}");
                 low = middle + 1;
             }
-            Reached::Budget { fields, .. } => {
-                assert_eq!(fields["setting"], field.name(), "limit at {middle}");
+            Reached::Budget(stop) => {
+                assert_eq!(stop.setting, Some(field.name()), "limit at {middle}");
                 low = middle + 1;
             }
         }
@@ -4032,7 +4022,7 @@ fn assert_field_with(
             assert_eq!(limit.configured_bound(), bound(counter - 1), "`{field:?}`");
         }
         Reached::Output => panic!("`{field:?}` at {} admits the input", counter - 1),
-        Reached::Budget { .. } => panic!("`{field:?}` is a stage limit, not a budget"),
+        Reached::Budget(_) => panic!("`{field:?}` is a stage limit, not a budget"),
     }
     assert!(
         matches!(run(counter), Reached::Output),
@@ -4043,25 +4033,25 @@ fn assert_field_with(
 
 /// [`assert_field`] for a field of the caller's budget (ADR-014 section 1,
 /// FR-255 Behavior 1): one below the counter the input reaches, `run`
-/// refuses `resource_exhausted` with `cause`, `setting` of `field`, the
-/// effective `limit` and an `actual` past it; at the counter it succeeds.
+/// stops with a canonical record naming `field`, its effective bound and the
+/// next required byte or count; at the counter it succeeds.
 fn assert_budget_field(
     field: Setting,
-    cause: &str,
     high: u64,
     run: impl Fn(u64) -> Reached,
 ) -> u64 {
     let counter = smallest_admitted(field, high, &run);
     match run(counter - 1) {
-        Reached::Budget {
-            cause: seen,
-            fields,
-        } => {
-            assert_eq!(seen, Some(cause), "`{field:?}`");
-            assert_eq!(fields["setting"], field.name());
-            assert_eq!(fields["limit"], (counter - 1).to_string(), "`{field:?}`");
-            let actual: u128 = fields["actual"].parse().expect("a count");
-            assert!(actual > u128::from(counter - 1), "`{field:?}`");
+        Reached::Budget(stop) => {
+            assert_eq!(stop.setting, Some(field.name()), "`{field:?}`");
+            assert_eq!(stop.bound, Some(counter - 1), "`{field:?}`");
+            let needed = stop.needed.expect("the next admission is recorded");
+            let amount = match needed.amount {
+                filament_exact::Needed::Exact(amount)
+                | filament_exact::Needed::AtLeast(amount) => amount,
+                filament_exact::Needed::Unrepresentable => u128::MAX,
+            };
+            assert!(amount > counter - 1, "`{field:?}`");
         }
         Reached::Output => panic!("`{field:?}` at {} admits the input", counter - 1),
         Reached::Limit(_) => panic!("`{field:?}` is a budget, not a stage limit"),
@@ -4154,25 +4144,21 @@ fn select_names_each_discrete_model_limit_field_it_reached() {
     };
     assert_budget_field(
         Setting::ModelDeclarationRecords,
-        "insufficient-next-charge",
         100_000,
         run(|limits, value| limits.declaration_records = value),
     );
     assert_budget_field(
         Setting::ModelDerivationFacts,
-        "insufficient-next-charge",
         100_000,
         run(|limits, value| limits.derivation_facts = value),
     );
     assert_budget_field(
         Setting::ModelEffectiveDeclarations,
-        "insufficient-next-charge",
         100_000,
         run(|limits, value| limits.effective_declarations = value),
     );
     assert_budget_field(
         Setting::ModelAncestorSteps,
-        "insufficient-next-charge",
         10_000,
         run(|limits, value| limits.ancestor_steps = value),
     );
@@ -4858,9 +4844,9 @@ fn a_limit_or_fault_inside_a_type_invariant_is_read_through_its_wrapper() {
     assert!(super::fault_of(&fault).is_some());
 
     let named = type_invariant_check_refusal(CheckCause::NonBooleanRoot);
-    let fields = named.fields().expect("the refusal names its clause");
-    assert_eq!(fields["clause"], "ix://acme/orders/Widget/Stable");
-    assert_eq!(fields["member"], "TypeDefinition.clauses[1]");
+    let retained = format!("{named:?}");
+    assert!(retained.contains("ix://acme/orders/Widget/Stable"));
+    assert!(retained.contains("TypeDefinition.clauses[1]"));
     assert!(named.to_string().contains("TypeDefinition.clauses[1]"));
 }
 

@@ -7,7 +7,7 @@ use crate::model_check::counterexample::UndefinedLocus;
 use crate::model_check::hyper_counterexample::HyperUndefined;
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, RoleBinding};
 use fsl_eval::simulation::protocol::{ProtocolTransition, ResolvedMemory};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_eval::temporal::TemporalOutcome;
 use ix_trace_rs::implements;
 
@@ -97,5 +97,5 @@ pub enum ProtocolTraceEnd {
     /// The behaviour was re-executed and the clause evaluated.
     Evaluated(Box<ProtocolTraceRun>),
     /// An expansion stopped before the behaviour was replayed.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }

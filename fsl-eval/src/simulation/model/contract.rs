@@ -39,7 +39,7 @@ use super::walk::{rows_of, walk_of, Applied};
 use super::SharedClauseOutcome;
 use super::{ClauseInfo, ModelFinding, ModelSimState, ModelSystem};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 
 /// The kind of a state clause the system evaluates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -83,7 +83,7 @@ pub enum DeclaredStatesRefusal {
     },
     /// The enumeration stopped under the route's bounds before it began:
     /// the stop, carried as it arose, is neither a refusal nor a fault.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 /// One universe key a declared state may hold an object under.
@@ -156,11 +156,11 @@ impl DeclaredStates<'_, '_> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when building the state stops under `ctx`.
+    /// An [`ExpansionFailure`] when building the state stops under `ctx`.
     pub fn next_state(
         &mut self,
         ctx: &EvalContext<'_>,
-    ) -> Option<Result<ModelSimState, ExpansionStop>> {
+    ) -> Option<Result<ModelSimState, ExpansionFailure>> {
         loop {
             if let Some(fields) = &mut self.current {
                 if let Some(digits) = fields.values.next_digits() {
@@ -181,7 +181,7 @@ impl DeclaredStates<'_, '_> {
         &self,
         membership: &[u128],
         ctx: &EvalContext<'_>,
-    ) -> Result<Fields, ExpansionStop> {
+    ) -> Result<Fields, ExpansionFailure> {
         let system = self.system;
         let mut objects: BTreeMap<DeclarationKey, Arc<fsl_semantics::model::state::StateObjects>> =
             BTreeMap::new();
@@ -252,7 +252,7 @@ impl DeclaredStates<'_, '_> {
         &self,
         digits: &[u128],
         ctx: &EvalContext<'_>,
-    ) -> Result<ModelSimState, ExpansionStop> {
+    ) -> Result<ModelSimState, ExpansionFailure> {
         let fields = self.current.as_ref().ok_or_else(broken)?;
         let mut populations = fields.objects.clone();
         for (dimension, digit) in fields.dimensions.iter().zip(digits) {
@@ -269,7 +269,7 @@ impl DeclaredStates<'_, '_> {
                 object.fields.insert(
                     dimension.field.clone(),
                     StorageBox::admitted(value, ctx.bounds(), ctx.builder())
-                        .map_err(super::walk::stopped)?,
+                        .map_err(ExpansionFailure::from_stop)?,
                 );
             }
         }
@@ -283,7 +283,7 @@ impl DeclaredStates<'_, '_> {
     }
 }
 
-fn broken() -> ExpansionStop {
+fn broken() -> ExpansionFailure {
     super::walk::stop(super::BROKEN)
 }
 
@@ -509,7 +509,9 @@ impl<'a> ModelSystem<'a> {
             };
             let types = self
                 .instantiable(&population.member_types, ctx)
-                .map_err(|stop| DeclaredStatesRefusal::Stopped(super::walk::stopped(stop)))?;
+                .map_err(|stop| {
+                    DeclaredStatesRefusal::Stopped(ExpansionFailure::from_stop(stop))
+                })?;
             for type_key in &types {
                 for field in self.fields_of(type_key).into_iter().flatten() {
                     if super::domain::Domain::of(
@@ -587,12 +589,12 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when an evaluation stops.
+    /// An [`ExpansionFailure`] when an evaluation stops.
     pub fn invariant_findings_at(
         &self,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelFinding>, ExpansionStop> {
+    ) -> Result<Vec<ModelFinding>, ExpansionFailure> {
         self.invariant_findings(state, ctx)
     }
 
@@ -602,7 +604,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the candidate bound runs out or an
+    /// An [`ExpansionFailure`] when the candidate bound runs out or an
     /// evaluation stops.
     pub fn operation_cases(
         &self,
@@ -612,7 +614,7 @@ impl<'a> ModelSystem<'a> {
         receiver: EffectiveId,
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<OperationCases, ExpansionStop> {
+    ) -> Result<OperationCases, ExpansionFailure> {
         self.operation_cases_of(
             state,
             OperationRef {
@@ -632,7 +634,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the candidate bound runs out or an
+    /// An [`ExpansionFailure`] when the candidate bound runs out or an
     /// evaluation stops.
     #[implements("FSpec-FR-485-AC-18")]
     pub fn operation_cases_bound(
@@ -642,7 +644,7 @@ impl<'a> ModelSystem<'a> {
         bound: &BoundApplication,
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<OperationCases, ExpansionStop> {
+    ) -> Result<OperationCases, ExpansionFailure> {
         self.operation_cases_of(state, operation, Some(bound), select, ctx)
     }
 
@@ -661,7 +663,7 @@ impl<'a> ModelSystem<'a> {
         context: &EffectiveId,
         (receiver, arguments): (&ObjectReference, &[(String, Value)]),
         ctx: &mut EvalContext<'_>,
-    ) -> Result<super::ContractEntryOutcome, ExpansionStop> {
+    ) -> Result<super::ContractEntryOutcome, ExpansionFailure> {
         let walk = match root {
             Some(root) => {
                 let mut walk = super::walk::walk_with_observation(
@@ -754,7 +756,7 @@ impl<'a> ModelSystem<'a> {
         bound: Option<&BoundApplication>,
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<OperationCases, ExpansionStop> {
+    ) -> Result<OperationCases, ExpansionFailure> {
         let walk = walk_of(self, state, None, ctx)?;
         let mut budget = self.budget();
         let mut contract = Vec::new();
@@ -828,14 +830,14 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the candidate bound runs out or an
+    /// An [`ExpansionFailure`] when the candidate bound runs out or an
     /// evaluation stops.
     pub fn precondition_cases(
         &self,
         state: &ModelSimState,
         clause: NodeKey,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
+    ) -> Result<Vec<PreconditionCase>, ExpansionFailure> {
         self.precondition_cases_of(state, clause, None, ctx)
     }
 
@@ -844,7 +846,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when an evaluation stops.
+    /// An [`ExpansionFailure`] when an evaluation stops.
     #[implements("FSpec-FR-485-AC-18")]
     pub fn precondition_cases_bound(
         &self,
@@ -852,7 +854,7 @@ impl<'a> ModelSystem<'a> {
         clause: NodeKey,
         bound: &BoundApplication,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
+    ) -> Result<Vec<PreconditionCase>, ExpansionFailure> {
         self.precondition_cases_of(state, clause, Some(bound), ctx)
     }
 
@@ -862,7 +864,7 @@ impl<'a> ModelSystem<'a> {
         clause: NodeKey,
         bound: Option<&BoundApplication>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
+    ) -> Result<Vec<PreconditionCase>, ExpansionFailure> {
         let Some(info) = self
             .clauses
             .preconditions
@@ -924,12 +926,12 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when an object is not one of this model's.
+    /// An [`ExpansionFailure`] when an object is not one of this model's.
     pub fn objects_of(
         &self,
         state: &ModelSimState,
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<ObjectReference>, ExpansionStop> {
+    ) -> Result<Vec<ObjectReference>, ExpansionFailure> {
         Ok(rows_of(self, state.state(), ctx)?
             .into_iter()
             .map(|row| row.reference)

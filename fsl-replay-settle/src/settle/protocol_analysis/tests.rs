@@ -435,9 +435,8 @@ fn assert_cancelled(
 ) {
     assert!(matches!(
         result.0.value().incomplete_cause(),
-        Some(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     assert_eq!(
         result.0.verdict_cancellation().unwrap().cause(),

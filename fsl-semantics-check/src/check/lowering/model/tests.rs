@@ -21,10 +21,7 @@ use super::*;
 use crate::check::checked_dispatch::{checked_dispatch_operation, DispatchRoot, OperationClauses};
 use crate::check::family::fixtures::{empty_scope, fixture_source};
 use crate::check::family::{DeclarationOccurrences, OccurrenceRole};
-use crate::check::test_exact::{
-    bounds, copied, exact, key_text, storage,
-    type_environment,
-};
+use crate::check::test_exact::{bounds, copied, exact, key_text, storage, type_environment};
 use crate::check::{CheckCause, PackageDeclarations, Scope, SourceCheckedGraph};
 use crate::model::accounting::ModelNormalizationLimits;
 use crate::model::dispatch::GeneralizationClosure;
@@ -2228,10 +2225,9 @@ mod quantities {
                 .expect("ordered bounds"),
             rounding: RoundingMode::Exact,
         };
-        let exact_integer = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
-            unit.clone(),
-            integer_carrier,
-        ));
+        let exact_integer = crate::check::test_exact::carried_quantity_of(
+            CarriedQuantityType::new(unit.clone(), integer_carrier),
+        );
         let same = copied(&exact_integer);
         let rounded = crate::check::test_exact::carried_quantity_of(CarriedQuantityType::new(
             unit,
@@ -2283,7 +2279,15 @@ mod quantities {
                 QuantityCarrier::Rational(rational_domain),
             ));
         let (keys, graph) = lower(&[], units(), |lowering| {
-            [&exact_integer, &same, &rounded, &decimal, &rational, &same_rational].map(|value_type| {
+            [
+                &exact_integer,
+                &same,
+                &rounded,
+                &decimal,
+                &rational,
+                &same_rational,
+            ]
+            .map(|value_type| {
                 lowering
                     .type_node(value_type, &generated_location())
                     .expect("the carried quantity type lowers")

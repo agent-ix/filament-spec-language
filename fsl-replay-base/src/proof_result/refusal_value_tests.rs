@@ -170,7 +170,11 @@ fn plugin_refusal_value_keeps_existing_incomplete_shared_and_inline_failures() {
     for value in [
         TerminalValue::Failed,
         TerminalValue::ToolFailed(ToolFailure::Crash),
-        TerminalValue::Incomplete(IncompleteCause::TimedOut),
+        TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::search_limit(
+                "test.stop", 1, 2,
+            )),
+        }),
     ] {
         let category = value.category();
         let record = TerminalRecord::from_plugin_refusal_value(

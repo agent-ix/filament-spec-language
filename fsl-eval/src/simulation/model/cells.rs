@@ -8,7 +8,7 @@ use ix_trace_rs::implements;
 use super::walk::{absent_rows, rows_of, Row};
 use super::{ModelSimState, ModelSystem};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::footprint::Location;
 use filament_checked::key::DeclarationKey;
 use filament_exact::{StorageBox, Value};
@@ -66,14 +66,14 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the state cannot be walked or the identity
+    /// An [`ExpansionFailure`] when the state cannot be walked or the identity
     /// set exceeds the candidate bound.
     pub(crate) fn attempt_identities(
         &self,
         state: &ModelSimState,
         operation: &OperationRef<'_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelTransition>, ExpansionStop> {
+    ) -> Result<Vec<ModelTransition>, ExpansionFailure> {
         let mut walk = walk_of(self, state, None, ctx)?;
         let absent = absent_rows(self, state, &walk.ctx())?;
         walk.rows.extend(absent);
@@ -97,13 +97,13 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the state cannot be walked.
+    /// An [`ExpansionFailure`] when the state cannot be walked.
     pub(crate) fn cell_of(
         &self,
         state: &ModelSimState,
         location: &Location,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<Cell>, ExpansionStop> {
+    ) -> Result<Option<Cell>, ExpansionFailure> {
         let Location::Field { object, field } = location else {
             return Ok(None);
         };
@@ -134,7 +134,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         location: &Location,
         construct: &super::walk::DiagnosticValueConstructor<'_>,
-    ) -> Result<Option<Cell>, ExpansionStop> {
+    ) -> Result<Option<Cell>, ExpansionFailure> {
         let Location::Field { object, field } = location else {
             return Ok(None);
         };

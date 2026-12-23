@@ -56,7 +56,7 @@ pub(crate) struct EvaluationEnv<'a> {
     /// The last hook call's `Evaluation.losses`, recorded like `location`.
     pub(crate) losses: Vec<filament_semantic_value::loss::LocatedLoss>,
     /// The last hook call's stop record, recorded alongside its location.
-    pub(crate) stop: Option<Box<filament_eval::StopRecord>>,
+    pub(crate) stop: Option<Box<filament_exact::StopRecord>>,
     /// The last hook call's peak live-occurrence count.
     pub(crate) peak_live_occurrences: u64,
     /// The evaluator session bound mirrored by the S6a machine.
@@ -200,6 +200,9 @@ impl super::s6a::ReferenceEvaluation for ValueFunctionFamily {
         match evaluation.outcome {
             filament_eval::FamilyOutcome::Evaluated(outcome) => {
                 Ok(filament_eval::EvalOutcome::Kernel(outcome))
+            }
+            filament_eval::FamilyOutcome::Stopped(record) => {
+                Ok(filament_eval::EvalOutcome::Stopped(record))
             }
             filament_eval::FamilyOutcome::FamilyEvaluated(result) => {
                 Ok(filament_eval::EvalOutcome::Family(result))

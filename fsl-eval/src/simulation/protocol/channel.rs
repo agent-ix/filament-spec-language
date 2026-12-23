@@ -33,7 +33,7 @@ use super::{
     broken, program_stop, undetermined, Bound, Entry, FifoKey, Instance, ProtocolRefusal,
     ProtocolState, ProtocolSystem, QueueKey,
 };
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::model::encode::value_enc;
 use crate::simulation::model::{
     ModelFinding, ModelKeyError, ModelKeyExpansionError, ModelSimState,
@@ -120,26 +120,32 @@ fn resume_delivery_index(pending_next: u64, reserved_next: Option<u64>) -> u64 {
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn package_evaluation_failure(failure: filament_eval::CallFailure) -> ModelKeyExpansionError {
     match failure {
-        filament_eval::CallFailure::Cancelled(_) => crate::simulation::CANCELLED_STOP.into(),
-        filament_eval::CallFailure::Storage { stop, .. } => ExpansionStop::from_stop(stop).into(),
-        filament_eval::CallFailure::Limit(limit) => ExpansionStop {
-            cause: filament_semantic_value::catalog::CatalogCode::new(
-                limit.code(),
-                limit.setting.name(),
-            ),
-            limit: None,
-            allocation_requested: None,
-            kernel: None,
+        filament_eval::CallFailure::Cancelled(cause) => {
+            ExpansionFailure::from_stop(filament_exact::Stop::Cancelled { cause }).into()
         }
-        .into(),
-        failure if failure.category() == filament_semantic_value::catalog::Category::Incomplete => {
-            ExpansionStop {
-                cause: crate::simulation::model::EXHAUSTED,
-                limit: None,
-                allocation_requested: None,
-                kernel: None,
-            }
+        filament_eval::CallFailure::Storage { stop, .. } => {
+            ExpansionFailure::from_stop(stop).into()
+        }
+        filament_eval::CallFailure::Stopped(record) => ExpansionFailure::Stopped(*record).into(),
+        filament_eval::CallFailure::Limit(limit) => {
+            ExpansionFailure::Stopped(fsl_foundation::stop_record::StopRecord::named_limit(
+                fsl_foundation::stop_record::StopCause::SearchLimit,
+                limit.setting.name(),
+                limit.bound,
+                u128::from(limit.actual),
+                match limit.setting {
+                    filament_eval::PrepareSetting::CompileWorkUnits => {
+                        fsl_foundation::stop_record::StopUnit::Count
+                    }
+                    filament_eval::PrepareSetting::CodeBytes => {
+                        fsl_foundation::stop_record::StopUnit::Bytes
+                    }
+                },
+            ))
             .into()
+        }
+        failure if failure.category() == filament_semantic_value::catalog::Category::Incomplete => {
+            ExpansionFailure::fault(crate::simulation::model::EXHAUSTED).into()
         }
         failure => ModelKeyError::Fault(fsl_foundation::diagnostic::FaultEnvelope::with_source(
             filament_semantic_value::catalog::InternalFault::new(
@@ -222,7 +228,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let observation = self.model.observation_of(observed, ctx)?;
                 let payload = payload
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(ModelKeyError::Stopped)?;
+                    .map_err(ModelKeyError::from)?;
                 self.evaluator
                     .evaluate_protocol_slot(
                         body,
@@ -237,7 +243,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 let observation = self.package_observation(observed, ctx)?;
                 let payload = payload
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(ModelKeyError::Stopped)?;
+                    .map_err(ModelKeyError::from)?;
                 let binders = self.package_supplied_binders(
                     [(binder, Some(payload))],
                     &observation,
@@ -976,7 +982,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         node: ProtocolNodeId,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<WaitCause, ExpansionStop> {
+    ) -> Result<WaitCause, ExpansionFailure> {
         let message = self.message(node)?;
         let channel = self.channel_of(node)?;
         let mut budget = self.model.budget();
@@ -1129,7 +1135,7 @@ mod delivery_index_tests {
     use super::{package_evaluation_failure, resume_delivery_index};
     use crate::simulation::model::ModelKeyExpansionError;
     use crate::simulation::protocol::{DeliveryIdentity, MessageOccurrence, ThreadPath};
-    use crate::simulation::{ExpansionStop, CANCELLED_STOP};
+    use crate::simulation::{cancelled_stop, ExpansionFailure};
     use filament_exact::CancelCause;
     use ix_trace_rs::trace;
 
@@ -1155,7 +1161,7 @@ mod delivery_index_tests {
         let ModelKeyExpansionError::Expansion(stop) = package_evaluation_failure(failure) else {
             panic!("cancellation must stay an expansion stop");
         };
-        assert_eq!(stop, CANCELLED_STOP);
+        assert_eq!(stop, cancelled_stop());
     }
 
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
@@ -1169,12 +1175,10 @@ mod delivery_index_tests {
                 requested: filament_exact::Needed::Exact(2),
             }),
         };
-        let ModelKeyExpansionError::Expansion(ExpansionStop { cause, .. }) =
-            package_evaluation_failure(failure)
-        else {
+        let ModelKeyExpansionError::Expansion(stop) = package_evaluation_failure(failure) else {
             panic!("resource failure must stay an expansion stop");
         };
-        assert_eq!(cause.code(), "resource_exhausted");
+        assert_eq!(stop.catalog_code().code(), "resource_exhausted");
     }
 
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
@@ -1185,13 +1189,11 @@ mod delivery_index_tests {
             bound: 8,
             actual: 9,
         });
-        let ModelKeyExpansionError::Expansion(ExpansionStop { cause, .. }) =
-            package_evaluation_failure(failure)
-        else {
+        let ModelKeyExpansionError::Expansion(stop) = package_evaluation_failure(failure) else {
             panic!("package preparation limit must stay an expansion stop");
         };
         assert_eq!(
-            cause,
+            stop.catalog_code(),
             filament_semantic_value::catalog::CatalogCode::new(
                 "stage_limit_exceeded",
                 "prepare.code_bytes",

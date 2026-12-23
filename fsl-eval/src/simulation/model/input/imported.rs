@@ -30,7 +30,9 @@ pub(super) fn state_clauses(
             form: "model-state-clause-declarations",
         },
     );
-    package.state_clause_declarations_in_model(model, keys, &mut preparation).map_err(package_form)
+    package
+        .state_clause_declarations_in_model(model, keys, &mut preparation)
+        .map_err(package_form)
 }
 
 #[implements("FR-940-AC-85")]
@@ -150,9 +152,9 @@ impl PackageModelInput<'_> {
         );
         let preparation = &mut preparation;
         let selecting = preparation.copy_effective(context)?;
-        let resolved = self
-            .operations
-            .resolve(self.world.types(), selecting, name, bounds, storage)?;
+        let resolved =
+            self.operations
+                .resolve(self.world.types(), selecting, name, bounds, storage)?;
         let OperationLookup::Declared {
             declaring,
             operation,

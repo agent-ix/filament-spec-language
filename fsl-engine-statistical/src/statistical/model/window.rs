@@ -3,16 +3,16 @@
 //! run, and each formula and measure is read from its positions by the
 //! reference evaluator (ADR-038 RL-1).
 
+use filament_checked::model::probabilistic::Bound as CheckedBound;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::probabilistic::CheckedTemporalFormula;
+use filament_checked::model::probabilistic::FractionMeasure;
 use filament_checked::model::probabilistic::Weighting;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_checked::model::probabilistic::Bound as CheckedBound;
-use filament_checked::model::probabilistic::FractionMeasure;
 use filament_exact::{Cancel, ObjectReference, Rational, Stop};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
@@ -21,7 +21,7 @@ use fsl_eval::simulation::model::{
     TimedState, TimedSystem, WindowStart,
 };
 use fsl_eval::simulation::{
-    replay_timed_record, ChoicePoint, ExpansionStop, SampleEnd, SampledDisagreement,
+    replay_timed_record, ChoicePoint, ExpansionFailure, SampleEnd, SampledDisagreement,
     SampledReplayRefusal, SampledStep, TimedRecord, TimedReplay,
 };
 use fsl_eval::temporal::{
@@ -40,9 +40,9 @@ use ix_trace_rs::implements;
 
 use super::idle_clock::{activated_reading, monotone, settled_over, Monotone};
 use super::{
-    broken, compares, judged, magnitude, model_key_halt, record_halt, refusal_halt,
-    state_key_halt, storage_limits, timed_point, timed_stop_halt, undecided, Binding, Ended,
-    Measure, MeasureJudge, Reading, Shared, Truths, STORAGE_SETTINGS,
+    broken, compares, judged, magnitude, model_key_halt, record_halt, refusal_halt, state_key_halt,
+    storage_limits, timed_point, timed_stop_halt, undecided, Binding, Ended, Measure, MeasureJudge,
+    Reading, Shared, Truths, STORAGE_SETTINGS,
 };
 use crate::statistical::numbers::Numbers;
 use crate::statistical::{Drawn, NotAFraction, Sample, SampleHalt, TestSubject, UnitFraction};
@@ -129,7 +129,7 @@ struct ClaimStart<'r, 's, 'a> {
     predicate: Option<&'r CheckedPredicate>,
     over: Option<&'r ObjectReference>,
     ctx: EvalContext<'r>,
-    stopped: Option<ExpansionStop>,
+    stopped: Option<ExpansionFailure>,
 }
 
 impl ClaimStart<'_, '_, '_> {
@@ -159,7 +159,8 @@ impl ClaimStart<'_, '_, '_> {
         match value {
             Ok(value) => Some(value),
             Err(stop) => {
-                self.stopped.get_or_insert(ExpansionStop::from_stop(stop));
+                self.stopped
+                    .get_or_insert(ExpansionFailure::from_stop(stop));
                 None
             }
         }
@@ -675,9 +676,7 @@ impl<'s> Shared<'s, '_, '_> {
                 &n,
             )?,
             (_, Some(evaluation)) => Sample::Undefined(evaluation),
-            (MeasureReading::Censored, None) => {
-                judged(judge, None, true, &measure_horizon, &n)?
-            }
+            (MeasureReading::Censored, None) => judged(judge, None, true, &measure_horizon, &n)?,
             (MeasureReading::NotActivated, None) => {
                 judged(judge, None, false, &measure_horizon, &n)?
             }
@@ -873,53 +872,45 @@ impl<'s> Shared<'s, '_, '_> {
                 while weights.len() < run.run.positions().len() {
                     weights.push(n.int(0)?);
                 }
-                timed_weighted_fraction(
-                    &timed,
-                    origin,
-                    &holds,
-                    &weights,
-                    horizon,
-                    &mut self.ctx,
-                )
+                timed_weighted_fraction(&timed, origin, &holds, &weights, horizon, &mut self.ctx)
             }
             Some(Weighting::Delay) => {
                 timed_delay_fraction(&timed, origin, &holds, horizon, &mut self.ctx)
             }
         };
-        let sample = match read.map_err(refusal_halt)? {
-            MeasureReading::Value(value) => match event {
-                Some(bound) => {
-                    Sample::Event(compares(bound, &MeasureValue::Value(value), &n)?)
+        let sample =
+            match read.map_err(refusal_halt)? {
+                MeasureReading::Value(value) => match event {
+                    Some(bound) => Sample::Event(compares(bound, &MeasureValue::Value(value), &n)?),
+                    None => Sample::Fraction(UnitFraction::new(value, &n).map_err(|failure| {
+                        match failure {
+                            NotAFraction::Outside => broken(),
+                            NotAFraction::Stopped(stop) => SampleHalt::from(stop),
+                        }
+                    })?),
+                },
+                MeasureReading::NoWeight => {
+                    let position = run
+                        .run
+                        .positions()
+                        .len()
+                        .checked_sub(1)
+                        .ok_or_else(broken)?;
+                    Sample::Undefined(UndefinedEvaluation {
+                        site: self.site(
+                            &run,
+                            position,
+                            run.run.last().stamp(),
+                            UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
+                        )?,
+                        cause: UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero),
+                    })
                 }
-                None => Sample::Fraction(UnitFraction::new(value, &n).map_err(
-                    |failure| match failure {
-                        NotAFraction::Outside => broken(),
-                        NotAFraction::Stopped(stop) => SampleHalt::from(stop),
-                    },
-                )?),
-            },
-            MeasureReading::NoWeight => {
-                let position = run
-                    .run
-                    .positions()
-                    .len()
-                    .checked_sub(1)
-                    .ok_or_else(broken)?;
-                Sample::Undefined(UndefinedEvaluation {
-                    site: self.site(
-                        &run,
-                        position,
-                        run.run.last().stamp(),
-                        UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
-                    )?,
-                    cause: UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero),
-                })
-            }
-            MeasureReading::Incomplete(record) => return Err(record_halt(&record)),
-            MeasureReading::NotActivated
-            | MeasureReading::Censored
-            | MeasureReading::Pending => return Err(broken()),
-        };
+                MeasureReading::Incomplete(record) => return Err(record_halt(&record)),
+                MeasureReading::NotActivated
+                | MeasureReading::Censored
+                | MeasureReading::Pending => return Err(broken()),
+            };
         Ok(drawn(run, sample))
     }
 
@@ -1476,9 +1467,9 @@ mod idle_tail_tests {
                 };
                 !left || right
             }
-            FormulaNode::Aggregate
-            | FormulaNode::Unary { .. }
-            | FormulaNode::Binary { .. } => return Ok(None),
+            FormulaNode::Aggregate | FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                return Ok(None)
+            }
         };
         Ok(Some(value))
     }
@@ -1522,9 +1513,9 @@ mod idle_tail_tests {
                     _ => !tail,
                 })
             }
-            FormulaNode::Aggregate
-            | FormulaNode::Unary { .. }
-            | FormulaNode::Binary { .. } => Ok(false),
+            FormulaNode::Aggregate | FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                Ok(false)
+            }
         }
     }
 
@@ -1643,23 +1634,7 @@ mod idle_tail_tests {
                 assert_eq!(actual, expected);
             }
             (Err(SampleHalt::Expansion(actual)), Err(SampleHalt::Expansion(expected))) => {
-                let fsl_eval::simulation::ExpansionStop {
-                    cause: actual_cause,
-                    limit: actual_limit,
-                    allocation_requested: actual_allocation,
-                    kernel: _,
-                } = actual;
-                let fsl_eval::simulation::ExpansionStop {
-                    cause: expected_cause,
-                    limit: expected_limit,
-                    allocation_requested: expected_allocation,
-                    kernel: _,
-                } = expected;
-                assert_eq!(actual_cause.code(), expected_cause.code());
-                assert_eq!(actual_cause.cause(), expected_cause.cause());
-                assert_eq!(actual_cause.prefix(), expected_cause.prefix());
-                assert_eq!(actual_limit, expected_limit);
-                assert_eq!(actual_allocation, expected_allocation);
+                assert_eq!(actual, expected);
             }
             _ => panic!("the original reading and complete native halt must agree: {actual:?}, {expected:?}"),
         }

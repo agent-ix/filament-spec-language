@@ -340,7 +340,7 @@ impl CallSiteRefusal {
             Self::AmbiguousOperation { .. } => Code::AmbiguousDeclaration,
             Self::Fault(_) => Code::RuntimeInvariant,
             Self::Stopped(record) => stop_record_catalog(record).0,
-            Self::KernelStop(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
+            Self::KernelStop(stop) => crate::shared_wire::diagnostic::kernel_stop_catalog(stop).0,
         }
     }
 
@@ -365,7 +365,7 @@ impl CallSiteRefusal {
             | Self::Dependency { cause, .. } => *cause,
             Self::Fault(_) => None,
             Self::Stopped(record) => Some(stop_record_catalog(record).1),
-            Self::KernelStop(stop) => Some(crate::shared_wire::diagnostic::stop_catalog(stop).1),
+            Self::KernelStop(stop) => Some(crate::shared_wire::diagnostic::kernel_stop_catalog(stop).1),
         }
     }
 

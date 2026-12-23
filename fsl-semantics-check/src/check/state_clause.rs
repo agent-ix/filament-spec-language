@@ -246,7 +246,10 @@ impl ClauseView<'_> {
         };
         let mut parameters: Vec<(String, ValueType)> = Vec::new();
         for (name, value_type) in self.receiver.iter() {
-            parameters.push(((*name).to_owned(), value_type.checked_copy(bounds, storage)?));
+            parameters.push((
+                (*name).to_owned(),
+                value_type.checked_copy(bounds, storage)?,
+            ));
         }
         let Some(operation) = self.operation else {
             parameters.extend(copy(self.binders)?);
@@ -912,7 +915,10 @@ fn check_clause_typed(
     let mut nodes = input.nodes_used;
     let stopped = |stop: filament_exact::Stop| super::stage_exec::stop_refusal(location, &stop);
     let (parameters, has_result) = form
-        .parameters(super::exact_ops::Exact::new(cx.exec.bounds(), cx.exec.storage()))
+        .parameters(super::exact_ops::Exact::new(
+            cx.exec.bounds(),
+            cx.exec.storage(),
+        ))
         .map_err(stopped)?;
     let mut typer = Typer::new(
         input.scope,
@@ -1227,9 +1233,13 @@ pub(crate) fn record(
                 .iter()
                 .map(|(node, value_type)| (wire(node.clone()), *value_type))
                 .collect();
-            if let ClaimExtent::Unbounded(unbounded) =
-                classify_extent(&wired, types, position_limit, exact.bounds(), exact.storage())?
-            {
+            if let ClaimExtent::Unbounded(unbounded) = classify_extent(
+                &wired,
+                types,
+                position_limit,
+                exact.bounds(),
+                exact.storage(),
+            )? {
                 domains.extend(unbounded.iter().map(|(key, kind)| (key.clone(), kind)));
             }
         }
@@ -1239,7 +1249,13 @@ pub(crate) fn record(
         Some(frame) => {
             let root_types: Vec<&ValueType> =
                 roots.iter().map(|(_, value_type)| *value_type).collect();
-            for ((root, path), kind) in classify_domains(&root_types, types, position_limit, exact.bounds(), exact.storage())? {
+            for ((root, path), kind) in classify_domains(
+                &root_types,
+                types,
+                position_limit,
+                exact.bounds(),
+                exact.storage(),
+            )? {
                 let position = u32::try_from(root).map_err(|_| {
                     ClassifyFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
                         "check.requirements",

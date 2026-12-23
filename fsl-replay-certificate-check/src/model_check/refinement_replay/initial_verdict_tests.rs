@@ -80,9 +80,9 @@ fn initial_native_stop_is_a_stop_never_a_verdict() {
     let cancel = Cancel::new();
     let root = crate::exec_fixture::Root::with_cancel(&cancel);
     cancel.cancel(CancelCause::Deadline);
-    let original = mapping(ClauseOutcome::KernelStopped(Stop::Cancelled {
-        cause: CancelCause::Deadline,
-    }));
+    let original = mapping(ClauseOutcome::KernelStopped(
+        fsl_foundation::stop_record::StopRecord::interruption(CancelCause::Deadline),
+    ));
     let ctx = root.ctx();
     let refusal = initial_verdict(
         StepVerdict::Undetermined(Undetermined::Mapping(original)),

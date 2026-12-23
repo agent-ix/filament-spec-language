@@ -463,12 +463,8 @@ fn a_stop_inside_a_match_conjunct_is_incomplete_never_a_reading() {
     assert!(
         matches!(
             &reading,
-            Err(incomplete) if matches!(
-                incomplete.stop,
-                filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Requested
-                }
-            )
+            Err(incomplete)
+                if incomplete.stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{reading:?}"
     );

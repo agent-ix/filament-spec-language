@@ -242,7 +242,7 @@ fn fold_stored<F: Fold>(
     match fold_reserved(site, root, &mut reservation) {
         Ok(result) => Ok(result),
         Err(_) => Err(match reservation.take_stop() {
-            Some(stop) => ModelKeyError::Stopped(stop).into(),
+            Some(stop) => ModelKeyError::from(stop).into(),
             None => ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN)),
         }),
     }
@@ -476,7 +476,7 @@ pub(super) fn clock_reference_as_object(
     ctx: &EvalContext<'_>,
 ) -> Result<Option<ObjectReference>, ModelKeyExpansionError> {
     let target = fsl_semantics::clock_reference_target(ctx.bounds(), ctx.builder())
-        .map_err(|stop| ModelKeyExpansionError::Key(super::ModelKeyError::Stopped(stop)))?;
+        .map_err(|stop| ModelKeyExpansionError::Key(super::ModelKeyError::from(stop)))?;
     let mut admission = values::Values::new(ctx);
     let converted = admission.clock_as_object(reference, &target);
     match admission.stopped.take() {

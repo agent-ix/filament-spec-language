@@ -18,7 +18,7 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 use super::{walk, ModelStateProvenance, StepEffect};
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::StateKey;
 
 /// A model state and its explicit provenance. Provenance is not part of its key.
@@ -341,7 +341,7 @@ impl ModelSimState {
     pub(super) fn admit_mutation_memo(
         &self,
         policy: &dyn super::key_budget::KeyPolicy,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let memo = KeyMemo::default();
         let bytes = super::retained::arc_allocation(&memo);
         if bytes == usize::MAX {
@@ -416,7 +416,7 @@ impl ModelSimState {
     ///
     /// # Errors
     /// A key-restored state has no initialization or handler provenance.
-    pub fn required_anchor(&self) -> Result<&SelectedAnchor, ExpansionStop> {
+    pub fn required_anchor(&self) -> Result<&SelectedAnchor, ExpansionFailure> {
         self.anchor().ok_or_else(|| {
             walk::stop(CatalogCode::new(
                 "invalid_runtime_input",

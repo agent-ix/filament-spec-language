@@ -244,11 +244,9 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
     .expect("the fixture native construction succeeds");
     assert!(matches!(
         settled.value().native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(1)
     ));
     assert_eq!(settled.label(), ResultLabel::Failed);
     assert_eq!(settled.execution(), Execution::ResourceIncomplete);

@@ -1139,9 +1139,11 @@ mod tests {
                 "stopped",
             ),
             (
-                AdmissionFailure::Stopped(filament_exact::Stop::Cancelled {
-                    cause: CancelCause::Requested,
-                }),
+                AdmissionFailure::Stopped(
+                    fsl_foundation::stop_record::StopRecord::interruption(
+                        CancelCause::Requested,
+                    ),
+                ),
                 "stopped",
             ),
         ] {

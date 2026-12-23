@@ -89,7 +89,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::model::accounting::{
-    ModelNormalizationLimits, NormalizationLimitKind, NormalizationStage, NormalizationStepLimit,
+    ModelNormalizationLimits, NormalizationLimitKind, NormalizationStage, ModelStepLimit,
     NormalizationSteps, NormalizationVisitFailure, StepVisit,
 };
 use crate::model::domain_package::{
@@ -114,7 +114,7 @@ pub use crate::model::refusal::{
 };
 
 /// A refusal FR-150 normalization returns for a real defect (never a
-/// resource limit; see [`NormalizationStepLimit`] for that).
+/// resource limit; see [`ModelStepLimit`] for that).
 ///
 /// filament:canonical
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -319,7 +319,7 @@ pub enum NormalizeOutcome {
     /// ([`Refusals`], L1 finding, PR #228 review).
     Refused(Refusals),
     /// A `ModelNormalizationLimitsV1` counter was exhausted; no effective view.
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The caller's bounds or storage owner stopped normalization:
     /// cancellation, a value limit or the storage bound. Never a verdict.
     Stopped(Stop),
@@ -953,11 +953,11 @@ fn cycle_walk(
         if followed.insert((specific_key, ancestor_key.clone()))
             && u64::try_from(followed.len()).unwrap_or(u64::MAX) > max_steps
         {
-            return Err(Denial::Incomplete(NormalizationStepLimit {
+            return Err(Denial::Incomplete(ModelStepLimit {
                 limit_kind: NormalizationLimitKind::AncestorSteps,
                 limit: max_steps,
                 actual: u128::from(max_steps) + 1,
-            }));
+            }.stop_record()));
         }
         let mut new_path = frame.path.clone();
         new_path.push(ancestor_key.clone());
@@ -3263,11 +3263,11 @@ fn build(
                 visits.cycle_check()?;
                 edges_followed = edges_followed.saturating_add(1);
                 if edges_followed > limits.ancestor_steps {
-                    return Err(Denial::Incomplete(NormalizationStepLimit {
+                    return Err(Denial::Incomplete(ModelStepLimit {
                         limit_kind: NormalizationLimitKind::AncestorSteps,
                         limit: limits.ancestor_steps,
                         actual: u128::from(limits.ancestor_steps) + 1,
-                    }));
+                    }.stop_record()));
                 }
                 visits.fact()?;
             }
@@ -4060,7 +4060,7 @@ fn resolve_redefinition_contest(
 /// stage admits (see the module docs). `From<NormalizationVisitFailure>` lets
 /// `visits.fact()?` and friends propagate a denial directly.
 enum Denial {
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     Refused(Refusals),
     Stopped(Stop),
 }
@@ -4071,9 +4071,9 @@ impl From<Stop> for Denial {
     }
 }
 
-impl From<NormalizationStepLimit> for Denial {
-    fn from(incomplete: NormalizationStepLimit) -> Self {
-        Denial::Incomplete(incomplete)
+impl From<ModelStepLimit> for Denial {
+    fn from(incomplete: ModelStepLimit) -> Self {
+        Denial::Incomplete(incomplete.stop_record())
     }
 }
 

@@ -10,7 +10,7 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreError};
 use fsl_eval::simulation::{
-    Expansion, ExpansionStop, Footprint, InitialStream, OfferedReductions, PackedPayload,
+    Expansion, ExpansionFailure, Footprint, InitialStream, OfferedReductions, PackedPayload,
     TransitionSystem,
 };
 use ix_trace_rs::implements;
@@ -250,7 +250,7 @@ pub trait PropertyComponent<M: TransitionSystem> {
         source: &M::State,
         transition: &ProductTransition<M::TransitionId>,
         target: &M::State,
-    ) -> Result<Vec<Self::State>, ExpansionStop>;
+    ) -> Result<Vec<Self::State>, ExpansionFailure>;
     /// Findings at this position.
     ///
     /// # Errors
@@ -259,7 +259,7 @@ pub trait PropertyComponent<M: TransitionSystem> {
         &self,
         state: &Self::State,
         model: &M::State,
-    ) -> Result<Vec<Self::Finding>, ExpansionStop>;
+    ) -> Result<Vec<Self::Finding>, ExpansionFailure>;
     /// Close a bounded terminal execution with the profile's boundary rule.
     ///
     /// No model step is synthesized. The supplied monitor owns false-extension
@@ -271,7 +271,7 @@ pub trait PropertyComponent<M: TransitionSystem> {
         &self,
         state: &Self::State,
         model: &M::State,
-    ) -> Result<Vec<Self::Finding>, ExpansionStop>;
+    ) -> Result<Vec<Self::Finding>, ExpansionFailure>;
 }
 
 /// The initial states of a product: each model initial state with each
@@ -377,7 +377,7 @@ where
         &self,
         state: &Self::State,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
+    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure> {
         let expansion = self.model.successors(&state.model, ctx)?;
         let mut findings: Vec<_> = expansion
             .findings
@@ -445,7 +445,7 @@ where
         &self,
         transition: &Self::TransitionId,
         ctx: &EvalContext<'_>,
-    ) -> Option<Result<Footprint, ExpansionStop>> {
+    ) -> Option<Result<Footprint, ExpansionFailure>> {
         match transition {
             ProductTransition::Model(transition) => self.model.footprint(transition, ctx),
             ProductTransition::TerminalStutter | ProductTransition::StutterClosure => {
@@ -511,7 +511,7 @@ fn hyper_capture_error(error: HyperReconstructionError) -> ReconstructionError {
         HyperReconstructionError::Encoding(error) => ReconstructionError::Encoding(error),
         HyperReconstructionError::Stopped(stop) => ReconstructionError::Stopped(stop),
         HyperReconstructionError::Restore(ModelRestoreError::Key(ModelKeyError::Stopped(stop))) => {
-            ReconstructionError::Stopped(ExpansionStop::from_stop(stop))
+            ReconstructionError::Stopped(stop.into())
         }
         HyperReconstructionError::Restore(_) => {
             ReconstructionError::Encoding(filament_canonical::Error::Internal {

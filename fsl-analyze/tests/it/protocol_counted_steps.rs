@@ -97,17 +97,13 @@ pub(crate) fn assert_protocol_certificate_fields(
             }
         }
         (
-            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-                limit: al,
-                value: av,
-                required: ar,
-            }),
-            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-                limit: el,
-                value: ev,
-                required: er,
-            }),
-        ) => assert_eq!((al, av, ar), (el, ev, er)),
+            TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop: actual }),
+            TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop: expected }),
+        ) => {
+            assert_eq!(actual.setting, expected.setting);
+            assert_eq!(actual.bound, expected.bound);
+            assert_eq!(actual.needed, expected.needed);
+        }
         (actual, expected) => panic!("checker metadata variants differ: {actual:?}, {expected:?}"),
     }
 }
@@ -439,14 +435,9 @@ fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
     .expect("a low spill ceiling is a typed stopped outcome");
     assert!(matches!(
         outcome,
-        ModelCheckOutcome::Stopped {
-            cause: fsl_replay::IncompleteCause::ResourceExhausted,
-            limit: Some(fsl_replay::ReachedLimit {
-                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
-                value: 32,
-            }),
-            ..
-        }
+        ModelCheckOutcome::Stopped { stop }
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
+            && stop.bound == Some(32)
     ));
 }
 
@@ -2639,10 +2630,8 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
     let value = u64::try_from(certificate.states.len() - 1).expect("a small closure");
     assert_protocol_certificate_fields(
         closure_check_with(&case, "Fill", &letters, certificate, &limits),
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value,
-            required: None,
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(value, None)),
         }),
     );
     match (case

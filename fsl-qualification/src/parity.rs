@@ -280,6 +280,8 @@ pub enum UnbuildableCause {
     RefusedArgument(usize),
     /// A bounded conversion or admission stopped with this kernel cause.
     Stopped(std::sync::Arc<Stop>),
+    /// An admitted observation carries its canonical bounded stop record.
+    StoppedRecord(std::sync::Arc<fsl_foundation::stop_record::StopRecord>),
 }
 
 impl UnbuildableCause {
@@ -304,6 +306,7 @@ impl UnbuildableCause {
             | Self::UndecodableArgument(_)
             | Self::ExtraArgument(_)
             | Self::Stopped(_)
+            | Self::StoppedRecord(_)
             | Self::Fault => false,
         }
     }
@@ -2334,6 +2337,7 @@ fn admit_corpus_object_environment(
         ArgumentStop::Refused => UnbuildableCause::RefusedObservations,
         ArgumentStop::Undecodable | ArgumentStop::Fault => UnbuildableCause::Fault,
         ArgumentStop::Stopped(stop) => UnbuildableCause::Stopped(stop),
+        ArgumentStop::StoppedRecord(stop) => UnbuildableCause::StoppedRecord(stop),
     })
 }
 
@@ -2348,6 +2352,8 @@ enum ArgumentStop {
     Fault,
     /// A bounded kernel operation stopped.
     Stopped(std::sync::Arc<Stop>),
+    /// A direct admission returned its canonical stop record.
+    StoppedRecord(std::sync::Arc<fsl_foundation::stop_record::StopRecord>),
 }
 
 impl ArgumentStop {
@@ -2356,7 +2362,7 @@ impl ArgumentStop {
         match failure {
             AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => Self::Refused,
             AdmissionFailure::Fault(_) => Self::Fault,
-            AdmissionFailure::Stopped(stop) => Self::Stopped(std::sync::Arc::new(stop)),
+            AdmissionFailure::Stopped(stop) => Self::StoppedRecord(std::sync::Arc::new(stop)),
         }
     }
 
@@ -2366,6 +2372,7 @@ impl ArgumentStop {
             Self::Refused => UnbuildableCause::RefusedArgument(position),
             Self::Fault => UnbuildableCause::Fault,
             Self::Stopped(stop) => UnbuildableCause::Stopped(stop),
+            Self::StoppedRecord(stop) => UnbuildableCause::StoppedRecord(stop),
         }
     }
 }

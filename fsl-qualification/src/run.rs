@@ -4,7 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
-use filament_exact::{Bounds, Cancel, Integer, StorageBudget, StorageClass, Value};
+use filament_exact::{Bounds, Cancel, CancelCause, Integer, Stop, StorageBudget, StorageClass, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
@@ -20,6 +20,7 @@ use fsl_eval::execution::{
 };
 use fsl_eval::simulation::model::PopulationUniverse;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::QualifiedName;
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_replay::spine::{
@@ -29,7 +30,7 @@ use fsl_replay::spine::{
 };
 use fsl_replay::{
     IncompleteCause, ObjectEnvironment, Operation, OutcomeDocument, OutcomeItem, OutcomeItemError,
-    TerminalRecord,
+    TerminalRecord, TerminalValue,
 };
 use fsl_route::request::ExtentClassification;
 use fsl_route::routing::RouteDisposition;
@@ -992,15 +993,25 @@ fn run_prove(
 fn plugin_record(settlement: PluginSettlement) -> TerminalRecord {
     let index = RequestIndex::new(0);
     let backend = BackendId::new("fsl.test-plugin");
-    match settlement {
-        PluginSettlement::TimedOut => {
-            TerminalRecord::incomplete(index, backend, IncompleteCause::TimedOut)
+    let cause = match settlement {
+        PluginSettlement::TimedOut => CancelCause::Deadline,
+        PluginSettlement::Cancelled(source) => source,
+        PluginSettlement::Failed(failure) => {
+            return TerminalRecord::tool_failed(index, backend, failure);
         }
-        PluginSettlement::Cancelled(source) => {
-            TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
-        }
-        PluginSettlement::Failed(failure) => TerminalRecord::tool_failed(index, backend, failure),
-    }
+    };
+    let stop = StopRecord::from_kernel(
+        Stop::Cancelled { cause },
+        fsl_foundation::setting::Setting::StorageBuilderBytes.name(),
+    )
+    .expect("a deadline or cancellation is an FR-286 stop");
+    TerminalRecord::incomplete(
+        index,
+        backend,
+        IncompleteCause::Stopped {
+            stop: Box::new(stop),
+        },
+    )
 }
 
 #[cfg(test)]

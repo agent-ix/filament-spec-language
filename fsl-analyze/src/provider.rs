@@ -61,8 +61,8 @@ pub struct ProviderResults {
     pub counterexamples: Vec<ItemCounterexample>,
     /// Diagnostics admitted from provider results, associated with their item indices.
     pub diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
-    /// A raw kernel stop that made the whole provider run incomplete.
-    pub stopped: Option<filament_exact::Stop>,
+    /// The canonical stop record that made the whole provider run incomplete.
+    pub stopped: Option<fsl_foundation::stop_record::StopRecord>,
     /// One request-scoped output owner shared by repeated document projections.
     output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
     /// The caller-bounded context used by later item and document projection.
@@ -171,16 +171,12 @@ impl ProviderResults {
 
 /// The incomplete verdict corresponding to the caller's stopped route.
 fn incomplete_stop(stop: filament_exact::Stop) -> fsl_replay::IncompleteCause {
-    match stop {
-        filament_exact::Stop::Cancelled {
-            cause: filament_exact::CancelCause::Deadline,
-        } => fsl_replay::IncompleteCause::TimedOut,
-        filament_exact::Stop::Cancelled { cause } => {
-            fsl_replay::IncompleteCause::Cancelled { source: cause }
-        }
-        filament_exact::Stop::ValueLimit { .. }
-        | filament_exact::Stop::Semantic(_)
-        | filament_exact::Stop::Physical(_) => fsl_replay::IncompleteCause::ResourceExhausted,
+    match fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+    ) {
+        Ok(stop) => fsl_replay::IncompleteCause::Stopped { stop: Box::new(stop) },
+        Err(_) => fsl_replay::IncompleteCause::ResourceExhausted,
     }
 }
 
@@ -195,6 +191,11 @@ fn stop_catalog(stop: &filament_exact::Stop) -> CatalogCode {
             CatalogCode::new("resource_exhausted", "insufficient-next-charge")
         }
     }
+}
+
+fn record_stop_catalog(stop: &fsl_foundation::stop_record::StopRecord) -> CatalogCode {
+    let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(stop);
+    CatalogCode::new(code.as_str(), cause)
 }
 
 /// Run the caller's negotiated items over its checked package, source bytes
@@ -250,15 +251,19 @@ pub fn run(
         }
         Err(failure) => {
             let stopped_before_item_run = match &failure {
-                StageFailure::Stopped(stop)
-                | StageFailure::Refused(
-                    AnalyzeRefusal::Binding(
-                        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                StageFailure::Stopped(stop) => {
+                    fsl_foundation::stop_record::StopRecord::from_kernel(
+                        stop.clone(),
+                        "provider.stage",
                     )
-                    | AnalyzeRefusal::Document(
-                        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-                    ),
-                ) => Some(stop.clone()),
+                    .ok()
+                }
+                StageFailure::Refused(AnalyzeRefusal::Binding(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                ))
+                | StageFailure::Refused(AnalyzeRefusal::Document(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                )) => Some(stop.clone()),
                 _ => None,
             };
             if let Some(stop) = stopped_before_item_run {
@@ -268,16 +273,16 @@ pub fn run(
                         Some(backend) => TerminalRecord::incomplete(
                             item.item.request_index,
                             backend,
-                            incomplete_stop(stop.clone()),
+                            crate::analyze::stop_cause(&stop),
                         ),
                         None => TerminalRecord::disposition_declined(
                             item.item.request_index,
                             ProofRefusalCause::IncompleteInput,
                             DeclineCode::Fsl(
-                                Code::from_code(stop_catalog(&stop).code())
+                                    Code::from_code(record_stop_catalog(&stop).code())
                                     .unwrap_or(Code::RuntimeInvariant),
                             ),
-                            stop_catalog(&stop),
+                            record_stop_catalog(&stop),
                         ),
                     })
                     .collect();
@@ -337,7 +342,7 @@ pub fn run(
                     }
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => (
                         Some(ProofRefusalCause::IncompleteInput),
-                        stop_catalog(&stop),
+                        record_stop_catalog(&stop),
                         None,
                     ),
                 },
@@ -3222,19 +3227,24 @@ pub(crate) fn settle_items(
             exec.builder(),
         ) {
             Ok(induction) => induction,
-            Err(stop) => {
-                let cause = incomplete_stop(stop);
+            Err(fsl_eval::simulation::ExpansionFailure::Stopped(stop)) => {
                 for index in indices {
-                    let cause = match &cause {
-                        fsl_replay::IncompleteCause::TimedOut => {
-                            fsl_replay::IncompleteCause::TimedOut
+                    settled.insert(index, Err(Refusal::Incomplete(crate::analyze::stop_cause(&stop))));
+                }
+                continue;
+            }
+            Err(failure) => {
+                for index in indices {
+                    let refusal = match &failure {
+                        fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                            Refusal::Allocation { requested: *requested_bytes, location: None }
                         }
-                        fsl_replay::IncompleteCause::Cancelled { source } => {
-                            fsl_replay::IncompleteCause::Cancelled { source: *source }
+                        fsl_eval::simulation::ExpansionFailure::Fault(code) => Refusal::Failed(*code),
+                        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                            Refusal::Incomplete(crate::analyze::stop_cause(record))
                         }
-                        _ => fsl_replay::IncompleteCause::ResourceExhausted,
                     };
-                    settled.insert(index, Err(Refusal::Incomplete(cause)));
+                    settled.insert(index, Err(refusal));
                 }
                 continue;
             }
@@ -3444,9 +3454,7 @@ pub(crate) fn finish(
             _,
         ) => return Ok(EngineReport::Refused(Refusal::Failed(fault.catalog_code()))),
         ProviderSelection::Value(Err(ValueCheckSelection::Stopped(stop)), _) => {
-            return Ok(EngineReport::Refused(Refusal::Incomplete(incomplete_stop(
-                stop,
-            ))));
+            return Ok(EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&stop))));
         }
         // A contract and a composition have no value target to replay a
         // counterexample at: a `refuted` verdict is never accepted for them.
@@ -3621,7 +3629,7 @@ fn scalar_smt_inconclusive_record(
         ScalarQueryInconclusiveCause::Cancelled(source)
         | ScalarQueryInconclusiveCause::Stopped(
             fsl_replay_base::outcome::label::Stop::Cancelled(source),
-        ) => TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
+        ) => TerminalRecord::incomplete(index, backend, crate::analyze::interrupted_cause(source)),
         ScalarQueryInconclusiveCause::Stopped(fsl_replay_base::outcome::label::Stop::Stopped(
             record,
         )) => TerminalRecord::incomplete(index, backend, crate::analyze::stop_cause(&record)),
@@ -3639,7 +3647,7 @@ fn scalar_smt_inconclusive_record(
             TerminalRecord::tool_failed(index, backend, fsl_replay::ToolFailure::Crash)
         }
         ScalarQueryInconclusiveCause::Solver(SolverStatus::StoppedAtWallClockLimit) => {
-            TerminalRecord::incomplete(index, backend, IncompleteCause::TimedOut)
+            TerminalRecord::incomplete(index, backend, crate::analyze::interrupted_cause(filament_exact::CancelCause::Deadline))
         }
         ScalarQueryInconclusiveCause::Solver(
             SolverStatus::StoppedAtInputLimit | SolverStatus::StoppedAtOutputLimit,
@@ -3648,9 +3656,7 @@ fn scalar_smt_inconclusive_record(
             TerminalRecord::incomplete(
                 index,
                 backend,
-                IncompleteCause::Cancelled {
-                    source: filament_exact::CancelCause::Requested,
-                },
+                crate::analyze::interrupted_cause(filament_exact::CancelCause::Requested),
             )
         }
         ScalarQueryInconclusiveCause::Solver(SolverStatus::Sat | SolverStatus::Unsat) => {
@@ -4004,7 +4010,7 @@ pub(crate) fn settle_record(
         ),
         ProviderReport::Failed(cause) => (TerminalRecord::tool_failed(index, backend, cause), None),
         ProviderReport::TimedOut => (
-            TerminalRecord::incomplete(index, backend, fsl_replay::IncompleteCause::TimedOut),
+            TerminalRecord::incomplete(index, backend, crate::analyze::interrupted_cause(filament_exact::CancelCause::Deadline)),
             None,
         ),
         ProviderReport::Replayed(report) => {

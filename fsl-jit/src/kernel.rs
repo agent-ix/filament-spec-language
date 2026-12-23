@@ -7,7 +7,8 @@
 //! the operation (see [`KernelState::dispatch`]).
 
 use filament_checked::node::Visit;
-use filament_eval::{FrameRecord, StopRecord};
+use filament_eval::FrameRecord;
+use filament_exact::StopRecord;
 use filament_exact::{
     evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic,
     evaluate_native_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers,
@@ -390,8 +391,8 @@ impl<'a, 'e> KernelState<'a, 'e> {
     }
 
     /// The record of a stop arising now: the frame stack and the step.
-    pub(crate) fn stop_record(&self) -> Box<StopRecord> {
-        Box::new(self.exec.stop_record(None))
+    pub(crate) fn stop_record(&self, stop: Stop) -> Option<Box<StopRecord>> {
+        self.exec.stop_record(stop, None).map(Box::new)
     }
 
     /// Retain `value` in the call-local table and return its register handle.

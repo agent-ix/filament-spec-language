@@ -585,10 +585,10 @@ fn source_policy_key_encoding_reports_the_original_cancel_cause() {
         let bounds = crate::support::route::cancelled(cause);
         let ctx = crate::support::route::root(&bounds);
         assert!(
-            matches!(policy.encode(&contexts, &[state], &ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+            matches!(policy.encode(&contexts, &[state], &ctx), Err(PolicyStateError::Stopped(record)) if record.cause == match cause { CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled, CancelCause::Deadline => fsl_foundation::stop_record::StopCause::Deadline })
         );
         assert!(
-            matches!(policy.admit(&contexts, &expected, &ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+            matches!(policy.admit(&contexts, &expected, &ctx), Err(PolicyStateError::Stopped(record)) if record.cause == match cause { CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled, CancelCause::Deadline => fsl_foundation::stop_record::StopCause::Deadline })
         );
     }
 }
@@ -609,7 +609,7 @@ fn source_policy_comparisons_order_by_prefix_and_report_the_original_cancellatio
         let bounds = crate::support::route::cancelled(cause);
         let ctx = crate::support::route::root(&bounds);
         assert!(
-            matches!(StepPolicy::compare_states(&left, &right, &ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+            matches!(StepPolicy::compare_states(&left, &right, &ctx), Err(PolicyStateError::Stopped(record)) if record.cause == match cause { CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled, CancelCause::Deadline => fsl_foundation::stop_record::StopCause::Deadline })
         );
     }
 }
@@ -860,7 +860,7 @@ fn compact_source_monitors_report_the_original_cancellation() {
                 let bounds = crate::support::route::cancelled(cause);
                 let mut ctx = crate::support::route::root(&bounds);
                 assert!(
-                    matches!(run(&mut ctx), Err(PolicyStateError::Cancelled(actual)) if actual == cause)
+                    matches!(run(&mut ctx), Err(PolicyStateError::Stopped(record)) if record.cause == match cause { CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled, CancelCause::Deadline => fsl_foundation::stop_record::StopCause::Deadline })
                 );
             }
         }

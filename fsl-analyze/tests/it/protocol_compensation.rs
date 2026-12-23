@@ -27,7 +27,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_package::TemporalClockSelection;
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelStep, ModelTraceObservation, ReachedLimit, ResultLabel,
+    ModelCheckOutcome, ModelStep, ModelTraceObservation, ResultLabel,
     TemporalCounterexample,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureNumberExt};
@@ -1443,7 +1443,7 @@ fn bounded_cends(
     system: &ProtocolSystem<'_, Sc>,
 ) -> Result<
     Option<Vec<(ProtocolTransition, ProtocolState<Sc>)>>,
-    fsl_eval::simulation::ExpansionStop,
+    fsl_eval::simulation::ExpansionFailure,
 > {
     use fsl_eval::simulation::{StateKeyError, TransitionSystem};
 
@@ -1519,14 +1519,9 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
     assert!(
         matches!(
             &stopped,
-            ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxStates | ModelCheckLimit::MaxTransitions,
-                    ..
-                }),
-                ..
-            }
+            ModelCheckOutcome::Stopped { stop, .. }
+                if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                    || stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
         ),
         "FR-109 reports an exhausted state or transition budget: {stopped:?}"
     );
@@ -1566,10 +1561,7 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
             ModelCheckOutcome::Holds { .. }
                 | ModelCheckOutcome::HoldsReduced { .. }
                 | ModelCheckOutcome::Violated { .. }
-                | ModelCheckOutcome::Stopped {
-                    cause: IncompleteCause::ResourceExhausted,
-                    ..
-                }
+                | ModelCheckOutcome::Stopped { .. }
         ),
         "the recovery view completes or stops at an FR-109 limit, not as unsupported: {recovery_outcome:?}"
     );

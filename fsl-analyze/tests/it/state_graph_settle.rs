@@ -31,7 +31,7 @@ use fsl_replay::{
     ClauseHyperIdentity, ClauseIdentity, ClauseRootRefusal, DisagreementCause, Execution,
     GraphEvidence, GraphReplayResult, GraphReplaySettlement, GraphWitness, IncompleteCause,
     InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelPath, OpenCause, ProofBasis,
-    ReachedLimit, ReplayResultVerdict, ResultLabel, RunEnd, SettlementBasis, StateGraphCertificate,
+    ReplayResultVerdict, ResultLabel, RunEnd, SettlementBasis, StateGraphCertificate,
     StateGraphIdentity, StateGraphInstanceOutcome, StateGraphMethod, StateGraphOutcome,
     StateGraphPropertyForm, StateGraphRecord, StateGraphSettlementContext, TerminalValue, Truth,
     WitnessPath, WitnessSource, DEFAULT_WITNESS_SEED, EXPLICIT_STATE,
@@ -1004,13 +1004,7 @@ fn state_graph_worker_counts_preserve_ordered_results() {
     assert_eq!(limited.graph.edges.len(), 2);
     crate::state_graph::assert_end_fields(
         &(limited.graph.end),
-        &(RunEnd::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: 3,
-            }),
-        }),
+        &(RunEnd::Stopped(ModelCheckLimit::MaxStates.stop_record(3, None))),
         &mut graph_output_owner,
     );
     let not_expanded: Vec<_> = limited
@@ -1942,10 +1936,8 @@ fn altered_rank_certificates_never_settle_proved() {
     let stopped = settled(stopped_candidate, limits);
     crate::state_graph::assert_terminal_fields(
         stopped.value(),
-        &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2,
-            required: None,
+        &(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(2, None)),
         })),
         &mut graph_output_owner,
     );
@@ -1964,10 +1956,10 @@ fn altered_rank_certificates_never_settle_proved() {
         )
     );
     assert_eq!(stopped.value().category(), Category::Incomplete);
-    let reached = stopped.limit_reached().expect("the record names its limit");
+    let reached = stopped.stop().expect("the record names its stop");
     assert_eq!(
-        (reached.limit.setting(), reached.value),
-        ("model_check.max_states", 2)
+        (reached.setting, reached.bound),
+        (Some("model_check.max_states"), Some(2))
     );
 }
 
@@ -2183,10 +2175,7 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
         crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
 
     let world = config_world(REACHES_TWO, &[(0, 0)]);
-    let reached = ReachedLimit {
-        limit: ModelCheckLimit::MaxStates,
-        value: 2,
-    };
+    let reached = ModelCheckLimit::MaxStates.stop_record(2, None);
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 2;
     let mut result = run(
@@ -2226,14 +2215,11 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
             Truth::Pending
         )
     );
-    assert_eq!(record.limit_reached(), Some(reached));
+    assert_eq!(record.stop().and_then(|stop| stop.setting), reached.setting);
     match record.end() {
         Some(actual) => crate::state_graph::assert_end_fields(
             actual,
-            &RunEnd::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(reached),
-            },
+            &RunEnd::Stopped(reached.clone()),
             &mut graph_output_owner,
         ),
         None => panic!("the sampled witnesses retain their stopped end"),
@@ -2260,10 +2246,8 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
     );
     crate::state_graph::assert_terminal_fields(
         record.value(),
-        &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2,
-            required: None,
+        &(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(reached.clone()),
         })),
         &mut graph_output_owner,
     );
@@ -2271,7 +2255,7 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
         (record.label(), record.execution()),
         (ResultLabel::Failed, Execution::ResourceIncomplete)
     );
-    assert_eq!(record.limit_reached(), Some(reached));
+    assert_eq!(record.stop().and_then(|stop| stop.setting), reached.setting);
 }
 
 /// Assert `record` settles `refuted` on `basis`, category violation.
@@ -2490,7 +2474,7 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
             Truth::Pending
         )
     );
-    assert_eq!((bound.max_depth(), bound.limit_reached()), (Some(3), None));
+    assert_eq!((bound.max_depth(), bound.stop().map(|stop| stop.setting)), (Some(3), None));
     assert_eq!(bound.limits(), &no_samples().used());
 
     let world = config_world(REACHES_TWO, &[(0, 0)]);
@@ -2510,17 +2494,13 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
     );
     crate::state_graph::assert_terminal_fields(
         stopped.value(),
-        &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2,
-            required: None,
+        &(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(2, None)),
         })),
         &mut graph_output_owner,
     );
     assert_eq!(
-        stopped
-            .limit_reached()
-            .map(|reached| reached.limit.setting()),
+        stopped.stop().and_then(|stop| stop.setting),
         Some("model_check.max_states")
     );
 
@@ -2679,13 +2659,7 @@ fn a_one_byte_retention_allowance_stops_a_state_graph_before_its_first_successor
     let stopped = run_with(Some(1), &mut graph_output_owner);
     crate::state_graph::assert_end_fields(
         &(stopped.graph.end),
-        &(RunEnd::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::AnalysisRetainedBytes,
-                value: 1,
-            }),
-        }),
+        &(RunEnd::Stopped(ModelCheckLimit::AnalysisRetainedBytes.stop_record(1, None))),
         &mut graph_output_owner,
     );
     assert_eq!(stopped.graph.nodes.len(), 1, "only the one initial state");
@@ -2815,7 +2789,7 @@ fn a_claim_with_no_instances_settles_no_instance_without_exploration() {
     assert_eq!(record.truth(), Truth::Pending);
     assert_eq!(record.basis(), SettlementBasis::Unsettled);
     assert_eq!(record.execution(), Execution::Completed);
-    assert_eq!(record.limit_reached(), None);
+    assert_eq!(record.stop(), None);
     assert_eq!(record.value().category(), Category::Inconclusive);
     assert_eq!(record.method(), EXPLICIT_STATE);
     assert_eq!(record.seed(), DEFAULT_WITNESS_SEED);
@@ -3421,8 +3395,10 @@ fn a_cancelled_request_settles_incomplete_before_any_replay() {
     );
     crate::state_graph::assert_terminal_fields(
         record.value(),
-        &(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
+        &(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                CancelCause::Requested,
+            )),
         })),
         &mut graph_output_owner,
     );
@@ -3650,19 +3626,14 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
     let record = settle_under(size - 1);
     crate::state_graph::assert_terminal_fields(
         record.value(),
-        &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::I2InputBytes,
-            value: (size - 1) as u64,
-            required: None,
+        &(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::I2InputBytes.stop_record((size - 1) as u64, None)),
         })),
         &mut graph_output_owner,
     );
     assert_eq!(
-        record.limit_reached(),
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::I2InputBytes,
-            value: (size - 1) as u64,
-        })
+        record.stop().map(|stop| (stop.setting, stop.bound)),
+        Some((Some(ModelCheckLimit::I2InputBytes.setting()), Some((size - 1) as u64)))
     );
     assert_eq!(ModelCheckLimit::I2InputBytes.setting(), "i2.input_bytes");
 }

@@ -7,7 +7,7 @@ use fsl_semantics::model::observation::{AdmittedValueOrigins, OperationContractO
 use ix_trace_rs::implements;
 
 use super::super::diagnostic_frames;
-use super::{operation_conjunction, Conjunction, ExpansionStop, Row, Walk};
+use super::{operation_conjunction, Conjunction, ExpansionFailure, Row, Walk};
 use crate::value::OperationClause;
 
 #[implements("FR-940-AC-85", "FR-120-AC-2")]
@@ -19,7 +19,7 @@ pub(in super::super) fn requires(
     population: Option<&NodeKey>,
     value_origins: AdmittedValueOrigins,
     ordinary: Conjunction,
-) -> Result<Conjunction, ExpansionStop> {
+) -> Result<Conjunction, ExpansionFailure> {
     if clauses.is_empty() {
         return Ok(ordinary);
     }
@@ -48,7 +48,7 @@ pub(in super::super) fn requires(
                 let ctx = walk.ctx();
                 let mut parameters = Vec::new();
                 parameters.try_reserve_exact(args.len()).map_err(|_| {
-                    ExpansionStop::from_stop(filament_exact::Stop::Physical(
+                    ExpansionFailure::from_stop(filament_exact::Stop::Physical(
                         filament_exact::PhysicalStop::Allocation {
                             requested_bytes: args
                                 .len()
@@ -61,7 +61,7 @@ pub(in super::super) fn requires(
                         name.clone(),
                         value
                             .checked_copy(ctx.bounds(), ctx.builder())
-                            .map_err(ExpansionStop::from_stop)?,
+                            .map_err(ExpansionFailure::from_stop)?,
                     ));
                 }
                 parameters

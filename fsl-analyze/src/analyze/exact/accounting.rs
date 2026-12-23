@@ -145,27 +145,16 @@ pub(super) fn stopped(capture: &mut Capture, report: &EngineReport) {
         EngineReport::Refused(Refusal::Incomplete(cause)) => Some(cause),
         _ => None,
     };
-    if let Some(IncompleteCause::LimitReached { limit, value, .. }) = cause {
-        if !matches!(
-            limit,
-            ModelCheckLimit::ExactProbMaxStates
-                | ModelCheckLimit::ExactProbMaxTransitions
-                | ModelCheckLimit::ExactProbMaxAutomatonStates
-                | ModelCheckLimit::ExactProbMaxIterations
-                | ModelCheckLimit::ExactProbMaxPrecisionBits
-                | ModelCheckLimit::ExactProbMaxRationalBits
-                | ModelCheckLimit::ExactProbMaxPolicyIterations
-                | ModelCheckLimit::ExactProbMaxWitnessPaths
-                | ModelCheckLimit::ExactProbMaxClocks
-                | ModelCheckLimit::ExactProbMaxClockScale
-                | ModelCheckLimit::ExactProbMaxClockCap
-                | ModelCheckLimit::MaxCandidates
-        ) {
+    if let Some(IncompleteCause::Stopped { stop }) = cause {
+        let Some(setting) = stop.setting else {
+            return;
+        };
+        if !setting.starts_with("exact_prob.") && setting != "expansion.max_candidates" {
             return;
         }
         update(capture, |record| {
-            if record.configured_limit(limit.as_str()) == Some(*value) {
-                record.mark_reached(limit.as_str())?;
+            if record.configured_limit(setting) == stop.bound {
+                record.mark_reached(setting)?;
             }
             Ok(())
         });
@@ -403,12 +392,12 @@ mod tests {
         );
         let auxiliary = crate::zone_check::ZoneCheckLimits::default();
         assert_eq!(auxiliary.max_automaton_states, 1_048_576);
-        let stopped_report =
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ZoneMaxAutomatonStates,
-                value: auxiliary.max_automaton_states,
-                required: None,
-            }));
+        let stopped_report = EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(
+                ModelCheckLimit::ZoneMaxAutomatonStates
+                    .stop_record(auxiliary.max_automaton_states, None),
+            ),
+        }));
         stopped(&mut capture, &stopped_report);
         let mut equal: Capture =
             AccountingRecord::new(RequestIndex::new(8), AccountingSettlement::Result);

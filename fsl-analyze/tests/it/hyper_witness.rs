@@ -28,7 +28,7 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::{
     HyperCounterexampleKind, HyperLocus, HyperOutcome, HyperStep, IncompleteCause,
     InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelTraceObservation, ModelTraceRefusal,
-    ModelTraceSettlement, ModelTraceValue, ReachedLimit, ReplayRefusal, TerminalValue,
+    ModelTraceSettlement, ModelTraceValue, ReplayRefusal, TerminalValue,
     UndecidedCause, DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WITNESS_SET,
 };
 use ix_trace_rs::trace;
@@ -296,7 +296,7 @@ fn a_witness_set_over_its_budget_stops_the_run() {
     let none = witness_budget(0);
     assert!(matches!(run(&world, none), HyperOutcome::Stopped {
         cause: IncompleteCause::ResourceExhausted,
-        limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxWitnessSet, value: 0 }),
+        stop: fsl_replay::ModelCheckLimit::MaxWitnessSet.stop_record(0, None),
         count: Some(1), stats, ..
     } if stats == fsl_replay::RunStats::default()));
     let default = refuted(run(&world, ModelCheckLimits::default()));
@@ -785,12 +785,10 @@ fn max_witness_set_stops_the_leaky_run_at_zero_and_completes_it_at_one() {
     };
     assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxWitnessSet,
-            value: 0
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxWitnessSet.setting())
     );
+    assert_eq!(stop.bound, Some(0));
     assert_eq!(count, Some(1));
 
     let one = witness_budget(1);
@@ -808,29 +806,25 @@ fn max_witness_set_stops_the_leaky_run_at_zero_and_completes_it_at_one() {
 fn the_budget_counts_the_members_of_one_set() {
     let world = World::new(Vault::Secure, false, &STARTS, TWO_EXISTENTIAL);
     let one = witness_budget(1);
-    let HyperOutcome::Stopped { limit, count, .. } = run(&world, one) else {
+    let HyperOutcome::Stopped { stop, count, .. } = run(&world, one) else {
         panic!("expected the run to stop");
     };
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxWitnessSet,
-            value: 1
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxWitnessSet.setting())
     );
+    assert_eq!(stop.bound, Some(1));
     assert_eq!(count, Some(2));
 
     let two = witness_budget(2);
-    let HyperOutcome::Stopped { limit, count, .. } = run(&world, two) else {
+    let HyperOutcome::Stopped { stop, count, .. } = run(&world, two) else {
         panic!("expected the run to stop");
     };
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxWitnessSet,
-            value: 2
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxWitnessSet.setting())
     );
+    assert_eq!(stop.bound, Some(2));
     assert_eq!(count, Some(3));
 
     let four = witness_budget(4);
@@ -979,16 +973,14 @@ fn the_safety_automaton_stops_at_max_automaton_states() {
         max_automaton_states: 1,
         ..ModelCheckLimits::default()
     };
-    let HyperOutcome::Stopped { limit, count, .. } = run(&leaky(), limits) else {
+    let HyperOutcome::Stopped { stop, count, .. } = run(&leaky(), limits) else {
         panic!("expected the automaton to stop the run");
     };
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxAutomatonStates,
-            value: 1
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxAutomatonStates.setting())
     );
+    assert_eq!(stop.bound, Some(1));
     assert_eq!(count, None);
 }
 

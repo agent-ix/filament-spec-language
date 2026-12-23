@@ -439,11 +439,16 @@ pub fn stop_record_catalog(
     }
 }
 
-/// Classify a kernel stop: a cancellation or deadline is `cancelled`, a value
-/// limit or storage bound is an exhausted resource, an allocator or layout
-/// failure keeps its physical cause, and a semantic stop is a broken invariant.
+/// Classify the canonical stop record retained by a refusal.
 #[must_use]
-pub fn stop_catalog(stop: &filament_exact::Stop) -> (Code, &'static str) {
+pub fn stop_catalog(record: &fsl_foundation::stop_record::StopRecord) -> (Code, &'static str) {
+    stop_record_catalog(record)
+}
+
+/// Catalog classification for a kernel failure that has not become a
+/// portable stop record, such as allocator or semantic failures.
+#[must_use]
+pub fn kernel_stop_catalog(stop: &filament_exact::Stop) -> (Code, &'static str) {
     use filament_exact::{PhysicalStop, Stop};
     match stop {
         Stop::Cancelled { .. } => (Code::Cancelled, "cancelled"),

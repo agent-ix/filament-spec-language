@@ -207,14 +207,9 @@ fn a_holds_read_of_a_capture_is_refused_before_exploration() {
         assert!(
             matches!(
                 outcome,
-                ModelCheckOutcome::Stopped {
-                    cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                    limit: Some(fsl_replay::ReachedLimit {
-                        limit: fsl_replay::ModelCheckLimit::MaxStates,
-                        value: 0,
-                    }),
-                    ..
-                }
+                ModelCheckOutcome::Stopped { stop, .. }
+                    if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxStates.setting())
+                        && stop.bound == Some(0)
             ),
             "{outcome:?} for {formula}"
         );

@@ -1596,10 +1596,8 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
             .terminal()
             .expect("the state-limited item settles")
             .value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxStates,
-            ..
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
     ));
     assert!(partial_single_record.probabilistic_counterexample.is_none());
 
@@ -2006,9 +2004,8 @@ fn native_probability_reward_admission_cancellation_keeps_its_cause() {
         let terminal = records[0].terminal().expect("native cancellation settles");
         assert!(matches!(
             &(terminal.value()),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
         let wire = fsl_replay::outcome::OutcomeItem::wire_from_terminal_using(
             terminal,
@@ -3398,9 +3395,8 @@ fn on_each_statistical_cancellation_keeps_its_cause() {
     let terminal = records[0].terminal().expect("cancellation settles");
     assert!(matches!(
         &(terminal.value()),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 

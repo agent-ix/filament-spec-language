@@ -17,7 +17,7 @@ use fsl_analyze::model_check::{RetainedTransitionSystem, StateRebuildError};
 use fsl_engine_kernel::model_check::graph::ReconstructionError;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    Expansion, ExpansionStop, ExplorationLimits, Footprint, InitialStream, Limit, Location,
+    Expansion, ExpansionFailure, ExplorationLimits, Footprint, InitialStream, Limit, Location,
     OfferedReductions, Outcome, Plain, TransitionSystem,
 };
 use ix_trace_rs::trace;
@@ -73,10 +73,10 @@ impl TransitionSystem for Model {
         &self,
         state: &usize,
         _ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<String, usize, usize>, ExpansionStop> {
+    ) -> Result<Expansion<String, usize, usize>, ExpansionFailure> {
         self.expansions.fetch_add(1, Ordering::SeqCst);
         if self.stop == Some(*state) {
-            return Err(ExpansionStop::allocation(1));
+            return Err(ExpansionFailure::allocation(1));
         }
         Ok(Expansion {
             successors: self.edges.get(state).cloned().unwrap_or_default(),
@@ -96,7 +96,7 @@ impl TransitionSystem for Model {
         &self,
         transition: &String,
         _ctx: &EvalContext<'_>,
-    ) -> Option<Result<Footprint, ExpansionStop>> {
+    ) -> Option<Result<Footprint, ExpansionFailure>> {
         let written = Location::AnyField {
             field: DeclarationKey {
                 package: "toy".to_owned(),
@@ -518,9 +518,9 @@ impl PropertyComponent<Model> for Property {
         _source: &usize,
         _transition: &ProductTransition<String>,
         target: &usize,
-    ) -> Result<Vec<u8>, ExpansionStop> {
+    ) -> Result<Vec<u8>, ExpansionFailure> {
         if self.stop {
-            return Err(ExpansionStop::allocation(1));
+            return Err(ExpansionFailure::allocation(1));
         }
         Ok(match (*state, target % 3 == 2) {
             (0, false) => vec![1, 0],
@@ -529,14 +529,14 @@ impl PropertyComponent<Model> for Property {
             (_, true) => vec![],
         })
     }
-    fn findings(&self, state: &u8, _model: &usize) -> Result<Vec<&'static str>, ExpansionStop> {
+    fn findings(&self, state: &u8, _model: &usize) -> Result<Vec<&'static str>, ExpansionFailure> {
         Ok(if *state == 1 {
             vec!["committed"]
         } else {
             vec![]
         })
     }
-    fn close(&self, state: &u8, _model: &usize) -> Result<Vec<&'static str>, ExpansionStop> {
+    fn close(&self, state: &u8, _model: &usize) -> Result<Vec<&'static str>, ExpansionFailure> {
         Ok(if *state == 1 {
             vec!["closed-unmet"]
         } else {
@@ -918,7 +918,7 @@ impl PropertyComponent<Model> for AnchoredProperty {
         _source: &usize,
         transition: &ProductTransition<String>,
         _target: &usize,
-    ) -> Result<Vec<String>, ExpansionStop> {
+    ) -> Result<Vec<String>, ExpansionFailure> {
         Ok(vec![match transition {
             ProductTransition::Model(identity) => identity.clone(),
             ProductTransition::TerminalStutter | ProductTransition::StutterClosure => {
@@ -926,10 +926,10 @@ impl PropertyComponent<Model> for AnchoredProperty {
             }
         }])
     }
-    fn findings(&self, _state: &String, _model: &usize) -> Result<Vec<()>, ExpansionStop> {
+    fn findings(&self, _state: &String, _model: &usize) -> Result<Vec<()>, ExpansionFailure> {
         Ok(vec![])
     }
-    fn close(&self, _state: &String, _model: &usize) -> Result<Vec<()>, ExpansionStop> {
+    fn close(&self, _state: &String, _model: &usize) -> Result<Vec<()>, ExpansionFailure> {
         Ok(vec![])
     }
 }

@@ -7,9 +7,17 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{GuardedStep, ModelKeyError};
 
 /// The stop a pre-cancelled route reports through a key construction.
-const DEADLINE: ModelKeyError = ModelKeyError::Stopped(Stop::Cancelled {
-    cause: CancelCause::Deadline,
-});
+fn deadline() -> ModelKeyError {
+    ModelKeyError::Stopped(
+        filament_exact::StopRecord::from_kernel(
+            Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            },
+            fsl_foundation::Setting::StorageBuilderBytes.name(),
+        )
+        .expect("deadline is a portable stop"),
+    )
+}
 
 fn with_rich_step(check: impl FnOnce(&ModelSystem<'_>, &TimedSystem<'_, '_>, &GuardedStep)) {
     let world = world(&rpc_unit(
@@ -137,7 +145,7 @@ fn paid_transition_copy_refuses_a_starved_builder_and_a_cancellation() {
                     &crate::support::route::root(&bounds),
                 )
                 .unwrap_err(),
-            DEADLINE
+            deadline()
         );
         assert_eq!(original, first, "a refusal leaves the source whole");
     });
@@ -177,7 +185,7 @@ fn paid_step_copy_refuses_a_starved_builder_and_a_cancellation() {
                     &crate::support::route::root(&bounds),
                 )
                 .unwrap_err(),
-            DEADLINE
+            deadline()
         );
     });
 }
@@ -527,7 +535,7 @@ fn paid_drawn_key_refuses_a_wrong_vector_a_starved_builder_and_a_cancellation() 
                     &crate::support::route::root(&bounds),
                 )
                 .unwrap_err(),
-            DEADLINE
+            deadline()
         );
         assert_eq!(
             actual

@@ -30,7 +30,7 @@ use fsl_eval::simulation::model::{
     ModelSystem, Rejection, ResolvedStep, RowReading,
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, StepKind};
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, StateKeyError};
+use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit, StateKeyError};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition;
@@ -61,10 +61,11 @@ use crate::refinement::protocol_system::{
     protocol_successors_and_terminal, protocol_transition_key,
 };
 use crate::refinement::ProtocolCandidate;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::counterexample::{
     MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 /// Builds a refinement-step fault.
 fn refinement_step(invariant: &'static str) -> StepVerdict {
@@ -911,7 +912,13 @@ fn check_protocol_any_step(
         Some(Ok((key, _))) => key == visible_key,
         Some(Err(StateKeyError::Stopped(stop))) => {
             return StepResult {
-                verdict: kernel_verdict(abstract_system, stop),
+                verdict: stop_verdict(abstract_system, ExpansionFailure::Stopped(stop)),
+                abstract_successors: count,
+            };
+        }
+        Some(Err(StateKeyError::NotAStop(failure))) => {
+            return StepResult {
+                verdict: stop_verdict(abstract_system, crate::state_key_failure(failure)),
                 abstract_successors: count,
             };
         }
@@ -1425,10 +1432,9 @@ fn charge_closure_path(
         closure_path_node_bytes(candidate_key),
     ) {
         Ok(()) => Ok(()),
-        Err(BudgetStop::Limit(limit)) => Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::AnalysisRetainedBytes,
-            value: limit.configured_bound(),
-        }))),
+        Err(BudgetStop::Limit(limit)) => Err(Box::new(StepVerdict::Stopped(
+            ModelCheckLimit::AnalysisRetainedBytes.stop_record(limit.configured_bound(), None),
+        ))),
         // A cancellation or a kernel stop is carried whole, never a verdict.
         Err(BudgetStop::Cancelled(cause)) => {
             Err(Box::new(carried_verdict(Stop::Cancelled { cause })))
@@ -1500,10 +1506,9 @@ fn protocol_closure_traces(
                 expanded = expanded
                     .saturating_add(u64::try_from(expansion.successors.len()).unwrap_or(u64::MAX));
                 if expanded > remaining_transitions {
-                    return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-                        limit: ModelCheckLimit::MaxTransitions,
-                        value: transition_limit,
-                    })));
+                    return Err(Box::new(StepVerdict::Stopped(
+                        ModelCheckLimit::MaxTransitions.stop_record(transition_limit, None),
+                    )));
                 }
                 let finding = expansion.findings.iter().find_map(|finding| {
                     let ModelFinding::ContractUndetermined {
@@ -1537,10 +1542,10 @@ fn protocol_closure_traces(
                     if u64::try_from(closure_states.len()).unwrap_or(u64::MAX)
                         > protocol_model(system).max_candidates()
                     {
-                        return Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-                            limit: ModelCheckLimit::MaxCandidates,
-                            value: protocol_model(system).max_candidates(),
-                        })));
+                        return Err(Box::new(StepVerdict::Stopped(
+                            ModelCheckLimit::MaxCandidates
+                                .stop_record(protocol_model(system).max_candidates(), None),
+                        )));
                     }
                     reserve(&mut closure_successors, 1)
                         .map_err(|stop| Box::new(stop_verdict(protocol_model(system), stop)))?;
@@ -1704,52 +1709,43 @@ impl Soft {
     }
 }
 
-/// A verdict for an `ExpansionStop` of `system`. A kernel stop or a refused
+/// A verdict for an `ExpansionFailure` of `system`. A kernel stop or a refused
 /// allocation is carried whole in [`StepVerdict::NativeConstruction`], the
 /// one variant that holds the stop itself, and is never a verdict; the
 /// candidate bound is a [`StepVerdict::Stopped`] naming the limit and its
 /// value; a broken invariant is a fault.
-pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> StepVerdict {
-    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
-        return StepVerdict::NativeConstruction(stop);
-    }
-    if stop.is_internal_failure() {
-        return refinement_step("system-invariant");
-    }
-    match stop.limit {
-        Some(ExpansionLimit::MaxCandidates) | None => StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: system.max_candidates(),
-        }),
-        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
-            StepVerdict::NativeConstruction(stop)
-        }
+pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionFailure) -> StepVerdict {
+    match stop {
+        ExpansionFailure::Stopped(record) => StepVerdict::Stopped(record),
+        ExpansionFailure::Allocation { .. } => StepVerdict::NativeConstruction(stop),
+        ExpansionFailure::Fault(_) => refinement_step("system-invariant"),
     }
 }
 
 /// The verdict that carries the kernel `stop` whole, as [`stop_verdict`]
 /// carries it.
 fn carried_verdict(stop: Stop) -> StepVerdict {
-    StepVerdict::NativeConstruction(ExpansionStop::from_stop(stop))
+    StepVerdict::NativeConstruction(ExpansionFailure::from_stop(stop))
 }
 
 /// A verdict for a kernel `stop` of `system`, carried as [`stop_verdict`]
 /// carries it.
 fn kernel_verdict(system: &ModelSystem<'_>, stop: Stop) -> StepVerdict {
-    stop_verdict(system, ExpansionStop::from_stop(stop))
+    stop_verdict(system, ExpansionFailure::from_stop(stop))
 }
 
-/// A verdict for an `ExpansionStop` of an evaluation whose own failure is the
+/// A verdict for an `ExpansionFailure` of an evaluation whose own failure is the
 /// broken invariant `invariant`: a carried stop stays the stop.
 fn evaluation_verdict(
     system: &ModelSystem<'_>,
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     invariant: &'static str,
 ) -> StepVerdict {
-    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
-        stop_verdict(system, stop)
-    } else {
-        refinement_step(invariant)
+    match stop {
+        ExpansionFailure::Stopped(_) | ExpansionFailure::Allocation { .. } => {
+            stop_verdict(system, stop)
+        }
+        ExpansionFailure::Fault(_) => refinement_step(invariant),
     }
 }
 
@@ -1762,7 +1758,8 @@ fn key_verdict(
 ) -> StepVerdict {
     match error {
         StateKeyError::Encoding(_) => refinement_step(invariant),
-        StateKeyError::Stopped(stop) => kernel_verdict(system, stop),
+        StateKeyError::Stopped(stop) => stop_verdict(system, ExpansionFailure::Stopped(stop)),
+        StateKeyError::NotAStop(failure) => stop_verdict(system, crate::state_key_failure(failure)),
     }
 }
 
@@ -1784,7 +1781,7 @@ fn key_bytes(
 }
 
 /// A copy of each of `values` under the route's bounds.
-fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, ExpansionStop> {
+fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, ExpansionFailure> {
     let mut copied = Vec::new();
     reserve(&mut copied, values.len())?;
     for value in values {
@@ -1798,7 +1795,7 @@ fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, 
 fn step_bindings(
     resolved: &ResolvedStep,
     ctx: &EvalContext<'_>,
-) -> Result<Vec<Value>, ExpansionStop> {
+) -> Result<Vec<Value>, ExpansionFailure> {
     let mut bindings = Vec::new();
     reserve(&mut bindings, resolved.arguments.len().saturating_add(1))?;
     bindings.push(Value::Reference(resolved.receiver.clone()));
@@ -2043,7 +2040,10 @@ fn decide_step(
                         .push(fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)),
                     Err(StateKeyError::Encoding(_)) => {}
                     Err(StateKeyError::Stopped(stop)) => {
-                        return kernel_verdict(abstract_system, stop);
+                        return stop_verdict(abstract_system, ExpansionFailure::Stopped(stop));
+                    }
+                    Err(StateKeyError::NotAStop(failure)) => {
+                        return stop_verdict(abstract_system, crate::state_key_failure(failure));
                     }
                 }
             }
@@ -2982,7 +2982,7 @@ fn observed_pre(
 
 /// The stop a verdict carries, if it carries one: the verdict of a step that
 /// has no arguments to report is otherwise no answer.
-fn carried_stop(verdict: StepVerdict) -> Result<(), ExpansionStop> {
+fn carried_stop(verdict: StepVerdict) -> Result<(), ExpansionFailure> {
     match verdict {
         StepVerdict::NativeConstruction(stop) => Err(stop),
         _ => Ok(()),
@@ -3009,7 +3009,7 @@ pub fn abstract_step_arguments(
     pre: &RefinementPosition,
     step: &ConcreteStep<'_>,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<(DeclarationKey, Vec<Value>)>, ExpansionStop> {
+) -> Result<Option<(DeclarationKey, Vec<Value>)>, ExpansionFailure> {
     let Some(transition) = step.transition else {
         return Ok(None);
     };
@@ -3055,7 +3055,7 @@ pub fn abstract_step_arguments(
                 reserve(&mut abstract_objects, 1)?;
                 abstract_objects.push(reference);
             }
-            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionStop::from_stop(stop)),
+            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionFailure::Stopped(stop)),
             Err(_) => {}
         }
     }
@@ -3082,7 +3082,7 @@ pub fn abstract_step_arguments(
         // A domain refused by its semantics has no first value.
         let first = match abstract_system.domain_values(declared, objects, ctx) {
             Ok(domain) => domain.into_iter().next(),
-            Err(stop) if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() => {
+            Err(stop @ (ExpansionFailure::Stopped(_) | ExpansionFailure::Allocation { .. })) => {
                 return Err(stop);
             }
             Err(_) => None,
@@ -3103,7 +3103,7 @@ fn lifted_objects(
     pre: &RefinementPosition,
     declared: &filament_exact::ValueType,
     ctx: &EvalContext<'_>,
-) -> Result<Vec<ObjectReference>, ExpansionStop> {
+) -> Result<Vec<ObjectReference>, ExpansionFailure> {
     let mut objects = Vec::new();
     for (key, object) in pre
         .concrete
@@ -3113,7 +3113,7 @@ fn lifted_objects(
     {
         let concrete = match concrete_system.object_reference(&object.type_identity, key, ctx) {
             Ok(concrete) => concrete,
-            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionStop::from_stop(stop)),
+            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionFailure::Stopped(stop)),
             Err(_) => continue,
         };
         if let Ok(Value::Reference(abstracted)) = lift_value(
@@ -3271,7 +3271,9 @@ fn completions(
                 reserve(&mut objects, 1).map_err(|stop| stop_verdict(system, stop))?;
                 objects.push(reference);
             }
-            Err(AdmissionFailure::Stopped(stop)) => return Err(kernel_verdict(system, stop)),
+            Err(AdmissionFailure::Stopped(stop)) => {
+                return Err(stop_verdict(system, ExpansionFailure::Stopped(stop)));
+            }
             Err(_) => {}
         }
     }
@@ -3313,10 +3315,9 @@ fn completions(
         total.checked_mul(u64::try_from(domain.len()).ok()?)
     });
     if total.is_none_or(|total| total > system.max_candidates()) {
-        return Err(StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: system.max_candidates(),
-        }));
+        return Err(StepVerdict::Stopped(
+            ModelCheckLimit::MaxCandidates.stop_record(system.max_candidates(), None),
+        ));
     }
     let mut digits = vec![0_usize; domains.len()];
     let mut states = Vec::new();
@@ -3676,9 +3677,10 @@ mod tests {
             .expect_err("one byte below the exact total stops on the last node");
         assert!(matches!(
             stopped.as_ref(),
-            StepVerdict::Stopped(ReachedLimit {
-                limit: ModelCheckLimit::AnalysisRetainedBytes,
-                value,
+            StepVerdict::Stopped(StopRecord {
+                setting: Some("analysis.retained_bytes"),
+                bound: Some(value),
+                ..
             }) if *value == total - 1
         ));
         assert_eq!(

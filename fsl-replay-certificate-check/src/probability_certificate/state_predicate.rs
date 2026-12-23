@@ -175,9 +175,9 @@ pub(super) fn outcome(
             observe(ProbabilityWitnessSemanticPhase::PredicateReturned);
         }
         poll_cancel(cancel)?;
-        let readings = readings.map_err(|error| match error.kernel {
-            Some(stop) => meter.stop_error(*stop),
-            None => ProbabilityDocumentError::Build(Box::new(
+        let readings = readings.map_err(|error| match error {
+            fsl_eval::simulation::ExpansionFailure::Stopped(stop) => meter.stop_record_error(stop),
+            error => ProbabilityDocumentError::Build(Box::new(
                 crate::ExactProbBuildIssue::Expansion(error),
             )),
         })?;

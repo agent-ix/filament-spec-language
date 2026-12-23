@@ -13,13 +13,13 @@ pub fn catalog_error_code(
     use fsl_package_read::reference_catalog::ReferenceCatalogError;
     match cause {
         ReferenceCatalogError::Allocation => Code::ResourceExhausted,
-        ReferenceCatalogError::Denied(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
+        ReferenceCatalogError::Denied(stop) => crate::shared_wire::diagnostic::kernel_stop_catalog(stop).0,
         ReferenceCatalogError::Projection(error) => match error.code {
             filament_contract_model::ExactTypeProjectionErrorCode::Stopped => error
                 .stop
                 .as_ref()
                 .map_or(Code::RuntimeInvariant, |stop| {
-                    crate::shared_wire::diagnostic::stop_catalog(stop).0
+                    crate::shared_wire::diagnostic::kernel_stop_catalog(stop).0
                 }),
             filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType => {
                 Code::UnknownRequiredFeature
@@ -44,7 +44,7 @@ pub fn catalog_error_cause(
 ) -> Option<&'static str> {
     match cause {
         fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(stop) => {
-            Some(crate::shared_wire::diagnostic::stop_catalog(stop).1)
+            Some(crate::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
         }
         fsl_package_read::reference_catalog::ReferenceCatalogError::Projection(error) => {
             Some(error.code.as_str())
@@ -67,9 +67,7 @@ pub fn reference_error_code(error: &ReferenceCodecError) -> Code {
     use fsl_semantics::model::observation::AdmissionFailure;
     match error {
         ReferenceCodecError::HelperUnavailable { .. } => Code::UnknownRequiredFeature,
-        ReferenceCodecError::IdentityCopy { cause, .. } => {
-            crate::shared_wire::diagnostic::stop_catalog(cause).0
-        }
+        ReferenceCodecError::IdentityCopy { cause, .. } => key_code(cause),
         ReferenceCodecError::Universe { .. } => Code::RuntimeInvariant,
         ReferenceCodecError::Native { cause, .. } => match cause {
             AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) => {
@@ -116,8 +114,11 @@ fn key_code(error: &ModelKeyError) -> Code {
         },
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
         ModelKeyError::Fault(_) => Code::RuntimeInvariant,
+        ModelKeyError::KernelFailure(failure) => {
+            crate::shared_wire::diagnostic::kernel_stop_catalog(&failure.0).0
+        }
         ModelKeyError::Origins(error) => match error {
-            OriginError::Stopped(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
+            OriginError::Stopped(stop) => crate::shared_wire::diagnostic::kernel_stop_catalog(stop).0,
             OriginError::Allocation { .. } | OriginError::SizeOverflow => Code::ResourceExhausted,
             OriginError::Unavailable { .. } => Code::WrongSnapshot,
             OriginError::InvalidPrefix { .. } => Code::RuntimeInvariant,
@@ -188,24 +189,35 @@ pub fn reference_error_cause(error: &ReferenceCodecError) -> Option<&'static str
 #[doc(hidden)]
 pub fn reference_cancel_cause(error: &ReferenceCodecError) -> Option<filament_exact::CancelCause> {
     match reference_stop(error)? {
-        filament_exact::Stop::Cancelled { cause } => Some(*cause),
+        record if record.cause == fsl_foundation::stop_record::StopCause::Cancelled => {
+            Some(filament_exact::CancelCause::Requested)
+        }
+        record if record.cause == fsl_foundation::stop_record::StopCause::Deadline => {
+            Some(filament_exact::CancelCause::Deadline)
+        }
         _ => None,
     }
 }
 
 /// The kernel stop a reference conversion carries, if it stopped.
 #[doc(hidden)]
-pub fn reference_stop(error: &ReferenceCodecError) -> Option<&filament_exact::Stop> {
+pub fn reference_stop(
+    error: &ReferenceCodecError,
+) -> Option<&fsl_foundation::stop_record::StopRecord> {
     match error {
         ReferenceCodecError::Key {
             source: ModelKeyError::Stopped(stop),
             ..
         }
-        | ReferenceCodecError::IdentityCopy { cause: stop, .. }
         | ReferenceCodecError::Native {
             cause: fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
             ..
         } => Some(stop),
+        ReferenceCodecError::IdentityCopy {
+            cause: ModelKeyError::Stopped(stop),
+            ..
+        } => Some(stop),
+        ReferenceCodecError::IdentityCopy { .. } => None,
         ReferenceCodecError::HelperUnavailable { .. }
         | ReferenceCodecError::Universe { .. }
         | ReferenceCodecError::Key { .. }

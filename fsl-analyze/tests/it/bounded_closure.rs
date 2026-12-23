@@ -395,27 +395,11 @@ fn assert_certificate_locus(actual: &CertificateLocus, expected: &CertificateLoc
 fn assert_fixed_check_stop(actual: &IncompleteCause, expected: &IncompleteCause) {
     match (actual, expected) {
         (
-            IncompleteCause::LimitReached {
-                limit,
-                value,
-                required,
-            },
-            IncompleteCause::LimitReached {
-                limit: expected_limit,
-                value: expected_value,
-                required: expected_required,
-            },
+            IncompleteCause::Stopped { stop },
+            IncompleteCause::Stopped { stop: expected },
         ) => {
-            assert_eq!(limit, expected_limit);
-            assert_eq!(value, expected_value);
-            assert_eq!(required, expected_required);
+            assert_eq!(stop, expected);
         }
-        (
-            IncompleteCause::Cancelled { source },
-            IncompleteCause::Cancelled {
-                source: expected_source,
-            },
-        ) => assert_eq!(source, expected_source),
         _ => panic!("the fixture requires its exact fixed native stop: {actual:?}, {expected:?}"),
     }
 }
@@ -698,11 +682,9 @@ fn a_stopped_bounded_check_names_what_stopped_it() {
     let clause = bounded("eventually[0,1] holds(c.value >= 1)", is_at_least_one);
     let proof = certificate(&clause.run());
     let request = clause.request();
-    let stop = |limit, value| {
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
+    let stop = |limit: ModelCheckLimit, value: u64| {
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(limit.stop_record(value, None)),
         })
     };
     let mut states = ModelCheckLimits::default();

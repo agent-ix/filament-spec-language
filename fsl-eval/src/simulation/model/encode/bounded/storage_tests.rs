@@ -36,9 +36,8 @@ fn scope_output_stops_on_the_builder_bound_before_growing() {
     let result = scope.append(&mut output, b"0123456789");
     assert!(matches!(
         result,
-        Err(ModelKeyError::Stopped(Stop::Physical(
-            PhysicalStop::WorkspaceLimit { .. }
-        )))
+        Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     assert_eq!(output.capacity(), 0, "the refused growth allocated nothing");
 }
@@ -77,12 +76,11 @@ fn scope_reports_cancellation_before_reserving() {
     let ctx = test_route::context(&bounds, 1 << 20);
     let scope = Scope::admitted(IdentityLimits::default(), &ctx);
     let mut output = Vec::new();
-    assert_eq!(
+    assert!(matches!(
         scope.append(&mut output, b"x"),
-        Err(ModelKeyError::Stopped(Stop::Cancelled {
-            cause: CancelCause::Requested
-        }))
-    );
+        Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+    ));
     assert_eq!(ctx.builder().live(), 0);
 }
 

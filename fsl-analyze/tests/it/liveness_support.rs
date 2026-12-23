@@ -420,11 +420,11 @@ pub(crate) fn is_zero(value: i64) -> Option<bool> {
 pub(crate) fn assert_stop(
     actual: (
         fsl_replay::IncompleteCause,
-        Option<fsl_replay::ReachedLimit>,
+        Option<fsl_foundation::stop_record::StopRecord>,
     ),
     expected: (
         fsl_replay::IncompleteCause,
-        Option<fsl_replay::ReachedLimit>,
+        Option<fsl_foundation::stop_record::StopRecord>,
     ),
 ) {
     match (&actual.0, &expected.0) {
@@ -433,8 +433,8 @@ pub(crate) fn assert_stop(
             fsl_replay::IncompleteCause::ResourceExhausted,
         ) => {}
         (
-            fsl_replay::IncompleteCause::Cancelled { source: actual },
-            fsl_replay::IncompleteCause::Cancelled { source: expected },
+            fsl_replay::IncompleteCause::Stopped { stop: actual },
+            fsl_replay::IncompleteCause::Stopped { stop: expected },
         ) => assert_eq!(actual, expected),
         _ => panic!(
             "stop differs: actual={:?}, expected={:?}",

@@ -9,6 +9,7 @@ use filament_semantic_value::catalog::CatalogCoded;
 use fsl_cst::{CompleteDiagnostic, HostCause};
 use fsl_forms::{ClauseTextRefusal, FormsCause, FormsRefusal};
 use fsl_foundation::diagnostic::{LimitExceeded, Locus};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::Setting;
 use fsl_foundation::{Code, NonEmptyVec, SourceIdentity, Span};
@@ -32,7 +33,7 @@ mod messages;
 mod owned;
 mod types;
 
-pub use causes::{ReachedLimit, RefusalCause};
+pub use causes::RefusalCause;
 pub(crate) use messages::intake_message;
 use messages::{
     assembly_error_message, assembly_message, check_message, checked_diagnostic,
@@ -356,6 +357,13 @@ impl CompileRefusal {
         }
     }
 
+    /// The common FR-286 stop record for this refusal, when it reached a
+    /// named bound. This is projected from the refusal's typed cause and is
+    /// the only public limit payload.
+    pub fn stop_record(&self) -> Option<StopRecord> {
+        self.causes().into_iter().find_map(|cause| cause.stop)
+    }
+
     /// This refusal's message with a reached limit's advice rendered for
     /// `request` (FR-255-AC-2), keeping the library prefix of a dependency
     /// chain. Every other refusal renders as its `Display`.
@@ -497,56 +505,6 @@ impl CompileRefusal {
                 refusal: ImportRefusal::MissingSelection { .. },
                 ..
             } => Some(MissingSelection::Library),
-            _ => None,
-        }
-    }
-
-    /// The typed fields of a reached limit this refusal reports: a stage
-    /// limit's `kind`, `bound`, `actual` and `setting`, or a caller-budget
-    /// ceiling's record: the intake size record, or a denied charge's `setting`,
-    /// `limit`, `actual` and retained charge (FR-255 Behavior 1). `None`
-    /// for a refusal that is no limit.
-    #[implements("FR-356-AC-14")]
-    #[implements("FR-255-AC-1", "FR-255-AC-50")]
-    pub fn fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
-        match self.dependency_leaf() {
-            leaf @ (Self::Limit(_) | Self::Link(_) | Self::Emit(..)) => {
-                leaf.limit()?.catalog_fields()
-            }
-            Self::Intake { refusal, .. } => {
-                refusal.cause.denial().map(|denial| denial.catalog_fields())
-            }
-            // FR-302: a family that stopped on a caller-budget ceiling
-            // reports its retained charge.
-            Self::Check { refusals } => {
-                let mut fields = refusals
-                    .head()
-                    .refusal
-                    .cause
-                    .type_check_fields()
-                    .or_else(|| {
-                        refusals
-                            .iter()
-                            .find_map(|refusal| match refusal.cause.unwrapped() {
-                                CheckCause::DispatchLink(cause) => {
-                                    cause.denial.as_ref().map(|denial| denial.catalog_fields())
-                                }
-                                _ => None,
-                            })
-                    })
-                    .unwrap_or_default();
-                // FR-366: a refusal in a type-level invariant names the
-                // clause and the `TypeDefinition.clauses[k]` member it is at,
-                // since its location is a bare expression.
-                if let Some(refusal) = refusals.iter().find_map(|refusal| match &*refusal.cause {
-                    CheckCause::TypeInvariant(refusal) => Some(refusal),
-                    _ => None,
-                }) {
-                    fields.insert("clause", refusal.clause.node.clone());
-                    fields.insert("member", refusal.member().to_string());
-                }
-                (!fields.is_empty()).then_some(fields)
-            }
             _ => None,
         }
     }

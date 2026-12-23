@@ -286,9 +286,9 @@ fn recursive_sum_stops_at_a_step_with_its_frames_and_cleans_up_after_cancellatio
     );
     assert!(stopped.cancelled, "{}", stopped.result);
     let record = stopped.stop.expect("a stop carries its record");
-    assert_eq!(record.steps, 40);
+    assert_eq!(record.steps, Some(40));
     assert!(
-        record.frames.len() > 1,
+        record.call_stack.len() > 1,
         "a recursive stop retains its open frames: {record:?}"
     );
     let expected = interpreted(&package, "recursive_total", &arguments, ROOMY);

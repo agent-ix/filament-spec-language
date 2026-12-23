@@ -11,10 +11,10 @@ use fsl_replay_base::model_check::bound::verdict::Decision;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::witness::{CanonicalAssignment, WitnessValue};
 use filament_contract_model::Std001Code;
-use filament_exact::CancelCause;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::RequestIndex;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
@@ -183,14 +183,34 @@ fn tc_177_every_fr331_value_maps_to_its_exact_category() {
         ),
         (
             "incomplete",
-            TerminalValue::Incomplete(IncompleteCause::TimedOut),
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(StopRecord {
+                    cause: StopCause::Deadline,
+                    setting: Some("deadline"),
+                    bound: None,
+                    needed: None,
+                    location: None,
+                    call_stack: Vec::new(),
+                    position: None,
+                    steps: None,
+                }),
+            }),
             Category::Incomplete,
             None,
         ),
         (
             "incomplete",
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(StopRecord {
+                    cause: StopCause::Cancelled,
+                    setting: None,
+                    bound: None,
+                    needed: None,
+                    location: None,
+                    call_stack: Vec::new(),
+                    position: None,
+                    steps: None,
+                }),
             }),
             Category::Incomplete,
             None,

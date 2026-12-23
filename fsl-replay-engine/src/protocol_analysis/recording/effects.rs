@@ -252,10 +252,8 @@ mod tests {
     fn duplicate_effect_decisive_owner_remaps_every_reference_or_refuses() {
         let instance = WorkflowInstanceKey::try_new("test".into(), vec![1]).unwrap();
         let bounds = fsl_replay_spine::route::test_bounds();
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let mut funds = crate::protocol_analysis::recording::RouteFunds::new(&ctx);
         let anchor = NodeKey::construct(
             "fixture".into(),

@@ -69,7 +69,7 @@ pub(crate) struct ProtocolClauseEnv<'a> {
     pub(crate) losses: Vec<filament_semantic_value::loss::LocatedLoss>,
     /// The last hook call's stop record, recorded alongside its location;
     /// `None` when the call completed.
-    pub(crate) stop: Option<Box<filament_eval::StopRecord>>,
+    pub(crate) stop: Option<Box<filament_exact::StopRecord>>,
     /// FR-115: the evaluated frame witness of the last frame call that
     /// found a change outside the frame. Set exactly when that call's
     /// outcome is `Completed(false)`.
@@ -229,6 +229,9 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
                     ctx.bounds(),
                     ctx.builder(),
                 )?;
+                if let EvalOutcome::Stopped(record) = &outcome {
+                    env.stop = Some(Box::new(record.clone()));
+                }
                 env.witness = witness;
                 return Ok(outcome);
             }
@@ -274,6 +277,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
         env.stop = evaluation.stop;
         match evaluation.outcome {
             FamilyOutcome::Evaluated(outcome) => Ok(EvalOutcome::Kernel(outcome)),
+            FamilyOutcome::Stopped(record) => Ok(EvalOutcome::Stopped(record)),
             FamilyOutcome::FamilyEvaluated(result) => Ok(EvalOutcome::Family(result)),
             // FR-063: no arm for the probe variant under `--cfg seam_probe`
             // alone; see `family.rs`'s identical note.
@@ -300,9 +304,7 @@ pub(crate) fn frame_outcome(
 ) -> Result<(EvalOutcome<Value>, Option<Box<FrameWitness>>), InternalFault> {
     let verdict = match invocation.check_frame(effect, bounds, storage) {
         Ok(verdict) => verdict,
-        Err(AdmissionFailure::Stopped(stop)) => {
-            return Ok((EvalOutcome::Kernel(Outcome::Stopped(stop)), None));
-        }
+        Err(AdmissionFailure::Stopped(stop)) => return Ok((EvalOutcome::Stopped(stop), None)),
         Err(AdmissionFailure::Fault(fault)) => return Err(fault),
         Err(AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_)) => {
             return Err(InternalFault::new("S6a", "admitted-invocation-unreadable"));
@@ -323,5 +325,6 @@ pub(crate) fn frame_outcome(
             ))),
             None,
         ),
+        FrameVerdict::Stopped(record) => (EvalOutcome::Stopped(record), None),
     })
 }

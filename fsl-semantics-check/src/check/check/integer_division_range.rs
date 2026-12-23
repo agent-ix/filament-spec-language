@@ -5,8 +5,8 @@ use filament_checked::node::IntegerDivisionOperator;
 use filament_exact::{DivisionProfile, Integer, OrderingOperator, Stop};
 use filament_semantic_value::location::ExpressionLocation;
 
-use crate::check::exact_ops::Exact;
 use super::{refuse, CheckCause, SemanticCheckRefusal};
+use crate::check::exact_ops::Exact;
 use crate::check::ir::IntegerRange;
 
 type Charge<'a> = &'a mut dyn FnMut() -> Result<(), SemanticCheckRefusal>;
@@ -44,8 +44,12 @@ impl Derivation<'_> {
         right: IntegerRange,
     ) -> Result<IntegerRange, SemanticCheckRefusal> {
         Ok((
-            self.ops.min_copy(&left.0, &right.0).map_err(|stop| self.stopped(stop))?,
-            self.ops.max_copy(&left.1, &right.1).map_err(|stop| self.stopped(stop))?,
+            self.ops
+                .min_copy(&left.0, &right.0)
+                .map_err(|stop| self.stopped(stop))?,
+            self.ops
+                .max_copy(&left.1, &right.1)
+                .map_err(|stop| self.stopped(stop))?,
         ))
     }
 
@@ -224,22 +228,23 @@ pub(super) fn infer(
                     DivisionProfile::Euclidean => {
                         derivation.euclidean(&dividend, &magnitudes, charge)?
                     }
-                    DivisionProfile::Floor if lo.is_negative() => derivation.negated(
-                        &derivation.euclidean(
+                    DivisionProfile::Floor if lo.is_negative() => {
+                        derivation.negated(&derivation.euclidean(
                             &derivation.negated(&dividend)?,
                             &magnitudes,
                             charge,
-                        )?,
-                    )?,
+                        )?)?
+                    }
                     DivisionProfile::Floor => {
                         derivation.euclidean(&dividend, &magnitudes, charge)?
                     }
-                    DivisionProfile::Truncating if dividend.1.is_negative() => derivation
-                        .negated(&derivation.euclidean(
+                    DivisionProfile::Truncating if dividend.1.is_negative() => {
+                        derivation.negated(&derivation.euclidean(
                             &derivation.negated(&dividend)?,
                             &magnitudes,
                             charge,
-                        )?)?,
+                        )?)?
+                    }
                     DivisionProfile::Truncating if !dividend.0.is_negative() => {
                         derivation.euclidean(&dividend, &magnitudes, charge)?
                     }

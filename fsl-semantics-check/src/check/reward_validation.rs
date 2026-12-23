@@ -154,8 +154,12 @@ fn check_reward(
                 exec.bounds(),
                 exec.storage(),
             )
-            .map_err(stopped)?
-        {
+            .map_err(|record| {
+                vec![super::stage_exec::model_stop_refusal(
+                    &crate::check::probabilistic::evaluation_location(reward.declared()),
+                    &record,
+                )]
+            })? {
             Ok(Value::Integer(value)) if value.is_negative() => {
                 return Err(vec![
                     negative_refusal(reward, &arguments, exact).map_err(stopped)?

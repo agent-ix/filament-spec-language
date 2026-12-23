@@ -13,19 +13,17 @@
 //! iteration order of a map.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, NodeKey};
 use filament_checked::model::timed::{
     CheckedClockConstraint, CheckedClockGuardPart, CheckedTimedModel,
 };
+use filament_exact::{EffectiveId, NodeKey};
 use filament_walk::drop_children;
 use fsl_forms::ExpressionSpans;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
 use crate::check::lowering::PlaceRow;
-use crate::check::timed_model::{
-    ConstraintNodes, TimedClauseNodes, UrgencyPredicate,
-};
+use crate::check::timed_model::{ConstraintNodes, TimedClauseNodes, UrgencyPredicate};
 use crate::value::member::AcceptedPoint;
 
 /// Stable identity of one timed form's source or package origin.
@@ -551,7 +549,10 @@ pub fn invariant_bounds<'a>(
     facts: &'a TimedModelFacts,
     index: usize,
 ) -> impl Iterator<Item = (&'a CheckedClockConstraint, &'a TimedSite)> {
-    let bounds = model.invariants().get(index).map(|invariant| invariant.bounds());
+    let bounds = model
+        .invariants()
+        .get(index)
+        .map(|invariant| invariant.bounds());
     let sites = facts.invariants().get(index).map(InvariantFacts::bounds);
     bounds
         .into_iter()

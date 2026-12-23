@@ -3,9 +3,9 @@
 
 pub(crate) mod accounting;
 
+use crate::exact_probabilistic::ItemExec;
 use crate::exact_probabilistic::{ProductRefusal, ProductStop};
 use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
-use crate::exact_probabilistic::ItemExec;
 use crate::value_check::{ValueCounterexample, ValueOutcome, ValueReport};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use fsl_eval::simulation::NotSimulated;
@@ -61,14 +61,11 @@ pub(crate) fn settle_product_refusal(
             | NotSimulated::ConflictingIdentity(_)
             | NotSimulated::ProtocolInitial(_),
         ) => return Err(request),
+        request @ ProductRefusal::NotSimulated(NotSimulated::KernelFailure(_)) => {
+            return Err(request)
+        }
         ProductRefusal::NotSimulated(NotSimulated::Stopped(stop)) => {
-            return match item.stop_record(stop) {
-                Ok(record) => Err(ProductRefusal::Stopped(ProductStop::Record(record))),
-                Err(_) => Err(ProductRefusal::Internal(InternalFault::new(
-                    "exact-probability",
-                    "subject-stop-record-is-not-a-stop",
-                ))),
-            };
+            return Err(ProductRefusal::Stopped(ProductStop::Record(Box::new(stop))));
         }
         // FR-204's digital product exposes these recognized unsupported
         // forms as typed EN-5 terminal causes.
@@ -256,31 +253,33 @@ mod tests {
         .expect("a reached budget settles");
         assert!(matches!(
             product_limit.value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxStates,
-                value: 1_000,
-                required: None,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                    && stop.bound == Some(1_000)
         ));
 
         let expansion = settle_product_refusal(
-            ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
-                allocation_requested: None,
-                cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
-                kernel: None,
-            }),
+            ProductRefusal::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(
+                fsl_foundation::stop_record::StopRecord {
+                    cause: fsl_foundation::stop_record::StopCause::SearchLimit,
+                    setting: Some(ModelCheckLimit::MaxCandidates.setting()),
+                    bound: Some(2),
+                    needed: None,
+                    location: None,
+                    call_stack: Vec::new(),
+                    position: None,
+                    steps: None,
+                },
+            )),
             subject,
             &item,
         )
         .expect("a named expansion budget settles");
         assert!(matches!(
             expansion.value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: 2,
-                required: None,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::MaxCandidates.setting())
+                    && stop.bound == Some(2)
         ));
     }
 
@@ -431,10 +430,8 @@ mod zone_document_tests {
     #[trace("FR-128-AC-20")]
     fn replay_materialization_denial_keeps_the_analyzer_document() {
         let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            crate::test_context::value_limits(),
-            &cancel,
-        );
+        let bounds =
+            fsl_replay_spine::route::route_bounds(crate::test_context::value_limits(), &cancel);
         let exec = fsl_replay_spine::route::route_ctx(
             &bounds,
             filament_eval::StorageLimits {
@@ -479,11 +476,17 @@ mod zone_document_tests {
 
         let cases = [
             (
-                ModelKeyError::Stopped(filament_exact::Stop::ValueLimit {
-                    limit: filament_exact::LimitKind::ValueOccurrences,
-                    bound: 1,
-                    needed: filament_exact::Needed::AtLeast(2),
-                }),
+                ModelKeyError::Stopped(
+                    fsl_foundation::stop_record::StopRecord::from_kernel(
+                        filament_exact::Stop::ValueLimit {
+                            limit: filament_exact::LimitKind::ValueOccurrences,
+                            bound: 1,
+                            needed: filament_exact::Needed::AtLeast(2),
+                        },
+                        "identity.input_bytes",
+                    )
+                    .expect("value limit is a canonical stop"),
+                ),
                 Code::ResourceExhausted,
             ),
             (ModelKeyError::SizeOverflow, Code::ResourceExhausted),

@@ -262,9 +262,8 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
         assert!(
             matches!(
                 test_safety(&settled).value.incomplete_cause(),
-                Some(IncompleteCause::Cancelled {
-                    source: filament_exact::CancelCause::Requested
-                })
+                Some(IncompleteCause::Stopped { stop })
+                    if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
             ),
             "{settled:?}"
         );

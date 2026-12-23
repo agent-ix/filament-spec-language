@@ -12,12 +12,12 @@ use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
 use crate::simulation::choice::{choose, ChoicePoint, Weights, WeightsRefusal};
-use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
 use crate::simulation::trace::{SampleProvenance, SimulationTraceStep, StopReason, Trace};
+use crate::simulation::{ExpansionFailure, StateFindings};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::EncodingRefusal;
 
@@ -124,7 +124,7 @@ pub enum SampleExpansion<'a, T, S, F> {
         findings: &'a [F],
     },
     /// The expansion stopped before a complete successor list was available.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 /// A view of a state's canonical successor list.
@@ -285,7 +285,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
         InitialSelection::Cyclic => (trace_index % initial.len() as u64) as usize,
         InitialSelection::Uniform => generator
             .next_index(initial.len(), ctx)
-            .map_err(NotSimulated::Stopped)?,
+            .map_err(NotSimulated::from)?,
     };
     // `start < m == initial.len()`, so `swap_remove` never panics.
     let chosen = initial.swap_remove(start);
@@ -322,7 +322,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                 successors
             }
             Expanded::Stopped(stop) => {
-                if stop.allocation_requested.is_some() {
+                if stop.allocation_requested().is_some() {
                     return Err(NotSimulated::native_construction(stop.clone()));
                 }
                 // When reading the state's findings stops too, that stop is
@@ -340,7 +340,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                         }
                         stop.clone()
                     }
-                    Err(later) if later.allocation_requested.is_some() => {
+                    Err(later) if later.allocation_requested().is_some() => {
                         return Err(NotSimulated::native_construction(later));
                     }
                     Err(later) => later,
@@ -355,7 +355,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                 if observer(&observation, ctx) == ObserverDecision::Stop {
                     break SampleOutcome::ObserverStopped;
                 }
-                break SampleOutcome::Completed(StopReason::Stopped(stop.cause));
+                break SampleOutcome::Completed(StopReason::Stopped(stop.catalog_code()));
             }
         };
         if steps.len() >= max_steps {
@@ -367,9 +367,7 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
         let n = successors.len();
         // `next_index(n)` always returns an index `< n` (its own contract),
         // so `swap_remove` never panics: no fallback branch is needed.
-        let index = generator
-            .next_index(n, ctx)
-            .map_err(NotSimulated::Stopped)?;
+        let index = generator.next_index(n, ctx).map_err(NotSimulated::from)?;
         // The ordinal is counted before `swap_remove` reorders `successors`.
         let ordinal = successors[..index]
             .iter()
@@ -970,7 +968,7 @@ mod tests {
                 _: &mut EvalContext<'_>,
             ) -> Result<
                 crate::simulation::Expansion<String, String, String>,
-                crate::simulation::ExpansionStop,
+                crate::simulation::ExpansionFailure,
             > {
                 Ok(crate::simulation::Expansion {
                     successors: (0..5)

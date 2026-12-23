@@ -635,11 +635,7 @@ fn down_and_minus_agree_with_point_membership() {
 
 fn stopped_by(error: &fsl_eval::simulation::model::ModelKeyError, cause: StopCause) -> bool {
     matches!(error, fsl_eval::simulation::model::ModelKeyError::Stopped(stop)
-    if matches!((cause, stop),
-        (StopCause::StorageLimit, filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }))
-            | (StopCause::Deadline, filament_exact::Stop::Cancelled { cause: CancelCause::Deadline })
-            | (StopCause::ValueLimit, filament_exact::Stop::ValueLimit { .. })
-    ))
+    if stop.cause == cause)
 }
 
 /// A large stored bound copies exactly; a byte bound or a deadline stops the

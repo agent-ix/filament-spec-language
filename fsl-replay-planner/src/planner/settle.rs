@@ -33,7 +33,6 @@ use fsl_replay_base::proof_result::{
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 
 use super::compose::{settle_composition, DischargeRecord};
-use super::entry::LimitFacts;
 use super::{InterfaceMismatch, InterfaceMismatchWire};
 use super::request::DEFAULT_MAX_STEPS;
 
@@ -143,8 +142,6 @@ pub enum PlannerCause {
     Incomplete {
         /// The cause.
         cause: IncompleteCause,
-        /// The limit a `limit-reached` cause names.
-        limit: Option<LimitFacts>,
     },
     /// The planner's own search-step bound stopped it: `limit-reached{limit:
     /// max_steps, value, setting: planner.max_steps}`.
@@ -667,34 +664,12 @@ pub(super) fn item_outcome(
             })
             .map(Arc::new),
         TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => result
-            .limit_reached
-            .as_ref()
-            .map_or_else(
-                || {
-                    result.record.cause_value().map(|value| {
-                        PlannerCause::Wire {
-                            member: "cause",
-                            value: Arc::new(value),
-                        }
-                    })
-                },
-                |limit| {
-                    let mut cause = json!({
-                        "type": "limit-reached",
-                        "limit": limit.limit,
-                        "value": limit.value,
-                        "setting": limit.setting,
-                    });
-                    if let Some(required) = &limit.required {
-                        cause["required"] = json!(required);
-                    }
-                    Some(PlannerCause::Wire {
-                        member: "cause",
-                        value: Arc::new(cause),
-                    })
-                },
-            )
-            .map(Arc::new),
+            .record
+            .cause_value()
+            .map(|value| Arc::new(PlannerCause::Wire {
+                member: "cause",
+                value: Arc::new(value),
+            })),
         _ => None,
     };
     SlotOutcome {
@@ -885,20 +860,13 @@ impl PlannerCause {
                 diagnostic: None, ..
             } => return Err(KeyWireError),
             Self::Incomplete {
-                limit: Some(limit), ..
-            } => {
-                let mut cause = json!({
-                    "type": "limit-reached",
-                    "limit": limit.limit,
-                    "value": limit.value,
-                    "setting": limit.setting,
-                });
-                if let Some(required) = &limit.required {
-                    cause["required"] = json!(required);
-                }
-                ("cause", cause)
-            }
-            Self::Incomplete { limit: None, .. } => return Err(KeyWireError),
+                cause: IncompleteCause::Stopped { stop },
+            } => (
+                "cause",
+                serde_json::to_value(stop.wire(|_| None::<Value>))
+                    .map_err(|_| KeyWireError)?,
+            ),
+            Self::Incomplete { .. } => return Err(KeyWireError),
             Self::StepLimit { value } => (
                 "cause",
                 json!({

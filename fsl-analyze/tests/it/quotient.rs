@@ -24,7 +24,7 @@ use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::{Permutation, SymmetryClass, SymmetryGroup, TransitionSystem};
 use fsl_replay::{
     AppliedReduction, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelStep, ModelTraceObservation, ModelTraceValue, ProofCertificate, ReachedLimit,
+    ModelStep, ModelTraceObservation, ModelTraceValue, ProofCertificate,
     ReductionCause, ResultLabel, SettlementBasis, TemporalCounterexample, TerminalValue,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
@@ -618,13 +618,9 @@ fn concretising_the_loop_counts_against_max_transitions() {
         limits,
     ) {
         Ok(ModelCheckOutcome::Stopped {
-            limit:
-                Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxTransitions,
-                    ..
-                }),
+            stop,
             ..
-        }) => {}
+        }) if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting()) => {}
         other => panic!("expected max_transitions to stop the run: {other:?}"),
     }
 }
@@ -689,13 +685,12 @@ fn every_binding_concretises_within_the_one_max_transitions_budget() {
     match run_with(max_transitions) {
         Ok(ModelCheckOutcome::Stopped {
             cause: IncompleteCause::ResourceExhausted,
-            limit:
-                Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxTransitions,
-                    value,
-                }),
+            stop,
             ..
-        }) => assert_eq!(value, u64::try_from(max_transitions).expect("small")),
+        }) => {
+            assert_eq!(stop.setting, Some(ModelCheckLimit::MaxTransitions.setting()));
+            assert_eq!(stop.bound, Some(u64::try_from(max_transitions).expect("small")));
+        }
         other => panic!("expected max_transitions to stop the run: {other:?}"),
     }
     match run_with(explored + 2 * steps) {
@@ -919,9 +914,10 @@ fn concretisation_charges_exact_transition_budgets() {
     assert!(
         matches!(&one_short, ModelCheckOutcome::Stopped {
             cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxTransitions, value }),
+            stop,
             ..
-        } if *value == u64::try_from(m - 1).expect("small")),
+        } if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
+            && stop.bound == Some(u64::try_from(m - 1).expect("small"))),
         "expected the transition budget to stop at {}, got {one_short:?}",
         m - 1
     );
@@ -930,12 +926,9 @@ fn concretisation_charges_exact_transition_budgets() {
         two_short,
         ModelCheckOutcome::Stopped {
             cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxTransitions,
-                ..
-            }),
+            stop,
             ..
-        }
+        } if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
     ));
 }
 

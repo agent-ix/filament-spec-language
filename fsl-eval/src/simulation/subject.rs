@@ -10,7 +10,7 @@ use ix_trace_rs::implements;
 use std::borrow::Cow;
 
 use crate::fairness::{Constraint, Identity, Strength};
-use crate::simulation::expansion::{Expansion, ExpansionStop};
+use crate::simulation::expansion::{Expansion, ExpansionFailure};
 use crate::context::EvalContext;
 use crate::simulation::explore::{InitialStream, TransitionSystem};
 use crate::simulation::key::{StateKey, StateKeyError};
@@ -129,7 +129,7 @@ pub enum InitialStateRefusal {
     Encoding(#[from] EncodingRefusal),
     /// Canonicalizing a root stopped.
     #[error("initial-state canonicalization stopped: {0:?}")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// The original refusal from settling the root.
     #[error(transparent)]
     Construction(crate::simulation::protocol::ProtocolRefusal),
@@ -316,7 +316,7 @@ pub trait SubjectSystem:
         _transition: &Self::TransitionId,
         _target: &Self::State,
         _ctx: &mut EvalContext<'_>,
-    ) -> Result<LiftedEdge<Self::TransitionId, Self::State>, ExpansionStop> {
+    ) -> Result<LiftedEdge<Self::TransitionId, Self::State>, ExpansionFailure> {
         Ok(None)
     }
 
@@ -351,7 +351,7 @@ pub trait SubjectSystem:
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when a `terminal when` predicate's evaluation
+    /// An [`ExpansionFailure`] when a `terminal when` predicate's evaluation
     /// stops.
     fn terminal_class(
         &self,
@@ -359,7 +359,7 @@ pub trait SubjectSystem:
         expansion: &Expansion<Self::TransitionId, Self::State, ModelFinding>,
         cut: Cut,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<TerminalClass, ExpansionStop>;
+    ) -> Result<TerminalClass, ExpansionFailure>;
 
     /// Whether `transition` counts for interval distance (ADR-027 PB-3):
     /// every step of a model subject does, ADR-018's reading.
@@ -412,13 +412,13 @@ pub trait SubjectSystem:
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when an evaluation stops.
+    /// An [`ExpansionFailure`] when an evaluation stops.
     fn blocked(
         &self,
         state: &Self::State,
         prefix: &[&Self::TransitionId],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<BlockedThread>, ExpansionStop>;
+    ) -> Result<Vec<BlockedThread>, ExpansionFailure>;
 
     /// The expansion of `state`, and what a method bound left of it
     /// unexpanded (ADR-025 MB-3, ADR-027 AE-4); never anything for a subject
@@ -426,12 +426,12 @@ pub trait SubjectSystem:
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] as [`TransitionSystem::successors`] returns it.
+    /// An [`ExpansionFailure`] as [`TransitionSystem::successors`] returns it.
     fn successors_bounded(
         &self,
         state: &Self::State,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Bounded<Self::TransitionId, Self::State>, ExpansionStop> {
+    ) -> Result<Bounded<Self::TransitionId, Self::State>, ExpansionFailure> {
         Ok((self.successors(state, ctx)?, Cut::default()))
     }
 
@@ -477,12 +477,12 @@ pub trait SubjectSystem:
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the component has no canonical form.
+    /// An [`ExpansionFailure`] when the component has no canonical form.
     fn reported(
         &self,
         transition: Self::TransitionId,
         _post: &Self::State,
-    ) -> Result<Self::TransitionId, ExpansionStop> {
+    ) -> Result<Self::TransitionId, ExpansionFailure> {
         Ok(transition)
     }
 }
@@ -561,7 +561,7 @@ impl SubjectSystem for ModelSystem<'_> {
         expansion: &Expansion<Self::TransitionId, ModelSimState, ModelFinding>,
         _cut: Cut,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<TerminalClass, ExpansionStop> {
+    ) -> Result<TerminalClass, ExpansionFailure> {
         ModelSystem::terminal_class(self, state, !expansion.successors.is_empty(), ctx)
     }
 
@@ -613,7 +613,7 @@ impl SubjectSystem for ModelSystem<'_> {
         _state: &ModelSimState,
         _prefix: &[&Self::TransitionId],
         _ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<BlockedThread>, ExpansionStop> {
+    ) -> Result<Vec<BlockedThread>, ExpansionFailure> {
         Ok(Vec::new())
     }
 }

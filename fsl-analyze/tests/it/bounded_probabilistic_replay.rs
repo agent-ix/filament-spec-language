@@ -626,7 +626,7 @@ fn cancellation_and_configured_native_limits_never_return_a_token() {
                 Err(ProbabilityWitnessError::Build(issue))
                     if matches!(issue.as_ref(), ExactProbBuildIssue::Expansion(stop)
                         if matches!(
-                            stop.limit,
+                            stop.limit(),
                             Some(fsl_eval::simulation::ExpansionLimit::Storage(StorageClass::Builder))
                         ))
             ),
@@ -801,7 +801,7 @@ fn adapter_exhaustion_preserves_incomplete_without_accepted_evidence() {
                 matches!(
                     record.terminal().unwrap().value(),
                     TerminalValue::Incomplete(
-                        IncompleteCause::LimitReached { .. } | IncompleteCause::Stopped { .. }
+                        IncompleteCause::Stopped { .. }
                     )
                 ),
                 "{budget}: {:?}",
@@ -911,11 +911,9 @@ fn interval_bounds_and_precision_budget_cannot_be_cast_into_bounded_refutations(
                 // the rational budget, which is `incomplete` naming it.
                 assert!(matches!(
                     record.terminal().unwrap().value(),
-                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                        limit: fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits,
-                        value: 1,
-                        required: None,
-                    })
+                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                        if stop.setting == Some(fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits.setting())
+                            && stop.bound == Some(1)
                 ));
             }
             assert!(record.probabilistic_counterexample.is_none());

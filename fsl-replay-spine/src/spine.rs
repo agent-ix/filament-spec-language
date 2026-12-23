@@ -296,7 +296,7 @@ pub use trace_input::{
 
 pub mod refinement;
 pub use refinement::{
-    classify_clause_run, classify_compile, classify_refusal, Classification, ReachedLimit,
+    classify_clause_run, classify_compile, classify_refusal, Classification, StopRecord,
     RefinementClass, RefusalCause, RunClassification,
 };
 pub mod native_result;
@@ -661,7 +661,6 @@ mod tests {
     use fsl_semantics::check::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
     use fsl_semantics::value::DefinitionRole;
     use ix_trace_rs::trace;
-    use std::collections::BTreeMap;
 
     #[track_caller]
     fn compile_refusal(failure: ComposeFailure) -> Box<CompileRefusal> {
@@ -683,9 +682,9 @@ mod tests {
             (13, "bytes"),
             (31, "additional-elements"),
         ] {
-            for (capacity, field, tag) in [
-                (false, "requested", "allocation-failed"),
-                (true, "upstream", "reservation-size-overflow"),
+            for (capacity, tag) in [
+                (false, "allocation-failed"),
+                (true, "reservation-size-overflow"),
             ] {
                 let cause = || {
                     if capacity {
@@ -757,17 +756,7 @@ mod tests {
                     assert_eq!(refusal.code(), Code::ResourceExhausted);
                     assert_eq!(refusal.cause(), Some(tag));
                     assert_eq!(refusal.stage(), SpineStage::Check);
-                    assert_eq!(
-                        refusal.fields(),
-                        Some(BTreeMap::from([(
-                            field,
-                            if capacity {
-                                format!("Exact({amount})")
-                            } else {
-                                format!("bytes:{amount}")
-                            },
-                        )]))
-                    );
+                    assert!(refusal.stop_record().is_none());
                     let CompileRefusal::Check { refusals } = refusal else {
                         unreachable!()
                     };
@@ -816,7 +805,7 @@ mod tests {
         };
         assert_eq!(refusal.code(), Code::IllTyped);
         assert_eq!(refusal.cause(), Some("type-mismatch"));
-        assert_eq!(refusal.fields(), None);
+        assert!(refusal.stop_record().is_none());
         let refusal = CompileRefusal::Check {
             refusals: crate::spine::CheckRefusals::at_first(
                 vec![
@@ -839,7 +828,7 @@ mod tests {
         };
         assert_eq!(refusal.code(), Code::IllTyped);
         assert_eq!(refusal.cause(), Some("type-mismatch"));
-        assert_eq!(refusal.fields(), None);
+        assert!(refusal.stop_record().is_none());
     }
 
     /// FR-096 at the CLI's compile: `Typer`'s package-wide node stop on

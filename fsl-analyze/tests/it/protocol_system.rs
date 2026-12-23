@@ -1380,7 +1380,7 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
 #[test]
 #[trace("TC-521", "TC-3245", "FR-126-AC-26", "FR-126-AC-34")]
 fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
-    use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+    use fsl_replay::{IncompleteCause, ModelCheckLimit};
 
     for (starts, spill_memory_ceiling_bytes) in [
         ([0, 1, 2, 3], None),
@@ -1413,14 +1413,9 @@ fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
         assert!(
             matches!(
                 outcome,
-                ModelCheckOutcome::Stopped {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: 1
-                    }),
-                    ..
-                }
+                ModelCheckOutcome::Stopped { stop, .. }
+                    if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                        && stop.bound == Some(1)
             ),
             "{outcome:?}"
         );

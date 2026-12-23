@@ -157,12 +157,12 @@ pub(crate) fn package_contract_item<'a>(
                         return Ok(EngineReport::Refused(incomplete_input()));
                     }
                     Ok(Err(ContractSelection::Fault(fault))) => {
-                        return Ok(EngineReport::Refused(Refusal::Failed(
-                            fault.catalog_code(),
-                        )));
+                        return Ok(EngineReport::Refused(Refusal::Failed(fault.catalog_code())));
                     }
                     Err(stop) => {
-                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )))
                     }
                 };
                 check_item(
@@ -400,7 +400,10 @@ fn complete_item(
             (data.abstract_initial.to_vec(), Some(storage))
         }
         _ => (
-            request.abstract_subject.map(|subject| subject.initial).unwrap_or_default(),
+            request
+                .abstract_subject
+                .map(|subject| subject.initial)
+                .unwrap_or_default(),
             None,
         ),
     };
@@ -460,7 +463,7 @@ fn complete_item(
                     stop,
                     max_candidates,
                     ..
-                }) if matches!(stop.limit, Some(ExpansionLimit::MaxCandidates)) => {
+                }) if matches!(stop.limit(), Some(ExpansionLimit::MaxCandidates)) => {
                     Some((ModelCheckLimit::MaxCandidates, *max_candidates))
                 }
                 _ => None,
@@ -472,12 +475,7 @@ fn complete_item(
             Ok(record)
         })
     });
-    match fsl_replay::settle::settle_contract_report(
-        index,
-        backend,
-        report,
-        exec.route(),
-    ) {
+    match fsl_replay::settle::settle_contract_report(index, backend, report, exec.route()) {
         Ok(report) => {
             let report = EngineReport::Contract(Box::new(report));
             Ok(match accounting {
@@ -505,16 +503,22 @@ fn reserve_document_copy(
     use filament_exact::{length_amount, Needed, PhysicalStop, Stop};
     let mut bytes = 0usize;
     for document in documents {
-        exec.bounds().poll().map_err(AnalyzeRefusal::ContractInputStop)?;
+        exec.bounds()
+            .poll()
+            .map_err(AnalyzeRefusal::ContractInputStop)?;
         bytes = bytes
             .checked_add(std::mem::size_of_val(document))
             .and_then(|bytes| bytes.checked_add(document.authority.len()))
             .and_then(|bytes| bytes.checked_add(document.identity.len()))
-            .ok_or(AnalyzeRefusal::ContractInputStop(Stop::Physical(PhysicalStop::Capacity {
-                requested: Needed::Unrepresentable,
-            })))?;
+            .ok_or(AnalyzeRefusal::ContractInputStop(Stop::Physical(
+                PhysicalStop::Capacity {
+                    requested: Needed::Unrepresentable,
+                },
+            )))?;
     }
-    exec.builder().reserve(length_amount(bytes)).map_err(AnalyzeRefusal::ContractInputStop)
+    exec.builder()
+        .reserve(length_amount(bytes))
+        .map_err(AnalyzeRefusal::ContractInputStop)
 }
 
 fn contract_refused(
@@ -547,11 +551,18 @@ fn contract_refused(
                 models: models.clone(),
             },
         ),
-        ContractRefusal::Expansion(stop) => match stop.allocation_requested {
-            Some(requested) => fsl_replay::TerminalRecord::allocation_failed_with_location(
-                index, backend, requested, None,
-            ),
-            None => fsl_replay::TerminalRecord::failed_with(index, backend, stop.cause),
+        ContractRefusal::Expansion(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                fsl_replay::TerminalRecord::incomplete(index, backend, crate::analyze::stop_cause(&record))
+            }
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                fsl_replay::TerminalRecord::allocation_failed_with_location(
+                    index, backend, *requested_bytes, None,
+                )
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(code) => {
+                fsl_replay::TerminalRecord::failed_with(index, backend, code.clone())
+            }
         },
         ContractRefusal::Admission => fsl_replay::TerminalRecord::failed_with(
             index,

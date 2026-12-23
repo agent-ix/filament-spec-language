@@ -17,7 +17,7 @@ use filament_exact::{Bounds, Needed, Stop, StorageBudget};
 use ix_trace_rs::implements;
 
 use crate::stop_record::{
-    NotAStop, RoutePosition, StopCause, StopNeeded, StopRecord, StopUnit, LIVE_FRAMES_SETTING,
+    InvalidLimit, NotAStop, RoutePosition, StopCause, StopNeeded, StopRecord, StopUnit, LIVE_FRAMES_SETTING,
 };
 
 /// The route's byte owner and the setting a storage stop at it names.
@@ -114,11 +114,7 @@ impl<'bounds> Exec<'bounds> {
         let next = count.saturating_add(1);
         if next > bound {
             drop(searches);
-            let needed = StopNeeded {
-                amount: Needed::Exact(next),
-                unit: StopUnit::Count,
-            };
-            let record = StopRecord::limit(StopCause::SearchLimit, setting, bound, needed);
+            let record = StopRecord::search_limit(setting, bound, u128::from(next));
             return Err(self.finish(record));
         }
         *count = next;
@@ -131,35 +127,44 @@ impl<'bounds> Exec<'bounds> {
             amount: Needed::Exact(needed),
             unit: StopUnit::Frames,
         };
-        let record = StopRecord::limit(StopCause::LiveFrames, LIVE_FRAMES_SETTING, bound, needed);
+        let record = StopRecord::limit(StopCause::LiveFrames, LIVE_FRAMES_SETTING, bound, needed)
+            .expect("live frames is a bound cause with a non-empty setting");
         self.finish(record)
     }
 
     /// A supplied input-byte bound was reached.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidLimit`] for an empty `setting`.
     pub fn input_limit_exceeded(
         &self,
         setting: &'static str,
         bound: u64,
         needed: Needed,
-    ) -> Box<StopRecord> {
+    ) -> Result<Box<StopRecord>, InvalidLimit> {
         let needed = StopNeeded {
             amount: needed,
             unit: StopUnit::Bytes,
         };
-        let record = StopRecord::limit(StopCause::InputLimit, setting, bound, needed);
-        self.finish(record)
+        let record = StopRecord::limit(StopCause::InputLimit, setting, bound, needed)?;
+        Ok(self.finish(record))
     }
 
     /// Build a common record for a configured route limit, preserving this
     /// context's current position.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidLimit`] for an interruption `cause` or an empty `setting`.
     pub fn limit_exceeded(
         &self,
         cause: StopCause,
         setting: &'static str,
         bound: u64,
         needed: StopNeeded,
-    ) -> Box<StopRecord> {
-        self.finish(StopRecord::limit(cause, setting, bound, needed))
+    ) -> Result<Box<StopRecord>, InvalidLimit> {
+        StopRecord::limit(cause, setting, bound, needed).map(|record| self.finish(record))
     }
 
     /// The common record for a kernel stop, filled with this context's

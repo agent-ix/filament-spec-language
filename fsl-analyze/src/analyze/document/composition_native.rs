@@ -698,24 +698,10 @@ fn kept_cause(
         },
         TerminalValue::Incomplete(cause) => {
             let copied = match cause {
-                IncompleteCause::TimedOut => IncompleteCause::TimedOut,
-                IncompleteCause::Cancelled { source } => {
-                    IncompleteCause::Cancelled { source: *source }
-                }
                 IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
-                IncompleteCause::LimitReached {
-                    limit,
-                    value,
-                    required,
-                } => IncompleteCause::LimitReached {
-                    limit: *limit,
-                    value: *value,
-                    required: required
-                        .as_ref()
-                        .map(|value| value.checked_copy(exec.bounds(), exec.builder()))
-                        .transpose()
-                        .map_err(|stop| super::stopped(exec, stop))?,
-                },
+                IncompleteCause::Stopped { stop } => {
+                    IncompleteCause::Stopped { stop: stop.clone() }
+                }
                 IncompleteCause::UnresolvedDynamics => IncompleteCause::UnresolvedDynamics,
                 IncompleteCause::CertificateUnchecked => IncompleteCause::CertificateUnchecked,
                 IncompleteCause::RouteUnavailableRegionMdp => {

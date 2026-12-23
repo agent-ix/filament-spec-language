@@ -343,7 +343,7 @@ pub(super) fn hyper_item<'a>(
                         Err(refusal) => match refusal.allocation_requested() {
                             Some(requested) => {
                                 EngineReport::Refused(super::items::native_construction(
-                                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                                    fsl_eval::simulation::ExpansionFailure::allocation(requested),
                                 ))
                             }
                             None => EngineReport::Refused(Refusal::Failed(BROKEN)),
@@ -686,7 +686,7 @@ fn item_binding(
     system: &ModelSystem<'_>,
     instance: &[(String, String)],
     exec: &EvalContext<'_>,
-) -> Result<Option<Option<fsl_replay::StateGraphInstance>>, filament_exact::Stop> {
+) -> Result<Option<Option<fsl_replay::StateGraphInstance>>, fsl_eval::simulation::ExpansionFailure> {
     use fsl_eval::simulation::model::NoClaimInstances;
     use fsl_eval::simulation::NotSimulated;
     let (Some(parameter), Some(declared), Some((_, key))) = (
@@ -705,7 +705,7 @@ fn item_binding(
         exec.builder(),
     ) {
         Ok(instances) => instances,
-        Err(NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop))) => return Err(stop),
+        Err(NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop))) => return Err(stop.into()),
         Err(_) => return Ok(None),
     };
     let Some(bound) = instances.as_slice().iter().find(|found| &found.key == key) else {
@@ -950,7 +950,7 @@ fn run_relation<'a>(
                 | ModelRelationOutcome::Refuted { stats, .. }
                 | ModelRelationOutcome::BoundReached { stats, .. }
                 | ModelRelationOutcome::Undecided { stats } => (*stats, None),
-                ModelRelationOutcome::Stopped { stats, limit, .. } => (*stats, *limit),
+                ModelRelationOutcome::Stopped { stats, stop, .. } => (*stats, Some(stop.clone())),
             };
             super::accounting::update(&mut accounting, |core| {
                 if let ModelRelationOutcome::FingerprintComplete {
@@ -984,8 +984,9 @@ fn run_relation<'a>(
                         .map_err(|_| AccountingError::UnsafeCount)?,
                 )?;
                 if stats.relation_tuples > 0
-                    || stopped.is_some_and(|stop| {
-                        stop.limit == fsl_replay::ModelCheckLimit::MaxRelationTuples
+                    || stopped.as_ref().is_some_and(|stop| {
+                        stop.setting
+                            == Some(fsl_replay::ModelCheckLimit::MaxRelationTuples.as_str())
                     })
                 {
                     core.set_limit(
@@ -1028,18 +1029,8 @@ fn run_relation<'a>(
                     covers: BoundCovers::JointSteps,
                     stats: counts(stats),
                 },
-                ModelRelationOutcome::Stopped {
-                    limit,
-                    count,
-                    stats,
-                    stop: _,
-                } => HyperOutcome::Stopped {
-                    cause: match cancel.cause() {
-                        Some(source) if limit.is_none() => IncompleteCause::Cancelled { source },
-                        _ => IncompleteCause::ResourceExhausted,
-                    },
-                    limit,
-                    count,
+                ModelRelationOutcome::Stopped { stats, stop, .. } => HyperOutcome::Stopped {
+                    stop,
                     stats: counts(stats),
                 },
                 ModelRelationOutcome::Undecided { stats } => HyperOutcome::Undecided {

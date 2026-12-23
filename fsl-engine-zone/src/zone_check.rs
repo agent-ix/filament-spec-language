@@ -28,6 +28,35 @@ mod state_graph;
 mod state_graph_zones;
 mod task_certificate;
 mod task_product;
+
+pub(crate) fn state_key_failure(
+    failure: fsl_foundation::stop_record::NotAStop,
+) -> fsl_eval::simulation::ExpansionFailure {
+    use filament_exact::{PhysicalStop, Stop};
+    use fsl_eval::simulation::ExpansionFailure;
+    match failure.0 {
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+            ExpansionFailure::allocation(requested_bytes)
+        }
+        Stop::Physical(PhysicalStop::Capacity { .. }) => {
+            ExpansionFailure::fault(filament_semantic_value::catalog::CatalogCode::new(
+                "resource_exhausted",
+                "reservation-size-overflow",
+            ))
+        }
+        Stop::Semantic(_) => {
+            ExpansionFailure::fault(filament_semantic_value::catalog::CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken",
+            ))
+        }
+        Stop::Cancelled { .. }
+        | Stop::ValueLimit { .. }
+        | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            unreachable!("portable kernel stops carry StopRecord")
+        }
+    }
+}
 mod task_symbolic;
 #[cfg(test)]
 pub(crate) mod test_exec;
@@ -55,9 +84,8 @@ pub use task_certificate::{
     no_release_task_product_certificate, task_product_certificate, TaskCertificateRefusal,
 };
 pub use task_product::{
-    check_task_product, TaskProductSearchFrontier,
-    TaskProductSearchOutcome, TaskProductSearchRefusal, TaskProductSearchRefutation,
-    TaskProductSearchStop,
+    check_task_product, TaskProductSearchFrontier, TaskProductSearchOutcome,
+    TaskProductSearchRefusal, TaskProductSearchRefutation, TaskProductSearchStop,
 };
 pub use task_symbolic::{
     explore as explore_task_symbolic, SymbolicEdge, SymbolicGraph, SymbolicIdentity, SymbolicStop,

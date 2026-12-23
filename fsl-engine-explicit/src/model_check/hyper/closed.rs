@@ -48,7 +48,7 @@ use fsl_replay_base::model_check::hyper_outcome::HyperOutcome;
 use fsl_replay_base::model_check::outcome::AppliedReduction;
 use fsl_replay_base::model_check::outcome::UndecidedCause;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 
 use super::closed_read::{closed_found_state_key, read_closed_undefined, ClosedRead};
@@ -208,9 +208,8 @@ impl Run<'_, '_> {
                                     .ok_or_else(|| fault("a-partner-execution-is-listed"))?,
                             );
                         }
-                        ended = Some(self.undefined_outcome(
-                            instance, &tuple, *found, &totals, ctx,
-                        )?);
+                        ended =
+                            Some(self.undefined_outcome(instance, &tuple, *found, &totals, ctx)?);
                         break;
                     }
                     Reading::Refuted(position) => {
@@ -277,19 +276,14 @@ impl Run<'_, '_> {
                 letters: self.request.letters,
                 matcher: self.request.matcher,
             };
-            let scope = match self.enumerate_closed_joint(
-                &inputs,
-                depth,
-                &mut totals,
-                &mut matched,
-                ctx,
-            ) {
-                Ok(scope) => scope,
-                Err(stop) => {
-                    let outcome = self.closed_graph_stop(stop, &totals, ctx)?;
-                    return Ok(Some(instance_verdict(Some(outcome))));
-                }
-            };
+            let scope =
+                match self.enumerate_closed_joint(&inputs, depth, &mut totals, &mut matched, ctx) {
+                    Ok(scope) => scope,
+                    Err(stop) => {
+                        let outcome = self.closed_graph_stop(stop, &totals, ctx)?;
+                        return Ok(Some(instance_verdict(Some(outcome))));
+                    }
+                };
             for (canonical, representative) in &scope.boundaries {
                 if representative.actual != *canonical {
                     return Err(fault("a-canonical-cut-predecessor-was-actually-traversed"));
@@ -397,7 +391,7 @@ impl Run<'_, '_> {
                 }) => {
                     return Err(crate::model_check::check::not_simulated(
                         fsl_eval::simulation::NotSimulated::native_construction(
-                            fsl_eval::simulation::ExpansionStop::allocation(requested),
+                            fsl_eval::simulation::ExpansionFailure::allocation(requested),
                         ),
                     ))
                 }
@@ -501,20 +495,13 @@ impl Run<'_, '_> {
                 existentials,
             },
             PartnerSearch::TooMany { limit } => Reading::Ended(stopped(
-                IncompleteCause::ResourceExhausted,
-                Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxWitnessSet,
-                    value: limit,
-                }),
-                None,
+                ModelCheckLimit::MaxWitnessSet.stop_record(limit, None),
                 totals,
             )),
             PartnerSearch::Stopped(verdict) => self.stopped_reading(verdict, totals, ctx)?,
-            PartnerSearch::Cancelled(stop) => Reading::Ended(stop_ending(stop, ctx)?.stopped_outcome(
-                totals,
-                ctx,
-                "a-cancelled-search-stops",
-            )?),
+            PartnerSearch::Cancelled(stop) => Reading::Ended(
+                stop_ending(stop, ctx)?.stopped_outcome(totals, ctx, "a-cancelled-search-stops")?,
+            ),
         })
     }
 
@@ -534,16 +521,18 @@ impl Run<'_, '_> {
             }
             // The callers that hold the tuple build the refutation.
             ClosedVerdict::Undefined(_) => Err(fault("an-undefined-reading-is-a-refutation")),
-            ClosedVerdict::Incomplete(record) => Ok(Reading::Ended(Self::record_stop(record, totals))),
+            ClosedVerdict::Incomplete(record) => {
+                Ok(Reading::Ended(Self::record_stop(record, totals)))
+            }
             ClosedVerdict::Stopped { stop, .. } => Ok(Reading::Ended(
                 stop_ending(stop, ctx)?.stopped_outcome(totals, ctx, "a-kernel-stop-stops")?,
             )),
-            ClosedVerdict::FamilyIncomplete(cause) => Ok(Reading::Ended(stopped(
-                IncompleteCause::FamilySemanticIncomplete(cause),
-                None,
-                None,
-                totals,
-            ))),
+            ClosedVerdict::FamilyIncomplete(cause) => {
+                Ok(Reading::Ended(HyperOutcome::Incomplete {
+                    cause: IncompleteCause::FamilySemanticIncomplete(cause),
+                    stats: totals.stats(),
+                }))
+            }
             ClosedVerdict::NativeConstruction(outcome) => match outcome.allocation_stop() {
                 Some(stop) => Err(crate::model_check::check::not_simulated(
                     fsl_eval::simulation::NotSimulated::native_construction(stop),
@@ -565,8 +554,7 @@ impl Run<'_, '_> {
     /// The outcome of a stop record: an interruption, a named bound, or any
     /// other bound kept as its own record.
     pub(super) fn record_stop(record: Box<StopRecord>, totals: &Totals) -> HyperOutcome {
-        let (cause, limit) = exec::incomplete(record);
-        stopped(cause, limit, None, totals)
+        stopped(*record, totals)
     }
 
     /// The outcome a stopped enumeration of subject `index`'s executions
@@ -610,7 +598,7 @@ impl Run<'_, '_> {
                     let Some(initial) = system
                         .try_initial(ctx)
                         .map_err(|stop| {
-                            if stop.kernel_stop().is_some() {
+                            if stop.stop_record().is_some() {
                                 ModelCheckRefusal::StateUnobservable(stop)
                             } else {
                                 crate::model_check::check::not_simulated(
@@ -641,11 +629,8 @@ impl Run<'_, '_> {
             }),
             ClosedStop::Expansion(stop) => {
                 let component = self.slots.iter().position(|slot| *slot == index);
-                self.expansion_ending(component, stop, ctx)?.stopped_outcome(
-                    totals,
-                    ctx,
-                    "a-stopped-expansion-stops",
-                )
+                self.expansion_ending(component, stop, ctx)?
+                    .stopped_outcome(totals, ctx, "a-stopped-expansion-stops")
             }
         }
     }

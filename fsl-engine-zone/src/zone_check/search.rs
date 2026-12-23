@@ -31,10 +31,11 @@
 //! states through the permutations, as FR-161 lifts EN-1's.
 
 use filament_checked::model::temporal::CheckedTemporalClause;
-use std::rc::Rc;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 
+use crate::numbers::{not_positive, Numbers};
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
@@ -42,6 +43,7 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
 use filament_exact::{Bounds, Cancel, Rational, Stop, StorageBudget, StorageClass, StorageLease};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     admitted_refutation, admitted_start, claim_start, states_non_zeno, GuardedStep, ModelSimState,
@@ -49,11 +51,9 @@ use fsl_eval::simulation::model::{
     UndecidedReading,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
+    ExpansionFailure, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
-use crate::numbers::{not_positive, Numbers};
-use fsl_eval::context::EvalContext;
 use fsl_eval_kernel::automaton::TimedClaimError;
 use fsl_foundation::exec::Exec;
 use fsl_foundation::stop_record::{RoutePosition, StopCause, StopClass, StopRecord};
@@ -291,8 +291,8 @@ pub fn explore_timed_state_graph(
     limits: ZoneCheckLimits,
     ctx: &mut EvalContext<'_>,
 ) -> Result<TimedStateGraph, ZoneCheckRefusal> {
-    let mut run = Run::new(subject, Judged::StateGraph, None, &[], limits, ctx)
-        .map_err(refusal_of)?;
+    let mut run =
+        Run::new(subject, Judged::StateGraph, None, &[], limits, ctx).map_err(refusal_of)?;
     let (initials, stats) = match run.search() {
         Ok(Searched::Graph { initials, stats }) => (initials, stats),
         Ok(Searched::Stopped { cause, .. }) => return Err(ZoneCheckRefusal::Stopped(cause)),
@@ -532,11 +532,16 @@ pub(super) enum Badness {
     Deadlock(Dbm),
 }
 
+/// Whether a stop record is a cancellation or a deadline.
+fn interrupted(record: &StopRecord) -> bool {
+    matches!(record.cause, StopCause::Cancelled | StopCause::Deadline)
+}
+
 /// The refusal that carries a kernel stop.
 pub(super) fn refusal_of_stop(stop: Stop) -> ZoneCheckRefusal {
     match stop {
         Stop::Cancelled { .. } => ZoneCheckRefusal::Stopped(ZoneStop::Cancelled),
-        stop => ExpansionStop::from(stop).into(),
+        stop => ExpansionFailure::from(stop).into(),
     }
 }
 
@@ -564,12 +569,12 @@ impl From<ZoneCheckRefusal> for Halt {
     }
 }
 
-impl From<ExpansionStop> for Halt {
+impl From<ExpansionFailure> for Halt {
     /// FR-239: a cancel observed while a state or value is being constructed
     /// is the same cancelled stop as one observed between search steps. No
     /// run is at hand here, so the stop carries no counts.
-    fn from(stop: ExpansionStop) -> Self {
-        if matches!(stop.kernel.as_deref(), Some(Stop::Cancelled { .. })) {
+    fn from(stop: ExpansionFailure) -> Self {
+        if matches!(&stop, ExpansionFailure::Stopped(record) if interrupted(record)) {
             return Self::Outcome(Box::new(Searched::Stopped {
                 cause: ZoneStop::Cancelled,
                 stats: ZoneStats::default(),
@@ -579,9 +584,15 @@ impl From<ExpansionStop> for Halt {
     }
 }
 
+impl From<StopRecord> for Halt {
+    fn from(stop: StopRecord) -> Self {
+        ExpansionFailure::Stopped(stop).into()
+    }
+}
+
 impl From<Stop> for Halt {
     fn from(stop: Stop) -> Self {
-        ExpansionStop::from(stop).into()
+        ExpansionFailure::from(stop).into()
     }
 }
 
@@ -744,7 +755,7 @@ pub fn check_timed_model<S: Clone>(
                         stats: ZoneStats::default(),
                     })
                 }
-                Err(TimedStop::Expansion(stop)) if stop.limit.is_some() => {
+                Err(TimedStop::Expansion(stop)) if stop.limit().is_some() => {
                     let cause = ZoneUndecided::UndecidedSuccessor(TimedStop::Expansion(stop));
                     return Ok(ZoneCheckOutcome::Undecided {
                         limit_reached: None,
@@ -1168,7 +1179,7 @@ fn judge_plan<'r, S>(
                     ctx.bounds(),
                     ctx.builder(),
                 )
-                    .map_err(|error| match error {
+                .map_err(|error| match error {
                     TimedClaimError::Automaton(
                         AutomatonError::ProfileNotTranslated { .. }
                         | AutomatonError::RepeatedPunctualInterval
@@ -1643,7 +1654,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         match result {
             Ok(Ok(())) => Ok(None),
             Ok(Err(outcome)) => outcome,
-            Err(TimedStop::Expansion(stop)) if stop.limit.is_none() => {
+            Err(TimedStop::Expansion(stop)) if stop.limit().is_none() => {
                 self.poll()?;
                 Err(stop.into())
             }
@@ -1852,11 +1863,8 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         zone: &mut Dbm,
     ) -> Result<(), Halt> {
         if self.timed.has_nested_banks() && !zone.is_empty() {
-            let mask = fsl_eval::simulation::model::TimedSystem::live_mask(
-                self.timed,
-                state,
-                self.ctx(),
-            );
+            let mask =
+                fsl_eval::simulation::model::TimedSystem::live_mask(self.timed, state, self.ctx());
             let mask = self.timed(mask)?;
             for (i, live) in mask.into_iter().enumerate() {
                 if self.timed.bank_start(i).is_some() && !live {
@@ -2547,8 +2555,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
             Some(_) => tail || terminal,
             None => {
                 let read = self.timed.is_quiescent(&state, &mut *self.ctx);
-                self.timed(read)?
-                    && self.elapses(&state)?
+                self.timed(read)? && self.elapses(&state)?
             }
         };
         if idles {
@@ -2620,9 +2627,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
             };
             match from {
                 None => window.initial(&mut atoms, self.bounds, &self.builder),
-                Some(q) => {
-                    window.step(q, stamp, stutter, &mut atoms, self.bounds, &self.builder)
-                }
+                Some(q) => window.step(q, stamp, stutter, &mut atoms, self.bounds, &self.builder),
             }
         };
         self.read(read)
@@ -2846,7 +2851,10 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         if uncovered.is_empty() {
             return Ok(None);
         }
-        let terminal = self.timed.system().terminal_class(&state, false, &mut *self.ctx);
+        let terminal = self
+            .timed
+            .system()
+            .terminal_class(&state, false, &mut *self.ctx);
         let undefined = match terminal {
             Ok(TerminalClass::Deadlocked) => None,
             Ok(TerminalClass::Undefined { model, cause }) => Some((model, cause)),
@@ -2970,7 +2978,11 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         for part in step.parts() {
             let mut combined = Vec::with_capacity(part.len() + pulled_back.len());
             for constraint in part.iter().chain(&pulled_back) {
-                combined.push(self.kernel(copy_constraint(&num, constraint.place(), constraint))?);
+                combined.push(self.kernel(copy_constraint(
+                    &num,
+                    constraint.place(),
+                    constraint,
+                ))?);
             }
             parts.push(combined);
         }
@@ -3173,7 +3185,11 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
                     let num = self.num();
                     let mut copied = Vec::with_capacity(constraints.len());
                     for constraint in constraints {
-                        copied.push(self.kernel(copy_constraint(&num, constraint.place(), constraint))?);
+                        copied.push(self.kernel(copy_constraint(
+                            &num,
+                            constraint.place(),
+                            constraint,
+                        ))?);
                     }
                     copied
                 }
@@ -3830,7 +3846,7 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ZoneCheckRefusal {
     match refusal {
         NotSimulated::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested,
-        }) => ZoneCheckRefusal::NativeConstruction(ExpansionStop::allocation(requested)),
+        }) => ZoneCheckRefusal::NativeConstruction(ExpansionFailure::allocation(requested)),
         NotSimulated::RequiresBound(roots) => ZoneCheckRefusal::RequiresBound(roots),
         NotSimulated::Extent(failure) => ZoneCheckRefusal::Extent(Box::new(failure)),
         _ => ZoneCheckRefusal::Fault("bounds-precheck-returns-only-requires-bound-or-extent"),

@@ -13,7 +13,7 @@ use fsl_eval::simulation::protocol::{
     SubjectMemory, Tso,
 };
 use fsl_eval::simulation::InitialStream as _;
-use fsl_eval::simulation::{ExpansionStop, StateKeyError, SubjectSystem, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, StateKeyError, SubjectSystem, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay::{CounterexampleKind, TemporalCounterexample};
 use fsl_replay_base::model_check::fingerprint::fingerprint as compute_fingerprint;
@@ -34,21 +34,19 @@ pub(super) enum PendingFinish {
     Absent,
     /// A limit or a cancellation ended the search before it covered the
     /// protocol system.
-    Cut {
-        cause: fsl_replay::IncompleteCause,
-        limit: Option<fsl_replay::ReachedLimit>,
-    },
+    Cut(fsl_foundation::stop_record::StopRecord),
 }
 
 /// Why the pending-delivery search could not go on.
 #[derive(Debug)]
 pub(super) enum PendingFinishError {
     Invariant,
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     Initial(Box<ProtocolRefusal>),
     Key(EncodingRefusal),
     Storage(SpillStorageError),
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
+    KernelFailure(filament_exact::NotAStop),
 }
 
 impl From<SpillStorageError> for PendingFinishError {
@@ -62,6 +60,7 @@ impl From<StateKeyError> for PendingFinishError {
         match error {
             StateKeyError::Encoding(refusal) => Self::Key(refusal),
             StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::NotAStop(stop) => Self::KernelFailure(stop),
         }
     }
 }
@@ -87,7 +86,10 @@ impl PendingFinishError {
             Self::Storage(error) => {
                 crate::analyze::items::model_refusal(ModelCheckRefusal::SpillStorage(error), exec)
             }
-            Self::Stopped(stop) => crate::analyze::items::kernel_stop_refusal(stop),
+            Self::Stopped(stop) => crate::analyze::Refusal::Incomplete(crate::analyze::stop_cause(&stop)),
+            Self::KernelFailure(stop) => crate::analyze::items::native_construction(
+                fsl_eval::simulation::ExpansionFailure::from_stop(stop.0),
+            ),
         }
     }
 }
@@ -149,7 +151,7 @@ pub(super) fn pending_finish_counterexample(
 fn scan_system<S>(built: Result<S, ProtocolRefusal>) -> Result<Option<S>, PendingFinishError> {
     match built {
         Ok(system) => Ok(Some(system)),
-        Err(ProtocolRefusal::InitialStop(stop)) => Err(PendingFinishError::Expansion(stop)),
+        Err(ProtocolRefusal::Stopped(stop)) => Err(PendingFinishError::Stopped(stop)),
         Err(_) => Ok(None),
     }
 }
@@ -281,13 +283,9 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     };
     let resident = Resident::new(Some(ceiling));
     let Some(_reservation) = Resident::try_reserve(&resident, bounded::WORKSPACE) else {
-        return Ok(PendingFinish::Cut {
-            cause: fsl_replay::IncompleteCause::ResourceExhausted,
-            limit: Some(fsl_replay::ReachedLimit {
-                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
-                value: ceiling,
-            }),
-        });
+        return Ok(PendingFinish::Cut(
+            fsl_replay::ModelCheckLimit::SpillMemoryBytes.stop_record(ceiling, None),
+        ));
     };
     let mut store = Store::Disk(bounded::Bounded::new(ceiling));
     let result = scan(system, limits, exec, options, accounting, &mut store);
@@ -317,10 +315,7 @@ impl<S> Store<S> {
 /// The cut a route stop leaves on the search: the stop's cause, no limit.
 fn stopped(exec: &EvalContext<'_>) -> Result<PendingFinish, PendingFinishError> {
     let record = exec.poll().err().ok_or(PendingFinishError::Invariant)?;
-    Ok(PendingFinish::Cut {
-        cause: crate::analyze::stop_cause(&record),
-        limit: None,
-    })
+    Ok(PendingFinish::Cut(*record))
 }
 
 #[implements("FR-896-AC-13", "FR-896-AC-14", "FR-896-AC-15", "FR-126-AC-34")]
@@ -348,9 +343,8 @@ fn scan<M: fsl_eval::simulation::protocol::MemoryModel>(
     drop(initial);
     let max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
     let max_transitions = u64::try_from(limits.limits.max_transitions).unwrap_or(u64::MAX);
-    let reached = |limit, value| PendingFinish::Cut {
-        cause: fsl_replay::IncompleteCause::ResourceExhausted,
-        limit: Some(fsl_replay::ReachedLimit { limit, value }),
+    let reached = |limit: fsl_replay::ModelCheckLimit, value: u64| {
+        PendingFinish::Cut(limit.stop_record(value, None))
     };
     let mut expanded = 0_u64;
     let mut transitions = 0_u64;
@@ -457,14 +451,12 @@ fn scan<M: fsl_eval::simulation::protocol::MemoryModel>(
 pub(super) fn can_scan_after(outcome: &fsl_replay::ModelCheckOutcome<ProtocolTransition>) -> bool {
     use fsl_replay::ModelCheckOutcome::{Stopped, StoppedShared};
     match outcome {
-        Stopped {
-            limit: Some(reached),
-            ..
+        Stopped { stop, .. } => {
+            stop.setting != Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
         }
-        | StoppedShared {
-            limit: Some(reached),
-            ..
-        } => reached.limit != fsl_replay::ModelCheckLimit::SpillMemoryBytes,
+        StoppedShared { stop, .. } => {
+            stop.as_ref().setting != Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
+        }
         _ => true,
     }
 }
@@ -494,6 +486,7 @@ pub(super) fn with_pending_finish(
         | Outcome::Violated { .. }
         | Outcome::RefutedIgnoringConstraints { .. }
         | Outcome::Undecided { .. }
+        | Outcome::Incomplete { .. }
         | Outcome::Stopped { .. }
         | Outcome::StoppedShared { .. } => false,
     };
@@ -502,11 +495,7 @@ pub(super) fn with_pending_finish(
             counterexample,
             stats,
         }),
-        Ok(PendingFinish::Cut { cause, limit }) if holding => Ok(Outcome::Stopped {
-            cause,
-            limit,
-            stats,
-        }),
+        Ok(PendingFinish::Cut(stop)) if holding => Ok(Outcome::Stopped { stop, stats }),
         Err(error @ (PendingFinishError::Storage(_) | PendingFinishError::Invariant)) => {
             Err(Box::new(error.into_refusal(exec)))
         }
@@ -637,11 +626,9 @@ mod tests {
                 .unwrap();
                 let count = accounting.unwrap().fingerprint().unwrap().key_inputs();
                 if ceiling == Some(minimum - 1) {
-                    assert!(matches!(result, PendingFinish::Cut {
-                        limit: Some(fsl_replay::ReachedLimit {
-                            limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes, value
-                        }), ..
-                    } if value == minimum - 1));
+                    assert!(matches!(result, PendingFinish::Cut(stop)
+                        if stop.setting == Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
+                            && stop.bound == Some(minimum - 1)));
                     assert_eq!(count, 0);
                 } else {
                     assert!(matches!(result, PendingFinish::Absent));
@@ -655,32 +642,20 @@ mod tests {
     #[trace("FR-126-AC-35", "FR-896-AC-13", "TC-3245")]
     #[test]
     fn pending_delivery_storage_precedes_a_witness_and_primary_spill_stops_skip_search() {
-        use fsl_replay::{IncompleteCause, ModelCheckOutcome};
+        use fsl_replay::ModelCheckOutcome;
         use fsl_replay_base::model_check::spill::inject_failure_once;
         use fsl_replay_base::proof_result::RetainedOutput;
-        let reached = Some(fsl_replay::ReachedLimit {
-            limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
-            value: 1,
-        });
+        let reached = fsl_replay::ModelCheckLimit::SpillMemoryBytes.stop_record(1, None);
         let root = crate::test_context::TestRoot::new();
         let exec = root.exec();
-        let shared_cause = match RetainedOutput::admit(
-            IncompleteCause::ResourceExhausted,
-            exec.bounds(),
-            exec.builder(),
-        ) {
-            Ok(cause) => cause,
-            Err((_, stop)) => std::panic::panic_any(stop),
-        };
         for stopped in [
             ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: reached,
+                stop: reached.clone(),
                 stats: Default::default(),
             },
             ModelCheckOutcome::StoppedShared {
-                cause: shared_cause.clone(),
-                limit: reached,
+                stop: RetainedOutput::admit(reached.clone(), exec.bounds(), exec.builder())
+                    .expect("one stop record is retained"),
                 stats: Default::default(),
             },
         ] {
@@ -798,8 +773,8 @@ mod tests {
         assert!(matches!(holds, fsl_replay::ModelCheckOutcome::Holds { .. }));
         let stats = holds.stats();
 
-        let stop = ExpansionStop::allocation(64);
-        let _scripted = Scripted::install(|_| Some(Script::Stop(ExpansionStop::allocation(64))));
+        let stop = ExpansionFailure::allocation(64);
+        let _scripted = Scripted::install(|_| Some(Script::Stop(ExpansionFailure::allocation(64))));
         assert!(matches!(
             search(),
             Err(PendingFinishError::Expansion(found)) if found == stop
@@ -835,8 +810,9 @@ mod tests {
             Ok(fsl_replay::ModelCheckOutcome::Violated { .. })
         ));
         let stopped = fsl_replay::ModelCheckOutcome::Stopped {
-            cause: fsl_replay::IncompleteCause::ResourceExhausted,
-            limit: None,
+            stop: fsl_foundation::stop_record::StopRecord::interruption(
+                filament_exact::CancelCause::Requested,
+            ),
             stats,
         };
         assert!(matches!(
@@ -862,10 +838,8 @@ mod tests {
             let cut = search_under(&filament_exact::Cancel::new(), limits);
             assert!(matches!(
                 join_pending_finish(check(), cut),
-                Ok(fsl_replay::ModelCheckOutcome::Stopped {
-                    limit: Some(reached),
-                    ..
-                }) if reached == fsl_replay::ReachedLimit { limit: named, value }
+                Ok(fsl_replay::ModelCheckOutcome::Stopped { stop, .. })
+                    if stop == named.stop_record(value, None)
             ));
         }
 
@@ -877,10 +851,13 @@ mod tests {
         assert!(
             matches!(
                 &cut,
-                Ok(PendingFinish::Cut {
-                    cause: fsl_replay::IncompleteCause::Cancelled { .. },
-                    limit: None,
-                }) | Err(PendingFinishError::Stopped(Stop::Cancelled { .. }))
+                Ok(PendingFinish::Cut(fsl_foundation::stop_record::StopRecord {
+                    cause: fsl_foundation::stop_record::StopCause::Cancelled | fsl_foundation::stop_record::StopCause::Deadline,
+                    ..
+                })) | Err(PendingFinishError::Stopped(fsl_foundation::stop_record::StopRecord {
+                    cause: fsl_foundation::stop_record::StopCause::Cancelled | fsl_foundation::stop_record::StopCause::Deadline,
+                    ..
+                }))
             ),
             "{cut:?}"
         );

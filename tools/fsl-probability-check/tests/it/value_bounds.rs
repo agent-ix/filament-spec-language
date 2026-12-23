@@ -401,11 +401,9 @@ fn a_partial_chain_that_settles_nothing_stops_at_max_states() {
     assert!(
         matches!(
             record.value().incomplete_cause(),
-            Some(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
-                value: 2,
-                required: None,
-            })
+            Some(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::ExactProbMaxStates.setting())
+                    && stop.bound == Some(2) && stop.needed.is_none()
         ),
         "the complete original max-states cause is retained: {record:?}"
     );
@@ -1699,8 +1697,8 @@ fn a_measure_prefix_that_settles_nothing_stops_at_max_states() {
         assert!(
             matches!(
                 record.value(),
-                TerminalValue::Incomplete(IncompleteCause::LimitReached { value, .. })
-                    if *value == u64::try_from(max_states).unwrap()
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.bound == Some(u64::try_from(max_states).unwrap())
             ),
             "{source}: {:?}",
             record.value()

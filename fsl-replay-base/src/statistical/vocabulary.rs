@@ -5,10 +5,9 @@ use filament_exact::{CancelCause, Integer};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::model::{ClauseOutcome, NotMarkov};
-use fsl_eval::simulation::{ExpansionStop, RequiresBound};
+use fsl_eval::simulation::{ExpansionFailure, RequiresBound};
 use fsl_semantics::model::observation::AdmissionFailure;
 
-use crate::limits::statistical_limits::StatisticalLimit;
 use crate::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use crate::proof_result::SymmetryRefusal;
 use crate::result::terminal_data::IdleTailUndecided;
@@ -23,42 +22,15 @@ pub enum StatisticalStop {
     /// completion (FR-254 "Undecided completions").
     IdleTailUndecided(IdleTailUndecided),
     /// A test would exceed a budget: the budget and the value it was set
-    /// to; [`StatisticalLimit::setting`] names the member that raises it.
-    Limit {
-        /// The budget.
-        limit: StatisticalLimit,
-        /// Its value in the run.
-        value: u64,
-    },
-    /// A method with a fixed sample count `N` known before drawing needs
-    /// more than a budget allows (FR-191): the run stops with no draw,
-    /// naming the budget, the value it was set to and the `N` the method
-    /// requires, exactly.
-    PreflightLimit {
-        /// The budget `N` exceeds.
-        limit: StatisticalLimit,
-        /// Its value in the run.
-        value: u64,
-        /// The sample count the method requires.
-        required: filament_exact::Integer,
-    },
+    /// to, plus the attempted amount and its unit.
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// A sample's expansion stopped (ADR-024 ST-10), for example on the
     /// clause meter.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// A semantic family stopped independently of the meter.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original shared semantic-family stop, retained without copying its cause.
     FamilyIncompleteShared(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
-    /// The caller's `Cancel` handle was cancelled (FR-276).
-    Cancelled(CancelCause),
-    /// The bounded event's automaton would exceed FR-126's
-    /// `max_automaton_states`, at the value it was set to: FR-126's
-    /// `ResourceExhausted`. EN-4 has no member of its own for the budget, so
-    /// the run reads FR-126's published default.
-    AutomatonStates {
-        /// The limit's value in the run.
-        value: u64,
-    },
 }
 
 /// Why a run is unsupported once sampling began (FR-189).
@@ -137,7 +109,7 @@ pub enum OnEachRead {
 pub enum StatisticalRefusal {
     /// The original native model constructor stopped before a value existed.
     #[error("native model construction stopped: {0:?}")]
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// A claim predicate's read was refused with no value undefined: its
     /// truth at the state is not known (FR-196's `PredicateRefused`, which
     /// EN-5 returns for the same read).

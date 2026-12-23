@@ -1031,7 +1031,7 @@ impl<'a> MonitorSession<'a> {
                         }));
                     }
                     Err(RecordFailure::Stopped(stop)) => {
-                        return Err(stopped(context, stop));
+                        return Err(StageFailure::Refused(MonitorRefusal::Stopped(Box::new(stop))));
                     }
                 };
                 (reference, AdmittedValue::Sample(sample))

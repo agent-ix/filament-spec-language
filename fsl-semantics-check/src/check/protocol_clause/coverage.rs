@@ -144,9 +144,16 @@ pub(crate) fn content(
             && types.named_types(&role.context.name).is_empty()
             && types.model_port(&role.context.name).is_none()
         {
-            let model = role.context.name.split_once("::").and_then(|(alias, member)| {
-                Some((scope.declared_model(models, &protocol.name.name, alias)?, member))
-            });
+            let model = role
+                .context
+                .name
+                .split_once("::")
+                .and_then(|(alias, member)| {
+                    Some((
+                        scope.declared_model(models, &protocol.name.name, alias)?,
+                        member,
+                    ))
+                });
             let declared = match model {
                 Some((model, member)) => match model.export_candidates(member, exact) {
                     Ok(candidates) => !candidates.is_empty(),

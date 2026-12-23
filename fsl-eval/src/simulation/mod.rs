@@ -47,10 +47,10 @@ pub use discovery::{
     enumerate_request, sampled_coverage, Coverage, Discovered, Enumeration, EnumerationBounds,
     EnumerationEnd, EnumerationRequest, FrontierPosition,
 };
-pub use expansion::{Expansion, ExpansionLimit, ExpansionStop, StateFindings};
+pub use expansion::{Expansion, ExpansionLimit, ExpansionFailure, StateFindings};
 pub use explore::{
     explore_request, Exploration, ExplorationLimits, InitialStream, Outcome, PackedPayload, Plain,
-    Stats, TransitionSystem, CANCELLED_STOP,
+    Stats, TransitionSystem, cancelled_stop,
 };
 pub use footprint::{any_affects, independent, Footprint, Location};
 pub use frontier::{Frontier, Limit};

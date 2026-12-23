@@ -52,13 +52,8 @@ impl<'a> NativeProbabilityAdmission<'a> {
         FundingDenied
     }
 
-    fn stop_error(&self, stop: Stop) -> ProbabilityDocumentError {
-        match self.item.stop_record(stop) {
-            Ok(record) => ProbabilityDocumentError::Stopped(record),
-            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-                ProbabilityDocumentError::Kernel(Box::new(stop))
-            }
-        }
+    fn stop_error(&self, stop: fsl_foundation::stop_record::StopRecord) -> ProbabilityDocumentError {
+        ProbabilityDocumentError::Stopped(stop)
     }
 
     fn key_error(&self, error: ModelKeyError) -> ProbabilityDocumentError {
@@ -236,29 +231,20 @@ impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
     }
 
     #[implements("FR-204-AC-45")]
-    fn refusal(
-        &mut self,
-        error: ModelKeyError,
-    ) -> ProbabilityDocumentError {
+    fn refusal(&mut self, error: ModelKeyError) -> ProbabilityDocumentError {
         self.stopped.take().unwrap_or_else(|| self.key_error(error))
     }
 
     #[implements("FR-204-AC-45")]
-    fn expansion_refusal(
-        &mut self,
-        error: ModelKeyExpansionError,
-    ) -> ProbabilityDocumentError {
+    fn expansion_refusal(&mut self, error: ModelKeyExpansionError) -> ProbabilityDocumentError {
         if let Some(error) = self.stopped.take() {
             return error;
         }
         match error {
             ModelKeyExpansionError::Key(error) => self.key_error(error),
-            ModelKeyExpansionError::Expansion(stop) => match stop.kernel {
-                Some(kernel) => self.stop_error(*kernel),
-                None => {
-                    ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
-                }
-            },
+            ModelKeyExpansionError::Expansion(stop) => {
+                ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
+            }
         }
     }
 }

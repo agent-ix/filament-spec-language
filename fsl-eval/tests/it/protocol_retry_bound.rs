@@ -779,7 +779,7 @@ type CendSuccessors = (
 #[derive(Debug)]
 enum ProtocolWalkFailure {
     Initial(fsl_eval::simulation::protocol::ProtocolRefusal),
-    Expansion(fsl_eval::simulation::ExpansionStop),
+    Expansion(fsl_eval::simulation::ExpansionFailure),
     StateKey(fsl_eval::simulation::StateKeyError),
     StateJson(serde_json::Error),
 }

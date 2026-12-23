@@ -427,17 +427,8 @@ pub(super) fn bindings(
         .map(|instance| {
             let reference = system
                 .written_reference(object.clone(), &instance, exec.bounds(), exec.storage())
-                .map_err(|stop| {
-                    let ctx = exec.ctx();
-                    match ctx.route().stop_record(stop) {
-                        Ok(record) => ProductRefusal::Stopped(ProductStop::Record(record)),
-                        Err(_) => ProductRefusal::Internal(
-                            filament_semantic_value::catalog::InternalFault::new(
-                                "reset-long-run",
-                                "reference-copy-stop-is-portable",
-                            ),
-                        ),
-                    }
+                .map_err(|record| {
+                    ProductRefusal::Stopped(ProductStop::Record(Box::new(record)))
                 })?
                 .map_err(ProductRefusal::Internal)?;
             Ok((Some(instance), Some(reference)))

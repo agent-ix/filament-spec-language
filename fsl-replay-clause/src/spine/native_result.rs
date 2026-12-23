@@ -22,12 +22,24 @@ use std::collections::BTreeMap;
 
 mod clause_report;
 
+fn record_stop(stop: filament_exact::Stop) -> NativeRunResultError {
+    NativeRunResultError::Stopped(
+        fsl_foundation::stop_record::StopRecord::from_kernel(stop, "clause.result")
+            .expect("wire stop is recordable"),
+    )
+}
+
 /// An occurrence locus is spelled under the originating wire limits.
 fn outcome_locus(
     locus: &Locus,
     wire: &fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<OutcomeLocus, NativeRunResultError> {
-    OutcomeLocus::of(locus, wire.bounds, wire.storage).map_err(NativeRunResultError::Stopped)
+    OutcomeLocus::of(locus, wire.bounds, wire.storage).map_err(|stop| {
+        NativeRunResultError::Stopped(
+            fsl_foundation::stop_record::StopRecord::from_kernel(stop, "clause.result")
+                .expect("wire stop is recordable"),
+        )
+    })
 }
 
 /// The writer's fixed wire limits: it has no caller route.
@@ -101,9 +113,6 @@ impl ClauseDispositionWire for Disposition {
                 let mut source: &CompileRefusal = refusal.as_ref();
                 while let CompileRefusal::Dependency { refusal, .. } = source {
                     source = refusal.as_ref();
-                }
-                if let Some(fields) = source.fields() {
-                    record = record.fields(fields);
                 }
                 if let CompileRefusal::Limit(limit) = source {
                     record.locus = limit
@@ -218,7 +227,7 @@ impl ClauseDispositionWire for Disposition {
                     return Ok(result);
                 }
                 if let RunRefusal::KernelStop(stop) = refusal.as_ref() {
-                    return Err(NativeRunResultError::Stopped(stop.clone()));
+            return Err(record_stop(stop.clone()));
                 }
                 let cause = match refusal.as_ref() {
                     RunRefusal::Cancelled(_)
@@ -261,7 +270,7 @@ impl ClauseDispositionWire for Disposition {
                     RunRefusal::Supplied(stop) => fsl_eval::value::supplied_stop_cause(stop),
                     RunRefusal::ObjectEnvironment(record) => Some(record.catalog.cause()),
                     RunRefusal::PopulationIncomplete { incomplete, .. } => {
-                        Some(incomplete.denial().catalog_code().cause())
+                    Some(incomplete.cause.as_str())
                     }
                     // A storage refusal is an environment failure, never a
                     // stop: it names no allocation cause.
@@ -433,7 +442,8 @@ impl ClauseDispositionWire for Disposition {
                         position,
                         incomplete,
                     } => {
-                        let mut fields = incomplete.denial().catalog_fields();
+                        let mut fields = BTreeMap::new();
+                        fields.insert("cause", incomplete.cause.as_str().to_owned());
                         fields.insert("position", position.to_string());
                         record = record.fields(fields);
                     }
@@ -454,7 +464,7 @@ impl ClauseDispositionWire for Disposition {
                             let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
                             let text = key
                                 .to_identity_text(bounds, storage)
-                                .map_err(NativeRunResultError::Stopped)?;
+                                .map_err(record_stop)?;
                             fields.insert("node", text.as_str().to_owned());
                         }
                         record = record.fields(fields);
@@ -501,7 +511,7 @@ impl ClauseDispositionWire for Disposition {
                     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
                     let decimal = value
                         .to_decimal_text(bounds, storage)
-                        .map_err(NativeRunResultError::Stopped)?;
+                        .map_err(record_stop)?;
                     result.outcome = Some(Outcome::Completed {
                         value: OutcomeValue::Integer {
                             decimal: decimal.as_str().to_owned(),
@@ -623,7 +633,7 @@ impl ClauseDispositionWire for Disposition {
                 let spelling = fsl_foundation::diagnostic::Spelling::new(bounds, storage);
                 if let Some(record) =
                     fsl_foundation::diagnostic::kernel_refusal_record(refusal, None, &spelling)
-                        .map_err(NativeRunResultError::Stopped)?
+                        .map_err(record_stop)?
                 {
                     result.outcome = Some(Outcome::refused(record.code().code(), record.code().cause(), Some(record.fields())));
                 } else {

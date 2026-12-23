@@ -280,7 +280,7 @@ fn call_reference_adapter_uses_checked_admission_and_environment() {
         Err(ReferenceCodecError::Key {
             source: ModelKeyError::Stopped(record),
             ..
-        }) if matches!(record, filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }))
+        }) if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     assert_eq!(starved.storage().budget().live(), 0);
 }

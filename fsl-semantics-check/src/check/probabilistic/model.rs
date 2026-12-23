@@ -729,7 +729,11 @@ impl<'a> ProbabilisticInput<'a> {
         };
         let resolved = filament_checked::construct::clause_operation(
             declaring.clone(),
-            crate::check::declaration_copy::operation(declaration, exact.bounds(), exact.storage())?,
+            crate::check::declaration_copy::operation(
+                declaration,
+                exact.bounds(),
+                exact.storage(),
+            )?,
         );
         let mut key = None;
         for candidate in self.models {
@@ -985,7 +989,10 @@ fn weight(
 
 /// The literal value a checked support value is, admitted into its type's
 /// integer interval when it is coerced into one.
-pub(super) fn literal(node: CheckedNode<'_>, exact: Exact<'_>) -> Result<Option<CheckedLiteral>, Stop> {
+pub(super) fn literal(
+    node: CheckedNode<'_>,
+    exact: Exact<'_>,
+) -> Result<Option<CheckedLiteral>, Stop> {
     Ok(match node.kind() {
         NodeKind::Literal(CheckedLiteral(value)) => Some(CheckedLiteral(
             value.checked_copy(exact.bounds(), exact.storage())?,
@@ -1117,18 +1124,17 @@ impl<'i> Pass<'i, '_> {
         nodes: &mut u64,
     ) -> Result<(), Stop> {
         let exact = Exact::new(self.exec.bounds(), self.exec.storage());
-        let (operation, declaration) = match self.input.operation(
-            &form.operation,
-            None,
-            self.input.seen_by(index),
-            exact,
-        )? {
-            Ok(resolved) => resolved,
-            Err(fault) => {
-                self.refuse(unresolved(fault, &form.operation));
-                return Ok(());
-            }
-        };
+        let (operation, declaration) =
+            match self
+                .input
+                .operation(&form.operation, None, self.input.seen_by(index), exact)?
+            {
+                Ok(resolved) => resolved,
+                Err(fault) => {
+                    self.refuse(unresolved(fault, &form.operation));
+                    return Ok(());
+                }
+            };
         let parameter = form.parameter.name.as_str();
         let Some((position, (_, value_type))) = declaration
             .parameters()
@@ -1300,19 +1306,18 @@ impl<'i> Pass<'i, '_> {
     ) -> Result<(), Stop> {
         let exact = Exact::new(self.exec.bounds(), self.exec.storage());
         let reads = super::reward(form);
-        let (operation, declaration) = match self.input.operation(
-            &form.operation,
-            None,
-            self.input.seen_by(index),
-            exact,
-        )? {
-            Ok(resolved) => resolved,
-            Err(fault) => {
-                self.refusals.extend(reads.into_iter().map(refusal));
-                self.refuse(unresolved(fault, &form.operation));
-                return Ok(());
-            }
-        };
+        let (operation, declaration) =
+            match self
+                .input
+                .operation(&form.operation, None, self.input.seen_by(index), exact)?
+            {
+                Ok(resolved) => resolved,
+                Err(fault) => {
+                    self.refusals.extend(reads.into_iter().map(refusal));
+                    self.refuse(unresolved(fault, &form.operation));
+                    return Ok(());
+                }
+            };
         let name = form.name.name.as_str();
         let declared = (operation.key().clone(), name.to_owned());
         if self.rewards.contains(&declared) {
@@ -1412,18 +1417,17 @@ impl<'i> Pass<'i, '_> {
     /// dense` model only, with an exact distribution in the model's unit.
     fn delay(&mut self, index: usize, form: &DelayForm) -> Result<(), Stop> {
         let exact = Exact::new(self.exec.bounds(), self.exec.storage());
-        let (operation, _) = match self.input.operation(
-            &form.operation,
-            None,
-            self.input.seen_by(index),
-            exact,
-        )? {
-            Ok(resolved) => resolved,
-            Err(fault) => {
-                self.refuse(unresolved(fault, &form.operation));
-                return Ok(());
-            }
-        };
+        let (operation, _) =
+            match self
+                .input
+                .operation(&form.operation, None, self.input.seen_by(index), exact)?
+            {
+                Ok(resolved) => resolved,
+                Err(fault) => {
+                    self.refuse(unresolved(fault, &form.operation));
+                    return Ok(());
+                }
+            };
         let name = form.operation.name.as_str();
         let Some(source) = self
             .input
@@ -1494,13 +1498,13 @@ impl<'i> Pass<'i, '_> {
                 .map_err(|cause| match cause {
                     super::super::refusal::TimeUnitCause::Stopped(stop) => stopped(stop),
                     cause => SemanticCheckRefusal {
-                    location: location.clone(),
-                    cause: Box::new(CheckCause::Temporal(Edge::new(
-                        super::super::TemporalCause::TimeQuantity {
-                            cause: Box::new(cause),
-                            span: written.unit.span,
-                        },
-                    ))),
+                        location: location.clone(),
+                        cause: Box::new(CheckCause::Temporal(Edge::new(
+                            super::super::TemporalCause::TimeQuantity {
+                                cause: Box::new(cause),
+                                span: written.unit.span,
+                            },
+                        ))),
                     },
                 })
         };
@@ -1509,7 +1513,9 @@ impl<'i> Pass<'i, '_> {
             DelayDistributionForm::Uniform { range: None } => Ok(DelayDistribution::Uniform),
             DelayDistributionForm::Uniform { range: Some(range) } => {
                 let (a, b) = (quantity(&range.0)?, quantity(&range.1)?);
-                if a.numerator().is_negative() || arithmetic.rational_less(&b, &a).map_err(stopped)? {
+                if a.numerator().is_negative()
+                    || arithmetic.rational_less(&b, &a).map_err(stopped)?
+                {
                     return Err(malformed(DelayFault::UniformRange, form.distribution_span));
                 }
                 Ok(DelayDistribution::UniformRange { lower: a, upper: b })

@@ -26,7 +26,7 @@ use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ReachedLimit, TemporalCounterexample, UndefinedLocus,
+    ModelCheckOutcome, TemporalCounterexample, UndefinedLocus,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureContext};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -320,13 +320,13 @@ fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
     );
 
     let stopped = |outcome: ModelCheckOutcome| match outcome {
-        ModelCheckOutcome::Stopped { cause, limit, .. } => (cause, limit),
+        ModelCheckOutcome::Stopped { cause, stop, .. } => (cause, Some(stop)),
         other => panic!("expected a stopped run, got {other:?}"),
     };
     let reached = |limit, value| {
         (
             IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit { limit, value }),
+            Some(limit.stop_record(value, None)),
         )
     };
     let mut states = defaults;
@@ -763,14 +763,9 @@ fn the_model_only_pass_finds_the_undefined_letter_a_dead_automaton_leaves() {
         matches!(
             outcome,
             Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxStates,
-                    value: 1
-                }),
+                stop,
                 ..
-            })
-        ),
+            }) if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(1)),
         "{outcome:?}"
     );
 }
@@ -926,13 +921,11 @@ fn an_incomplete_first_binding_blocks_later_findings() {
     let stopped_in = |limits: ModelCheckLimits| match with_limits(&world, &letters, limits) {
         Ok(ModelCheckOutcome::Stopped {
             cause: IncompleteCause::ResourceExhausted,
-            limit:
-                Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxStates,
-                    value,
-                }),
+            stop,
             stats,
-        }) => (value, stats.product_states),
+        }) if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) => {
+            (stop.bound.expect("the stop has a bound"), stats.product_states)
+        }
         other => panic!("expected a stop on max_states, got {other:?}"),
     };
     limits.limits.max_states = 1;

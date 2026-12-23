@@ -24,7 +24,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{Capacities, ResolvedMemory};
 use fsl_eval::simulation::{
-    ExpansionStop, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
+    ExpansionFailure, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
 };
 use fsl_foundation::bound::ProofBound;
 use fsl_semantics::check::AbstractSide;
@@ -111,13 +111,13 @@ pub type RefinementSystems<'a> =
 
 /// A kernel stop of opening the subjects, carried as the subject's stop.
 fn stopped(stop: Stop) -> SubjectRefusal {
-    SubjectRefusal::Stopped(ExpansionStop::from_stop(stop))
+    SubjectRefusal::Stopped(ExpansionFailure::from_stop(stop))
 }
 
 /// A system admission failure as the subject's refusal; a stop stays a stop.
 fn admit(failure: AdmissionFailure) -> SubjectRefusal {
     match failure {
-        AdmissionFailure::Stopped(stop) => stopped(stop),
+        AdmissionFailure::Stopped(stop) => SubjectRefusal::Stopped(ExpansionFailure::Stopped(stop)),
         other => SubjectRefusal::Admission(Box::new(other)),
     }
 }
@@ -125,7 +125,7 @@ fn admit(failure: AdmissionFailure) -> SubjectRefusal {
 /// The initial states of a concrete system as a stream of refusable states.
 struct Refusable<S>(S);
 
-impl<S: InitialStream<ModelSimState, ExpansionStop>>
+impl<S: InitialStream<ModelSimState, ExpansionFailure>>
     InitialStream<ModelSimState, InitialStateRefusal> for Refusable<S>
 {
     fn next_with(
@@ -777,7 +777,12 @@ fn mapped_initial(
                 )
                 .map_err(|error| match error {
                     StateKeyError::Encoding(_) => SubjectRefusal::InitialEncoding,
-                    StateKeyError::Stopped(stop) => stopped(stop),
+                    StateKeyError::Stopped(stop) => {
+                        SubjectRefusal::Stopped(ExpansionFailure::Stopped(stop))
+                    }
+                    StateKeyError::NotAStop(failure) => {
+                        SubjectRefusal::Stopped(crate::state_key_failure(failure))
+                    }
                 })?;
             if !admitted_roots.insert(key) {
                 continue;

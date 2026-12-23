@@ -266,7 +266,7 @@ fn bound(
         let written = subject
             .system
             .written_reference(object.clone(), candidate, ctx.bounds(), ctx.builder())
-            .map_err(|stop| stop_refusal(ctx, stop))?
+            .map_err(|stop| ReplayRefusal::Stopped(Box::new(stop)))?
             .map_err(ReplayRefusal::Fault)?;
         if written == reference {
             return Ok(candidate.clone());

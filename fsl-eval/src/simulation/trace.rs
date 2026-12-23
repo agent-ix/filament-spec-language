@@ -7,14 +7,14 @@ use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
-use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::NotSimulated;
+use crate::simulation::{ExpansionFailure, StateFindings};
 use core::convert::Infallible;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// One executed transition and the ordinal of the chosen matching successor.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -36,7 +36,7 @@ pub enum StopReason {
     StepLimit,
     /// The current state had no successors to draw from.
     NoSuccessors,
-    /// The system returned an `ExpansionStop` with this cause at the
+    /// The system returned an `ExpansionFailure` with this cause at the
     /// trace's last state (FR-101-AC-14).
     Stopped(CatalogCode),
     /// The caller's end condition held at the trace's last state, which the
@@ -215,6 +215,11 @@ where
             crate::simulation::StateKeyError::Stopped(stop) => {
                 ReplayError::Initial(NotSimulated::Stopped(stop))
             }
+            crate::simulation::StateKeyError::NotAStop(stop) => {
+                ReplayError::Initial(NotSimulated::KernelFailure(
+                    crate::simulation::ExpansionFailure::from_stop(stop.0),
+                ))
+            }
         })?
         .into_iter()
         .find(|item| item.key == trace.initial)
@@ -246,20 +251,18 @@ where
                 successors,
                 findings,
             } => (successors, findings),
-            Expanded::Stopped(ExpansionStop {
-                allocation_requested: Some(requested),
-                ..
+            Expanded::Stopped(ExpansionFailure::Allocation {
+                requested_bytes: requested,
             }) => {
                 return Err(
                     ReplayError::KeyEncoding(EncodingRefusal::Allocation { requested }).into(),
                 );
             }
-            Expanded::Stopped(stop) if recorded == Some(stop.cause) => {
+            Expanded::Stopped(stop) if recorded == Some(stop.catalog_code()) => {
                 let findings = match system.findings_at_stop(&current, ctx) {
                     Ok(findings) => findings,
-                    Err(ExpansionStop {
-                        allocation_requested: Some(requested),
-                        ..
+                    Err(ExpansionFailure::Allocation {
+                        requested_bytes: requested,
                     }) => {
                         return Err(ReplayError::KeyEncoding(EncodingRefusal::Allocation {
                             requested,
@@ -271,7 +274,7 @@ where
                         return Err(ReplayError::Stopped {
                             step: index,
                             recorded,
-                            replayed: Some(later.cause),
+                            replayed: Some(later.catalog_code()),
                         }
                         .into());
                     }
@@ -283,7 +286,7 @@ where
                 return Err(ReplayError::Stopped {
                     step: index,
                     recorded,
-                    replayed: Some(stop.cause),
+                    replayed: Some(stop.catalog_code()),
                 }
                 .into());
             }

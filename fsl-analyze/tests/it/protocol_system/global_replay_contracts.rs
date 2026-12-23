@@ -6,15 +6,15 @@ use crate::route::TestRoot;
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCoded;
 use fsl_analyze::analyze::{ClaimItem, ItemForm, TemporalItem};
-use fsl_eval::simulation::model::ReferenceExecution;
-use std::sync::Arc;
 use fsl_analyze::protocol_analysis::conformance::{
     replay_counterexample, ConformanceCounterexample, ConformanceReplay, ConformanceReplaySelection,
 };
+use fsl_eval::simulation::model::ReferenceExecution;
 use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_certificate_check::model_check::replay::global_conformance::{
     check_global_conformance_pending, GlobalConformanceScan,
 };
+use std::sync::Arc;
 
 fn selection_of(case: &Case, protocol: &str) -> ClaimItem {
     let (_, claim) = protocol_anchor(&case.checked, protocol);
@@ -592,21 +592,42 @@ fn assert_global_storage_stop(refusal: &ReplayRefusal) {
     use fsl_replay::NativeProtocolPrefixRefusal;
     use fsl_semantics::model::observation::AdmissionFailure;
     if let ReplayRefusal::Stopped(record) = refusal {
-        assert_eq!(record.cause, fsl_foundation::stop_record::StopCause::StorageLimit);
-        assert_eq!(record.setting, Some(fsl_replay_spine::route::BUILDER_BYTES_SETTING));
+        assert_eq!(
+            record.cause,
+            fsl_foundation::stop_record::StopCause::StorageLimit
+        );
+        assert_eq!(
+            record.setting,
+            Some(fsl_replay_spine::route::BUILDER_BYTES_SETTING)
+        );
+        assert_eq!(record.bound, Some(0));
+        return;
+    }
+    let expansion_record = match refusal {
+        ReplayRefusal::NativeExpansion(expansion) => expansion.stop_record(),
+        ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
+            ModelTraceRefusal::Protocol(ProtocolRefusal::InitialStop(expansion)) => {
+                expansion.stop_record()
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(record) = expansion_record {
+        assert_eq!(
+            record.cause,
+            fsl_foundation::stop_record::StopCause::StorageLimit
+        );
+        assert_eq!(
+            record.setting,
+            Some(fsl_replay_spine::route::BUILDER_BYTES_SETTING)
+        );
         assert_eq!(record.bound, Some(0));
         return;
     }
     let stop = match refusal {
         ReplayRefusal::ValueMaterialization(stop)
         | ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => Some(stop),
-        ReplayRefusal::NativeExpansion(expansion) => expansion.kernel.as_deref(),
-        ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
-            ModelTraceRefusal::Protocol(ProtocolRefusal::InitialStop(expansion)) => {
-                expansion.kernel.as_deref()
-            }
-            _ => None,
-        },
         ReplayRefusal::NativeProtocolKey(original) => match original.as_ref() {
             NativeProtocolPrefixRefusal::Stopped { stop, .. }
             | NativeProtocolPrefixRefusal::Key(
@@ -619,11 +640,10 @@ fn assert_global_storage_stop(refusal: &ReplayRefusal) {
     assert!(
         matches!(
             stop,
-            Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                class: StorageClass::Builder,
-                bound: 0,
-                ..
-            }))
+            Some(record)
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting == Some(fsl_replay_spine::route::BUILDER_BYTES_SETTING)
+                    && record.bound == Some(0)
         ),
         "the route's zero builder storage bound is retained: {refusal:?}"
     );
@@ -806,7 +826,8 @@ fn global_settlement_retains_requested_cancellation_on_both_routes() {
                         &mut exec,
                     );
                     if cancelled {
-                        let error = settled.expect_err("settlement preserves requested cancellation");
+                        let error =
+                            settled.expect_err("settlement preserves requested cancellation");
                         let fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) =
                             error
                         else {
@@ -831,7 +852,7 @@ fn global_settlement_retains_requested_cancellation_on_both_routes() {
 #[trace("FR-896-AC-13", "FR-1051-AC-43", "FSpec-FR-331-AC-87")]
 fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_routes() {
     use fsl_foundation::budget::OutputAdmissionFailure;
-    use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+    use fsl_replay::{IncompleteCause, ModelCheckLimit};
 
     let case = pending_case();
     let selected = selection(&case);
@@ -882,13 +903,9 @@ fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_r
                 .expect("a state cut is an independent scan outcome");
                 assert!(matches!(
                     scan,
-                    GlobalConformanceScan::Stopped {
-                        cause: IncompleteCause::ResourceExhausted,
-                        limit: Some(ReachedLimit {
-                            limit: ModelCheckLimit::MaxStates,
-                            value: 1,
-                        }),
-                    }
+                    GlobalConformanceScan::Stopped { stop }
+                        if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                            && stop.bound == Some(1)
                 ));
                 assert_eq!(output.projected_nodes(), 1);
             }

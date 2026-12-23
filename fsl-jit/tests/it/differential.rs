@@ -180,7 +180,7 @@ fn a_stop_at_a_step_is_a_cancellation_and_reproduces() {
                 stopped += 1;
                 assert_ne!(got.result, want.result, "{function} step {step}");
                 if let Some(record) = &got.stop {
-                    assert_eq!(record.steps, step, "{function} step {step}");
+                    assert_eq!(record.steps, Some(step), "{function} step {step}");
                 }
                 let again = run(at);
                 assert_eq!(got.result, again.result, "{function} step {step}");

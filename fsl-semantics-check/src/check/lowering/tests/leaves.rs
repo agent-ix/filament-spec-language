@@ -909,12 +909,16 @@ fn a_cancelled_union_leaf_walk_preserves_its_requested_stop() {
         Some(filament_exact::CancelCause::Requested)
     );
     assert_eq!(cancelled_refusals.len(), 1);
-    assert!(matches!(
-        cancelled_refusals[0].cause.as_ref(),
-        CheckCause::Stopped(filament_exact::Stop::Cancelled {
-            cause: filament_exact::CancelCause::Requested
-        })
-    ), "{:?}", cancelled_refusals[0]);
+    assert!(
+        matches!(
+            cancelled_refusals[0].cause.as_ref(),
+            CheckCause::Stopped(filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            })
+        ),
+        "{:?}",
+        cancelled_refusals[0]
+    );
 }
 
 /// `n` records `R0` .. `R{n-1}`, each with a `label` text field and an
@@ -970,19 +974,14 @@ fn a_text_reachable_cluster_refuses_on_the_default_node_ceiling() {
 fn a_checked_result_records_its_node_and_input_limits() {
     let defaults = CheckingLimits::default();
     assert_eq!(
-        (
-            defaults.nodes(),
-            defaults.input_bytes()
-        ),
+        (defaults.nodes(), defaults.input_bytes()),
         (100_000, 16_777_216)
     );
     let checked = eq_over_node(defaults).expect("eq over Node checks");
     assert_eq!(checked.checked().effective_limits(), defaults);
 
-    let raised = CheckingLimits::new(u64::MAX)
-        .with_input_bytes(u64::MAX);
-    let lowered = node_limit(64)
-        .with_input_bytes(4_096);
+    let raised = CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX);
+    let lowered = node_limit(64).with_input_bytes(4_096);
     for limits in [raised, lowered] {
         let checked = eq_over_node(limits).expect("eq over Node checks");
         assert_eq!(checked.checked().effective_limits(), limits);

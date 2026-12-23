@@ -438,7 +438,7 @@ fn universe_identity(
     universe
         .identity(bounds, storage)
         .map_err(|error| match error {
-            UniverseIdentityError::Stopped(stop) => AdmissionFailure::Stopped(stop),
+            UniverseIdentityError::Stopped(stop) => AdmissionFailure::stopped(stop),
             UniverseIdentityError::NoRootType | UniverseIdentityError::Key(_) => fault(invariant),
         })
 }

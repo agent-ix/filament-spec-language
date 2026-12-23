@@ -1197,9 +1197,7 @@ fn a_refused_read_is_classified_in_the_order_the_criteria_state() {
     let universe = Universe {
         protocol: ["order".to_owned()].into_iter().collect(),
         templates: vec![
-            ["aim".to_owned(), "later".to_owned()]
-                .into_iter()
-                .collect(),
+            ["aim".to_owned(), "later".to_owned()].into_iter().collect(),
             ["seen".to_owned()].into_iter().collect(),
         ],
         nodes: ["applied".to_owned()].into_iter().collect(),
@@ -1213,10 +1211,7 @@ fn a_refused_read_is_classified_in_the_order_the_criteria_state() {
     assert_eq!(universe.classify("ghost", &in_first), ReadClass::Unbound);
 
     let at_protocol = site(&[], None);
-    assert_eq!(
-        universe.classify("aim", &at_protocol),
-        ReadClass::Foreign
-    );
+    assert_eq!(universe.classify("aim", &at_protocol), ReadClass::Foreign);
     assert_eq!(universe.classify("order", &at_protocol), ReadClass::Stage);
 }
 

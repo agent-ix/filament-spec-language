@@ -6,9 +6,10 @@ use std::vec::Vec;
 
 use filament_checked::model::probabilistic::CheckedReward;
 use filament_checked::CheckedGraph;
-use filament_exact::{Bounds, Stop, StorageBudget, Value};
+use filament_exact::{Bounds, StorageBudget, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::Code;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 /// A kernel evaluation failure passed unchanged from S6a to S3.
@@ -47,5 +48,5 @@ pub trait RewardEvaluator {
         arguments: Vec<Value>,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Result<Value, RewardEvaluationFailure>, Stop>;
+    ) -> Result<Result<Value, RewardEvaluationFailure>, StopRecord>;
 }

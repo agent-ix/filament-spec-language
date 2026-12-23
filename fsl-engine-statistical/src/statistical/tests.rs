@@ -116,43 +116,45 @@ fn normal_quantile_upper(tail: &Rational) -> Result<Rational, QuantileFailure> {
     exact_bounds::normal_quantile_upper(tail, &num())
 }
 
+fn expected_stop(setting: &'static str, bound: u64, needed: Option<u64>) -> StatisticalStop {
+    StatisticalStop::Stopped(fsl_foundation::stop_record::StopRecord {
+        cause: fsl_foundation::stop_record::StopCause::SearchLimit,
+        setting: Some(setting),
+        bound: Some(bound),
+        needed: needed.map(|amount| fsl_foundation::stop_record::StopNeeded {
+            amount: filament_exact::Needed::Exact(amount),
+            unit: fsl_foundation::stop_record::StopUnit::Count,
+        }),
+        location: None,
+        call_stack: Vec::new(),
+        position: None,
+        steps: None,
+    })
+}
+
+fn expected_cancel(cause: CancelCause) -> StatisticalStop {
+    StatisticalStop::Stopped(fsl_foundation::stop_record::StopRecord {
+        cause: fsl_foundation::stop_record::StopCause::from(cause),
+        setting: None,
+        bound: None,
+        needed: None,
+        location: None,
+        call_stack: Vec::new(),
+        position: None,
+        steps: None,
+    })
+}
+
 fn assert_fixed_stop(actual: StatisticalStop, expected: StatisticalStop) {
-    match (actual, expected) {
-        (
-            StatisticalStop::AutomatonStates { value },
-            StatisticalStop::AutomatonStates { value: expected },
-        ) => assert_eq!(value, expected),
-        (
-            StatisticalStop::Limit { limit, value },
-            StatisticalStop::Limit {
-                limit: expected_limit,
-                value: expected_value,
-            },
-        ) => {
-            assert_eq!(limit, expected_limit);
-            assert_eq!(value, expected_value);
-        }
-        (
-            StatisticalStop::PreflightLimit {
-                limit,
-                value,
-                required,
-            },
-            StatisticalStop::PreflightLimit {
-                limit: expected_limit,
-                value: expected_value,
-                required: expected_required,
-            },
-        ) => {
-            assert_eq!(limit, expected_limit);
-            assert_eq!(value, expected_value);
-            assert_eq!(required, expected_required);
-        }
-        (StatisticalStop::Cancelled(source), StatisticalStop::Cancelled(expected)) => {
-            assert_eq!(source, expected)
-        }
-        _ => panic!("the fixture requires its exact fixed native stop variant and fields"),
-    }
+    let (StatisticalStop::Stopped(actual), StatisticalStop::Stopped(expected)) =
+        (actual, expected)
+    else {
+        panic!("a fixed stop must use the common StopRecord representation")
+    };
+    assert_eq!(actual.cause, expected.cause);
+    assert_eq!(actual.setting, expected.setting);
+    assert_eq!(actual.bound, expected.bound);
+    assert_eq!(actual.needed, expected.needed);
 }
 
 fn assert_refused(
@@ -608,7 +610,10 @@ fn an_automaton_over_its_limit_stops_and_a_refused_read_refuses() {
     let StatisticalOutcome::Stopped { stop, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_fixed_stop(stop, StatisticalStop::AutomatonStates { value: 1 << 20 });
+    assert_fixed_stop(
+        stop,
+        expected_stop("model_check.max_automaton_states", 1 << 20, None),
+    );
     assert_refused(
         check_sampled(
             request(&claim, &tests, StatisticalMethod::Okamoto, &sampler),
@@ -1019,10 +1024,7 @@ fn a_transient_start_stops_on_max_cycle_steps_and_min_cycles_is_a_floor() {
     };
     assert_fixed_stop(
         stop,
-        StatisticalStop::Limit {
-            limit: StatisticalLimit::MaxCycleSteps,
-            value: 10_000,
-        },
+        expected_stop(StatisticalLimit::MaxCycleSteps.setting(), 10_000, None),
     );
     assert_eq!(
         StatisticalLimit::MaxCycleSteps.setting(),
@@ -1126,11 +1128,7 @@ fn max_samples_stops_a_run_before_its_method_completes() {
     };
     assert_fixed_stop(
         stop,
-        StatisticalStop::PreflightLimit {
-            limit: StatisticalLimit::MaxSamples,
-            value: 1_000_000,
-            required: Integer::from(9_210_341_u64),
-        },
+        expected_stop(StatisticalLimit::MaxSamples.setting(), 1_000_000, Some(9_210_341)),
     );
     assert_eq!(
         StatisticalLimit::MaxSamples.setting(),
@@ -1147,11 +1145,7 @@ fn max_samples_stops_a_run_before_its_method_completes() {
     };
     assert_fixed_stop(
         stop,
-        StatisticalStop::PreflightLimit {
-            limit: StatisticalLimit::MaxDraws,
-            value: 1_000_000,
-            required: Integer::from(9_210_341_u64),
-        },
+        expected_stop(StatisticalLimit::MaxDraws.setting(), 1_000_000, Some(9_210_341)),
     );
     assert_eq!((partial.samples, partial.draws, probe.calls), (0, 0, 0));
 
@@ -1188,11 +1182,7 @@ fn a_max_draws_equal_to_the_sample_count_admits_the_run() {
     };
     assert_fixed_stop(
         stop,
-        StatisticalStop::PreflightLimit {
-            limit: StatisticalLimit::MaxDraws,
-            value: 23_025,
-            required: Integer::from(23_026_u64),
-        },
+        expected_stop(StatisticalLimit::MaxDraws.setting(), 23_025, Some(23_026)),
     );
     assert_eq!((partial.samples, partial.draws, probe.calls), (0, 0, 0));
 }
@@ -1214,10 +1204,7 @@ fn max_draws_and_cancellation_stop_with_no_decision() {
     };
     assert_fixed_stop(
         stop,
-        StatisticalStop::Limit {
-            limit: StatisticalLimit::MaxDraws,
-            value: 1_000,
-        },
+        expected_stop(StatisticalLimit::MaxDraws.setting(), 1_000, None),
     );
     assert_eq!(
         StatisticalLimit::MaxDraws.setting(),
@@ -1237,7 +1224,7 @@ fn max_draws_and_cancellation_stop_with_no_decision() {
     let StatisticalOutcome::Stopped { stop, partial, .. } = outcome else {
         panic!("expected Stopped, got {outcome:?}");
     };
-    assert_fixed_stop(stop, StatisticalStop::Cancelled(CancelCause::Requested));
+    assert_fixed_stop(stop, expected_cancel(CancelCause::Requested));
     assert_eq!(partial.draws, 0);
 }
 
@@ -1268,12 +1255,10 @@ fn a_rerun_reproduces_every_sample_from_its_seed() {
     assert!(matches!(
         run(stopped, &mut short),
         StatisticalOutcome::Stopped {
-            stop: StatisticalStop::Limit {
-                limit: StatisticalLimit::MaxSamples,
-                value: 100
-            },
+            stop: StatisticalStop::Stopped(record),
             ..
-        }
+        } if record.setting == Some(StatisticalLimit::MaxSamples.setting())
+            && record.bound == Some(100)
     ));
     let mut full = Service::new(5);
     let _ = run(sprt, &mut full);
@@ -1747,10 +1732,7 @@ fn a_quantile_claim_never_activated_stops_at_max_draws() {
     };
     assert_fixed_stop(
         stop,
-        StatisticalStop::Limit {
-            limit: StatisticalLimit::MaxDraws,
-            value: 30_000,
-        },
+        expected_stop(StatisticalLimit::MaxDraws.setting(), 30_000, None),
     );
     assert_eq!((partial.samples, partial.draws), (0, 30_000));
 }
@@ -1780,11 +1762,7 @@ fn max_samples_stops_before_the_next_draw_and_stops_carry_provenance() {
     };
     assert_fixed_stop(
         stop,
-        StatisticalStop::PreflightLimit {
-            limit: StatisticalLimit::MaxSamples,
-            value: 9_210_340,
-            required: Integer::from(9_210_341_u64),
-        },
+        expected_stop(StatisticalLimit::MaxSamples.setting(), 9_210_340, Some(9_210_341)),
     );
     assert_eq!(partial.samples, 0);
     assert_eq!(probe.calls, 0);
@@ -1800,11 +1778,7 @@ fn max_samples_stops_before_the_next_draw_and_stops_carry_provenance() {
     };
     assert_fixed_stop(
         stop,
-        StatisticalStop::PreflightLimit {
-            limit: StatisticalLimit::MaxDraws,
-            value: 1_000,
-            required: Integer::from(23_026_u64),
-        },
+        expected_stop(StatisticalLimit::MaxDraws.setting(), 1_000, Some(23_026)),
     );
     assert_eq!((partial.samples, partial.draws), (0, 0));
 
@@ -1831,9 +1805,9 @@ fn max_samples_stops_before_the_next_draw_and_stops_carry_provenance() {
     assert!(matches!(
         outcome,
         StatisticalOutcome::Stopped {
-            stop: StatisticalStop::Cancelled(CancelCause::Requested),
+            stop: StatisticalStop::Stopped(record),
             ..
-        }
+        } if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 
@@ -1855,11 +1829,7 @@ fn clopper_pearson_compares_its_sample_count_with_the_budgets_before_drawing() {
     };
     assert_fixed_stop(
         stop,
-        StatisticalStop::PreflightLimit {
-            limit: StatisticalLimit::MaxDraws,
-            value: 5_000_000,
-            required: Integer::from(9_210_341_u64),
-        },
+        expected_stop(StatisticalLimit::MaxDraws.setting(), 5_000_000, Some(9_210_341)),
     );
     assert_eq!((partial.samples, partial.draws, probe.calls), (0, 0, 0));
 }
@@ -2725,7 +2695,7 @@ fn a_cancellation_at_a_clopper_pearson_tail_settles_cancelled() {
         let StatisticalOutcome::Stopped { stop, .. } = outcome else {
             panic!("expected Stopped after {cause:?}, got {outcome:?}");
         };
-        assert_fixed_stop(stop, StatisticalStop::Cancelled(cause));
+        assert_fixed_stop(stop, expected_cancel(cause));
         assert_eq!(
             always_holds.inner.calls, 231,
             "the tails follow the last sample"

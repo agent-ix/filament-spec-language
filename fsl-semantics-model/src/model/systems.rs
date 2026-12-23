@@ -35,7 +35,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::model::accounting::{
-    NormalizationStage, NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
+    NormalizationStage, NormalizationSteps, NormalizationVisitFailure,
     StepVisit,
 };
 use crate::model::conformance::multiplicity_conforms;
@@ -495,7 +495,7 @@ pub enum ConnectionCheckOutcome {
     /// check outright.
     Refused(ModelRefusal),
     /// A `ModelNormalizationLimitsV1` counter was exhausted mid-check.
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The caller's cancellation stopped the check.
     Stopped(filament_exact::Stop),
 }
@@ -709,7 +709,7 @@ pub enum AllocationCheckOutcome {
     /// The allocation's target did not resolve as a Part.
     Refused(ModelRefusal),
     /// A `ModelNormalizationLimitsV1` counter was exhausted mid-check.
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The caller's cancellation stopped the check.
     Stopped(filament_exact::Stop),
 }

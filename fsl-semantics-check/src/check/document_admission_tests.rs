@@ -49,7 +49,7 @@ fn ordinary_references_clock_preserves_storage_denial_and_retry() {
         crate::check::test_exact::bounds(),
         crate::check::test_exact::storage(),
     )
-        .expect("the original owner is indexed by its declared population");
+    .expect("the original owner is indexed by its declared population");
     let owner = references
         .admitted
         .get(&(population.as_str(), "c1"))
@@ -110,7 +110,8 @@ fn ordinary_references_clock_preserves_storage_denial_and_retry() {
         .expect_err("no Clock value is returned after the storage denial");
     assert!(matches!(
         failed,
-        RecordFailure::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
+        RecordFailure::Stopped(record)
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     assert_eq!(tiny.live(), 0, "a denied reservation is not taken");
     references.storage = ample;

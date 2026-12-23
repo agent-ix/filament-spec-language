@@ -50,7 +50,8 @@ use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
 };
 use crate::timed::model_constants;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 /// The timed subject of the recompiled system under the timed model of
 /// `model`, the alias the subject names, bounded by `max_clocks`.
@@ -88,12 +89,15 @@ fn timed_subject_refusal(refusal: TimedSubjectRefusal, ctx: &EvalContext<'_>) ->
             return stop_refusal(ctx, Stop::Cancelled { cause })
         }
         TimedSubjectRefusal::NotSimulated(NotSimulated::Stopped(stop)) => {
-            return stop_refusal(ctx, stop);
+            return ReplayRefusal::Stopped(Box::new(stop));
         }
-        TimedSubjectRefusal::Construction(stop) => match stop.into_kernel_stop() {
-            Ok(stop) => return stop_refusal(ctx, stop),
-            Err(stop) => TimedSubjectRefusal::Construction(stop),
-        },
+        TimedSubjectRefusal::Construction(fsl_eval::simulation::ExpansionFailure::Stopped(
+            record,
+        )) => return ReplayRefusal::Stopped(Box::new(record)),
+        TimedSubjectRefusal::Construction(
+            stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+            | fsl_eval::simulation::ExpansionFailure::Fault(_)),
+        ) => TimedSubjectRefusal::Construction(stop),
         refusal => refusal,
     };
     refused(ModelTraceRefusal::TimedSubject(refusal))
@@ -143,13 +147,24 @@ fn grow<T>(values: &mut Vec<T>, extra: usize, ctx: &EvalContext<'_>) -> Result<(
 /// The kernel stop a timed stop carries, other than a semantic one: the
 /// replay carries it; any other timed stop is a step the subject cannot
 /// decide.
-fn carried(stop: TimedStop) -> Option<Stop> {
-    let stop = match stop {
-        TimedStop::PredicateStopped(stop) => stop,
-        TimedStop::Expansion(stop) => *stop.kernel?,
-        _ => return None,
-    };
-    (!matches!(stop, Stop::Semantic(_))).then_some(stop)
+fn carried(stop: TimedStop, ctx: &EvalContext<'_>) -> Option<ReplayRefusal> {
+    match stop {
+        TimedStop::PredicateStopped(stop) if !matches!(stop, Stop::Semantic(_)) => {
+            Some(stop_refusal(ctx, stop))
+        }
+        TimedStop::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(record)) => {
+            Some(ReplayRefusal::Stopped(Box::new(record)))
+        }
+        TimedStop::Expansion(stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }) => {
+            Some(ReplayRefusal::NativeExpansion(stop))
+        }
+        TimedStop::Expansion(stop @ fsl_eval::simulation::ExpansionFailure::Fault(_))
+            if !stop.is_internal_failure() =>
+        {
+            Some(ReplayRefusal::NativeExpansion(stop))
+        }
+        _ => None,
+    }
 }
 
 /// `result`'s value, `None` where the subject cannot decide it, or the
@@ -160,8 +175,8 @@ fn decided<T>(
 ) -> Result<Option<T>, ReplayRefusal> {
     match result {
         Ok(value) => Ok(Some(value)),
-        Err(stop) => match carried(stop) {
-            Some(stop) => Err(stop_refusal(ctx, stop)),
+        Err(stop) => match carried(stop, ctx) {
+            Some(refusal) => Err(refusal),
             None => Ok(None),
         },
     }
@@ -373,12 +388,12 @@ fn behaviour_of(
             ctx,
         );
         if let Some(stop) = stopped.into_inner() {
-            return Err(stop_refusal(ctx, stop));
+            return Err(ReplayRefusal::Stopped(Box::new(stop)));
         }
         match moved {
             Ok(()) => {}
-            Err(MoveRefusal::Stopped(stop)) => match carried(stop) {
-                Some(stop) => return Err(stop_refusal(ctx, stop)),
+            Err(MoveRefusal::Stopped(stop)) => match carried(stop, ctx) {
+                Some(refusal) => return Err(refusal),
                 None => return Ok(None),
             },
             Err(MoveRefusal::TraceStopped(record)) => return Err(ReplayRefusal::Stopped(record)),
@@ -620,7 +635,7 @@ fn timed_state_key(
     ctx: &EvalContext<'_>,
 ) -> Result<fsl_eval::simulation::StateKey, ReplayRefusal> {
     timed.state_key(state, ctx).map_err(|error| match error {
-        ModelKeyError::Stopped(stop) => stop_refusal(ctx, stop),
+        ModelKeyError::Stopped(stop) => ReplayRefusal::Stopped(Box::new(stop)),
         _ => fault("replayed-timed-state-encodes"),
     })
 }
@@ -1143,8 +1158,8 @@ fn first_timed_undefined(
                 return Err(fault("terminal-predicate"));
             }
             Err(stop) => {
-                return match carried(stop) {
-                    Some(stop) => Err(stop_refusal(ctx, stop)),
+                return match carried(stop, ctx) {
+                    Some(refusal) => Err(refusal),
                     None => Ok(super::FirstUndefined::Settled(no_value())),
                 };
             }
@@ -1242,17 +1257,15 @@ fn admitted(
 }
 
 fn stopped(exploration: &ExplorationLimits, states: bool, count: u64) -> ModelTraceObservation {
+    let needed = Some(fsl_foundation::stop_record::StopNeeded {
+        amount: filament_exact::Needed::Exact(count),
+        unit: fsl_foundation::stop_record::StopUnit::Count,
+    });
     ModelTraceObservation::Stopped {
-        reached: if states {
-            ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: widen(exploration.max_states),
-            }
+        stop: if states {
+            ModelCheckLimit::MaxStates.stop_record(widen(exploration.max_states), needed)
         } else {
-            ReachedLimit {
-                limit: ModelCheckLimit::MaxTransitions,
-                value: widen(exploration.max_transitions),
-            }
+            ModelCheckLimit::MaxTransitions.stop_record(widen(exploration.max_transitions), needed)
         },
         count: Some(count),
     }

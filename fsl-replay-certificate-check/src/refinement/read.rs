@@ -5,7 +5,7 @@ use filament_exact::Value;
 use fsl_eval::simulation::model::{
     ModelCheckInput, ModelSystem, RowReading, StateObservation, TimedSubjectRefusal,
 };
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use ix_trace_rs::implements;
 
 pub(crate) use fsl_replay_base::refinement::read::vocabulary;
@@ -30,7 +30,7 @@ pub(crate) fn read_expression(
     observed: &StateObservation,
     bindings: Vec<Value>,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
-) -> Result<RowReading, ExpansionStop> {
+) -> Result<RowReading, ExpansionFailure> {
     match expression.member_view() {
         MappingExpressionView::Source(row) => system.read_row(row, observed, bindings, ctx),
         MappingExpressionView::Package(row) => {

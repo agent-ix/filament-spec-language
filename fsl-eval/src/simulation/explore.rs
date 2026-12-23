@@ -14,7 +14,7 @@ use fsl_foundation::diagnostic::exit_category_of;
 use ix_trace_rs::implements;
 
 use crate::context::EvalContext;
-use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
+use crate::simulation::expansion::{Expansion, ExpansionFailure, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
 use crate::simulation::key::{StateKey, StateKeyError, StateKeySet};
@@ -128,7 +128,7 @@ pub trait TransitionSystem {
         &self,
         _state: &Self::State,
         _ctx: &EvalContext<'_>,
-    ) -> Result<Option<PackedPayload>, ExpansionStop> {
+    ) -> Result<Option<PackedPayload>, ExpansionFailure> {
         Ok(None)
     }
 
@@ -138,7 +138,7 @@ pub trait TransitionSystem {
         &self,
         _payload: &PackedPayload,
         _ctx: &EvalContext<'_>,
-    ) -> Option<Result<Self::State, ExpansionStop>> {
+    ) -> Option<Result<Self::State, ExpansionFailure>> {
         None
     }
 
@@ -199,7 +199,7 @@ pub trait TransitionSystem {
     ///
     /// # Errors
     ///
-    /// [`ExpansionStop`] when the system cannot expand `state`; the engine
+    /// [`ExpansionFailure`] when the system cannot expand `state`; the engine
     /// stops the run there (FR-101-AC-12, FR-101-AC-14).
     fn successors(
         &self,
@@ -223,7 +223,7 @@ pub trait TransitionSystem {
         _state: &Self::State,
         _group: &SymmetryGroup,
         _ctx: &mut EvalContext<'_>,
-    ) -> Option<Result<(Self::State, Permutation), ExpansionStop>> {
+    ) -> Option<Result<(Self::State, Permutation), ExpansionFailure>> {
         None
     }
 
@@ -248,7 +248,7 @@ pub trait TransitionSystem {
         _state: &Self::State,
         _constraint: &str,
         _ctx: &mut EvalContext<'_>,
-    ) -> Option<Result<ConstraintValue, ExpansionStop>> {
+    ) -> Option<Result<ConstraintValue, ExpansionFailure>> {
         None
     }
 
@@ -259,7 +259,7 @@ pub trait TransitionSystem {
         &self,
         _transition: &Self::TransitionId,
         _ctx: &EvalContext<'_>,
-    ) -> Option<Result<Footprint, ExpansionStop>> {
+    ) -> Option<Result<Footprint, ExpansionFailure>> {
         None
     }
 
@@ -271,7 +271,7 @@ pub trait TransitionSystem {
         &self,
         _state: &Self::State,
         _ctx: &mut EvalContext<'_>,
-    ) -> Option<Result<Vec<Self::Finding>, ExpansionStop>> {
+    ) -> Option<Result<Vec<Self::Finding>, ExpansionFailure>> {
         None
     }
 
@@ -288,9 +288,9 @@ pub trait TransitionSystem {
     fn stopped_findings(
         &self,
         _state: &Self::State,
-        _stop: ExpansionStop,
+        _stop: ExpansionFailure,
         _ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<Self::Finding>, ExpansionStop> {
+    ) -> Result<Vec<Self::Finding>, ExpansionFailure> {
         Ok(Vec::new())
     }
 
@@ -305,7 +305,7 @@ pub trait TransitionSystem {
         &self,
         state: &Self::State,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<Self::Finding>, ExpansionStop> {
+    ) -> Result<Vec<Self::Finding>, ExpansionFailure> {
         match self.state_findings(state, ctx) {
             None => Ok(Vec::new()),
             Some(Ok(findings)) => Ok(findings),
@@ -367,16 +367,17 @@ impl Eq for PackedPayload {}
 
 /// The stop a cancelled evaluation of a state's findings carries:
 /// `cancelled`/`caller-cancelled`, the cause of a cancelled run (FR-101).
-pub const CANCELLED_STOP: ExpansionStop = ExpansionStop {
-    allocation_requested: None,
-    cause: CANCELLED_CAUSE,
-    limit: None,
-    kernel: None,
-};
+pub fn cancelled_stop() -> ExpansionFailure {
+    ExpansionFailure::Stopped(
+        fsl_foundation::stop_record::StopRecord::interruption(
+            filament_exact::CancelCause::Requested,
+        ),
+    )
+}
 
 /// What [`TransitionSystem::successors`] returns: an [`Expansion`] or an
-/// [`ExpansionStop`].
-type ExpansionResult<T, S, F> = Result<Expansion<T, S, F>, ExpansionStop>;
+/// [`ExpansionFailure`].
+type ExpansionResult<T, S, F> = Result<Expansion<T, S, F>, ExpansionFailure>;
 
 /// Caller-raisable resource limits on one exploration run (ADR-014 B-5,
 /// FR-255). The search horizon is `explore_request`'s `max_depth`, never a
@@ -489,7 +490,7 @@ pub enum Outcome {
         /// (FR-101, ADR-014 TR-7).
         cause: CatalogCode,
     },
-    /// The system returned an [`ExpansionStop`] for a state.
+    /// The system returned an [`ExpansionFailure`] for a state.
     Stopped {
         /// Counts at the moment the run stopped.
         stats: Stats,
@@ -556,7 +557,7 @@ impl<S> QueuedState<S> {
         system: &System,
         state: S,
         ctx: &EvalContext<'_>,
-    ) -> Result<Self, ExpansionStop>
+    ) -> Result<Self, ExpansionFailure>
     where
         System: TransitionSystem<State = S>,
     {
@@ -571,18 +572,16 @@ impl<S> QueuedState<S> {
         self,
         system: &System,
         ctx: &EvalContext<'_>,
-    ) -> Result<S, ExpansionStop>
+    ) -> Result<S, ExpansionFailure>
     where
         System: TransitionSystem<State = S>,
     {
         match self {
             Self::Packed(payload) => system.restore_packed_state(&payload, ctx).unwrap_or_else(|| {
-                Err(ExpansionStop {
-                    allocation_requested: None,
-                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                    limit: None,
-                    kernel: None,
-                })
+                Err(ExpansionFailure::fault(CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                )))
             }),
             Self::Original(state) => Ok(state),
         }
@@ -666,7 +665,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                             depth: 0,
                         },
                         frontier,
-                        cause: stop.cause,
+                        cause: stop.catalog_code(),
                     },
                     findings,
                 });
@@ -721,7 +720,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                         depth: depth_reached,
                     },
                     frontier: frontier_of(key.clone(), &queue),
-                    cause: stop.cause,
+                    cause: stop.catalog_code(),
                 };
             }
         };
@@ -731,7 +730,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                 findings,
             } => (successors, findings),
             Expanded::Stopped(stop) => {
-                if let Some(requested) = stop.allocation_requested {
+                if let Some(requested) = stop.allocation_requested() {
                     return Err(EncodingRefusal::Allocation { requested }.into());
                 }
                 break Outcome::Stopped {
@@ -741,7 +740,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                         depth: depth_reached,
                     },
                     frontier: frontier_of(key.clone(), &queue),
-                    cause: stop.cause,
+                    cause: stop.catalog_code(),
                 };
             }
         };
@@ -790,7 +789,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                             depth: depth_reached,
                         },
                         frontier,
-                        cause: stop.cause,
+                        cause: stop.catalog_code(),
                     };
                 }
             };
@@ -910,7 +909,7 @@ mod packed_queue_tests {
         TransitionSystem,
     };
     use crate::context::EvalContext;
-    use crate::simulation::{Expansion, ExpansionStop};
+    use crate::simulation::{Expansion, ExpansionFailure};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use ix_trace_rs::trace;
 
@@ -939,7 +938,7 @@ mod packed_queue_tests {
             &self,
             state: &Self::State,
             _ctx: &EvalContext<'_>,
-        ) -> Result<Option<PackedPayload>, ExpansionStop> {
+        ) -> Result<Option<PackedPayload>, ExpansionFailure> {
             Ok(self.packed.then(|| PackedPayload::new(*state)))
         }
 
@@ -947,7 +946,7 @@ mod packed_queue_tests {
             &self,
             payload: &PackedPayload,
             _ctx: &EvalContext<'_>,
-        ) -> Option<Result<Self::State, ExpansionStop>> {
+        ) -> Option<Result<Self::State, ExpansionFailure>> {
             let state = *payload.downcast_ref::<u64>()?;
             RESTORES.fetch_add(1, Ordering::Relaxed);
             Some(Ok(state))
@@ -957,7 +956,7 @@ mod packed_queue_tests {
             &self,
             state: &Self::State,
             _: &mut EvalContext<'_>,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
         {
             Ok(Expansion {
                 successors: (*state < 2)
@@ -996,7 +995,7 @@ mod packed_queue_tests {
             &self,
             state: &Self::State,
             _: &mut EvalContext<'_>,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
         {
             Ok(Expansion {
                 successors: if *state == 0 {

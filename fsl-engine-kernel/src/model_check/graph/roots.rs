@@ -218,7 +218,7 @@ impl Seeds {
                     return Ok(Some(Outcome::Stopped {
                         stats: graph.stats(0),
                         frontier: Vec::new(),
-                        cause: stop.cause,
+                        cause: stop.catalog_code(),
                     }))
                 }
             };
@@ -253,7 +253,7 @@ impl Seeds {
                     return Ok(Some(Outcome::Stopped {
                         stats: graph.stats(0),
                         frontier: self.keys.frontier(count, graph, width)?,
-                        cause: stop.cause,
+                        cause: stop.catalog_code(),
                     }));
                 }
                 Err(ReconstructionError::Encoding(error)) => return Err(error.into()),

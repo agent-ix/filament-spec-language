@@ -287,7 +287,7 @@ impl CheckerRegion {
             scope.integer(&numerator)?;
             scope.integer(&denominator)?;
             let value = Rational::from_parts(&numerator, &denominator, ctx.bounds(), ctx.builder())
-                .map_err(fsl_eval::simulation::model::ModelKeyError::Stopped)?;
+                .map_err(fsl_eval::simulation::model::ModelKeyError::from)?;
             values.push(value);
         }
         Ok(Some(values))
@@ -327,7 +327,7 @@ impl CheckerRegion {
         scope.integer(&denominator)?;
         Rational::from_parts(&numerator, &denominator, ctx.bounds(), ctx.builder())
             .map(Some)
-            .map_err(fsl_eval::simulation::model::ModelKeyError::Stopped)
+            .map_err(fsl_eval::simulation::model::ModelKeyError::from)
     }
 
     /// Project exact current LIVE coordinates on the original LCD grid.

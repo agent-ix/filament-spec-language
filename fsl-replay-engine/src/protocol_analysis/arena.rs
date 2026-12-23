@@ -15,7 +15,7 @@ use fsl_eval::simulation::model::ModelFinding;
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind,
 };
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::identity_text::WireLimits;
 use fsl_package::protocol_view::ViewRefusal;
 use ix_trace_rs::implements;
@@ -51,7 +51,7 @@ pub enum ArenaError {
     View(#[from] ViewRefusal),
     /// An expansion stopped: an evaluation broke.
     #[error("the arena expansion stopped: {0:?}")]
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
     /// A step names a node the linked package does not hold.
     #[error("the step at `{0}` names no node of the linked package")]
     UnnamedNode(String),
@@ -63,8 +63,8 @@ impl From<fsl_replay_certificate_check::execute::refusal::ReplayRefusal> for Are
     }
 }
 
-impl From<ExpansionStop> for ArenaError {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ArenaError {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Stopped(stop)
     }
 }

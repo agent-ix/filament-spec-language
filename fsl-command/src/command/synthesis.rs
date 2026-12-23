@@ -102,7 +102,9 @@ impl StopCause {
                 value,
                 "synthesis.max_candidates".to_owned(),
             ),
-            Self::Work(value) => limit_reached("max_steps", value, "synthesis.max_steps".to_owned()),
+            Self::Work(value) => {
+                limit_reached("max_steps", value, "synthesis.max_steps".to_owned())
+            }
             Self::Cancelled(cause) => serde_json::json!({
                 "kind": "cancelled",
                 "cause": super::cancel_cause_name(cause),
@@ -132,7 +134,7 @@ impl From<super::RunCause> for Halt {
 
 /// Keep kernel Stops on the error path; only search caps produce incomplete
 /// synthesis outcomes.
-fn halt(ctx: &EvalContext<'_>, stop: Stop, at: Option<&filament_eval::StopRecord>) -> Halt {
+fn halt(ctx: &EvalContext<'_>, stop: Stop, at: Option<&filament_exact::StopRecord>) -> Halt {
     use filament_exact::PhysicalStop;
     match ctx.portable_stop(stop.clone(), at) {
         Ok(_) => Halt::from(super::ctx_stop(ctx, stop)),
@@ -161,12 +163,22 @@ fn cancellation_failure(
 fn key_halt(ctx: &EvalContext<'_>, error: ModelKeyExpansionError) -> Halt {
     use fsl_eval::simulation::model::ModelKeyError;
     match error {
-        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => halt(ctx, stop, None),
-        ModelKeyExpansionError::Expansion(stop) => match stop.into_kernel_stop() {
-            Ok(stop) => halt(ctx, stop, None),
-            Err(stop) => Halt::from(refused(
+        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
+            Halt::from(super::ctx_stop_record(stop))
+        }
+        ModelKeyExpansionError::Expansion(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                Halt::from(super::ctx_stop_record(record))
+            }
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Halt::from(super::RunCause::NativeConstruction {
+                    requested: requested_bytes,
+                    location: None,
+                })
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(fault) => Halt::from(refused(
                 "/request/synthesis",
-                format!("record candidate construction: {stop:?}"),
+                format!("record candidate construction: {fault:?}"),
             )),
         },
         other => Halt::from(refused(

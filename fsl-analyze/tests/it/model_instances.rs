@@ -2527,14 +2527,9 @@ fn check_model_refuses_at_max_states_before_keying_the_later_initial_states() {
     assert!(
         matches!(
             stopped,
-            ModelCheckOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxStates,
-                    value: 0,
-                }),
-                ..
-            }
+            ModelCheckOutcome::Stopped { stop, .. }
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxStates.setting())
+                    && stop.bound == Some(0)
         ),
         "{stopped:?}"
     );
@@ -2547,14 +2542,9 @@ fn check_model_refuses_at_max_states_before_keying_the_later_initial_states() {
     assert!(
         matches!(
             stopped,
-            ModelCheckOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxStates,
-                    value: 1,
-                }),
-                ..
-            }
+            ModelCheckOutcome::Stopped { stop, .. }
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxStates.setting())
+                    && stop.bound == Some(1)
         ),
         "{stopped:?}"
     );
@@ -2575,13 +2565,9 @@ fn state_graph_refuses_at_max_states_before_keying_the_later_initial_states() {
     assert!(
         matches!(
             run.graph.end,
-            fsl_replay::RunEnd::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxStates,
-                    value: 0,
-                }),
-            }
+            fsl_replay::RunEnd::Stopped(stop)
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxStates.setting())
+                    && stop.bound == Some(0)
         ),
         "{:?}",
         run.graph.end

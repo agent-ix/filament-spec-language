@@ -16,7 +16,7 @@ use fsl_replay_base::result::replay_values::{
     GraphReplayResult, GraphReplaySettlement, ProtocolReplayResult, ProtocolReplaySettlement,
     WalkDisagreement,
 };
-use fsl_replay_base::result::terminal_data::ReachedLimit;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::result::wire::temporal::{replay_locus_wire, replay_outcome_wire};
 use fsl_replay_base::result::wire::CauseWire;
 use fsl_replay_base::result::CauseCodecError;
@@ -269,17 +269,21 @@ struct PredicateWire {
 
 #[derive(Serialize)]
 struct ReachedWire {
-    limit: &'static str,
-    value: String,
-    setting: &'static str,
+    cause: &'static str,
+    setting: Option<&'static str>,
+    bound: Option<u64>,
+    needed: Option<String>,
 }
 
-impl From<&ReachedLimit> for ReachedWire {
-    fn from(reached: &ReachedLimit) -> Self {
+impl From<&StopRecord> for ReachedWire {
+    fn from(reached: &StopRecord) -> Self {
         Self {
-            limit: reached.limit.as_str(),
-            value: reached.value.to_string(),
-            setting: reached.limit.setting(),
+            cause: reached.cause.as_str(),
+            setting: reached.setting,
+            bound: reached.bound,
+            needed: reached
+                .needed
+                .map(|needed| format!("{:?} {:?}", needed.amount, needed.unit)),
         }
     }
 }

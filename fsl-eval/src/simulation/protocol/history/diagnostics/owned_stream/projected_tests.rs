@@ -243,11 +243,7 @@ fn consuming_adverse_budget_records_restore_exact_driver_wrapper_and_point() {
     // Adverse public-carrier values; neither is claimed reachable from the
     // genuine DiagnosticBudget. The existing closed wire rules must still run.
     let records = [(
-        BudgetStop::Limit(LimitExceeded::new(
-            fsl_foundation::Setting::S3Steps,
-            17,
-            19,
-        )),
+        BudgetStop::Limit(LimitExceeded::new(fsl_foundation::Setting::S3Steps, 17, 19)),
         DiagnosticWireError::LimitSetting,
     )];
     for (stop, expected) in records {

@@ -142,9 +142,9 @@ impl StepMatch for Exhausted {
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Err(fsl_eval::hyper::MatchIncomplete {
             conjunct: 0,
-            stop: filament_exact::Stop::Cancelled {
-                cause: filament_exact::CancelCause::Requested,
-            },
+            stop: fsl_foundation::stop_record::StopRecord::interruption(
+                filament_exact::CancelCause::Requested,
+            ),
         })
     }
 

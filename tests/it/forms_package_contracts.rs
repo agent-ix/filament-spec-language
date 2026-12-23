@@ -7,7 +7,8 @@ mod source_package;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
-use filament_exact::Presence;
+use filament_exact::{Needed, Presence};
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationLimitKind, NormalizationSteps,
@@ -26,6 +27,19 @@ use ix_trace_rs::trace;
 
 fn key(name: &str) -> DeclarationKey {
     DeclarationKey::fixture(format!("ix://test/binding/{name}"))
+}
+
+fn assert_search_stop(record: &StopRecord, setting: &str, bound: u64, needed: u64) {
+    assert_eq!(record.cause, StopCause::SearchLimit);
+    assert_eq!(record.setting, Some(setting));
+    assert_eq!(record.bound, Some(bound));
+    assert_eq!(
+        record.needed,
+        Some(StopNeeded {
+            amount: Needed::Exact(needed),
+            unit: StopUnit::Count,
+        })
+    );
 }
 
 fn package(records: Vec<DomainPackageRecord>) -> DomainPackage {
@@ -284,8 +298,7 @@ fn conformance_ancestor_limit_denies_the_next_edge_then_accepts_the_exact_bound(
     ) else {
         panic!("three-edge conformance must not return a verdict with only two edges")
     };
-    assert_eq!(stop.limit_kind, NormalizationLimitKind::AncestorSteps);
-    assert_eq!((stop.limit, stop.actual), (2, 3));
+    assert_search_stop(&stop, "model.ancestor_steps", 2, 3);
     let mut exact =
         NormalizationSteps::new(ModelNormalizationLimits::default().with_ancestor_steps(3));
     assert_eq!(
@@ -338,9 +351,7 @@ fn normalization_size_ceilings_refuse_at_their_named_limits() {
         ) else {
             panic!("{expected_setting} ceiling must refuse without an effective view")
         };
-        assert_eq!(stop.limit_kind, expected_kind);
-        assert_eq!((stop.limit, stop.actual), (0, 1));
-        assert_eq!(stop.denial().setting().name(), expected_setting);
+        assert_search_stop(&stop, expected_setting, 0, 1);
     }
 }
 
@@ -373,14 +384,7 @@ fn dispatch_candidate_and_family_edge_ceilings_return_their_typed_stops() {
     ) else {
         panic!("zero dispatch-candidate budget refuses before the candidate is checked")
     };
-    assert_eq!(
-        candidate_stop.limit_kind,
-        NormalizationLimitKind::DispatchCandidates
-    );
-    assert_eq!(
-        (candidate_stop.limit, candidate_stop.actual),
-        (0, 1)
-    );
+    assert_search_stop(&candidate_stop, "model.dispatch_candidates", 0, 1);
 
     let mut family =
         NormalizationSteps::new(ModelNormalizationLimits::default().with_family_steps(0));
@@ -392,12 +396,7 @@ fn dispatch_candidate_and_family_edge_ceilings_return_their_typed_stops() {
     ) else {
         panic!("zero family-step budget makes the family walk incomplete")
     };
-    assert_eq!(family_stop.limit_kind, NormalizationLimitKind::FamilySteps);
-    assert_eq!(
-        (family_stop.limit, family_stop.actual),
-        (0, 1)
-    );
-    assert_eq!(family_stop.denial().setting().name(), "model.family_steps");
+    assert_search_stop(&family_stop, "model.family_steps", 0, 1);
 }
 
 #[trace("FR-082-AC-3", "TC-220")]

@@ -1102,6 +1102,7 @@ pub(crate) mod tests {
             IncompleteCause, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem,
             RequestIndex, TerminalRecord, UnavailabilityCause,
         };
+        use fsl_foundation::stop_record::{StopCause, StopRecord};
         let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
 
         let backend = || fsl_foundation::BackendId::new("fixture");
@@ -1133,7 +1134,18 @@ pub(crate) mod tests {
             .with_items(vec![terminal(TerminalRecord::incomplete(
                 RequestIndex::new(0),
                 backend(),
-                IncompleteCause::TimedOut,
+                IncompleteCause::Stopped {
+                    stop: Box::new(StopRecord {
+                        cause: StopCause::Deadline,
+                        setting: Some("deadline"),
+                        bound: None,
+                        needed: None,
+                        location: None,
+                        call_stack: Vec::new(),
+                        position: None,
+                        steps: None,
+                    }),
+                },
             ))]),
             OutcomeDocument::new(
                 Operation::Prove,

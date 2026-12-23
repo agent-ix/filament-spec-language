@@ -2,7 +2,8 @@
 //! FR-126 (ADR-018 IV-6, LA-5): EN-1's run limits and the limit a stopped
 //! run names.
 
-use crate::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use crate::result::terminal_data::ModelCheckLimit;
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord};
 use ix_trace_rs::implements;
 
 use crate::limits::model_check_limits::ModelCheckLimits;
@@ -198,11 +199,32 @@ impl ModelCheckLimit {
     }
 }
 
-impl ReachedLimit {
-    /// Read a closed native limit/setting pair through the existing limit owner.
-    /// The value remains the original configured allowance, including zero.
+impl ModelCheckLimit {
+    /// Build FR-286's common record from a closed model-check limit. Callers
+    /// pass the actual refused size/count when its producer retained it.
     #[implements("FR-630-AC-14")]
-    pub fn from_wire(name: &str, setting: &str, value: u64) -> Option<Self> {
+    pub fn stop_record(self, bound: u64, needed: Option<StopNeeded>) -> StopRecord {
+        let cause = match self {
+            Self::SpillMemoryBytes
+            | Self::CertificateMaxBytes
+            | Self::CertificateMaxWorkingBytes => StopCause::StorageLimit,
+            Self::IdentityInputBytes | Self::I2InputBytes => StopCause::InputLimit,
+            _ => StopCause::SearchLimit,
+        };
+        StopRecord {
+            cause,
+            setting: Some(self.setting()),
+            bound: Some(bound),
+            needed,
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        }
+    }
+
+    /// Resolve a wire limit/setting pair against the closed engine table.
+    pub fn from_wire(name: &str, setting: &str) -> Option<Self> {
         [
             ModelCheckLimit::MaxStates,
             ModelCheckLimit::MaxTransitions,
@@ -274,12 +296,11 @@ impl ReachedLimit {
                 crate::limits::statistical_limits::StatisticalLimit::MaxCycleSteps,
             ),
             ModelCheckLimit::Statistical(
-                crate::limits::statistical_limits::StatisticalLimit::MaxSampleSteps { value },
+                crate::limits::statistical_limits::StatisticalLimit::MaxSampleSteps { value: 0 },
             ),
         ]
         .into_iter()
         .find(|limit| limit.as_str() == name && limit.setting() == setting)
-        .map(|limit| Self { limit, value })
     }
 }
 
@@ -616,10 +637,7 @@ mod tests {
         for limit in every_limit() {
             let (name, setting) = row(limit);
             assert_eq!((limit.as_str(), limit.setting()), (name, setting));
-            assert_eq!(
-                super::ReachedLimit::from_wire(name, setting, 1),
-                Some(super::ReachedLimit { limit, value: 1 })
-            );
+            assert_eq!(ModelCheckLimit::from_wire(name, setting), Some(limit));
             assert!(
                 name.starts_with(|c: char| c.is_ascii_lowercase())
                     && name

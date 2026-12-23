@@ -3,12 +3,12 @@
 
 use filament_exact::{FieldValue, OptionValue, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{
     evaluate_finite_hyper, FiniteHyperOutcome, FinitePopulationError, FiniteQuantifier,
     FiniteTrace, FiniteTraceClosure, FiniteTracePopulation, FiniteTupleOutcome,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_eval::context::EvalContext;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::{FiniteHyperReplayFailure, FiniteHyperReplayRequest, PopulationDocument};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -379,18 +379,21 @@ pub(super) fn item<'a>(
                             Err(failure) => {
                                 let cause = match failure {
                                     filament_eval::CallFailure::Cancelled(source) => {
-                                        fsl_replay::IncompleteCause::Cancelled { source }
+                                        crate::analyze::interrupted_cause(source)
                                     }
                                     filament_eval::CallFailure::Supplied(stop) => {
                                         match stop.cause {
                                             filament_semantic_value::supplied_stop::SuppliedCause::Cancelled(source) => {
-                                                fsl_replay::IncompleteCause::Cancelled { source }
+                                                crate::analyze::interrupted_cause(source)
                                             }
                                             _ => fsl_replay::IncompleteCause::ResourceExhausted,
                                         }
                                     }
                                     filament_eval::CallFailure::Storage { .. } => {
                                         fsl_replay::IncompleteCause::ResourceExhausted
+                                    }
+                                    filament_eval::CallFailure::Stopped(stop) => {
+                                        crate::analyze::stop_cause(&stop)
                                     }
                                     _ => match exec.poll() {
                                         Ok(()) => fsl_replay::IncompleteCause::ResourceExhausted,
@@ -501,13 +504,15 @@ pub(super) fn item<'a>(
     .at_claim(package, fsl_route::request::ItemKind::Formula, &item.claim)
 }
 
-fn stop_refusal(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> EngineReport {
-    match exec.portable_stop(stop, None) {
-        Ok(record) => EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&record))),
-        Err(_) => EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-            "runtime_invariant",
-            "established-invariant-broken",
-        ))),
+fn stop_refusal(
+    _exec: &EvalContext<'_>,
+    stop: impl Into<fsl_eval::simulation::ExpansionFailure>,
+) -> EngineReport {
+    match stop.into() {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&record)))
+        }
+        failure => EngineReport::Refused(super::items::native_construction(failure)),
     }
 }
 
@@ -548,7 +553,7 @@ fn canonical_read_refusal(refusal: fsl_replay::spine::RunRefusal) -> Refusal {
     use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause};
 
     if let Some(source) = refusal.cancel_cause() {
-        return Refusal::Incomplete(IncompleteCause::Cancelled { source });
+        return Refusal::Incomplete(crate::analyze::interrupted_cause(source));
     }
     let refusal = match refusal {
         fsl_replay::spine::RunRefusal::Stopped(stop) => {
@@ -610,9 +615,8 @@ mod refusal_tests {
         ));
         assert!(matches!(
             report,
-            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested
-            })
+            Refusal::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 }

@@ -8,7 +8,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::stop_record::{StopCause, StopRecord};
 use ix_trace_rs::implements;
 
@@ -416,7 +416,7 @@ pub enum RuleStop {
     /// The original evaluator contract fault, distinct from cancellation.
     Fault(filament_semantic_value::catalog::InternalFault),
     /// The original native model constructor stopped before a state existed.
-    NativeConstruction(Box<ExpansionStop>),
+    NativeConstruction(Box<ExpansionFailure>),
     /// A value, storage, search, live-frame or input bound stopped the
     /// evaluation. It establishes nothing about the plan.
     Stopped(Box<StopRecord>),
@@ -454,7 +454,7 @@ impl RuleStop {
             Ok(record) => record.into(),
             Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(
                 filament_exact::PhysicalStop::Allocation { requested_bytes },
-            ))) => Self::NativeConstruction(Box::new(ExpansionStop::allocation(requested_bytes))),
+            ))) => Self::NativeConstruction(Box::new(ExpansionFailure::allocation(requested_bytes))),
             Err(fsl_foundation::stop_record::NotAStop(other)) => Self::Kernel(other),
         }
     }
@@ -489,7 +489,7 @@ impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
             AtomStop::Encoding(original) => {
                 Self::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original))
             }
-            AtomStop::Stopped(record) => record.into(),
+            AtomStop::Stopped(record) => Self::from(Box::new(record)),
             AtomStop::FamilyIncomplete(original) => Self::FamilyIncomplete(original),
             AtomStop::Refused(original) => Self::NativeEvaluation(original),
             AtomStop::Unobservable(original) => Self::NativeConstruction(Box::new(original)),
@@ -501,8 +501,7 @@ impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
 impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
     fn from(original: fsl_eval::automaton::PolicyStateError) -> Self {
         match original {
-            fsl_eval::automaton::PolicyStateError::Stopped(stop) => stop.into(),
-            fsl_eval::automaton::PolicyStateError::Cancelled(cause) => Self::Cancelled(cause),
+            fsl_eval::automaton::PolicyStateError::Stopped(stop) => Self::from(Box::new(stop)),
             other => Self::NativePolicy(other),
         }
     }

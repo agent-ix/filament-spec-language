@@ -312,24 +312,11 @@ impl TerminalValue {
                         },
                     )
                 }
-                IncompleteCause::TimedOut => IncompleteCause::TimedOut,
-                IncompleteCause::Cancelled { source } => {
-                    IncompleteCause::Cancelled { source: *source }
-                }
                 IncompleteCause::Stopped { stop } => IncompleteCause::Stopped { stop: stop.clone() },
                 IncompleteCause::KernelStopped(stop) => {
                     IncompleteCause::KernelStopped(stop.clone())
                 }
                 IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
-                IncompleteCause::LimitReached {
-                    limit,
-                    value,
-                    required: None,
-                } => IncompleteCause::LimitReached {
-                    limit: *limit,
-                    value: *value,
-                    required: None,
-                },
                 IncompleteCause::UnresolvedDynamics => IncompleteCause::UnresolvedDynamics,
                 IncompleteCause::CertificateUnchecked => IncompleteCause::CertificateUnchecked,
                 IncompleteCause::RouteUnavailableRegionMdp => {
@@ -664,7 +651,13 @@ mod tests {
                 basis: ProofBasis::Checks { success_checks: 2 },
                 certification: super::super::Certification::Certified,
             },
-            TerminalValue::Incomplete(IncompleteCause::TimedOut),
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(fsl_foundation::stop_record::StopRecord::search_limit(
+                    "test.stop",
+                    1,
+                    2,
+                )),
+            }),
             TerminalValue::Inconclusive(InconclusiveCause::TemporalPending),
         ] {
             let category = value.category();
@@ -680,7 +673,17 @@ mod tests {
         // reuse, not the producer's admission of that existing source.
         let source_storage = owner(4096);
         let cause =
-            RetainedOutput::admit(IncompleteCause::TimedOut, fixture_bounds(), &source_storage)
+            RetainedOutput::admit(
+                IncompleteCause::Stopped {
+                    stop: Box::new(fsl_foundation::stop_record::StopRecord::search_limit(
+                        "test.stop",
+                        1,
+                        2,
+                    )),
+                },
+                fixture_bounds(),
+                &source_storage,
+            )
                 .unwrap();
         let source = std::ptr::from_ref(&**cause);
         let (left, right) = TerminalValue::IncompleteShared(cause)

@@ -116,11 +116,6 @@ pub(super) fn bind_search(
             Ok(bound)
         })
         .transpose()?;
-    if entry.limit_reached.as_ref().is_some_and(|limit| {
-        limit.limit == ModelCheckLimit::SpillMemoryBytes.as_str() && ceiling != Some(limit.value)
-    }) {
-        return Err(bad_result());
-    }
     match entry.record.value() {
         TerminalValue::SpillStorageFailed(_) if ceiling.is_none() => Err(bad_result()),
         TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound {

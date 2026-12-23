@@ -5,9 +5,7 @@
 use super::field_refinement::{checked_refinement_failures, RefinementObligation};
 use super::lowering::{AdmittedModel, ParentSlotFailure};
 use super::state_clause::{StateClauseDeclaration, TypedStateClause};
-use crate::model::accounting::{
-    NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
-};
+use crate::model::accounting::{NormalizationSteps, NormalizationVisitFailure};
 use crate::model::conformance::{self, ConformanceCheckOutcome, ConformanceOutcome};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::SelectedModel;
@@ -59,7 +57,7 @@ impl std::hash::Hash for ModelConformanceFailure {
 
 pub(crate) enum StageDenial {
     Refused(Vec<ModelConformanceFailure>),
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     MissingModel(String),
     /// A staged-admission read was refused.
     Pending(PendingFieldFailure),
@@ -67,16 +65,10 @@ pub(crate) enum StageDenial {
     Stopped(filament_exact::Stop),
 }
 
-impl From<NormalizationStepLimit> for StageDenial {
-    fn from(incomplete: NormalizationStepLimit) -> Self {
-        Self::Incomplete(incomplete)
-    }
-}
-
 impl From<NormalizationVisitFailure> for StageDenial {
     fn from(failure: NormalizationVisitFailure) -> Self {
         match failure {
-            NormalizationVisitFailure::Limit(limit) => Self::Incomplete(limit),
+            NormalizationVisitFailure::Limit(stop) => Self::Incomplete(stop),
             NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
         }
     }
@@ -221,7 +213,12 @@ pub(crate) fn check(
                             append(
                                 selection,
                                 conformance::check_field_redefinition(
-                                    index, &field.key, parent, meter, exact.bounds(), exact.storage()
+                                    index,
+                                    &field.key,
+                                    parent,
+                                    meter,
+                                    exact.bounds(),
+                                    exact.storage(),
                                 ),
                                 &field.key,
                                 parent,
@@ -243,7 +240,14 @@ pub(crate) fn check(
                     for parent in &field.subsets {
                         append(
                             selection,
-                            conformance::check_subsetting(index, &field.key, parent, meter, exact.bounds(), exact.storage()),
+                            conformance::check_subsetting(
+                                index,
+                                &field.key,
+                                parent,
+                                meter,
+                                exact.bounds(),
+                                exact.storage(),
+                            ),
                             &field.key,
                             parent,
                             &mut failures,
@@ -258,7 +262,9 @@ pub(crate) fn check(
                                 index,
                                 &operation.key,
                                 parent,
-                                meter, exact.bounds(), exact.storage()
+                                meter,
+                                exact.bounds(),
+                                exact.storage(),
                             ),
                             &operation.key,
                             parent,
@@ -374,9 +380,15 @@ mod tests {
     #[trace("TC-196")]
     fn completed_stage_retains_each_axis_and_member_pair_after_checked_clauses() {
         let (selected, mut meter, models) = admitted(ModelNormalizationLimits::UNLIMITED);
-        let Err(StageDenial::Refused(failures)) =
-            check(&selected, &mut meter, &models, &[], &[], None, crate::check::test_exact::exact())
-        else {
+        let Err(StageDenial::Refused(failures)) = check(
+            &selected,
+            &mut meter,
+            &models,
+            &[],
+            &[],
+            None,
+            crate::check::test_exact::exact(),
+        ) else {
             panic!("both actual fields fail both static axes");
         };
         assert_eq!(
@@ -411,5 +423,4 @@ mod tests {
             .iter()
             .all(|failure| failure.writer.is_none() && failure.obligation.is_none()));
     }
-
 }

@@ -876,10 +876,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             },
         ),
         RunCause::SpineRun(refusal) => match super::cause::i2_read_stop_details(refusal) {
-            Some(details) => (
-                types::Stage::PackageRead,
-                types::Details::Object(details),
-            ),
+            Some(details) => (types::Stage::PackageRead, types::Details::Object(details)),
             None => compile::run_failure_details(refusal),
         },
         RunCause::CancelledCallRequirements(retained) => {
@@ -908,7 +905,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::NativeStop(stop) => {
-                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+                Some(super::cause::native_stop_catalog(stop).1)
             }
             RunCause::ModelBasedPlan(error) => {
                 use filament_semantic_value::catalog::CatalogCoded;
@@ -946,9 +943,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::SpineRun(refusal) if refusal.cancel_cause().is_some() => {
                 refusal.execution_cause()
             }
-            RunCause::SpineRun(refusal)
-                if super::cause::i2_read_stop_record(refusal).is_some() =>
-            {
+            RunCause::SpineRun(refusal) if super::cause::i2_read_stop_record(refusal).is_some() => {
                 Some("input-bytes-exceeded")
             }
             RunCause::CancelledCallRequirements(retained) => retained.refusal.execution_cause(),
@@ -1200,12 +1195,12 @@ fn settle_correction(
     selection: &fsl_replay_spine::spine::ClauseRunSelection,
     wire: &WireLimits<'_>,
 ) -> super::Result<()> {
-    fsl_replay::spine::settle_run_correction(report, selection, wire).map_err(
-        |failure| match failure {
+    fsl_replay::spine::settle_run_correction(report, selection, wire).map_err(|failure| {
+        match failure {
             NativeRunResultError::Correction(refusal) => RunCause::TemporalCorrection(refusal),
             other => RunCause::clause_output(other),
-        },
-    )?;
+        }
+    })?;
     Ok(())
 }
 
@@ -1217,14 +1212,25 @@ fn clause_result(
     wire: &WireLimits<'_>,
 ) -> super::Result<RunResult> {
     let outcome = monitor_outcome(std::iter::once((&selection.clause_name()[..], report)));
-    let storage = wire.bounds.poll()
-        .and_then(|()| wire.storage.reserve(filament_exact::length_amount(bytes.len())))
-        .map_err(|stop| RunCause::clause_output(NativeRunResultError::Stopped(stop)))?;
+    let storage = wire
+        .bounds
+        .poll()
+        .and_then(|()| {
+            wire.storage
+                .reserve(filament_exact::length_amount(bytes.len()))
+        })
+        .map_err(RunCause::NativeStop)?;
     let value = serde_json::from_slice(bytes).map_err(RunCause::Output)?;
     Ok(RunResult {
         // FR-285: a finite-window `pending` exits 0 and `indeterminate` 11.
         exit_code: report.disposition.exit_code(),
-        value: NativeResult(NativeResultDocument::Bounded { value, _storage: storage }, None),
+        value: NativeResult(
+            NativeResultDocument::Bounded {
+                value,
+                _storage: storage,
+            },
+            None,
+        ),
         outcome: Some(outcome),
         requirements: None,
         sources: crate::Sources::default(),
@@ -1248,8 +1254,10 @@ fn extraction_original_regions(
         wire,
     )
     .map_err(RunCause::clause_output)?;
-    let _storage = wire.storage.reserve(filament_exact::length_amount(bytes.as_ref().len()))
-        .map_err(|stop| RunCause::clause_output(NativeRunResultError::Stopped(stop)))?;
+    let _storage = wire
+        .storage
+        .reserve(filament_exact::length_amount(bytes.as_ref().len()))
+        .map_err(RunCause::NativeStop)?;
     let document: Value = serde_json::from_slice(bytes.as_ref()).map_err(RunCause::Output)?;
     let Some(locus) = document.pointer("/disposition/refusal/locus").cloned() else {
         return Ok(None);
@@ -1775,9 +1783,7 @@ mod tests {
         use fsl_foundation::budget::{
             OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
         };
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 5,
-        });
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 5 });
         owner.admit_projected_nodes(4).unwrap();
         let failure = owner.admit_projected_nodes(2).unwrap_err();
         let cause = super::super::analyze::analyze_document_cause(
@@ -2127,10 +2133,8 @@ mod tests {
     fn refused_foreign_reference_renders_record_and_exits_20() {
         use fsl_replay::spine::CallRefusal;
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let spelling = fsl_foundation::diagnostic::Spelling::new(
-            fixture.bounds(),
-            fixture.storage(),
-        );
+        let spelling =
+            fsl_foundation::diagnostic::Spelling::new(fixture.bounds(), fixture.storage());
         let root = |name: &str| {
             filament_exact::NodeKey::construct(
                 "pkg".to_owned(),
@@ -2142,8 +2146,12 @@ mod tests {
             .expect("a bounded fixture root type key is well formed")
         };
         let (required_key, supplied_key) = (root("first"), root("second"));
-        let required_text = spelling.key(&required_key).expect("the root key is bounded");
-        let supplied_text = spelling.key(&supplied_key).expect("the root key is bounded");
+        let required_text = spelling
+            .key(&required_key)
+            .expect("the root key is bounded");
+        let supplied_text = spelling
+            .key(&supplied_key)
+            .expect("the root key is bounded");
         let required = filament_exact::UniverseId::construct(
             required_key,
             fixture.bounds(),
@@ -2157,10 +2165,7 @@ mod tests {
         )
         .expect("the supplied universe is bounded");
         let record = fsl_foundation::diagnostic::kernel_refusal_record(
-            &filament_exact::Refusal::ForeignReference {
-                required,
-                supplied,
-            },
+            &filament_exact::Refusal::ForeignReference { required, supplied },
             None,
             &spelling,
         )

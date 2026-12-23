@@ -36,7 +36,7 @@ use crate::statistical::verdict::StatisticalVerdict;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::HyperUnsupported;
 use filament_contract_model::Std001Code;
-use filament_exact::{CancelCause, Integer, NodeKey, ObjectReference, Rational};
+use filament_exact::{Integer, NodeKey, ObjectReference, Rational};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::value_path::RuntimeValuePath;
@@ -628,10 +628,8 @@ impl IncompleteCause {
             Self::FamilySemanticIncomplete(_)
             | Self::RetainedFamilySemanticIncomplete(_)
             | Self::SharedFamilySemanticIncomplete(_) => "family-semantic-incomplete",
-            Self::TimedOut => "timed-out",
-            Self::Cancelled { .. } => "cancelled",
             Self::Stopped { .. } | Self::KernelStopped(_) => "stopped",
-            Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
+            Self::ResourceExhausted => "limit-reached",
             Self::PrecisionBudget { .. } => "precision-budget",
             Self::IdleTailUndecided(_) => crate::result::terminal_data::IdleTailUndecided::CAUSE,
             Self::RouteUnavailableRegionMdp => "route-unavailable",
@@ -669,12 +667,9 @@ impl IncompleteCauseExt for IncompleteCause {
             | Self::SharedFamilySemanticIncomplete(_) => {
                 unreachable!("family causes returned above")
             }
-            Self::TimedOut
-            | Self::Cancelled { .. }
-            | Self::Stopped { .. }
+            Self::Stopped { .. }
             | Self::KernelStopped(_)
             | Self::ResourceExhausted
-            | Self::LimitReached { .. }
             | Self::UnresolvedDynamics
             | Self::CertificateUnchecked
             | Self::RouteUnavailableRegionMdp
@@ -2892,21 +2887,23 @@ impl<A> TerminalStorage<A> {
         )
     }
 
-    /// Enforce a cancellation observed by the caller during verdict work.
-    /// Replaces the prior verdict and its evidence as a fresh cancelled record,
+    /// Enforce a stop observed by the caller during verdict work.
+    /// Replaces the prior verdict and its evidence as a fresh stopped record,
     /// while moving the independent diagnostic stream and captured authority.
     /// The caller supplies the genuine verdict-phase source, never a stop that
     /// was observed only during diagnostics.
     #[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-331-AC-82")]
-    pub fn into_cancelled(self, source: CancelCause) -> Self {
-        let mut cancelled = Self::without_backend(
+    pub fn into_stopped(self, stop: fsl_foundation::stop_record::StopRecord) -> Self {
+        let mut stopped = Self::without_backend(
             self.request_index,
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }),
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(stop),
+            }),
         );
-        cancelled.backend = self.backend;
-        cancelled.load_buffering_diagnostics = self.load_buffering_diagnostics;
-        cancelled.verdict_cancellation = self.verdict_cancellation;
-        cancelled
+        stopped.backend = self.backend;
+        stopped.load_buffering_diagnostics = self.load_buffering_diagnostics;
+        stopped.verdict_cancellation = self.verdict_cancellation;
+        stopped
     }
 
     /// FR-259 B6: an allocator stop, carrying its requested byte count and
@@ -3478,11 +3475,7 @@ impl<A> TerminalStorage<A> {
                 | TerminalValue::Declined { .. }
                 | TerminalValue::Unsupported(UnavailabilityCause::Disposition)
                 | TerminalValue::Incomplete(
-                    IncompleteCause::TimedOut
-                    | IncompleteCause::ResourceExhausted
-                    | IncompleteCause::Cancelled { .. }
-                    | IncompleteCause::Stopped { .. }
-                    | IncompleteCause::LimitReached { required: None, .. },
+                    IncompleteCause::ResourceExhausted | IncompleteCause::Stopped { .. },
                 )
                 | TerminalValue::Failed => false,
                 TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {

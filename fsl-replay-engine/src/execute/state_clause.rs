@@ -121,7 +121,9 @@ pub fn clone_witness_with_funding(
     ctx: &EvalContext<'_>,
     output_admission: &mut OutputAdmission,
 ) -> Result<SeparatingWitnessRecord, ReplayRefusal> {
-    ctx.bounds().poll().map_err(|stop| super::stop_refusal(ctx, stop))?;
+    ctx.bounds()
+        .poll()
+        .map_err(|stop| super::stop_refusal(ctx, stop))?;
     output_admission
         .admit_projected_nodes(1)
         .map_err(ReplayRefusal::OutputAdmission)?;
@@ -279,6 +281,11 @@ pub fn separate(
         // it has no host-body registration path.
         Err(CallFailure::Body(_)) => unreachable!("separation registers no host bodies"),
         Err(CallFailure::Storage { stop, .. }) => return Err(super::stop_refusal(ctx, stop)),
+        Err(CallFailure::Stopped(stop)) => {
+            return Err(ReplayRefusal::NativeExpansion(
+                fsl_eval::simulation::ExpansionFailure::Stopped(*stop),
+            ));
+        }
         // The clause was resolved by name and admitted for that clause.
         Err(CallFailure::Input(_)) => {
             return Err(fault("separation-check-over-the-admitted-clause"));
@@ -350,6 +357,11 @@ fn separate_comparison(
     let mut evaluation = match package.evaluate_clause(&name, observations, ctx) {
         Ok(evaluation) => evaluation,
         Err(CallFailure::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
+        Err(CallFailure::Stopped(stop)) => {
+            return Err(ReplayRefusal::NativeExpansion(
+                fsl_eval::simulation::ExpansionFailure::Stopped(*stop),
+            ));
+        }
         Err(_) => return Ok(failed(SeparationStep::Domain)),
     };
     if let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = &evaluation.evaluation.outcome {

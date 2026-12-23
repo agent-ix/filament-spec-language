@@ -36,20 +36,20 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 
+use crate::numbers::{not_positive, Numbers};
 use filament_checked::model::temporal::CaptureSite;
 use filament_exact::Rational;
+use filament_exact::Stop;
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::instance_records::InstanceFold;
-use crate::numbers::{not_positive, Numbers};
-use filament_exact::Stop;
 use fsl_eval::automaton::{Atom, AutomatonError, ClockedEdge, Letter, PositionAutomaton, StateId};
-use fsl_eval_kernel::automaton::TimedClaimError;
 use fsl_eval::fairness::{analyze, Analysis, EdgeLabel, FairnessError, Graph, Identity, Vertex};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::simulation::Permutation;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
+use fsl_eval_kernel::automaton::TimedClaimError;
 use fsl_replay_base::certificate::zone_certificate::vocabulary::FairnessMember;
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep, InstanceVerdict,
@@ -66,8 +66,7 @@ use std::cmp::Ordering;
 use super::concretise::{concretise, Concrete, NotConcretised, Stage, Target};
 use super::lasso::{solve_loop, LoopStage};
 use super::search::{
-    copy_constraint, scaled, Badness, Halt, Run, ZoneCheckLimit, ZoneStop,
-    ZoneUndecided,
+    copy_constraint, scaled, Badness, Halt, Run, ZoneCheckLimit, ZoneStop, ZoneUndecided,
 };
 use super::{Bound, Dbm, ZoneCheckRefusal};
 use fsl_engine_kernel::model_check::fair_walk::{fairness_constraints, FairModel};
@@ -201,9 +200,11 @@ fn same_edge(left: &ClockedEdge, right: &ClockedEdge) -> bool {
     left.target == right.target
         && left.resets == right.resets
         && left.guard.len() == right.guard.len()
-        && left.guard.iter().zip(right.guard.iter()).all(|(a, b)| {
-            a.place() == b.place() && a.op() == b.op() && a.bound() == b.bound()
-        })
+        && left
+            .guard
+            .iter()
+            .zip(right.guard.iter())
+            .all(|(a, b)| a.place() == b.place() && a.op() == b.op() && a.bound() == b.bound())
 }
 
 /// A position's letter, or the first condition undefined there.
@@ -396,10 +397,11 @@ impl Run<'_, '_, '_, '_> {
             // Every fixed positive reset bound detects time divergence.
             // Use the open interval's scale of time to avoid enumerating
             // one reset per model unit while its clock is below the guard.
-            let quantum = match self.automaton(automaton.open_upper_maximum(self.bounds, &self.builder))? {
-                Some(bound) => self.scaled(bound)?.max(self.scale.clone()),
-                None => self.scale.clone(),
-            };
+            let quantum =
+                match self.automaton(automaton.open_upper_maximum(self.bounds, &self.builder))? {
+                    Some(bound) => self.scaled(bound)?.max(self.scale.clone()),
+                    None => self.scale.clone(),
+                };
             most.push(Some(quantum));
         }
         let start = self.automaton(automaton.initial(self.bounds, &self.builder))?;
@@ -1404,7 +1406,7 @@ impl Run<'_, '_, '_, '_> {
     /// An atom stop as the run's halt: a kernel stop stays a stop.
     fn atom_halt(&self, stop: fsl_eval::model_subject::AtomStop) -> Halt {
         match stop {
-            fsl_eval::model_subject::AtomStop::Stopped(stop) => self.stopped(stop),
+            fsl_eval::model_subject::AtomStop::Stopped(stop) => stop.into(),
             stop => ZoneCheckRefusal::Atom(format!("{stop:?}")).into(),
         }
     }
@@ -1677,7 +1679,10 @@ impl Run<'_, '_, '_, '_> {
                 .map(|constraint| copy_constraint(&num, base + constraint.place(), constraint))
                 .collect::<Result<Vec<_>, Stop>>(),
         )?;
-        Ok((guard, read.resets.iter().map(|clock| base + clock).collect()))
+        Ok((
+            guard,
+            read.resets.iter().map(|clock| base + clock).collect(),
+        ))
     }
 
     /// The number of clocks a concretisation of `live`'s paths reads: the
@@ -1931,7 +1936,11 @@ impl Run<'_, '_, '_, '_> {
         }
         // Copies of the loop until the clocks it never resets pass the
         // ceiling: one more than the ceiling over the loop's delay.
-        let rounds = if dense { num.div(ceiling, &total)? } else { None };
+        let rounds = if dense {
+            num.div(ceiling, &total)?
+        } else {
+            None
+        };
         let copies = match rounds {
             Some(rounds) => {
                 let rounds = num.to_big(rounds.numerator())? / num.to_big(rounds.denominator())?;
@@ -2086,7 +2095,9 @@ mod tests {
             let mut automaton =
                 position_automaton(clause, limits.max_automaton_states, &bounds, &builder)
                     .expect("clocked automaton");
-            let q = automaton.initial(&bounds, &builder).expect("initial claim state");
+            let q = automaton
+                .initial(&bounds, &builder)
+                .expect("initial claim state");
             let mut run = Run::new(&timed, Judged::StateGraph, None, &[], limits, &mut ctx)
                 .unwrap_or_else(|_| panic!("a run"));
             let Ok(Some(state)) =

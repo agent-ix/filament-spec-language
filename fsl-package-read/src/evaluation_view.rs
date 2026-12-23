@@ -13,6 +13,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::StopRecord;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, AdmissionUsage, DocumentRef, ModelSelections,
@@ -91,7 +92,7 @@ impl<'package> AdmittedEvaluationView<'package> {
         limits: ObservationLimits,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'package>>, filament_exact::Stop>
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'package>>, StopRecord>
     {
         if !self.package.checked().model_selections().contains(model) {
             return Ok(ObservationAdmission::Refused(AdmissionRecord {

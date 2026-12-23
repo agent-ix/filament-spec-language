@@ -8,7 +8,13 @@ use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop};
 use ix_trace_rs::trace;
 
 fn cancelled(cause: CancelCause) -> ModelKeyError {
-    ModelKeyError::Stopped(Stop::Cancelled { cause })
+    ModelKeyError::Stopped(
+        filament_exact::StopRecord::from_kernel(
+            Stop::Cancelled { cause },
+            fsl_foundation::Setting::StorageBuilderBytes.name(),
+        )
+        .expect("cancellation is a portable stop"),
+    )
 }
 
 fn clock_place_fixture() -> (
@@ -100,9 +106,8 @@ fn bounded_clock_place_projection_reports_the_real_stop_refusal_and_cancellation
             IdentityLimits::default(),
             &starved
         ),
-        Err(ModelKeyError::Stopped(Stop::Physical(
-            PhysicalStop::WorkspaceLimit { .. }
-        )))
+        Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     assert_eq!(starved.builder().live(), 0);
     let roomy = test_route::context(&bounds, 1 << 30);
@@ -264,9 +269,8 @@ fn complete_pending_transition_reports_the_real_stop_and_cancellation() {
             IdentityLimits::default(),
             &starved
         ),
-        Err(ModelKeyError::Stopped(Stop::Physical(
-            PhysicalStop::WorkspaceLimit { .. }
-        )))
+        Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
@@ -309,9 +313,8 @@ fn a_refused_model_projection_growth_leaves_actual_buffers_empty() {
     let mut sink = Bounded::new(&scope);
     assert!(matches!(
         sink.begin_object(),
-        Err(ModelKeyError::Stopped(Stop::Physical(
-            PhysicalStop::WorkspaceLimit { .. }
-        )))
+        Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     assert_eq!(sink.stack.capacity(), 0);
     drop(sink);
@@ -467,9 +470,8 @@ fn native_reservation_refusal_precedes_later_cancellation_at_restore_bridge() {
     });
     assert!(matches!(
         result,
-        Err(ModelKeyError::Stopped(Stop::Physical(
-            PhysicalStop::WorkspaceLimit { .. }
-        )))
+        Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     assert_eq!(ctx.builder().live(), 0);
 }

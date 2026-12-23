@@ -124,9 +124,9 @@ impl<'a> PackageHyperSubject<'a> {
                 {
                     Ok(bounds) => bounds,
                     Err(stop) => {
-                        return Ok(EngineReport::Refused(
-                            super::items::kernel_stop_refusal(stop),
-                        ))
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )))
                     }
                 };
                 subjects.push(ModelSubject {
@@ -212,7 +212,9 @@ impl<'a> PackageHyperSubject<'a> {
                     failure,
                 )) => return Ok(EngineReport::Refused(admission(&failure))),
                 Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-                    return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                    return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                        stop,
+                    )))
                 }
                 Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             };
@@ -313,7 +315,7 @@ impl<'a> PackageHyperSubject<'a> {
                 }
                 Err(refusal) => match refusal.allocation_requested() {
                     Some(requested) => EngineReport::Refused(super::items::native_construction(
-                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                        fsl_eval::simulation::ExpansionFailure::allocation(requested),
                     )),
                     None => EngineReport::Refused(Refusal::Failed(BROKEN)),
                 },
@@ -362,7 +364,9 @@ impl<'a> PackageHyperSubject<'a> {
         {
             Ok(bounds) => bounds,
             Err(stop) => {
-                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                    stop,
+                )))
             }
         };
         let subject = ModelSubject {
@@ -377,7 +381,9 @@ impl<'a> PackageHyperSubject<'a> {
         ) {
             Ok(letters) => letters,
             Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                    stop,
+                )))
             }
             Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
         };
@@ -414,7 +420,9 @@ impl<'a> PackageHyperSubject<'a> {
         {
             Ok(bounds) => bounds,
             Err(stop) => {
-                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                    stop,
+                )))
             }
         };
         let subjects = [ModelSubject {

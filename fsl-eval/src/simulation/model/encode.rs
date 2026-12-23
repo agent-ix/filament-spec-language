@@ -57,6 +57,7 @@ pub(crate) fn state_key_error(
     use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
     match error {
         ModelKeyError::Stopped(stop) => StateKeyError::Stopped(stop),
+        ModelKeyError::KernelFailure(stop) => StateKeyError::NotAStop(stop),
         ModelKeyError::Encoding(refusal) => StateKeyError::Encoding(refusal),
         ModelKeyError::Unsupported(reason) => {
             StateKeyError::Encoding(EncodingRefusal::NoEncoding(reason.to_owned()))
@@ -518,7 +519,7 @@ impl KeyNames {
         key: &str,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<Option<KeyName>, filament_exact::Stop> {
+    ) -> Result<Option<KeyName>, fsl_foundation::stop_record::StopRecord> {
         if let Some(found) = self
             .references
             .read()
@@ -2607,9 +2608,7 @@ mod json_ownership_tests {
         let allocations = fsv_failing_allocator::end_counting();
         assert!(matches!(
             result,
-            Err(super::super::ModelKeyError::Stopped(Stop::Physical(
-                PhysicalStop::WorkspaceLimit { .. }
-            )))
+            Err(super::super::ModelKeyError::Stopped(stop)) if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ));
         assert_eq!(allocations, 0);
     }
@@ -2622,11 +2621,9 @@ mod json_ownership_tests {
         cancel.cancel(CancelCause::Requested);
         let bounds = test_route::bounds(cancel);
         let ctx = test_route::context(&bounds, 1 << 20);
-        assert_eq!(
+        assert!(matches!(
             admit_json_payload_ownership(&value, &ctx),
-            Err(super::super::ModelKeyError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            }))
-        );
+            Err(super::super::ModelKeyError::Stopped(stop)) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ));
     }
 }

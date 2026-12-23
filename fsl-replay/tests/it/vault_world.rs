@@ -1862,7 +1862,7 @@ mod tp4 {
             [
                 (
                     "incomplete",
-                    TerminalRecord::incomplete(index, backend(), IncompleteCause::TimedOut),
+                    TerminalRecord::incomplete(index, backend(), IncompleteCause::Stopped { stop: Box::new(fsl_foundation::stop_record::StopRecord { cause: fsl_foundation::stop_record::StopCause::Deadline, setting: None, bound: None, needed: None, location: None, call_stack: Vec::new(), position: None, steps: None }) }),
                 ),
                 ("failed", TerminalRecord::failed(index, backend())),
                 (
@@ -1919,8 +1919,10 @@ mod tp4 {
                 assert!(settled.warnings().next().is_none());
                 assert!(settled.replay_result().is_none());
                 match (name, settled.value()) {
-                    ("incomplete", TerminalValue::Incomplete(IncompleteCause::TimedOut))
-                    | ("failed", TerminalValue::Failed)
+                    ("incomplete", TerminalValue::Incomplete(IncompleteCause::Stopped { stop })) => {
+                        assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::Deadline);
+                    }
+                    ("failed", TerminalValue::Failed)
                     | ("failed tool run", TerminalValue::ToolFailed(ToolFailure::Crash))
                     | (
                         "unsupported",
@@ -2265,12 +2267,8 @@ mod tp4 {
                 &mut super::ctx(),
             ),
             Ok(fsl_replay::SmtProofCheck::Stopped(
-                fsl_replay::IncompleteCause::LimitReached {
-                    limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
-                    value: 1,
-                    ..
-                }
-            ))
+                fsl_replay::IncompleteCause::Stopped { stop }
+            )) if stop.setting == Some(fsl_replay::ModelCheckLimit::CertificateMaxBytes.setting()) && stop.bound == Some(1)
         ));
         let outcome = SmtProofOutcome {
             basis: SmtProofBasis::BoundedComplete { depth: 3 },
@@ -2285,11 +2283,7 @@ mod tp4 {
                 &mut super::ctx(),
             )
             .expect("the fixture native construction succeeds"),
-            TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
-                value: 1,
-                ..
-            })
+            TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop }) if stop.setting == Some(fsl_replay::ModelCheckLimit::CertificateMaxBytes.setting()) && stop.bound == Some(1)
         ));
         let settlement = settle_smt_proof_with_evidence(
             &request,
@@ -2309,11 +2303,7 @@ mod tp4 {
         assert_eq!(refusal.refusal, CrossCheckRefusal::NotAnSmtProof);
         assert!(matches!(
             refusal.record.value().incomplete_cause(),
-            Some(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
-                value: 1,
-                ..
-            })
+            Some(fsl_replay::IncompleteCause::Stopped { stop }) if stop.setting == Some(fsl_replay::ModelCheckLimit::CertificateMaxBytes.setting()) && stop.bound == Some(1)
         ));
     }
 

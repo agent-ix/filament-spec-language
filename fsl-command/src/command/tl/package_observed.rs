@@ -177,7 +177,7 @@ pub(super) fn observe(
         run.context.builder(),
     )
     .map_err(|refusal| match refusal.into_stop() {
-        Ok(stop) => crate::command::ctx_stop(run.context, stop),
+        Ok(stop) => crate::command::ctx_stop_record(stop),
         Err(refusal) => not_read(&refusal),
     })?;
     let (source_clause, _evaluator_clause) = model
@@ -188,7 +188,7 @@ pub(super) fn observe(
             run.context.builder(),
         )
         .map_err(|refusal| match refusal.into_stop() {
-            Ok(stop) => crate::command::ctx_stop(run.context, stop),
+            Ok(stop) => crate::command::ctx_stop_record(stop),
             Err(refusal) => clause_not_read(&refusal),
         })?;
     let selection = clause_selection(lowering, initial, run)?;

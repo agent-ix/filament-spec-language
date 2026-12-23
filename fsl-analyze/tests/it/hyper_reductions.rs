@@ -117,7 +117,7 @@ fn a_one_byte_retention_allowance_stops_a_hyper_search_before_its_first_state() 
     assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), Some(0));
     let HyperOutcome::Stopped {
         cause,
-        limit,
+        stop,
         stats,
         ..
     } = &stopped
@@ -129,12 +129,10 @@ fn a_one_byte_retention_allowance_stops_a_hyper_search_before_its_first_state() 
         fsl_replay::IncompleteCause::ResourceExhausted
     ));
     assert_eq!(
-        *limit,
-        Some(fsl_replay::ReachedLimit {
-            limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
-            value: 1,
-        })
+        stop.setting,
+        Some(fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.setting())
     );
+    assert_eq!(stop.bound, Some(1));
     assert_eq!(stats.product_states, 0);
     assert_eq!(
         fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.setting(),
@@ -682,13 +680,10 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
         matches!(
             result,
             HyperOutcome::Stopped {
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value: 0
-                }),
+                stop,
                 ..
             }
-        ),
+        if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(0)),
         "{result:?}"
     );
     assert_eq!(result.stats().product_edges, 0);
@@ -780,13 +775,9 @@ fn a_finite_first_closed_refutation_precedes_later_sibling_budget_work() {
         matches!(
             short,
             HyperOutcome::Stopped {
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value: 1
-                }),
+                stop,
                 ..
-            }
-        ),
+            } if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1)),
         "the first tuple holds and a second move is still required: {short:?}"
     );
     assert_eq!(short.stats().product_edges, 1);
@@ -831,13 +822,10 @@ fn a_finite_selected_closed_refutation_precedes_later_orbit_budget_work() {
         matches!(
             short,
             HyperOutcome::Stopped {
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value: 1
-                }),
+                stop,
                 ..
             }
-        ),
+        ) if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1)),
         "{short:?}"
     );
 }
@@ -932,13 +920,10 @@ fn a_finite_matched_cut_prevents_a_real_descendant_expansion_failure() {
         matches!(
             control,
             HyperOutcome::Stopped {
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxCandidates,
-                    value: 3
-                }),
+                stop,
                 ..
             }
-        ),
+        ) if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxCandidates.setting()) && stop.bound == Some(3)),
         "the excluded descendant genuinely exhausts three candidates: {control:?}"
     );
     let mut limits = ModelCheckLimits::default();
@@ -1068,13 +1053,10 @@ fn a_finite_nonzero_transition_allowance_has_the_same_joint_move_units_under_red
             matches!(
                 short,
                 HyperOutcome::Stopped {
-                    limit: Some(fsl_replay::ReachedLimit {
-                        limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                        value: 15
-                    }),
+                    stop,
                     ..
                 }
-            ),
+            ) if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(15)),
             "one fewer actual joint move stops: {short:?}"
         );
         assert_eq!(short.stats().product_edges, 15);

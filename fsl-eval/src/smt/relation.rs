@@ -347,7 +347,7 @@ impl CopyFacts {
         (terminal, max_candidates): (bool, u64),
         route: (&Bounds, &StorageBudget),
         best: &mut Option<SmtEncodingRefusal>,
-    ) -> Result<Self, Stop> {
+    ) -> Result<Self, SmtEncodingRefusal> {
         let before = Views::of(StateRef::Copy(copy.clone()));
         let mut precondition_failures = Vec::new();
         let mut postcondition_failures = Vec::new();
@@ -365,7 +365,7 @@ impl CopyFacts {
                     postcondition_failures.push(post);
                     enabled.extend(enable);
                 }
-                Err(SmtEncodingRefusal::Stopped(stop)) => return Err(stop),
+                Err(stop @ SmtEncodingRefusal::Stopped(_)) => return Err(stop),
                 Err(refusal) => keep(best, refusal),
             }
         }

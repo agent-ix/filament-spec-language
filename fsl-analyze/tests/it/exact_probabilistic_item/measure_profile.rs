@@ -3406,11 +3406,8 @@ fn measure_and_vacuity_limits_settle_incomplete_without_certification() {
         assert!(
             matches!(
                 terminal.value().native_value(),
-                TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: actual_limit,
-                    value: actual_value,
-                    required: None
-                }) if *actual_limit == limit && *actual_value == value
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(limit.setting()) && stop.bound == Some(value)
             ),
             "{name}: {:?}",
             record.settlement
@@ -3729,11 +3726,12 @@ fn a_restored_named_state_is_not_expanded_from_an_anchored_state_with_equal_byte
         panic!("expected an expansion refusal: {issue:?}");
     };
     assert_eq!(
-        stop.cause,
-        filament_semantic_value::catalog::CatalogCode::new(
-            "invalid_runtime_input",
-            "missing-required-artifact"
-        )
+        stop,
+        fsl_eval::simulation::ExpansionFailure::Fault(cause)
+            if *cause == filament_semantic_value::catalog::CatalogCode::new(
+                "invalid_runtime_input",
+                "missing-required-artifact"
+            )
     );
 }
 

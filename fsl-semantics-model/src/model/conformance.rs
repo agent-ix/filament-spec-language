@@ -31,7 +31,7 @@
 )]
 
 use crate::model::accounting::{
-    NormalizationStage, NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
+    NormalizationStage, NormalizationSteps, NormalizationVisitFailure,
     StepVisit,
 };
 use crate::model::domain_package::{
@@ -77,7 +77,7 @@ pub enum ConformanceCheckOutcome {
     /// A real defect, such as a dangling member reference, refused the check.
     Refused(ModelRefusal),
     /// An owning meter charge or a per-walk ancestor edge was denied.
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The caller's bounds or storage stopped the check; no axis verdict.
     Stopped(Stop),
 }

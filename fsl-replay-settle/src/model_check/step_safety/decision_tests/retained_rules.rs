@@ -198,11 +198,9 @@ fn aggregate_safety_retains_the_original_incomplete_hypothesis() {
             .expect("the original incomplete value can be shared");
         assert!(matches!(
             hypothesis.value().incomplete_cause(),
-            Some(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ContractCheckMaxCases,
-                value: 1,
-                required: None,
-            })
+            Some(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ContractCheckMaxCases.setting())
+                    && stop.bound == Some(1)
         ));
         let settled = settle_step_simulations(
             StepSimulationItem {
@@ -264,10 +262,8 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
             } else {
                 Some(
                     RetainedOutput::admit(
-                        IncompleteCause::LimitReached {
-                            limit: ModelCheckLimit::CertificateMaxBytes,
-                            value: 1,
-                            required: None,
+                        IncompleteCause::Stopped {
+                            stop: Box::new(ModelCheckLimit::CertificateMaxBytes.stop_record(1, None)),
                         },
                         eval.bounds(),
                         eval.builder(),
@@ -295,11 +291,9 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
                     ));
                     assert!(matches!(
                         row.value.incomplete_cause(),
-                        Some(IncompleteCause::LimitReached {
-                            limit: ModelCheckLimit::CertificateMaxBytes,
-                            value: 1,
-                            required: None
-                        })
+                        Some(IncompleteCause::Stopped { stop })
+                            if stop.setting == Some(ModelCheckLimit::CertificateMaxBytes.setting())
+                                && stop.bound == Some(1)
                     ));
                 } else {
                     assert!(matches!(row.value.native_value(), TerminalValue::Failed));
@@ -315,7 +309,15 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
                 output_owner(),
             )
             .unwrap();
-            let cause = RetainedOutput::admit(IncompleteCause::TimedOut, eval.bounds(), eval.builder())
+            let cause = RetainedOutput::admit(
+                IncompleteCause::Stopped {
+                    stop: Box::new(crate::settling::cancellation_stop(
+                        filament_exact::CancelCause::Deadline,
+                    )),
+                },
+                eval.bounds(),
+                eval.builder(),
+            )
                 .expect("retain the original timeout");
             checked.standing = BackendCertificate::StoppedShared(cause);
             let mut effective = vec![EffectiveStepDecision::Holds; checked.entries.len()];

@@ -116,11 +116,11 @@ fn raw_kernel_stop_remains_incomplete_and_writes_no_limit_row() {
         crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner, &limits)
             .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(wire["result"], "incomplete");
-    let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(&stop);
+    let (code, cause) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&stop);
     assert_eq!(wire["cause"]["code"], code.as_str());
     assert_eq!(wire["cause"]["kind"], cause);
     assert!(
-        wire.get("limit_reached").is_none(),
+        wire.get("stop").is_none(),
         "no limit row is created"
     );
     assert!(wire["cause"].get("limit").is_none());

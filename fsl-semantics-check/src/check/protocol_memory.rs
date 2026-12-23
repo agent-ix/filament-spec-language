@@ -18,9 +18,9 @@ use filament_semantic_value::protocol::AccessOrdering;
 use fsl_forms::{JoinPolicy, ProtocolDeclarationForm};
 use fsl_foundation::Span;
 
-use crate::model::footprint::{FootprintDerivationError, SymbolicFootprint, SymbolicLocation};
 use super::protocol_clause::{BoundAttempt, ProtocolDraft};
-use super::refusal::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
+use super::refusal::{CheckCause, KeyFault, ProtocolAnchorCause, SemanticCheckRefusal};
+use crate::model::footprint::{FootprintDerivationError, SymbolicFootprint, SymbolicLocation};
 use filament_checked::construct;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::protocol::{
@@ -320,7 +320,21 @@ pub(crate) fn classify(
             Err(FootprintDerivationError::Stopped(stop)) => {
                 return Err(vec![(
                     name.span,
-                    super::stage_exec::stop_refusal(&Location::root(Origin::Expression), &stop),
+                    super::stage_exec::model_stop_refusal(
+                        &Location::root(Origin::Expression),
+                        &stop,
+                    ),
+                )]);
+            }
+            Err(FootprintDerivationError::Allocation { requested_bytes }) => {
+                return Err(vec![(
+                    name.span,
+                    SemanticCheckRefusal {
+                        location: Location::root(Origin::Expression),
+                        cause: Box::new(CheckCause::TypeCheckStorage(
+                            filament_exact::PhysicalStop::Allocation { requested_bytes },
+                        )),
+                    },
                 )]);
             }
             Err(FootprintDerivationError::Refused(_)) => {
@@ -330,6 +344,20 @@ pub(crate) fn classify(
                     ordering.map(|ordering| ordering.value),
                 ));
                 continue;
+            }
+            Err(FootprintDerivationError::Fault(invariant)) => {
+                return Err(vec![(
+                    name.span,
+                    SemanticCheckRefusal {
+                        location: Location::root(Origin::Expression),
+                        cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
+                            filament_semantic_value::catalog::InternalFault::new(
+                                "check.protocol-memory-footprint",
+                                invariant,
+                            ),
+                        )))),
+                    },
+                )]);
             }
         };
         let found = Accesses::of(&footprint);

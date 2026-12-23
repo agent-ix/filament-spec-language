@@ -150,7 +150,7 @@ pub(super) fn source(
         let name =
             QualifiedName::unqualified(function.name(), bounds, storage).map_err(|error| {
                 match error {
-                    QualifiedNameError::Stopped(stop) => ValueCheckSelection::Stopped(stop),
+                    QualifiedNameError::Stopped(stop) => super::selected_stop(stop),
                     QualifiedNameError::Invalid(_) => missing(),
                 }
             })?;
@@ -169,7 +169,7 @@ pub(super) fn source(
                 })
             })
             .collect::<Result<_, Stop>>()
-            .map_err(ValueCheckSelection::Stopped)?;
+            .map_err(super::selected_stop)?;
         Ok(Function {
             key: key.clone(),
             name,
@@ -183,11 +183,11 @@ pub(super) fn source(
         .ok_or_else(missing)?
         .1
         .checked_copy(bounds, storage)
-        .map_err(ValueCheckSelection::Stopped)?;
+        .map_err(super::selected_stop)?;
     Ok(Some(Box::new(InductionObligation {
         identity: graph
             .induction_identity(declaration, bounds, storage)
-            .map_err(ValueCheckSelection::Stopped)?,
+            .map_err(super::selected_stop)?,
         domain,
         property: read(property)?,
         base: read(declaration.base())?,
@@ -201,7 +201,7 @@ fn missing() -> PackageSelection {
 }
 
 fn stopped(stop: Stop) -> PackageSelection {
-    PackageSelection::Selection(ValueCheckSelection::Stopped(stop))
+    PackageSelection::Selection(super::selected_stop(stop))
 }
 
 #[implements("FSpec-FR-347-AC-1", "FSpec-FR-347-AC-2")]
@@ -222,7 +222,9 @@ pub(super) fn admitted(
     let world = view
         .world(bounds, storage)
         .map_err(|failure| match unread(failure) {
-            PackageSelection::Selection(ValueCheckSelection::Stopped(stop)) => stopped(stop),
+            PackageSelection::Selection(ValueCheckSelection::Stopped(stop)) => {
+                PackageSelection::Selection(ValueCheckSelection::Stopped(stop))
+            }
             _ => missing(),
         })?;
     let read = |key: &CheckedNodeId| {
@@ -419,7 +421,7 @@ impl ValueTarget<'_> {
                 argument::Stopped::Supplied(SuppliedFailure::Fault(fault)) => {
                     ReplayRefusal::Fault(fault)
                 }
-                argument::Stopped::Kernel(stop) => stop_refusal(ctx, stop),
+                argument::Stopped::Kernel(stop) => ReplayRefusal::Stopped(Box::new(stop)),
             })
         })
     }
@@ -446,7 +448,7 @@ impl ValueTarget<'_> {
                     view.world(ctx.bounds(), ctx.builder()).map_err(|failure| {
                         match unread(failure) {
                             PackageSelection::Selection(ValueCheckSelection::Stopped(stop)) => {
-                                stop_refusal(ctx, stop)
+                                ReplayRefusal::Stopped(Box::new(stop))
                             }
                             _ => fault(),
                         }
@@ -478,7 +480,7 @@ impl ValueTarget<'_> {
         view: &BarePackage<'_>,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<bool, Stop> {
+    ) -> Result<bool, fsl_eval::simulation::ExpansionFailure> {
         let (Evaluator::Source(package), Some(expected)) = (self.evaluator, self.induction())
         else {
             return Ok(false);
@@ -489,9 +491,14 @@ impl ValueTarget<'_> {
         let Ok(Some((id, body))) = unique_declaration(view, &function.node) else {
             return Ok(false);
         };
-        if view.node_key(id, bounds, storage)?.as_ref() != Some(expected.identity())
+        if view
+            .node_key(id, bounds, storage)
+            .map_err(fsl_eval::simulation::ExpansionFailure::from_stop)?
+            .as_ref()
+            != Some(expected.identity())
             || !view
-                .value_function_clause(&function, bounds, storage)?
+                .value_function_clause(&function, bounds, storage)
+                .map_err(fsl_eval::simulation::ExpansionFailure::from_stop)?
                 .is_some_and(|c| c.occurrences.contains(&self.claim))
         {
             return Ok(false);
@@ -509,11 +516,18 @@ impl ValueTarget<'_> {
                 return Ok(false);
             };
             if &function.node != id
-                || view.node_key(id, bounds, storage)?.as_ref() != Some(&role.key)
+                || view
+                    .node_key(id, bounds, storage)
+                    .map_err(fsl_eval::simulation::ExpansionFailure::from_stop)?
+                    .as_ref()
+                    != Some(&role.key)
             {
                 return Ok(false);
             }
-            let Some(parameters) = view.value_parameter_nodes(&function, bounds, storage)? else {
+            let Some(parameters) = view
+                .value_parameter_nodes(&function, bounds, storage)
+                .map_err(fsl_eval::simulation::ExpansionFailure::from_stop)?
+            else {
                 return Ok(false);
             };
             let matched = parameters.len() == role.parameters.len()
@@ -544,7 +558,7 @@ impl ValueTarget<'_> {
         &self,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<bool, Stop> {
+    ) -> Result<bool, fsl_eval::simulation::ExpansionFailure> {
         let (Evaluator::Package(view), Some(expected)) = (self.evaluator, self.induction()) else {
             return Ok(false);
         };
@@ -553,7 +567,9 @@ impl ValueTarget<'_> {
         };
         match ValueTarget::select_package(view, &function, &self.claim, bounds, storage) {
             Ok(selected) => Ok(selected.induction() == Some(expected)),
-            Err(PackageSelection::Selection(ValueCheckSelection::Stopped(stop))) => Err(stop),
+            Err(PackageSelection::Selection(ValueCheckSelection::Stopped(stop))) => {
+                Err(fsl_eval::simulation::ExpansionFailure::Stopped(stop))
+            }
             Err(_) => Ok(false),
         }
     }
@@ -732,6 +748,9 @@ impl Replay<'_, '_, '_> {
             Ok(evaluation) => evaluation,
             Err(CallFailure::Cancelled(cause)) => {
                 return Err(Halt::Stop(label::Stop::Cancelled(cause)))
+            }
+            Err(CallFailure::Stopped(stop)) => {
+                return Err(Halt::Stop(label::Stop::Stopped(stop)))
             }
             Err(CallFailure::Storage { stop, .. }) => {
                 return Err(Halt::Stop(carried(self.ctx, stop, None)?))

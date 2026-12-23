@@ -78,6 +78,25 @@ impl ModelSystem<'_> {
                 Err(FootprintBuildError::Derivation(FootprintDerivationError::Stopped(stop))) => {
                     Err(ModelKeyError::Stopped(stop).into())
                 }
+                Err(FootprintBuildError::Derivation(FootprintDerivationError::Allocation {
+                    requested_bytes,
+                })) => Err(ModelKeyError::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                        requested: requested_bytes,
+                    },
+                )
+                .into()),
+                Err(FootprintBuildError::Derivation(FootprintDerivationError::Fault(
+                    invariant,
+                ))) => Err(
+                    ModelKeyError::Fault(fsl_foundation::diagnostic::FaultEnvelope::new(
+                        filament_semantic_value::catalog::InternalFault::new(
+                            "footprint-derivation",
+                            invariant,
+                        ),
+                    ))
+                    .into(),
+                ),
                 Err(FootprintBuildError::Key(original)) => Err(original),
             })
             .map_err(DiagnosticFootprintError::Expansion)?;

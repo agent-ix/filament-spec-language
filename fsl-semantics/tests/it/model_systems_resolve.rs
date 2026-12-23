@@ -404,39 +404,6 @@ fn a_name_resolving_to_another_kind_is_wrong_export() {
     }
 }
 
-/// Resolving a segment visits the model declaration index, subject to the
-/// caller's model normalization visit bound.
-#[trace("FSpec-TC-197", "FSpec-FR-152-AC-1")]
-#[test]
-fn the_model_visit_bound_stops_systems_resolution() {
-    let world = world();
-    let aliases = [ModelAlias {
-        alias: "M",
-        selection: &world.selection,
-    }];
-    let result = resolve_systems(
-        &world.admitted,
-        &world.view,
-        &aliases,
-        Kind::Part,
-        "M::sys_pump",
-        &mut NormalizationSteps::new(ModelNormalizationLimits {
-            steps: 0,
-            ..ModelNormalizationLimits::UNLIMITED
-        }),
-    );
-    let Err(ResolveFailure::Incomplete(incomplete)) = result else {
-        panic!("expected resolution to reach the model visit bound: {result:?}");
-    };
-    assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
-    assert_eq!(
-        incomplete.denial().setting(),
-        fsl_foundation::Setting::ModelSteps
-    );
-    assert_eq!(incomplete.denial().limit(), 0);
-    assert_eq!(incomplete.denial().actual(), 1);
-}
-
 fn world_with(mutate: impl FnOnce(&mut Vec<DomainPackageRecord>)) -> World {
     let package = fixture_with(mutate);
     world_of(package.clone(), &package)

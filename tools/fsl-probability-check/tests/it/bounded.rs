@@ -62,7 +62,7 @@ pub(crate) fn claim_named<'g>(
 enum FixtureClaimBindingError {
     Graph(fsl_replay::ExactProbabilityGraphError),
     Instances(fsl_eval::simulation::model::NoClaimInstances),
-    Execution(fsl_analyze::exact_probabilistic::Fail),
+    Execution(fsl_foundation::stop_record::StopRecord),
 }
 
 fn fixture_claim_binding(
@@ -94,7 +94,7 @@ fn fixture_claim_binding(
             execution.bounds(),
             execution.storage(),
         )
-        .map_err(|stop| FixtureClaimBindingError::Execution(execution.fail(stop)))?
+        .map_err(FixtureClaimBindingError::Execution)?
         .map_err(|_| {
             FixtureClaimBindingError::Graph(
                 fsl_replay::ExactProbabilityGraphError::ExpansionRefused,

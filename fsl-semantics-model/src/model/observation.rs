@@ -37,7 +37,7 @@ pub use filament_semantic_value::admission::{AdmissionRecord, PathStep};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::temporal::StateClauseKind;
 use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
-use fsl_foundation::diagnostic::{BudgetDenial, Code, LimitExceeded, ALLOCATION_FAILED};
+use fsl_foundation::diagnostic::{Code, LimitExceeded, ALLOCATION_FAILED};
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
@@ -482,12 +482,35 @@ pub enum AdmissionFailure {
     /// The caller's bounds or storage stopped admission, or the caller
     /// cancelled it: no verdict about the document.
     #[error("admission stopped: {0:?}")]
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
 impl From<Stop> for AdmissionFailure {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        Self::stopped(stop)
+    }
+}
+
+impl From<RecordFailure> for AdmissionFailure {
+    fn from(failure: RecordFailure) -> Self {
+        match failure {
+            RecordFailure::Record(record) => Self::Refused(Box::new(record)),
+            RecordFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+impl AdmissionFailure {
+    /// Preserve one kernel stop as FR-286's shared record at this public
+    /// outcome boundary.
+    pub fn stopped(stop: Stop) -> Self {
+        match fsl_foundation::stop_record::StopRecord::from_kernel(
+            stop,
+            fsl_foundation::Setting::ObservationInputBytes.name(),
+        ) {
+            Ok(stop) => Self::Stopped(stop),
+            Err(_) => fault("non-stop-kernel-refusal"),
+        }
     }
 }
 
@@ -506,7 +529,7 @@ pub enum RecordFailure {
     /// The value is refused; the record names why.
     Record(AdmissionRecord),
     /// The kernel stopped the admission.
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
 impl RecordFailure {
@@ -535,6 +558,18 @@ impl From<AdmissionRecord> for RecordFailure {
 
 impl From<Stop> for RecordFailure {
     fn from(stop: Stop) -> Self {
+        match fsl_foundation::stop_record::StopRecord::from_kernel(
+            stop,
+            fsl_foundation::Setting::ObservationInputBytes.name(),
+        ) {
+            Ok(stop) => Self::Stopped(stop),
+            Err(_) => Self::Record(admission_record(Code::RuntimeInvariant, "runtime-invariant")),
+        }
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for RecordFailure {
+    fn from(stop: fsl_foundation::stop_record::StopRecord) -> Self {
         Self::Stopped(stop)
     }
 }
@@ -649,7 +684,7 @@ pub fn admit_protocol_reference_seeds(
         let Some(provenance) = environment.population_provenance(node) else {
             let population = fsl_foundation::diagnostic::Spelling::new(bounds, storage)
                 .key(node)
-                .map_err(AdmissionFailure::Stopped)?;
+                .map_err(AdmissionFailure::stopped)?;
             let mut record = admission_record(Code::InvalidModelBinding, "wrong-model-selection")
                 .with("population", population);
             record.path = path.clone();
@@ -766,7 +801,7 @@ pub(super) fn decode_clock_identity(
             | IdentityError::Read(filament_canonical::ReadError::Allocation { requested }) => {
                 allocation_failed_record(requested).into()
             }
-            IdentityError::Stopped(stop) => RecordFailure::Stopped(stop),
+            IdentityError::Stopped(stop) => RecordFailure::from(stop),
             IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
                 admission_record(Code::InvalidRuntimeInput, "invalid-value").into()
             }
@@ -1696,7 +1731,7 @@ fn quantity_identity<'v>(
     native: RawNative<'v>,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Option<(&'v str, filament_exact::Rational)>, Stop> {
+) -> Result<Option<(&'v str, filament_exact::Rational)>, RecordFailure> {
     let Some(unit) = native
         .members()
         .find_map(|(name, text)| (name == "unit").then_some(text).flatten())
@@ -1709,7 +1744,7 @@ fn quantity_identity<'v>(
     match document::quantity_magnitude(magnitude, bounds, storage) {
         Ok(magnitude) => Ok(Some((unit, magnitude))),
         Err(RecordFailure::Record(_)) => Ok(None),
-        Err(RecordFailure::Stopped(stop)) => Err(stop),
+        Err(stop @ RecordFailure::Stopped(_)) => Err(stop),
     }
 }
 
@@ -1736,7 +1771,7 @@ impl SnapshotValue {
         field_type: &dyn Fn(&str, &str) -> Option<&'t filament_exact::ValueType>,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<bool, Stop> {
+    ) -> Result<bool, RecordFailure> {
         Self::forms_equal(
             declared,
             self.form(),
@@ -1761,7 +1796,7 @@ impl SnapshotValue {
         field_type: &dyn Fn(&str, &str) -> Option<&'t filament_exact::ValueType>,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<bool, Stop> {
+    ) -> Result<bool, RecordFailure> {
         let mut interner = HashMap::new();
         let context = Some((bounds, storage));
         let left = structure_identity(&mut interner, declared, left, field_type, context)?;
@@ -1778,7 +1813,7 @@ fn structure_identity<'t>(
     form: RawForm<'_>,
     field_type: &dyn Fn(&str, &str) -> Option<&'t filament_exact::ValueType>,
     context: Option<(&Bounds, &StorageBudget)>,
-) -> Result<u64, Stop> {
+) -> Result<u64, RecordFailure> {
     use filament_exact::ValueType;
     enum Task<'a, 't> {
         Read(Option<&'t ValueType>, RawForm<'a>),
@@ -1804,7 +1839,7 @@ fn structure_identity<'t>(
         value: &filament_exact::Rational,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<(), Stop> {
+    ) -> Result<(), RecordFailure> {
         text(bytes, &value.numerator().to_decimal_text(bounds, storage)?);
         text(
             bytes,
@@ -1900,7 +1935,9 @@ fn structure_identity<'t>(
                                     bytes[0] = b'D';
                                     rational(&mut bytes, &value, bounds, storage)?;
                                 }
-                                Err(RecordFailure::Stopped(stop)) => return Err(stop),
+                                Err(RecordFailure::Stopped(stop)) => {
+                                    return Err(RecordFailure::Stopped(stop))
+                                }
                                 Err(RecordFailure::Record(_)) => {
                                     bytes[0] = b'!';
                                     bytes.extend_from_slice(&interner.len().to_le_bytes());
@@ -1919,7 +1956,9 @@ fn structure_identity<'t>(
                                     bytes[0] = b'Q';
                                     rational(&mut bytes, &value, bounds, storage)?;
                                 }
-                                Err(RecordFailure::Stopped(stop)) => return Err(stop),
+                                Err(RecordFailure::Stopped(stop)) => {
+                                    return Err(RecordFailure::Stopped(stop))
+                                }
                                 Err(RecordFailure::Record(_)) => {
                                     bytes[0] = b'!';
                                     bytes.extend_from_slice(&interner.len().to_le_bytes());
@@ -2531,14 +2570,14 @@ fn normalize_model_view(
             )
             .map_err(|cause| match cause {
                 UnitIntakeCause::Limit(incomplete) => {
-                    caller_budget_refusal(&incomplete.denial())
+                    caller_budget_refusal(&incomplete)
                 }
                 UnitIntakeCause::Invariant => fault("model-reconsistent-normalize"),
-                UnitIntakeCause::Stopped(stop) => AdmissionFailure::Stopped(stop),
+                UnitIntakeCause::Stopped(stop) => AdmissionFailure::stopped(stop),
                 UnitIntakeCause::Refused(refusals) => refusals
                     .iter()
                     .find_map(|refusal| {
-                        let denial = refusal.cause.denial()?;
+                        let denial = refusal.cause.stop_record()?;
                         Some(caller_budget_refusal(&denial))
                     })
                     .unwrap_or_else(|| fault("model-reconsistent-normalize")),
@@ -2564,12 +2603,14 @@ fn normalize_view(
 ) -> Result<EffectiveView, AdmissionFailure> {
     match normalize(package, limits, bounds, storage) {
         NormalizeOutcome::Completed(view) => Ok(view),
-        NormalizeOutcome::Stopped(stop) => Err(AdmissionFailure::Stopped(stop)),
-        NormalizeOutcome::Incomplete(incomplete) => Err(caller_budget_refusal(&incomplete.denial())),
+        NormalizeOutcome::Stopped(stop) => Err(AdmissionFailure::stopped(stop)),
+        NormalizeOutcome::Incomplete(incomplete) => {
+            Err(caller_budget_refusal(&incomplete))
+        }
         NormalizeOutcome::Refused(refusals) => Err(refusals
             .iter()
             .find_map(|refusal| {
-                let denial = refusal.cause.denial()?;
+                let denial = refusal.cause.stop_record()?;
                 Some(caller_budget_refusal(&denial))
             })
             .unwrap_or_else(|| fault("model-reconsistent-normalize"))),
@@ -2726,25 +2767,17 @@ fn input_bytes_record(bound: u64, actual: u128) -> AdmissionRecord {
     ))
 }
 
-/// A reached caller limit as an admission refusal, carrying its named bound
-/// record from [`BudgetDenial::catalog_fields`].
-fn caller_budget_refusal(denial: &BudgetDenial) -> AdmissionFailure {
-    refuse(caller_budget_record(denial))
-}
-
-/// [`caller_budget_refusal`]'s record.
-fn caller_budget_record(denial: &BudgetDenial) -> AdmissionRecord {
-    let mut record = admission_record(denial.code(), denial.catalog_code().cause());
-    record.fields.extend(denial.catalog_fields());
-    record
+/// Carry a reached caller limit as the common FR-286 stop record.
+fn caller_budget_refusal(stop: &fsl_foundation::stop_record::StopRecord) -> AdmissionFailure {
+    AdmissionFailure::Stopped(stop.clone())
 }
 
 /// Project the normalization owner's original denial into the shared
 /// admission record without assigning an argument or another budget.
 pub fn normalization_limit_record(
-    incomplete: &super::accounting::NormalizationStepLimit,
-) -> AdmissionRecord {
-    caller_budget_record(&incomplete.denial())
+    incomplete: &fsl_foundation::stop_record::StopRecord,
+) -> fsl_foundation::stop_record::StopRecord {
+    incomplete.clone()
 }
 
 /// `limit` as an admission refusal: `stage_limit_exceeded` with the limit's
@@ -5198,6 +5231,9 @@ pub enum FrameVerdict {
     /// (`population_delta_mismatch`/`delta-disagreement`), the
     /// conformance walk or frame traversal reached its named limit.
     Refused(AdmissionRecord),
+    /// The caller's named search bound was reached before the frame check
+    /// completed.
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
 /// FR-115: the evaluated frame witness, the counterexample a `Frame` run's
@@ -5513,7 +5549,7 @@ pub(super) fn population_universe(
     match universe.identity(bounds, storage) {
         Ok(identity) => Ok(identity),
         Err(crate::model::normalize::UniverseIdentityError::Stopped(stop)) => {
-            Err(AdmissionFailure::Stopped(stop))
+            Err(AdmissionFailure::stopped(stop))
         }
         Err(
             crate::model::normalize::UniverseIdentityError::NoRootType
@@ -5635,7 +5671,8 @@ mod helpers {
                 object_reference_with_universe(identity, "plain", universe, &bounds, &storage);
             assert!(matches!(
                 actual,
-                Err(AdmissionFailure::Stopped(Stop::Cancelled { .. }))
+                Err(AdmissionFailure::Stopped(stop))
+                    if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
             ));
         }
     }

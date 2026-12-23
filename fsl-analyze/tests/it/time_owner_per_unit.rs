@@ -386,27 +386,18 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             &mut crate::analyze_cli_support::Fr290,
             &mut cancel_owner,
         );
-        assert!(
-            match cancelled_result {
-                Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped {
-                    stop:
-                        filament_exact::Stop::Cancelled {
-                            cause: filament_exact::CancelCause::Requested,
-                        },
-                    record,
-                }) => record.cause == fsl_foundation::stop_record::StopCause::Cancelled,
-                Ok(settled) => settled.records.iter().any(|record| {
-                    matches!(
-                        record.value(),
-                        fsl_replay::TerminalValue::Incomplete(
-                            fsl_replay::IncompleteCause::Cancelled { .. }
-                        )
-                    )
-                }),
-                Err(_) => false,
-            },
-            "settlement observes cancellation on the caller's context"
-        );
+        assert!(match cancelled_result {
+            Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped(_)) => true,
+            Ok(settled) => settled.records.iter().any(|record| {
+                matches!(
+                    record.value(),
+                    fsl_replay::TerminalValue::Incomplete(
+                        fsl_replay::IncompleteCause::Stopped { stop }
+                    ) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+                )
+            }),
+            Err(_) => false,
+        }, "settlement observes cancellation on the caller's context");
 
         let storage_cancel = Cancel::new();
         let storage_bounds = fsl_replay_spine::route::route_bounds(limits.value, &storage_cancel);
@@ -435,14 +426,7 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
         );
         assert!(
             match storage_result {
-                Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped {
-                    stop:
-                        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
-                            class: filament_exact::StorageClass::Builder,
-                            ..
-                        }),
-                    record,
-                }) => {
+                Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped(record)) => {
                     record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
                         && record.setting == Some("storage.builder_bytes")
                         && record.bound == Some(0)

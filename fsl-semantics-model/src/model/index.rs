@@ -428,7 +428,7 @@ impl ModelIndex {
         s: &DeclarationKey,
         t: &DeclarationKey,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
+    ) -> Result<bool, fsl_foundation::stop_record::StopRecord> {
         self.conformance_walk_counted(s, t, limit, || Ok::<(), std::convert::Infallible>(()))
             .unwrap_or_else(|never| match never {})
     }
@@ -440,7 +440,7 @@ impl ModelIndex {
         t: &DeclarationKey,
         limit: u64,
         mut visit: impl FnMut() -> Result<(), E>,
-    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
+    ) -> Result<Result<bool, fsl_foundation::stop_record::StopRecord>, E> {
         if s == t {
             return Ok(Ok(true));
         }
@@ -456,11 +456,12 @@ impl ModelIndex {
             }
             for general in &self.records.generals[current.0] {
                 if consumed == limit {
-                    return Ok(Err(crate::model::accounting::NormalizationStepLimit {
+                    return Ok(Err(crate::model::accounting::ModelStepLimit {
                         limit_kind: crate::model::accounting::NormalizationLimitKind::AncestorSteps,
                         limit,
                         actual: u128::from(consumed) + 1,
-                    }));
+                    }
+                    .stop_record()));
                 }
                 visit()?;
                 consumed += 1;
@@ -495,7 +496,7 @@ impl ModelIndex {
         s: &ValueTypeRef,
         t: &ValueTypeRef,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
+    ) -> Result<bool, fsl_foundation::stop_record::StopRecord> {
         self.value_conformance_walk_counted(s, t, limit, || Ok::<(), core::convert::Infallible>(()))
             .unwrap_or_else(|never| match never {})
     }
@@ -508,7 +509,7 @@ impl ModelIndex {
         t: &ValueTypeRef,
         limit: u64,
         mut visit: impl FnMut() -> Result<(), E>,
-    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
+    ) -> Result<Result<bool, fsl_foundation::stop_record::StopRecord>, E> {
         match (s, t) {
             (ValueTypeRef::Resolved(a), ValueTypeRef::Resolved(b)) => {
                 self.resolved_conforms_counted(a, b, limit, &mut visit)
@@ -545,7 +546,7 @@ impl ModelIndex {
         mut target: &ValueType,
         limit: u64,
         visit: &mut impl FnMut() -> Result<(), E>,
-    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
+    ) -> Result<Result<bool, fsl_foundation::stop_record::StopRecord>, E> {
         loop {
             if source == target {
                 return Ok(Ok(true));
@@ -594,7 +595,7 @@ impl ModelIndex {
         target: &DeclarationKey,
         limit: u64,
         visit: &mut impl FnMut() -> Result<(), E>,
-    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
+    ) -> Result<Result<bool, fsl_foundation::stop_record::StopRecord>, E> {
         if source == target {
             return Ok(Ok(true));
         }

@@ -15,7 +15,7 @@ use crate::proof_result::protocol_evidence::ProjectionCounterexample;
 use crate::proof_result::protocol_key::ProtocolAnalysisKey;
 use crate::protocol_analysis::vocabulary::AnalysisOutcome;
 use crate::spine::protocol_structure::vocabulary::StructureError;
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 
 /// A request the engine refuses before any projection analysis.
 #[derive(Debug, thiserror::Error)]
@@ -90,7 +90,7 @@ pub enum RealizabilityRefusal<E: std::error::Error + 'static = std::convert::Inf
     Protocol(ProtocolRefusal),
     /// An expansion stopped: an evaluation broke.
     #[error("the arena expansion stopped: {0:?}")]
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
     /// A step names a node the linked package does not hold.
     #[error("the step at `{0}` names no node of the linked package")]
     UnnamedNode(String),
@@ -99,8 +99,8 @@ pub enum RealizabilityRefusal<E: std::error::Error + 'static = std::convert::Inf
     Cancelled(CancelCause),
 }
 
-impl<E: std::error::Error + 'static> From<ExpansionStop> for RealizabilityRefusal<E> {
-    fn from(stop: ExpansionStop) -> Self {
+impl<E: std::error::Error + 'static> From<ExpansionFailure> for RealizabilityRefusal<E> {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Stopped(stop)
     }
 }

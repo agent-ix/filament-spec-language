@@ -83,8 +83,8 @@ pub enum ReplayRefusal {
     #[error("native Initial mapping stopped")]
     InitialMapping(Box<fsl_replay_base::proof_result::refinement_values::MappingUndetermined>),
     /// Original native expansion refusal, before any replay observation exists.
-    #[error("native replay expansion stopped: {cause}", cause = .0.cause)]
-    NativeExpansion(fsl_eval::simulation::ExpansionStop),
+    #[error("native replay expansion stopped: {0:?}")]
+    NativeExpansion(fsl_eval::simulation::ExpansionFailure),
     /// The original source-package provision failure, before replay admission.
     #[error("source replay provision refused: {0}")]
     Provision(Box<fsl_package_read::ImportViewRefusal>),
@@ -799,7 +799,7 @@ mod terminal_record_tests;
 mod diagnostic_text_tests {
     use super::ReplayRefusal;
     use filament_checked::key::DeclarationKey;
-    use fsl_eval::simulation::ExpansionStop;
+    use fsl_eval::simulation::ExpansionFailure;
     use fsl_replay_base::model_check::counterexample::{MappingRowRef, ObjectKey};
     use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined};
     use ix_trace_rs::trace;
@@ -826,14 +826,14 @@ mod diagnostic_text_tests {
         let initial = ReplayRefusal::InitialMapping(Box::new(mapping)).to_string();
         assert_eq!(initial, "native Initial mapping stopped");
 
-        let stop = ExpansionStop::allocation(42);
+        let stop = ExpansionFailure::allocation(42);
         let expansion = ReplayRefusal::NativeExpansion(stop.clone()).to_string();
         assert!(
             expansion.starts_with("native replay expansion stopped: "),
             "{expansion}"
         );
-        assert!(expansion.contains(stop.cause.cause()), "{expansion}");
+        assert!(expansion.contains(stop.catalog_code().cause()), "{expansion}");
         assert!(!expansion.contains('{'), "{expansion}");
-        assert!(!expansion.contains("ExpansionStop"), "{expansion}");
+        assert!(!expansion.contains("ExpansionFailure"), "{expansion}");
     }
 }

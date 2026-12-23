@@ -129,7 +129,8 @@ pub(super) fn execute(
     })?;
     let model = model.with_reference_budget(
         std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-            route.bounds(), route.builder(),
+            route.bounds(),
+            route.builder(),
         )),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: work

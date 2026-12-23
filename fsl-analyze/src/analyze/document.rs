@@ -1789,7 +1789,7 @@ fn decoded_probabilistic_input<'a>(
 pub enum ResolvedItem {
     /// Request-wide selection failed before negotiation. This is returned
     /// alone, with the original expansion stop and its bound, never as a claim.
-    SelectionStopped(fsl_eval::simulation::ExpansionStop, Option<u64>),
+    SelectionStopped(fsl_eval::simulation::ExpansionFailure, Option<u64>),
     /// An item `analyze` runs once it is negotiated.
     Claim(Box<ResolvedClaim>),
     /// A claim settled before negotiation, retaining its request and required flag.
@@ -5244,13 +5244,8 @@ pub enum AnalyzeDocumentError {
     TemporalSmtOutcome(#[from] TemporalSmtOutcomeRefusal),
     /// A value bound, the storage owner, a cancellation or the deadline
     /// stopped the run's own admission work: a stop, never a fault.
-    #[error("the analyze run stopped: {stop:?} ({record:?})")]
-    Stopped {
-        /// The typed kernel stop that produced the portable record.
-        stop: filament_exact::Stop,
-        /// The request owner's portable record for the stop.
-        record: Box<fsl_foundation::stop_record::StopRecord>,
-    },
+    #[error("the analyze run stopped: {0:?}")]
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// A kernel operation of the run's own admission work refused for a
     /// reason that is not a bound stop: a semantic refusal or a physical
     /// allocation or capacity failure.
@@ -5261,24 +5256,46 @@ pub enum AnalyzeDocumentError {
 /// The document error of a kernel `stop` the run's own admission work met
 /// under `exec`: the portable stop record, or the kernel refusal itself when
 /// it is not a bound stop.
-pub(super) fn stopped(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> AnalyzeDocumentError {
-    match exec.route().stop_record(stop.clone()) {
-        Ok(record) => AnalyzeDocumentError::Stopped { stop, record },
-        Err(fsl_foundation::stop_record::NotAStop(stop)) => AnalyzeDocumentError::Kernel(stop),
+pub(super) trait DocumentStop {
+    fn into_document_error(self, exec: &EvalContext<'_>) -> AnalyzeDocumentError;
+}
+
+impl DocumentStop for filament_exact::Stop {
+    fn into_document_error(self, exec: &EvalContext<'_>) -> AnalyzeDocumentError {
+        match exec.route().stop_record(self) {
+            Ok(record) => AnalyzeDocumentError::Stopped(record),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => AnalyzeDocumentError::Kernel(stop),
+        }
     }
 }
 
-/// Retain the typed interruption represented by an owner's portable poll.
-fn stopped_record(record: Box<fsl_foundation::stop_record::StopRecord>) -> AnalyzeDocumentError {
-    let cause = match record.cause {
-        fsl_foundation::stop_record::StopCause::Deadline => filament_exact::CancelCause::Deadline,
-        fsl_foundation::stop_record::StopCause::Cancelled => filament_exact::CancelCause::Requested,
-        _ => unreachable!("owner polling only returns cancellation or deadline records"),
-    };
-    AnalyzeDocumentError::Stopped {
-        stop: filament_exact::Stop::Cancelled { cause },
-        record,
+impl DocumentStop for fsl_foundation::stop_record::StopRecord {
+    fn into_document_error(self, _: &EvalContext<'_>) -> AnalyzeDocumentError {
+        AnalyzeDocumentError::Stopped(Box::new(self))
     }
+}
+
+impl DocumentStop for fsl_eval::simulation::ExpansionFailure {
+    fn into_document_error(self, _: &EvalContext<'_>) -> AnalyzeDocumentError {
+        match self {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                AnalyzeDocumentError::Stopped(Box::new(record))
+            }
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                AnalyzeDocumentError::NativeConstruction(Box::new(
+                    fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                        requested: requested_bytes,
+                        location: None,
+                    },
+                ))
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(_) => AnalyzeDocumentError::Fault,
+        }
+    }
+}
+
+pub(super) fn stopped(exec: &EvalContext<'_>, stop: impl DocumentStop) -> AnalyzeDocumentError {
+    stop.into_document_error(exec)
 }
 
 /// The run's error for a temporal SMT query encoding refusal: its stop when
@@ -5738,7 +5755,13 @@ fn with_settlement<'a, R>(
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let cancel = owner.bounds().cancel().clone();
-    owner.poll().map_err(stopped_record)?;
+    owner.poll().map_err(AnalyzeDocumentError::Stopped)?;
+    drop(
+        owner
+            .builder()
+            .reserve(1)
+            .map_err(|stop| stopped(owner, stop))?,
+    );
     let AnalyzeRun {
         package,
         binding,
@@ -8700,12 +8723,8 @@ mod front_end_stop_adapter_tests {
 
         assert!(matches!(
             error,
-            AnalyzeDocumentError::Stopped { record, stop }
+            AnalyzeDocumentError::Stopped(record)
                 if record.cause == StopCause::Deadline
-                    && stop
-                        == (filament_exact::Stop::Cancelled {
-                            cause: filament_exact::CancelCause::Deadline,
-                        })
         ));
     }
 

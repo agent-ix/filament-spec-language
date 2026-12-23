@@ -151,7 +151,9 @@ fn settle_generated_claim(
         ctx.builder(),
     )
     .map_err(|failure| match failure {
-        adapter::HybridCandidateAdmissionFailure::Stopped(stop) => super::RunCause::NativeStop(stop),
+        adapter::HybridCandidateAdmissionFailure::Stopped(stop) => {
+            super::RunCause::NativeStop(stop)
+        }
         adapter::HybridCandidateAdmissionFailure::Admission
         | adapter::HybridCandidateAdmissionFailure::Evidence => super::RunCause::AnalyzeFault,
     })?;

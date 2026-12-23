@@ -1755,7 +1755,9 @@ fn checker_limit_record(
     unit: fsl_foundation::stop_record::StopUnit,
 ) -> ProbabilityDocumentError {
     use fsl_foundation::stop_record::StopNeeded;
-    ProbabilityDocumentError::Stopped(meter.exec().limit_exceeded(
+    meter
+        .exec()
+        .limit_exceeded(
         cause,
         setting,
         bound,
@@ -1763,7 +1765,8 @@ fn checker_limit_record(
             amount: filament_exact::Needed::Exact(needed),
             unit,
         },
-    ))
+        )
+        .map_or(ProbabilityDocumentError::Malformed, ProbabilityDocumentError::Stopped)
 }
 
 #[allow(clippy::too_many_arguments)]

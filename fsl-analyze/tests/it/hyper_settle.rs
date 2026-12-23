@@ -32,7 +32,7 @@ use fsl_replay::{
     settle_hyper_check, settle_hyper_form, BoundCovers, Code, DisagreementCause, Execution,
     HyperCounterexample, HyperCounterexampleKind, HyperOutcome, HyperRecord, HyperReductionCause,
     HyperSettleRefusal, IncompleteCause, InconclusiveCause, LimitOrigin, ModelCheckLimit,
-    ModelCheckLimits, ReachedLimit, ResultLabel, RunStats, SettlementBasis, TerminalValue, Truth,
+    ModelCheckLimits, ResultLabel, RunStats, SettlementBasis, TerminalValue, Truth,
     UnavailabilityCause, UndecidedCause, EXPLICIT_STATE,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
@@ -197,19 +197,13 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
         &tight,
         &[ModelCheckLimit::MaxWitnessSet],
     );
-    let reached = ReachedLimit {
-        limit: ModelCheckLimit::MaxWitnessSet,
-        value: 0,
-    };
+    let reached = ModelCheckLimit::MaxWitnessSet.stop_record(0, None);
     assert!(matches!(
         stopped.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxWitnessSet,
-            value: 0,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == reached.setting && stop.bound == reached.bound
     ));
-    assert_eq!(stopped.limit_reached(), Some(reached));
+    assert_eq!(stopped.stop(), Some(&reached));
     // The replay's set would have held one member past the budget (FR-184).
     assert_eq!(stopped.count(), Some(1));
     assert_eq!(stopped.execution(), Execution::ResourceIncomplete);
@@ -404,11 +398,9 @@ fn a_stopped_run_names_its_limit_its_value_and_its_count() {
     );
     assert!(matches!(
         record.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxWitnessSet,
-            value: 0,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxWitnessSet.setting())
+                && stop.bound == Some(0)
     ));
     assert_eq!(
         row(&record),
@@ -422,11 +414,8 @@ fn a_stopped_run_names_its_limit_its_value_and_its_count() {
     );
     assert_eq!(record.count(), Some(1));
     assert_eq!(
-        record.limit_reached(),
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxWitnessSet,
-            value: 0
-        })
+        record.stop().map(|stop| (stop.setting, stop.bound)),
+        Some((Some(ModelCheckLimit::MaxWitnessSet.setting()), Some(0)))
     );
     assert_eq!(record.counterexample(), None);
 

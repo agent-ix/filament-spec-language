@@ -205,11 +205,9 @@ fn analyze_settles_an_authored_clause_under_one_state_incomplete() {
     let record = through_analyze(&world, work(&world, "en-1", run));
     assert!(matches!(
         record.value().native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(1)
     ));
 }
 

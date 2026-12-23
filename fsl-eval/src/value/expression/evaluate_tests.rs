@@ -19,7 +19,7 @@ mod tests {
     use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionOutcome, AdmissionSteps, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
     use ix_trace_rs::trace;
@@ -1664,11 +1664,15 @@ mod tests {
         // The evaluation carries the expression location; its stop record names
         // the call stack and step (FR-286-AC-5), not a checked occurrence.
         assert!(stopped.location.is_some(), "the stop is located");
-        assert!(!recorded.frames.is_empty(), "the stop has a call stack");
-        assert!(recorded.steps >= 1, "the stop is numbered");
+        assert!(!recorded.call_stack.is_empty(), "the stop has a call stack");
+        assert!(
+            recorded.steps.is_some_and(|steps| steps >= 1),
+            "the stop is numbered"
+        );
 
         let fresh = test_bounds();
-        let step = NonZeroU64::new(recorded.steps).expect("dispatches are numbered from 1");
+        let step = NonZeroU64::new(recorded.steps.expect("a diagnostic step is present"))
+            .expect("dispatches are numbered from 1");
         let mut replay =
             EvalContext::route_root(&fresh, test_limits(), TEST_SETTINGS).stopping_at(StopAtStep {
                 step,
@@ -1685,7 +1689,7 @@ mod tests {
             .as_deref()
             .expect("the replayed evaluation carries its stop record");
         assert_eq!(replayed.location, stopped.location);
-        assert_eq!(reproduced.frames, recorded.frames);
+        assert_eq!(reproduced.call_stack, recorded.call_stack);
         assert_eq!(reproduced.steps, recorded.steps);
         assert_eq!(reproduced, recorded);
     }

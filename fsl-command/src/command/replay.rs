@@ -51,11 +51,9 @@ mod tests {
             &cancel,
             &deadline,
         );
-        assert!(
-            matches!(failure, Err(RunCause::Replay(failure))
+        assert!(matches!(failure, Err(RunCause::Replay(failure))
                 if matches!(&failure.refusal, fsl_replay::ReplayRefusal::Stopped(record)
-                    if record.cause == fsl_foundation::stop_record::StopCause::Deadline))
-        );
+                    if record.cause == fsl_foundation::stop_record::StopCause::Deadline)));
     }
 }
 
@@ -351,12 +349,8 @@ pub(super) fn run_bytes(
             );
             let wire_limits =
                 fsl_foundation::identity_text::WireLimits::new(route_ctx.bounds(), &storage);
-            let row = replay_result_function_json(
-                &result,
-                Some(&mut output_owner),
-                &wire_limits,
-            )
-            .map_err(|error| RunCause::ReplayOutput {
+            let row = replay_result_function_json(&result, Some(&mut output_owner), &wire_limits)
+                .map_err(|error| RunCause::ReplayOutput {
                 row_position: 0,
                 error: Box::pin(error),
             })?;

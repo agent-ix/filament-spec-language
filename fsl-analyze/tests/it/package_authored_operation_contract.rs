@@ -625,7 +625,8 @@ fn authored_requests_authenticate_the_full_selection_before_check_and_received_r
                         &occurrence,
                         fixture.bounds(),
                         fixture.storage(),
-                    ),
+                    )
+                    .map_err(fsl_eval::simulation::ExpansionFailure::from),
                 }
                 .expect("the original selection fits fixture bounds")
                 .unwrap()

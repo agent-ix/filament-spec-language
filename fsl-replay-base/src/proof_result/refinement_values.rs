@@ -5,7 +5,7 @@
 
 use crate::model_check::counterexample::{MappingRowRef, ObjectKey, RefinementFailure};
 use crate::proof_result::assumption_witness::ProtocolAssumptionWitness;
-use crate::result::terminal_data::ReachedLimit;
+use fsl_foundation::stop_record::StopRecord;
 use crate::result::DisagreementCause;
 use filament_checked::key::DeclarationKey;
 use fsl_eval::simulation::model::ClauseOutcome;
@@ -28,7 +28,7 @@ pub enum RefinementTraceSettlement {
     Inconclusive(DisagreementCause),
     /// A run budget stopped the replay: V-7 with the limit and its value
     /// (FR-145-AC-6), never `ReplayParity`.
-    Stopped(ReachedLimit),
+    Stopped(StopRecord),
 }
 
 /// The original inconclusive replay shared with its native report.

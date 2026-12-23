@@ -1023,11 +1023,15 @@ fn population_member_ceiling_returns_a_typed_denial() {
     ) else {
         panic!("population member ceiling must refuse the concrete member")
     };
-    assert_eq!(stop.limit_kind, AdmissionLimitKind::PopulationMembers);
-    assert_eq!((stop.limit, stop.actual), (0, 1));
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::SearchLimit);
+    assert_eq!(stop.setting, Some("admission.population_members"));
+    assert_eq!(stop.bound, Some(0));
     assert_eq!(
-        stop.denial().setting().name(),
-        "admission.population_members"
+        stop.needed,
+        Some(fsl_foundation::stop_record::StopNeeded {
+            amount: filament_exact::Needed::Exact(1),
+            unit: fsl_foundation::stop_record::StopUnit::Count,
+        })
     );
 }
 

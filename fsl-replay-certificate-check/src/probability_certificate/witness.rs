@@ -64,9 +64,11 @@ pub(super) fn claim_binding_with_meter(
 ) -> Result<Option<super::ClaimBinding>, ProbabilityWitnessError> {
     match super::claim_binding(system, claim, meter.bounds(), meter.storage()) {
         Ok(binding) => Ok(binding),
-        Err(ExactProbabilityGraphError::NativeConstruction(mut stop)) => match stop.kernel.take() {
-            Some(kernel) => Err(bounded::document_error(meter.stop_error(*kernel))),
-            None => Err(ProbabilityWitnessError::Graph(
+        Err(ExactProbabilityGraphError::NativeConstruction(stop)) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Err(
+                bounded::document_error(ProbabilityDocumentError::Stopped(Box::new(record))),
+            ),
+            stop => Err(ProbabilityWitnessError::Graph(
                 ExactProbabilityGraphError::NativeConstruction(stop),
             )),
         },
@@ -202,7 +204,7 @@ pub(in crate::probability_certificate) fn copy_evidence(
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let (bounds, storage) = (meter.bounds(), meter.storage());
     let key = |error: fsl_eval::simulation::model::ModelKeyError| match error {
-        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_record_error(stop),
         _ => ProbabilityDocumentError::Malformed,
     };
     let mut scheduler = Vec::new();
@@ -263,7 +265,7 @@ pub(in crate::probability_certificate) fn copy_step(
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let (bounds, storage) = (meter.bounds(), meter.storage());
     let key = |error: fsl_eval::simulation::model::ModelKeyError| match error {
-        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_record_error(stop),
         _ => ProbabilityDocumentError::Malformed,
     };
     let draw = match step.draw.as_deref() {
@@ -337,7 +339,9 @@ pub(in crate::probability_certificate) fn copy_undefined(
         })
         .transpose()
         .map_err(|error| match error {
-            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                meter.stop_record_error(stop)
+            }
             _ => ProbabilityDocumentError::Malformed,
         })?;
     Ok(ProbabilityUndefinedWitness {
@@ -653,9 +657,12 @@ fn untimed(
         let placed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx());
         match placed {
             Err(TimedSubjectRefusal::NoTimedModel { .. }) => Ok(true),
-            Err(TimedSubjectRefusal::Construction(stop)) => match stop.kernel {
-                Some(kernel) => Err(meter.stop_error(*kernel).into()),
-                None => Ok(false),
+            Err(TimedSubjectRefusal::Construction(stop)) => match stop {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    Err(ProbabilityDocumentError::Stopped(Box::new(record)).into())
+                }
+                fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                | fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(false),
             },
             Err(TimedSubjectRefusal::Cancelled(cause)) => {
                 Err(ProbabilityDocumentError::Cancelled(cause).into())
@@ -1704,10 +1711,13 @@ fn key_of(
         )
         .map_err(|error| match error {
             fsl_eval::simulation::StateKeyError::Stopped(stop) => {
-                ProbabilityWitnessError::from(meter.stop_error(stop))
+                ProbabilityWitnessError::from(meter.stop_record_error(stop))
             }
             fsl_eval::simulation::StateKeyError::Encoding(_) => {
                 ExactProbabilityGraphError::ExpansionRefused.into()
+            }
+            fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+                expansion(crate::state_key_failure(failure))
             }
         })?;
     model_product_key(binding, &bytes, None, limits.document, cancel)
@@ -1734,7 +1744,7 @@ fn observes(
     }
 }
 fn cancelled_expansion(
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
     cancel: &Cancel,
 ) -> ProbabilityWitnessError {
     match poll_cancel(cancel) {
@@ -1742,11 +1752,13 @@ fn cancelled_expansion(
         Ok(()) => expansion(stop),
     }
 }
-fn expansion(mut stop: fsl_eval::simulation::ExpansionStop) -> ProbabilityWitnessError {
-    // A kernel stop keeps its stop; only an expansion refusal is a build issue.
-    match stop.kernel.take() {
-        Some(kernel) => ProbabilityDocumentError::Kernel(kernel).into(),
-        None => {
+fn expansion(mut stop: fsl_eval::simulation::ExpansionFailure) -> ProbabilityWitnessError {
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(Box::new(record)).into()
+        }
+        stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
             ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
         }
     }

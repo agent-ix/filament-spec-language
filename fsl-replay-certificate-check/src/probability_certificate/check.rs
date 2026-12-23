@@ -417,6 +417,15 @@ impl<'a> ProbabilityCheck<'a> {
         }
     }
 
+    /// Carry an already canonical stop record without reconstructing it.
+    #[must_use]
+    pub(crate) fn stop_record_error(
+        &self,
+        record: fsl_foundation::stop_record::StopRecord,
+    ) -> ProbabilityDocumentError {
+        ProbabilityDocumentError::Stopped(Box::new(record))
+    }
+
     /// A document-owned working-byte refusal, named by its configured setting.
     pub fn storage_limit_error(
         &self,

@@ -5,8 +5,8 @@ use crate::timed_world::{self, World};
 
 #[path = "timed_hand_model_core.rs"]
 mod common;
-pub(crate) use common::{every, skew};
 pub(super) use common::PROFILES;
+pub(crate) use common::{every, skew};
 use common::{model, with_lost};
 
 /// `probabilistic name` under the workload `workload`.

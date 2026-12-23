@@ -155,12 +155,11 @@ fn preparation_reports_the_observed_cancellation_cause() {
             .unwrap();
         cancel.cancel(CancelCause::Deadline);
         let result = encoder.encode(state, &ctx);
-        assert_eq!(
+        assert!(matches!(
             result,
-            Err(ModelKeyError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Deadline
-            }))
-        );
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Deadline
+        ));
     });
 }
 
@@ -195,10 +194,9 @@ fn prepared_ordered_writer_keeps_ordinary_semantic_post_action_cancellation() {
         cancel.cancel(CancelCause::Deadline);
         Err(error)
     });
-    assert_eq!(
+    assert!(matches!(
         result,
-        Err(ModelKeyError::Stopped(Stop::Cancelled {
-            cause: CancelCause::Deadline
-        })),
-    );
+        Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Deadline
+    ));
 }

@@ -3550,12 +3550,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     );
     assert!(matches!(
         cancelled,
-        Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped {
-            stop: filament_exact::Stop::Cancelled {
-                cause: filament_exact::CancelCause::Requested,
-            },
-            record,
-        }) if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped(record)) if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ), "FR-620-AC-21 retains cancellation observed at boundary entry");
     let index = fsl_foundation::RequestIndex::new(0);
     let backend = fsl_foundation::BackendId::new("nonproof");

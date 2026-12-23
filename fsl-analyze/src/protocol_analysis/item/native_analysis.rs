@@ -142,7 +142,7 @@ fn projection(
             ))
         }
         Err((_observations, ProjectionRefusal::Cancelled(source))) => {
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled { source }))
+            EngineReport::Refused(Refusal::Incomplete(crate::analyze::interrupted_cause(source)))
         }
         Err((_observations, ProjectionRefusal::Missing(_))) => invalid("missing-member"),
         Err((
@@ -192,7 +192,7 @@ fn realizability<'p>(
             return Err(AnalyzeRefusal::ProtocolComparison(error))
         }
         Err((_observations, RealizabilityRefusal::Cancelled(source))) => {
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled { source }))
+            EngineReport::Refused(Refusal::Incomplete(crate::analyze::interrupted_cause(source)))
         }
         Err((_observations, RealizabilityRefusal::Missing(_))) => invalid("missing-member"),
         Err((
@@ -205,18 +205,20 @@ fn realizability<'p>(
             _observations,
             RealizabilityRefusal::Protocol(ProtocolRefusal::Capacity(refusal)),
         )) => invalid(refusal.cause()),
+        Err((_observations, RealizabilityRefusal::Stopped(stop))) => {
+            EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
+        }
         Err((
             _observations,
-            RealizabilityRefusal::Stopped(stop)
-            | RealizabilityRefusal::Protocol(ProtocolRefusal::InitialStop(stop)),
-        )) => EngineReport::Refused(crate::analyze::items::native_construction(stop)),
+            RealizabilityRefusal::Protocol(ProtocolRefusal::Stopped(stop)),
+        )) => EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&stop))),
         Err((_observations, RealizabilityRefusal::Admission(failure)))
             if matches!(*failure, AdmissionFailure::Stopped(_)) =>
         {
             let AdmissionFailure::Stopped(stop) = *failure else {
                 return Ok(invariant_report());
             };
-            EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
+            EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&stop)))
         }
         Err((
             _observations,

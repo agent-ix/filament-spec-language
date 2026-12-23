@@ -212,20 +212,10 @@ fn assert_same_record(
             assert_eq!(actual, expected);
         }
         (
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: actual_limit,
-                value: actual_value,
-                required: actual_required,
-            }),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: expected_limit,
-                value: expected_value,
-                required: expected_required,
-            }),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop: actual }),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop: expected }),
         ) => {
-            assert_eq!(actual_limit, expected_limit);
-            assert_eq!(actual_value, expected_value);
-            assert_eq!(actual_required, expected_required);
+            assert_eq!(actual, expected);
         }
         (
             TerminalValue::Declined {
@@ -305,11 +295,9 @@ fn exact_state_budget_settles_incomplete_through_both_entries() {
     assert_eq!(records.len(), 1);
     assert!(matches!(
         records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxStates,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                && stop.bound == Some(1)
     ));
 }
 
@@ -501,9 +489,8 @@ fn cancellation_preserves_the_cause_for_exact_members() {
     assert!(
         matches!(
             records[0].value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "cancelled exact item terminal: {:#?}",
         records[0].value()

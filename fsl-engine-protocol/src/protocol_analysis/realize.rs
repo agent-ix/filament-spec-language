@@ -325,7 +325,7 @@ fn charge(count: usize, limit: ModelCheckLimit, value: u64) -> Result<(), RunLim
 fn stopped<E: std::error::Error + 'static>(stop: Stop) -> RealizabilityRefusal<E> {
     match stop {
         Stop::Cancelled { cause } => RealizabilityRefusal::Cancelled(cause),
-        stop => RealizabilityRefusal::Stopped(fsl_eval::simulation::ExpansionStop::from_stop(stop)),
+        stop => RealizabilityRefusal::Stopped(fsl_eval::simulation::ExpansionFailure::from_stop(stop)),
     }
 }
 

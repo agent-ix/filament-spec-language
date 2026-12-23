@@ -1147,7 +1147,7 @@ fn diamond_lattice(depth: usize) -> DomainPackage {
 fn incomplete_with_steps(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
-) -> (NormalizationStepLimit, u64) {
+) -> (fsl_foundation::stop_record::StopRecord, u64) {
     let before = work_steps();
     let outcome = normalize(domain_package, limits, &ctx().0, &ctx().1);
     let steps = work_steps() - before;
@@ -1172,11 +1172,8 @@ fn a_refused_normalization_does_work_bounded_by_the_limit_not_the_package() {
     };
     let (small, small_steps) = incomplete_with_steps(&wide(100), declarations);
     let (large, large_steps) = incomplete_with_steps(&wide(1_000), declarations);
-    assert_eq!(
-        small.limit_kind,
-        NormalizationLimitKind::EffectiveDeclarations
-    );
-    assert_eq!(small.actual, 7);
+    assert_eq!(small.setting, Some("model.effective_declarations"));
+    assert_eq!(small.needed.map(|needed| needed.amount), Some(filament_exact::Needed::Exact(7)));
     assert_eq!(small, large);
     // One edge step (B to A) and the n inherited members are admitted
     // under unlimited facts; the member hashes are what the limit
@@ -1194,8 +1191,8 @@ fn a_refused_normalization_does_work_bounded_by_the_limit_not_the_package() {
     };
     let (small, small_steps) = incomplete_with_steps(&wide(100), facts(100));
     let (large, large_steps) = incomplete_with_steps(&wide(1_000), facts(1_000));
-    assert_eq!(small.limit_kind, NormalizationLimitKind::DerivationFacts);
-    assert_eq!(large.limit_kind, NormalizationLimitKind::DerivationFacts);
+    assert_eq!(small.setting, Some("model.derivation_facts"));
+    assert_eq!(large.setting, Some("model.derivation_facts"));
     assert_eq!((small_steps, large_steps), (4, 4));
 
     // A lattice of two types per level, each generalizing both types of
@@ -1226,7 +1223,7 @@ fn a_refused_normalization_does_work_bounded_by_the_limit_not_the_package() {
             ..ModelNormalizationLimits::UNLIMITED
         },
     );
-    assert_eq!(tight.limit_kind, NormalizationLimitKind::DerivationFacts);
+    assert_eq!(tight.setting, Some("model.derivation_facts"));
     assert!(steps <= 103, "{steps} steps");
 }
 
@@ -1326,11 +1323,9 @@ fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
     };
     match normalize(&chain, short, &ctx().0, &ctx().1) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(
-                incomplete.limit_kind,
-                NormalizationLimitKind::DeclarationRecords
-            );
-            assert_eq!((incomplete.limit, incomplete.actual), (10, 11));
+            assert_eq!(incomplete.setting, Some("model.declaration_records"));
+            assert_eq!(incomplete.bound, Some(10));
+            assert_eq!(incomplete.needed.map(|needed| needed.amount), Some(filament_exact::Needed::Exact(11)));
         }
         other => panic!("expected Incomplete(DeclarationRecords), got {other:?}"),
     }
@@ -1341,13 +1336,11 @@ fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
     match normalize(&chain, records_unlimited, &ctx().0, &ctx().1) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
-                incomplete,
-                NormalizationStepLimit {
-                    limit_kind: NormalizationLimitKind::AncestorSteps,
-                    limit: 5,
-                    actual: 6,
-                }
+                incomplete.setting,
+                Some("model.ancestor_steps")
             );
+            assert_eq!(incomplete.bound, Some(5));
+            assert_eq!(incomplete.needed.map(|needed| needed.amount), Some(filament_exact::Needed::Exact(6)));
         }
         other => panic!("expected Incomplete(AncestorSteps), got {other:?}"),
     }

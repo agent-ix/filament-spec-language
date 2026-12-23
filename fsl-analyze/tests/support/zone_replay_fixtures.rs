@@ -239,7 +239,7 @@ pub(crate) fn walk_result(
 #[derive(Debug)]
 pub(crate) enum WalkFailure {
     Subject(TimedSubjectRefusal),
-    Initial(fsl_eval::simulation::ExpansionStop),
+    Initial(fsl_eval::simulation::ExpansionFailure),
     Delay(fsl_eval::simulation::model::TimedStop),
     Steps(fsl_eval::simulation::model::TimedStop),
     Key(fsl_eval::simulation::model::ModelKeyError),

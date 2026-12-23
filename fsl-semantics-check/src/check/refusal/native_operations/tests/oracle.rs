@@ -59,7 +59,7 @@ pub enum CheckCause {
         origin: Option<Box<PlanParameterOrigin>>,
     },
     ModelConformance(Box<crate::check::model_conformance::ModelConformanceFailure>),
-    ModelIncomplete(crate::model::accounting::NormalizationStepLimit),
+    ModelIncomplete(fsl_foundation::stop_record::StopRecord),
     TypeAdmission {
         code: Code,
         cause: &'static str,
@@ -282,7 +282,7 @@ impl From<&native::CheckCause> for CheckCause {
                 origin: origin.clone(),
             },
             native::CheckCause::ModelConformance(f0) => Self::ModelConformance(f0.clone()),
-            native::CheckCause::ModelIncomplete(f0) => Self::ModelIncomplete(*f0),
+            native::CheckCause::ModelIncomplete(f0) => Self::ModelIncomplete(f0.clone()),
             native::CheckCause::TypeAdmission { code, cause, limit } => Self::TypeAdmission {
                 code: *code,
                 cause,

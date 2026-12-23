@@ -153,13 +153,20 @@ impl StageExec {
 /// Preserve the caller's value, storage and cancellation stops. Rational
 /// conversion sites use [`StageExec::rational_stop_refusal`] to identify the
 /// stage's own tighter rational limit.
-pub(crate) fn stop_refusal(
-    location: &ExpressionLocation,
-    stop: &Stop,
-) -> SemanticCheckRefusal {
+pub(crate) fn stop_refusal(location: &ExpressionLocation, stop: &Stop) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: location.clone(),
         cause: Box::new(CheckCause::Stopped(stop.clone())),
     }
 }
 
+/// The model stage stopped with its common FR-286 record.
+pub(crate) fn model_stop_refusal(
+    location: &ExpressionLocation,
+    stop: &fsl_foundation::stop_record::StopRecord,
+) -> SemanticCheckRefusal {
+    SemanticCheckRefusal {
+        location: location.clone(),
+        cause: Box::new(CheckCause::ModelIncomplete(stop.clone())),
+    }
+}

@@ -101,11 +101,9 @@ fn policy_iteration_stop(world: &World, name: &str, record: &AnalyzeRecord) {
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxPolicyIterations,
-                value,
-                ..
-            })) if *value == limit
+            Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxPolicyIterations.setting())
+                    && stop.bound == Some(limit)
         ),
         "{record:#?}"
     );
@@ -377,8 +375,8 @@ fn fractional_residence_keeps_physical_bias_units_and_clock_limits() {
         .expect("the explicit analysis request admits its output")
         .remove(0);
         assert!(matches!(record.terminal().unwrap().value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. })
-                if *limit == expected));
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(expected.setting())));
         assert!(record.exact_probabilistic.is_none());
         assert!(record.probabilistic_counterexample.is_none());
     }
@@ -1341,14 +1339,13 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
         let ordinary = system
             .actions(state.discrete(), &mut exec)
             .expect_err("unqualified post-presence evaluation remains fail closed");
-        assert_eq!(
-            ordinary.cause,
-            filament_semantic_value::catalog::CatalogCode::new(
+        assert!(matches!(ordinary,
+            fsl_eval::simulation::ExpansionFailure::Fault(cause)
+                if cause == filament_semantic_value::catalog::CatalogCode::new(
                 "runtime_invariant",
                 "established-invariant-broken"
             )
-        );
-        assert_eq!(ordinary.limit, None);
+        ));
         let actions = timed
             .actions(state.discrete(), &mut exec)
             .unwrap_or_else(|error| std::panic::panic_any(error))
@@ -1415,7 +1412,8 @@ fn reset_ratio_limits_stop_at_the_actual_source_or_expansion_phase() {
         .remove(0);
         assert!(
             matches!(record.terminal().expect("terminal").value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) if *limit == expected),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(expected.setting())),
             "setting {setting}: {record:#?}"
         );
         assert!(record.exact_probabilistic.is_none());
@@ -1641,7 +1639,8 @@ fn reset_ratio_cancellation_keeps_its_cause() {
     let record = run(&fixture);
     assert!(
         matches!(record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Incomplete(IncompleteCause::Cancelled { source })) if *source == cause),
+            Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled),
         "the requested stop prevents a numerical verdict: {record:#?}"
     );
 }

@@ -264,6 +264,7 @@ pub(crate) mod step_read;
 /// Test-only helpers for S3 check fixtures.
 pub mod test_support {
     use filament_exact::{Bounds, Integer, StorageBudget, Value};
+    use fsl_foundation::stop_record::StopRecord;
 
     /// Text of a value's `Debug` rendering. `CheckCause` carries no value
     /// equality (its `Debug` is the stack-safe typed-graph rendering), so
@@ -395,7 +396,7 @@ pub mod test_support {
             _arguments: Vec<Value>,
             _bounds: &Bounds,
             _storage: &StorageBudget,
-        ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::Stop> {
+        ) -> Result<Result<Value, RewardEvaluationFailure>, StopRecord> {
             Ok(Ok(Value::Integer(Integer::from(0_i64))))
         }
     }

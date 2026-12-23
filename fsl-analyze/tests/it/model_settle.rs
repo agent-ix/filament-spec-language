@@ -31,7 +31,7 @@ use fsl_replay::{
     replay_model_trace, settle_model_check, CounterexampleKind, DisagreementCause, Execution,
     IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
     ModelCheckOutcome, ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceSettlement, ModelTraceValue, ReachedLimit, ReplayLimits, ReplayRefusal, ResultLabel,
+    ModelTraceSettlement, ModelTraceValue, ReplayLimits, ReplayRefusal, ResultLabel,
     RunStats, SettlementBasis, TemporalCounterexample, TerminalValue, Truth, UndecidedCause,
     UndefinedLocus, EXPLICIT_STATE,
 };
@@ -593,29 +593,16 @@ fn each_outcome_settles_its_row_of_the_map() {
         assert_eq!(record.basis(), SettlementBasis::Unsettled);
     }
 
-    let reached = ReachedLimit {
-        limit: ModelCheckLimit::MaxStates,
-        value: 2,
-    };
+    let reached = ModelCheckLimit::MaxStates.stop_record(2, None);
     let stopped = settle(ModelCheckOutcome::Stopped {
-        cause: IncompleteCause::ResourceExhausted,
-        limit: Some(reached),
+        stop: reached,
         stats,
     });
-    let limit_reached = IncompleteCause::LimitReached {
-        limit: ModelCheckLimit::MaxStates,
-        value: 2,
-        required: None,
-    };
     assert!(matches!(
         stopped.value().incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2,
-            required: None
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(2)
     ));
-    assert_eq!(limit_reached.as_str(), "limit-reached");
     assert_eq!(
         ModelCheckLimit::MaxStates.setting(),
         "model_check.max_states"
@@ -634,20 +621,18 @@ fn each_outcome_settles_its_row_of_the_map() {
             Truth::Unavailable
         )
     );
-    assert_eq!(stopped.limit_reached(), Some(reached));
+    assert!(matches!(stopped.value().incomplete_cause(), Some(IncompleteCause::Stopped { stop }) if stop == &reached));
     assert_eq!(stopped.value().category(), Category::Incomplete);
 
     for source in [CancelCause::Requested, CancelCause::Deadline] {
         let cancelled = settle(ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(source)),
             stats,
         });
         assert!(
-            matches!(cancelled.value().incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual }) if *actual == source)
+            matches!(cancelled.value().incomplete_cause(), Some(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::from(source))
         );
         assert_eq!(cancelled.execution(), Execution::ResourceIncomplete);
-        assert_eq!(cancelled.limit_reached(), None);
     }
 
     let used = [
@@ -682,18 +667,17 @@ fn a_candidate_stop_settles_naming_its_setting() {
         "expansion.max_candidates",
         "expansion.max_candidates=2",
     )] {
-        let reached = ReachedLimit { limit, value };
+        let reached = limit.stop_record(value, None);
         let record = settle(
             &case,
             ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(reached),
+                stop: Box::new(reached),
                 stats: RunStats::default(),
             },
             &mut output_admission,
         );
         assert!(
-            matches!(record.value().incomplete_cause(), Some(IncompleteCause::LimitReached { limit: actual_limit, value: actual_value, required: None }) if *actual_limit == limit && *actual_value == value)
+            matches!(record.value().incomplete_cause(), Some(IncompleteCause::Stopped { stop }) if stop.setting == Some(limit.setting()) && stop.bound == Some(value))
         );
         assert_eq!(
             (
@@ -710,7 +694,6 @@ fn a_candidate_stop_settles_naming_its_setting() {
             )
         );
         assert_eq!(record.value().category(), Category::Incomplete);
-        assert_eq!(record.limit_reached(), Some(reached));
         assert_eq!(limit.as_str(), name);
         assert_eq!(limit.setting(), setting);
         assert!(setting != "max_candidates");

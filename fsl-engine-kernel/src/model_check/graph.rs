@@ -18,7 +18,7 @@ use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_eval::simulation::protocol::ProtocolSystem;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    ExpansionStop, ExplorationLimits, InitialStream, Limit, Outcome, Permutation, Stats,
+    ExpansionFailure, ExplorationLimits, InitialStream, Limit, Outcome, Permutation, Stats,
     SymmetryGroup, TransitionSystem,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -51,14 +51,14 @@ pub trait Ample<S: TransitionSystem> {
     ///
     /// # Errors
     ///
-    /// The [`ExpansionStop`] that ends the run when no choice can be made.
+    /// The [`ExpansionFailure`] that ends the run when no choice can be made.
     fn choose(
         &self,
         state: &S::State,
         findings: &[S::Finding],
         successors: &[(&S::TransitionId, bool)],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Choice<S::TransitionId>, ExpansionStop>;
+    ) -> Result<Choice<S::TransitionId>, ExpansionFailure>;
 }
 
 /// A state handle in one retained graph, assigned in discovery order.
@@ -155,7 +155,7 @@ pub enum ReconstructionError {
     Encoding(#[from] filament_canonical::Error),
     /// Capturing the state stopped under the route's bounds.
     #[error("capturing a retained state stopped: {0:?}")]
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 /// The reductions a retained exploration runs under: the symmetry group it
@@ -626,7 +626,7 @@ pub enum StateRebuildError {
     Initial(ProtocolRefusal),
     /// Replaying an edge stopped during expansion.
     #[error("replaying a retained edge stopped: {0:?}")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// Canonicalizing the replayed state stopped.
     #[error("canonicalizing a replayed state stopped: {0}")]
     Canonicalization(CatalogCode),
@@ -658,7 +658,7 @@ pub fn model_restore_error(
             StateRebuildError::KeyEncoding(error)
         }
         ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => {
-            StateRebuildError::Expansion(ExpansionStop::from_stop(stop))
+            StateRebuildError::Expansion(stop.into())
         }
         other => StateRebuildError::Restore(other.to_string()),
     }
@@ -901,12 +901,9 @@ fn canonical<S: TransitionSystem>(
     }
     match system.canonical_with_identity(&state, group, identity, ctx) {
         Some(result) => result,
-        None => Err(ModelKeyExpansionError::Expansion(ExpansionStop {
-            allocation_requested: None,
-            cause: NOT_OFFERED,
-            limit: None,
-            kernel: None,
-        })),
+        None => Err(ModelKeyExpansionError::Expansion(ExpansionFailure::fault(
+            NOT_OFFERED,
+        ))),
     }
 }
 
@@ -991,9 +988,7 @@ where
         |state: &S::State| encode(&system.key(state), identity),
         admit,
     );
-    retain_reduced_with_key_with_accounting(
-        system, reduction, config, 1, hooks, accounting, ctx,
-    )
+    retain_reduced_with_key_with_accounting(system, reduction, config, 1, hooks, accounting, ctx)
 }
 
 /// `retain_reduced` with an internal canonical-key provider. The bytes it
@@ -1022,9 +1017,7 @@ where
     Key: for<'a> Fn(&'a S::State) -> Result<Vec<u8>, filament_canonical::Error>,
     Admit: FnMut(&S::State, usize) -> Result<(), CatalogCode>,
 {
-    retain_reduced_with_key_with_accounting(
-        system, reduction, config, workers, hooks, None, ctx,
-    )
+    retain_reduced_with_key_with_accounting(system, reduction, config, workers, hooks, None, ctx)
 }
 
 /// Retain a product while preserving its actual fingerprint input events across errors.
@@ -1150,7 +1143,7 @@ where
                     break Outcome::Stopped {
                         stats: graph.stats(transitions),
                         frontier: graph.frontier(source, &mut queue)?,
-                        cause: stop.cause,
+                        cause: stop.catalog_code(),
                     };
                 }
             };
@@ -1230,7 +1223,7 @@ where
                                 break 'run Outcome::Stopped {
                                     stats: graph.stats(transitions),
                                     frontier: graph.frontier(source, &mut queue)?,
-                                    cause: stop.cause,
+                                    cause: stop.catalog_code(),
                                 };
                             }
                             Err(ReconstructionError::Encoding(error)) => return Err(error.into()),
@@ -1329,7 +1322,7 @@ where
         let (state, permutation) = match canonical(system, group, state, identity_limits, ctx) {
             Ok(canonical) => canonical,
             Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
-            Err(ModelKeyExpansionError::Expansion(stop)) => return Ok(Err(stop.cause)),
+            Err(ModelKeyExpansionError::Expansion(stop)) => return Ok(Err(stop.catalog_code())),
         };
         let order = encode(&transition, identity_limits)?;
         let state_key = key(&state)?;
@@ -1380,7 +1373,7 @@ fn apply_ample_choice<S: RetainedTransitionSystem>(
             successors.retain(|(_, _, _, transition, ..)| chosen.contains(transition));
             Ok(Ok(()))
         }
-        Err(stop) => Ok(Err(stop.cause)),
+        Err(stop) => Ok(Err(stop.catalog_code())),
     }
 }
 
@@ -1469,7 +1462,8 @@ mod worker_capacity_tests {
 
         fn initial_iter(
             &self,
-        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_
+        {
             Plain(std::iter::once(Ok(0)))
         }
 
@@ -1481,7 +1475,7 @@ mod worker_capacity_tests {
             &self,
             _state: &Self::State,
             _ctx: &mut EvalContext<'_>,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
         {
             Ok(Expansion {
                 successors: Vec::new(),
@@ -1764,7 +1758,8 @@ mod frontier_payload_tests {
 
         fn initial_iter(
             &self,
-        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_
+        {
             Plain(std::iter::once(Ok(TrackedState {
                 terminal: false,
                 drops: Arc::clone(&self.0),
@@ -1779,7 +1774,7 @@ mod frontier_payload_tests {
             &self,
             state: &Self::State,
             _ctx: &mut EvalContext<'_>,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
         {
             Ok(Expansion {
                 successors: (!state.terminal)

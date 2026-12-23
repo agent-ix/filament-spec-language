@@ -47,8 +47,11 @@ fn counter(value: &Value, pointer: &str) -> Result<u64, Defect> {
         Some(text) if text.len() <= 20 => {}
         _ => return Err(invalid()),
     }
-    super::read_positive_decimal(value, pointer)?
-        .bytes()
+    let text = value.as_str().ok_or_else(invalid)?;
+    if !text.bytes().all(|digit| digit.is_ascii_digit()) {
+        return Err(invalid());
+    }
+    text.bytes()
         .try_fold(0u64, |number, digit| {
             number.checked_mul(10)?.checked_add(u64::from(digit - b'0'))
         })
@@ -135,19 +138,13 @@ pub(super) fn check_kind(cause: &CauseValue, kind: ClaimKind) -> Result<(), Defe
         }
         CauseValue::Incomplete(_, Some(limit), _) => {
             let spill = ModelCheckLimit::SpillMemoryBytes;
-            if limit.limit != spill.as_str() && limit.setting != spill.setting() {
+            if limit.setting != Some(spill.setting()) {
                 return Ok(());
             }
-            if limit.limit != spill.as_str() || limit.setting != spill.setting() {
-                return Err(Defect::unsupported(
-                    "/cause/limit".to_owned(),
-                    &limit.setting,
-                ));
-            }
-            if limit.value == 0 {
+            if limit.bound.unwrap_or(0) == 0 {
                 return Err(Defect::invalid("/cause/value".to_owned()));
             }
-            if limit.required.is_some() {
+            if limit.needed.is_some() {
                 return Err(Defect::unsupported(
                     "/cause/required".to_owned(),
                     "statistical prerequisite limits",

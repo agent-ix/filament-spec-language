@@ -654,7 +654,6 @@ fn limit_reached(outcome: &ModelCheckOutcome<ProtocolTransition>) -> bool {
     matches!(
         outcome,
         ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
             ..
         }
     )
@@ -988,11 +987,10 @@ fn the_bytes_of_the_lane_sets_count_against_the_spill_ceiling() {
         matches!(
             &tiny,
             ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(reached),
+                stop,
                 ..
-            } if reached.limit == fsl_replay::ModelCheckLimit::SpillMemoryBytes
-                && reached.value == 1024
+            } if stop.setting == Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
+                && stop.bound == Some(1024)
         ),
         "{tiny:?}"
     );

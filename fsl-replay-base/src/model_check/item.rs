@@ -20,6 +20,7 @@ use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::ValueType;
+use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -295,13 +296,19 @@ pub enum ItemRefusal {
     /// An invariant of the subject broke.
     #[error("instancing broke invariant {0:?}")]
     Fault(InternalFault),
+    /// The kernel reported a non-stop fault during bounded instancing.
+    #[error("instancing kernel fault: {0}")]
+    KernelFault(CatalogCode),
+    /// Native allocation refused the requested instancing buffer.
+    #[error("instancing allocation failed for {requested_bytes} bytes")]
+    Allocation { requested_bytes: usize },
     /// The requested TP-4 property automaton could not be materialized.
     #[error(transparent)]
     Automaton(#[from] AutomatonError),
     /// The route's bounds stopped instancing: a stop is the caller's, never a
     /// refusal of the item.
     #[error("instancing stopped")]
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
 /// Original admitted owners used to translate item instances.
@@ -685,6 +692,18 @@ pub(crate) fn invariant_root(
 
 impl From<filament_exact::Stop> for ItemRefusal {
     fn from(stop: filament_exact::Stop) -> Self {
+        match fsl_eval::simulation::ExpansionFailure::from_stop(stop) {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(code) => Self::KernelFault(code),
+        }
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for ItemRefusal {
+    fn from(stop: fsl_foundation::stop_record::StopRecord) -> Self {
         Self::Stopped(stop)
     }
 }

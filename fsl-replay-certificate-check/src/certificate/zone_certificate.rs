@@ -619,7 +619,7 @@ pub enum CheckerFault {
 pub enum ZoneCertificateRefusal<O> {
     /// An original native constructor physically failed before a value or
     /// certificate verdict existed; its allocation metadata is unchanged.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// The certificate proves another item than `item`, or than the
     /// recompiled item: `stale_dependency`/`content-mismatch`, naming both.
     ObligationMismatch {
@@ -731,6 +731,9 @@ pub(super) fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError
         ModelKeyError::Stopped(stop) => {
             fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
         }
+        ModelKeyError::KernelFailure(failure) => {
+            fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&failure.0).0
+        }
         ModelKeyError::SizeOverflow => Code::ResourceExhausted,
         ModelKeyError::Unsupported(_) => Code::UnknownRequiredFeature,
         ModelKeyError::Fault(_) => Code::RuntimeInvariant,
@@ -745,7 +748,7 @@ pub(super) fn source_key_code(error: &fsl_eval::simulation::model::ModelKeyError
         },
         ModelKeyError::Origins(error) => match error {
             OriginError::Stopped(stop) => {
-                fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+                fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
             }
             OriginError::Allocation { .. } | OriginError::SizeOverflow => Code::ResourceExhausted,
             OriginError::Unavailable { .. } => Code::WrongSnapshot,
@@ -771,7 +774,7 @@ impl<O> ZoneCertificateRefusal<O> {
     pub fn code(&self) -> Code {
         match self {
             Self::NativeConstruction(stop) => {
-                if stop.allocation_requested.is_some() {
+                if stop.allocation_requested().is_some() {
                     Code::ResourceExhausted
                 } else {
                     Code::RuntimeInvariant
@@ -796,8 +799,8 @@ impl<O> ZoneCertificateRefusal<O> {
     }
 }
 
-impl<O> From<fsl_eval::simulation::ExpansionStop> for ZoneCertificateRefusal<O> {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+impl<O> From<fsl_eval::simulation::ExpansionFailure> for ZoneCertificateRefusal<O> {
+    fn from(stop: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::NativeConstruction(stop)
     }
 }
@@ -811,8 +814,8 @@ enum Halt<O> {
     Kernel(filament_exact::Stop),
 }
 
-impl<O> From<fsl_eval::simulation::ExpansionStop> for Halt<O> {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+impl<O> From<fsl_eval::simulation::ExpansionFailure> for Halt<O> {
+    fn from(stop: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::Refusal(stop.into())
     }
 }
@@ -820,7 +823,12 @@ impl<O> From<fsl_eval::simulation::ExpansionStop> for Halt<O> {
 impl<O> From<fsl_eval::simulation::StateKeyError> for Halt<O> {
     fn from(error: fsl_eval::simulation::StateKeyError) -> Self {
         match error {
-            fsl_eval::simulation::StateKeyError::Stopped(stop) => Self::Kernel(stop),
+            fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+                Self::from(fsl_eval::simulation::ExpansionFailure::Stopped(stop))
+            }
+            fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+                Self::from(crate::state_key_failure(failure))
+            }
             _ => Self::Refusal(ZoneCertificateRefusal::Undecided),
         }
     }
@@ -854,7 +862,7 @@ fn kernel_settled<O>(
         ))),
         Err(fsl_foundation::stop_record::NotAStop(stop)) => {
             Err(ZoneCertificateRefusal::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::from_stop(stop),
+                fsl_eval::simulation::ExpansionFailure::from_stop(stop),
             ))
         }
     }
@@ -877,10 +885,8 @@ type Step<T, O> = Result<T, Halt<O>>;
 /// The verdict of a check whose rebuilt claim automaton reached
 /// `max_automaton_states`, `limit`.
 fn automaton_stop(limit: u64) -> ZoneCertificateVerdict {
-    ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
-        limit: ModelCheckLimit::MaxAutomatonStates,
-        value: limit,
-        required: None,
+    ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+        stop: Box::new(ModelCheckLimit::MaxAutomatonStates.stop_record(limit, None)),
     })
 }
 
@@ -918,7 +924,9 @@ fn atom_halt<T, O>(
     error: fsl_eval::model_subject::AtomStop,
 ) -> Step<T, O> {
     match error {
-        fsl_eval::model_subject::AtomStop::Stopped(stop) => Err(Halt::Kernel(stop)),
+        fsl_eval::model_subject::AtomStop::Stopped(stop) => Err(Halt::from(
+            fsl_eval::simulation::ExpansionFailure::Stopped(stop),
+        )),
         error => undecided_at(exec, error),
     }
 }
@@ -939,17 +947,20 @@ fn timed_halt<O>(stop: TimedStop, exec: &(impl Settle + ?Sized)) -> Halt<O> {
     };
     match stop {
         TimedStop::MaxClocks { max_clocks } => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxClocks,
-                value: max_clocks,
-                required: None,
+            IncompleteCause::Stopped {
+                stop: Box::new(ModelCheckLimit::MaxClocks.stop_record(max_clocks, None)),
             },
         )),
         TimedStop::Expansion(stop) => match exec.poll_route() {
             Err(record) => stopped(record),
-            Ok(()) => match stop.into_kernel_stop() {
-                Ok(kernel) => Halt::Kernel(kernel),
-                Err(stop) => stop.into(),
+            Ok(()) => match stop {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    stopped(Box::new(record))
+                }
+                stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                | stop @ fsl_eval::simulation::ExpansionFailure::Fault(_) => {
+                    Halt::Refusal(ZoneCertificateRefusal::NativeConstruction(stop))
+                }
             },
         },
         TimedStop::PredicateStopped(stop) => Halt::Kernel(stop),
@@ -968,16 +979,25 @@ fn timed_halt<O>(stop: TimedStop, exec: &(impl Settle + ?Sized)) -> Halt<O> {
 /// stop as a stop, anything else undecided.
 /// An expansion that stopped on a kernel stop is that stop; any other is
 /// undecided.
-fn undecided_expansion<O>(stop: fsl_eval::simulation::ExpansionStop) -> Halt<O> {
-    match stop.into_kernel_stop() {
-        Ok(kernel) => Halt::Kernel(kernel),
-        Err(_) => Halt::Refusal(ZoneCertificateRefusal::Undecided),
+fn undecided_expansion<O>(stop: fsl_eval::simulation::ExpansionFailure) -> Halt<O> {
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(record),
+            }))
+        }
+        stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+            Halt::Refusal(ZoneCertificateRefusal::NativeConstruction(stop))
+        }
     }
 }
 
 fn not_simulated<O>(refusal: fsl_eval::simulation::NotSimulated) -> Halt<O> {
     match refusal {
-        fsl_eval::simulation::NotSimulated::Stopped(stop) => Halt::Kernel(stop),
+        fsl_eval::simulation::NotSimulated::Stopped(stop) => {
+            Halt::from(fsl_eval::simulation::ExpansionFailure::Stopped(stop))
+        }
         _ => Halt::Refusal(ZoneCertificateRefusal::Undecided),
     }
 }
@@ -1168,24 +1188,27 @@ fn package_state_graph_identity(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     claim: &CheckedStateGraphClaim,
     exec: &EvalContext<'_>,
-) -> Result<ItemIdentity, filament_exact::Stop> {
+) -> Result<ItemIdentity, fsl_eval::simulation::ExpansionFailure> {
     let Some(occurrence) = claim.occurrence() else {
         return Ok(ItemIdentity::Other);
     };
     let Some(admitted) = input.admitted_package() else {
         return Ok(ItemIdentity::Other);
     };
-    let Ok(Ok(root)) =
-        resolve_state_graph_root(admitted, occurrence, exec.bounds(), exec.builder())?
+    let Ok(Ok(root)) = resolve_state_graph_root(admitted, occurrence, exec.bounds(), exec.builder())
+        .map_err(fsl_eval::simulation::ExpansionFailure::from_stop)?
     else {
         return Ok(ItemIdentity::Other);
     };
-    let Some(form) = input.evaluator.package_state_graph_form(
+    let form = match input.evaluator.package_state_graph_form(
         root.occurrence(),
         exec.bounds(),
         exec.builder(),
-    )?
-    else {
+    ) {
+        Ok(form) => form,
+        Err(failure) => return Err(failure),
+    };
+    let Some(form) = form else {
         return Ok(ItemIdentity::Other);
     };
     let own = match fsl_semantics::source::package_state_graph_claim(
@@ -1196,7 +1219,9 @@ fn package_state_graph_identity(
         exec.builder(),
     ) {
         Ok((own, _)) => own,
-        Err(fsl_semantics::source::PackageClauseRefusal::Stopped(stop)) => return Err(stop),
+        Err(fsl_semantics::source::PackageClauseRefusal::Stopped(stop)) => {
+            return Err(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
+        }
         Err(_) => return Ok(ItemIdentity::Other),
     };
     let same_predicate =
@@ -1365,7 +1390,7 @@ fn own_item<'a>(
     package: &'a CheckedPackage,
     item: CertifiedItem<'a>,
     exec: &EvalContext<'_>,
-) -> Result<Option<CertifiedItem<'a>>, filament_exact::Stop> {
+) -> Result<Option<CertifiedItem<'a>>, fsl_eval::simulation::ExpansionFailure> {
     let absent = || Ok(None);
     Ok(Some(match item {
         CertifiedItem::Refinement {
@@ -1413,10 +1438,14 @@ fn own_item<'a>(
                     exec.builder(),
                 )
             };
-            let wanted = occurrence(claim)?;
+            let wanted = occurrence(claim).map_err(fsl_eval::simulation::ExpansionFailure::from_stop)?;
             let mut own = None;
             for candidate in package.checked().task_sets().claims() {
-                if candidate.name() == claim.name() && occurrence(candidate)? == wanted {
+                if candidate.name() == claim.name()
+                    && occurrence(candidate)
+                        .map_err(fsl_eval::simulation::ExpansionFailure::from_stop)?
+                        == wanted
+                {
                     own = Some(candidate);
                     break;
                 }
@@ -1533,7 +1562,14 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         super::subject::SubjectPackage::Source { package, .. } => {
             match own_item(package, request.item.clone(), exec) {
                 Ok(own) => own.ok_or_else(absent)?,
-                Err(stop) => return kernel_settled(stop, exec),
+                Err(fsl_eval::simulation::ExpansionFailure::Stopped(stop)) => {
+                    return Ok(ZoneCertificateVerdict::Stopped(exact_ops::stopped_cause(
+                        Box::new(stop),
+                    )))
+                }
+                Err(failure) => {
+                    return Err(ZoneCertificateRefusal::NativeConstruction(failure))
+                }
             }
         }
         super::subject::SubjectPackage::Package(_) => request.item.clone(),
@@ -1542,7 +1578,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     let own_clause = match &request.item {
         CertifiedItem::Clause { claim } => match own_clause(&request.subject.package, claim, &*exec) {
             Ok(clause) => Some(clause),
-            Err(ItemRefusal::Stopped(stop)) => return kernel_settled(stop, exec),
+            Err(ItemRefusal::Stopped(stop)) => {
+                return Ok(ZoneCertificateVerdict::Stopped(exact_ops::stopped_cause(
+                    Box::new(stop),
+                )))
+            }
             Err(_) => None,
         },
         _ => None,
@@ -1559,7 +1599,12 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         exec,
     ) {
         Ok(identity) => identity.map_err(ZoneCertificateRefusal::Fault)?,
-        Err(stop) => return kernel_settled(stop, exec),
+        Err(fsl_eval::simulation::ExpansionFailure::Stopped(stop)) => {
+            return Ok(ZoneCertificateVerdict::Stopped(exact_ops::stopped_cause(
+                Box::new(stop),
+            )))
+        }
+        Err(failure) => return Err(ZoneCertificateRefusal::NativeConstruction(failure)),
     };
     if named != recompiled || recompiled == ItemIdentity::Other {
         return Err(ZoneCertificateRefusal::IdentityMismatch {
@@ -1748,7 +1793,9 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             match claim_start(initial_count, instances) {
                 Ok(start) => start.map_err(ZoneCertificateRefusal::Vacuous)?,
                 Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
-                    return kernel_settled(stop, &*exec)
+                    return Ok(ZoneCertificateVerdict::Stopped(exact_ops::stopped_cause(
+                        Box::new(stop),
+                    )))
                 }
                 Err(refusal) => {
                     return Err(ZoneCertificateRefusal::TimedSubject(Box::new(
@@ -1820,7 +1867,9 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
             let instances = match claim_start(initial_count, over) {
                 Ok(start) => start.map_err(ZoneCertificateRefusal::Vacuous)?,
                 Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
-                    return kernel_settled(stop, &*exec)
+                    return Ok(ZoneCertificateVerdict::Stopped(exact_ops::stopped_cause(
+                        Box::new(stop),
+                    )))
                 }
                 Err(_) => return Err(ZoneCertificateRefusal::Unbounded),
             }
@@ -2385,10 +2434,14 @@ impl LivenessWork {
             .filter(|&work| work <= self.limit)
         else {
             return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ZoneMaxCheckWork,
-                    value: self.limit,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::ZoneMaxCheckWork.stop_record(
+                        self.limit,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(self.used.get()),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 },
             )));
         };
@@ -2505,10 +2558,14 @@ impl<O> Checker<'_, '_, '_, '_, O> {
         let read = self.read.get().saturating_add(count);
         if read > self.max_edges {
             return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::CertificateMaxEdges,
-                    value: self.max_edges,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::CertificateMaxEdges.stop_record(
+                        self.max_edges,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(read),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 },
             )));
         }
@@ -2531,12 +2588,10 @@ impl<O> Checker<'_, '_, '_, '_, O> {
     /// `max_certificate_edges` and `max_certificate_bytes`, before any
     /// recomputation.
     fn budgets(&self, limits: CertificateCheckLimits) -> Step<(), O> {
-        let stop = |limit, value| {
+        let stop = |limit: ModelCheckLimit, value: u64| -> Step<(), O> {
             Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit,
-                    value,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(limit.stop_record(value, None)),
                 },
             )))
         };
@@ -3132,7 +3187,7 @@ impl<O> Checker<'_, '_, '_, '_, O> {
                 let fsl_eval::model_subject::AtomStop::Stopped(stop) = *stop else {
                     return Err(fault(CheckerFault::Automaton));
                 };
-                Err(Halt::Kernel(stop))
+                Err(Halt::from(fsl_eval::simulation::ExpansionFailure::Stopped(stop)))
             }
             Read::Atom(_) => {
                 // A stopped atom read is a stop, not an undecided reading.
@@ -3444,7 +3499,12 @@ impl<O> Checker<'_, '_, '_, '_, O> {
     ) -> Step<Option<Vec<u8>>, O> {
         match self.exec.read(|ctx| system.state_key_of(state, ctx)) {
             Ok((bytes, _)) => Ok(Some(bytes)),
-            Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => Err(Halt::Kernel(stop)),
+            Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => Err(Halt::from(
+                fsl_eval::simulation::ExpansionFailure::Stopped(stop),
+            )),
+            Err(fsl_eval::simulation::StateKeyError::NotAStop(failure)) => {
+                Err(Halt::from(crate::state_key_failure(failure)))
+            }
             Err(_) => Ok(None),
         }
     }
@@ -4306,7 +4366,12 @@ impl<O> Checker<'_, '_, '_, '_, O> {
                 ctx,
             )
         }) {
-            Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => Err(Halt::Kernel(stop)),
+            Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => Err(Halt::from(
+                fsl_eval::simulation::ExpansionFailure::Stopped(stop),
+            )),
+            Err(fsl_eval::simulation::StateKeyError::NotAStop(failure)) => {
+                Err(Halt::from(crate::state_key_failure(failure)))
+            }
             matched => matched.or_else(undecided),
         }
     }
@@ -4322,21 +4387,28 @@ impl<O> Checker<'_, '_, '_, '_, O> {
     /// stop or a fault, which stops the check (V-7), never rejects it.
     fn unsound(&self, verdict: &StepVerdict) -> Step<(), O> {
         match verdict {
-            StepVerdict::NativeConstruction(stop) => Err(match stop.clone().into_kernel_stop() {
-                Ok(kernel) => Halt::Kernel(kernel),
-                Err(stop) => stop.into(),
+            StepVerdict::NativeConstruction(stop) => Err(match stop.clone() {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+                        stop: Box::new(record),
+                    }))
+                }
+                stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+                    Halt::Refusal(ZoneCertificateRefusal::NativeConstruction(stop))
+                }
             }),
             StepVerdict::Stopped(reached) => Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: reached.limit,
-                    value: reached.value,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(reached.clone()),
                 },
             ))),
             StepVerdict::Fault(_) => Err(fault(CheckerFault::RefinementStep)),
             StepVerdict::Undetermined(undetermined) => {
                 match crate::certificate::simulation::stop_of_undetermined(undetermined) {
-                    Some(stop) => Err(Halt::Kernel(stop)),
+                    Some(stop) => Err(Halt::from(
+                        fsl_eval::simulation::ExpansionFailure::Stopped(stop),
+                    )),
                     None => Ok(()),
                 }
             }

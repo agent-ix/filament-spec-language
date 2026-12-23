@@ -800,7 +800,8 @@ fn the_search_of_a_tie_is_cancellable() {
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Incomplete(IncompleteCause::Cancelled { source })) if *source == cause
+            Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{record:#?}"
     );

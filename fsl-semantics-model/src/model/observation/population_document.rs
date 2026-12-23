@@ -567,11 +567,11 @@ mod tests {
         );
         if let AdmissionOutcome::Incomplete(incomplete) = &outcome {
             assert_eq!(
-                incomplete.denial().setting(),
-                fsl_foundation::Setting::AdmissionSteps
+                incomplete.setting,
+                Some("admission.steps")
             );
-            assert_eq!(incomplete.denial().limit(), steps);
-            assert_eq!(incomplete.denial().actual(), u128::from(steps) + 1);
+            assert_eq!(incomplete.bound, Some(steps));
+            assert_eq!(incomplete.needed.map(|needed| needed.amount), Some(filament_exact::Needed::Exact(steps + 1)));
         }
         outcome
     }

@@ -43,6 +43,8 @@ pub(in super::super) enum Stop {
     Allocation,
     /// The route stopped an exact operation or a model evaluation.
     Kernel(filament_exact::Stop),
+    /// State-key construction stopped with a portable canonical record.
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// A source key primitive refused.
     SourceKey(fsl_eval::simulation::model::ModelKeyError),
     Automaton(TaskAutomatonRefusal),
@@ -59,7 +61,7 @@ impl From<filament_exact::Stop> for Stop {
 impl From<fsl_eval::simulation::model::ModelKeyError> for Stop {
     fn from(value: fsl_eval::simulation::model::ModelKeyError) -> Self {
         match value {
-            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => Self::Kernel(stop),
+            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => Self::Stopped(stop),
             other => Self::SourceKey(other),
         }
     }
@@ -69,7 +71,8 @@ impl From<fsl_eval::simulation::StateKeyError> for Stop {
     fn from(value: fsl_eval::simulation::StateKeyError) -> Self {
         match value {
             fsl_eval::simulation::StateKeyError::Encoding(error) => error.into(),
-            fsl_eval::simulation::StateKeyError::Stopped(stop) => Self::Kernel(stop),
+            fsl_eval::simulation::StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            fsl_eval::simulation::StateKeyError::NotAStop(stop) => Self::Kernel(stop.0),
         }
     }
 }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Hybrid equality against the prior derived term/formula shapes.
 use super::*;
-use ix_trace_rs::trace;
 use crate::check::test_exact::{
     copy_hybrid_formula, copy_hybrid_interval, copy_hybrid_term, exact, rational_of,
 };
+use ix_trace_rs::trace;
 
 /// What the derived `Debug` of [`HybridTerm`] and [`HybridFormula`] was: a
 /// derived mirror the hand-written text is compared with.
@@ -67,7 +67,11 @@ fn mirror_term(term: &HybridTerm) -> MirrorTerm {
         HybridTerm::Variable(index) => MirrorTerm::Variable(*index),
         HybridTerm::ActivationVariable(index) => MirrorTerm::ActivationVariable(*index),
         HybridTerm::Capture(index) => MirrorTerm::Capture(*index),
-        HybridTerm::Constant(value) => MirrorTerm::Constant(exact().copy_rational(value).expect("within the fixture limits")),
+        HybridTerm::Constant(value) => MirrorTerm::Constant(
+            exact()
+                .copy_rational(value)
+                .expect("within the fixture limits"),
+        ),
         HybridTerm::Boolean(value) => MirrorTerm::Boolean(*value),
         HybridTerm::Negate(a) => MirrorTerm::Negate(boxed(a)),
         HybridTerm::Arithmetic(op, a, b) => MirrorTerm::Arithmetic(*op, boxed(a), boxed(b)),
@@ -88,12 +92,22 @@ fn mirror_formula(formula: &HybridFormula) -> MirrorFormula {
         HybridFormula::Not(a) => MirrorFormula::Not(boxed(a)),
         HybridFormula::Logic(op, a, b) => MirrorFormula::Logic(*op, boxed(a), boxed(b)),
         HybridFormula::Always(i, a) => MirrorFormula::Always(copy_hybrid_interval(i), boxed(a)),
-        HybridFormula::Eventually(i, a) => MirrorFormula::Eventually(copy_hybrid_interval(i), boxed(a)),
-        HybridFormula::Until(i, a, b) => MirrorFormula::Until(copy_hybrid_interval(i), boxed(a), boxed(b)),
-        HybridFormula::Release(i, a, b) => MirrorFormula::Release(copy_hybrid_interval(i), boxed(a), boxed(b)),
-        HybridFormula::Historically(i, a) => MirrorFormula::Historically(copy_hybrid_interval(i), boxed(a)),
+        HybridFormula::Eventually(i, a) => {
+            MirrorFormula::Eventually(copy_hybrid_interval(i), boxed(a))
+        }
+        HybridFormula::Until(i, a, b) => {
+            MirrorFormula::Until(copy_hybrid_interval(i), boxed(a), boxed(b))
+        }
+        HybridFormula::Release(i, a, b) => {
+            MirrorFormula::Release(copy_hybrid_interval(i), boxed(a), boxed(b))
+        }
+        HybridFormula::Historically(i, a) => {
+            MirrorFormula::Historically(copy_hybrid_interval(i), boxed(a))
+        }
         HybridFormula::Once(i, a) => MirrorFormula::Once(copy_hybrid_interval(i), boxed(a)),
-        HybridFormula::Since(i, a, b) => MirrorFormula::Since(copy_hybrid_interval(i), boxed(a), boxed(b)),
+        HybridFormula::Since(i, a, b) => {
+            MirrorFormula::Since(copy_hybrid_interval(i), boxed(a), boxed(b))
+        }
         HybridFormula::Triggered(i, a, b) => {
             MirrorFormula::Triggered(copy_hybrid_interval(i), boxed(a), boxed(b))
         }

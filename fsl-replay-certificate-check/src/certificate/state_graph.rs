@@ -148,7 +148,9 @@ pub fn check_state_graph(
         Ok(system) => system,
         Err(ClosureRefusal::Admission(failure)) => match *failure {
             AdmissionFailure::Stopped(stop) => {
-                return finish(Err(stop_halt(stop)), &*exec);
+                return finish(Err(Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
+                    crate::certificate::exact_ops::stopped_cause(Box::new(stop)),
+                )))), &*exec);
             }
             failure => return Err(ClosureRefusal::Admission(Box::new(failure))),
         },
@@ -188,7 +190,15 @@ pub fn check_state_graph(
 fn stop_halt(stop: Stop) -> Halt {
     match stop {
         Stop::Cancelled { cause } => Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
-            IncompleteCause::Cancelled { source: cause },
+            IncompleteCause::Stopped {
+                stop: Box::new(
+                    fsl_foundation::stop_record::StopRecord::from_kernel(
+                        Stop::Cancelled { cause },
+                        "storage.workspace_bytes",
+                    )
+                    .expect("cancellation is a common stop record"),
+                ),
+            },
         ))),
         stop => Halt::Kernel(stop),
     }
@@ -382,7 +392,7 @@ impl Check<'_, '_, '_> {
         self.exec.bounds().poll().map_err(stop_halt)
     }
 
-    fn halt(&self, stop: &fsl_eval::simulation::ExpansionStop) -> Halt {
+    fn halt(&self, stop: &fsl_eval::simulation::ExpansionFailure) -> Halt {
         expansion_halt(stop, self.budgets, Checker::StateGraph)
     }
 

@@ -7,8 +7,8 @@ use filament_exact::{LimitKind, PhysicalStop, Stop, StorageClass};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::category_of;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::NonEmptyVec;
-use ix_trace_rs::implements;
 
 /// One expanded state's successors and findings, as a `TransitionSystem`
 /// returns them. The engine orders `successors` itself (FR-101-AC-1) and
@@ -21,120 +21,167 @@ pub struct Expansion<T, S, F> {
     pub findings: Vec<F>,
 }
 
-/// A `TransitionSystem` could not expand a state: exploration ends with
-/// `Outcome::Stopped` and sampling with `StopReason::Stopped` at that state
-/// (FR-101-AC-12, FR-101-AC-14).
-///
-/// A stop a kernel operation raised keeps that kernel [`Stop`] in `kernel`, so
-/// every caller that turns the expansion stop into its own failure can report
-/// it as the stop it is, never as a fault or a verdict.
+/// Why a transition system could not expand a state.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExpansionStop {
-    /// Why the expansion stopped, e.g.
-    /// `resource_exhausted`/`insufficient-next-charge`.
-    pub cause: CatalogCode,
-    /// The caller-raisable budget the expansion ran out of, when one did:
-    /// a model check names it in its stopped outcome (FR-126).
-    pub limit: Option<ExpansionLimit>,
-    /// Bytes of the original physically refused native allocation, if any.
-    /// This is measured failure data, never a configured bound or counter.
-    pub allocation_requested: Option<usize>,
-    /// The kernel stop the expansion stopped with, when a kernel operation
-    /// raised it. `cause`, `limit` and `allocation_requested` are derived from
-    /// it; this keeps the stop itself.
-    pub kernel: Option<Box<Stop>>,
+pub enum ExpansionFailure {
+    /// A caller bound, deadline or cancellation stopped expansion.
+    Stopped(StopRecord),
+    /// An ordinary native allocation failed, with its measured byte request.
+    Allocation { requested_bytes: usize },
+    /// A semantic or physical invariant fault stopped expansion.
+    Fault(CatalogCode),
 }
 
-impl From<Stop> for ExpansionStop {
-    /// See [`ExpansionStop::from_stop`].
+impl From<Stop> for ExpansionFailure {
+    /// See [`ExpansionFailure::from_stop`].
     fn from(stop: Stop) -> Self {
         Self::from_stop(stop)
     }
 }
 
-impl ExpansionStop {
-    /// The original ordinary physical failure as the shared admission record.
-    /// No configured limit, allowance or verdict counter is introduced.
-    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
-    pub fn allocation_record(&self) -> Option<fsl_semantics::model::observation::AdmissionRecord> {
-        self.allocation_requested
-            .map(fsl_semantics::model::observation::allocation_failed_record)
+impl From<StopRecord> for ExpansionFailure {
+    fn from(record: StopRecord) -> Self {
+        Self::Stopped(record)
+    }
+}
+
+impl ExpansionFailure {
+    /// A semantic or physical invariant fault.
+    pub const fn fault(code: CatalogCode) -> Self {
+        Self::Fault(code)
     }
 
-    /// Preserve an original physical allocation failure without a limit.
-    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
-    pub const fn allocation(requested: usize) -> Self {
-        Self {
-            cause: fsl_foundation::diagnostic::ALLOCATION_FAILED,
-            limit: None,
-            allocation_requested: Some(requested),
-            kernel: None,
+    /// Preserve a native allocation failure and its measured request.
+    pub const fn allocation(requested_bytes: usize) -> Self {
+        Self::Allocation { requested_bytes }
+    }
+
+    /// Preserve the native allocation request in the shared admission record.
+    pub fn allocation_record(&self) -> Option<fsl_semantics::model::observation::AdmissionRecord> {
+        match self {
+            Self::Allocation { requested_bytes } => Some(
+                fsl_semantics::model::observation::allocation_failed_record(*requested_bytes),
+            ),
+            _ => None,
         }
     }
 
-    /// The expansion stop a kernel stop ends an evaluation with, carrying the
-    /// stop itself. A cancellation or deadline is the run's `cancelled`
-    /// cause, never a verdict; a value limit or live storage bound names what
-    /// ran out; a physical allocation failure keeps its measured size; a
-    /// semantic stop has the broken-invariant cause, and its carried stop is
-    /// still reported as a stop.
+    /// The native allocation request, only for the allocation outcome.
+    #[must_use]
+    pub const fn allocation_requested(&self) -> Option<usize> {
+        match self {
+            Self::Allocation { requested_bytes } => Some(*requested_bytes),
+            Self::Stopped(_) | Self::Fault(_) => None,
+        }
+    }
+
+    /// The named search or value/storage bound, derived from the canonical
+    /// FR-286 record.
+    #[must_use]
+    pub fn limit(&self) -> Option<ExpansionLimit> {
+        let Self::Stopped(record) = self else {
+            return None;
+        };
+        let setting = record.setting?;
+        if setting == "expansion.max_candidates" {
+            return Some(ExpansionLimit::MaxCandidates);
+        }
+        if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit {
+            let kinds = [
+                LimitKind::IntegerBits,
+                LimitKind::DecimalDigits,
+                LimitKind::ScaleExpansion,
+                LimitKind::TextInputBytes,
+                LimitKind::TextScalars,
+                LimitKind::NormalizedScalars,
+                LimitKind::UnitEdges,
+                LimitKind::ValueOccurrences,
+                LimitKind::LiveOccurrences,
+            ];
+            return kinds
+                .into_iter()
+                .find(|kind| fsl_foundation::stop_record::limit_setting(*kind) == setting)
+                .map(ExpansionLimit::ValueLimit);
+        }
+        if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit {
+            let classes = [
+                StorageClass::Workspace,
+                StorageClass::Builder,
+                StorageClass::Pending,
+                StorageClass::Retained,
+                StorageClass::Cache,
+            ];
+            return classes
+                .into_iter()
+                .find(|class| storage_limit_name(*class) == setting)
+                .map(ExpansionLimit::Storage);
+        }
+        None
+    }
+
+    /// Classify a kernel stop without duplicating its public diagnostics.
     #[must_use]
     pub fn from_stop(stop: Stop) -> Self {
-        let derived = match &stop {
-            Stop::Cancelled { .. } => super::explore::CANCELLED_STOP,
-            Stop::ValueLimit { limit, .. } => Self {
-                cause: super::model::EXHAUSTED,
-                limit: Some(ExpansionLimit::ValueLimit(*limit)),
-                allocation_requested: None,
-                kernel: None,
-            },
-            Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => Self {
-                cause: super::model::EXHAUSTED,
-                limit: Some(ExpansionLimit::Storage(*class)),
-                allocation_requested: None,
-                kernel: None,
-            },
-            Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
-                Self::allocation(*requested_bytes)
+        if matches!(&stop, Stop::Physical(PhysicalStop::Capacity { .. })) {
+            return Self::Allocation {
+                requested_bytes: usize::MAX,
+            };
+        }
+        let setting = match &stop {
+            Stop::ValueLimit { limit, .. } => fsl_foundation::stop_record::limit_setting(*limit),
+            Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => {
+                storage_limit_name(*class)
             }
-            Stop::Physical(PhysicalStop::Capacity { .. }) => Self::allocation(usize::MAX),
-            Stop::Semantic(_) => Self {
-                cause: super::model::BROKEN,
-                limit: None,
-                allocation_requested: None,
-                kernel: None,
-            },
+            _ => fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
         };
-        Self {
-            kernel: Some(Box::new(stop)),
-            ..derived
+        match StopRecord::from_kernel(stop, setting) {
+            Ok(record) => Self::Stopped(record),
+            Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(
+                PhysicalStop::Allocation { requested_bytes },
+            ))) => Self::Allocation { requested_bytes },
+            Err(_) => Self::Fault(super::model::BROKEN),
         }
     }
 
-    /// The kernel stop this expansion stop carries, if a kernel operation
-    /// raised it.
-    #[must_use]
-    pub fn kernel_stop(&self) -> Option<&Stop> {
-        self.kernel.as_deref()
-    }
-
-    /// The carried kernel stop, or this expansion stop when it carries none.
-    ///
-    /// # Errors
-    ///
-    /// Returns `self` unchanged when no kernel stop is carried.
-    pub fn into_kernel_stop(self) -> Result<Stop, Self> {
-        match self.kernel {
-            Some(stop) => Ok(*stop),
-            None => Err(self),
+    pub fn stop_record(&self) -> Option<&StopRecord> {
+        match self {
+            Self::Stopped(record) => Some(record),
+            Self::Allocation { .. } | Self::Fault(_) => None,
         }
     }
 
-    /// Whether an invariant of the system broke (ADR-013 O-17
-    /// `internal-failure`), rather than a budget or input stopping it. A
-    /// carried kernel stop is a stop, never an internal failure.
+    pub fn catalog_code(&self) -> CatalogCode {
+        match self {
+            Self::Stopped(record) => match record.cause {
+                fsl_foundation::stop_record::StopCause::ValueLimit => {
+                    CatalogCode::new("resource_exhausted", "value-limit")
+                }
+                fsl_foundation::stop_record::StopCause::StorageLimit => {
+                    CatalogCode::new("resource_exhausted", "storage-limit")
+                }
+                fsl_foundation::stop_record::StopCause::SearchLimit => {
+                    CatalogCode::new("resource_exhausted", "search-limit")
+                }
+                fsl_foundation::stop_record::StopCause::LiveFrames => {
+                    CatalogCode::new("resource_exhausted", "live-frames")
+                }
+                fsl_foundation::stop_record::StopCause::InputLimit => {
+                    CatalogCode::new("resource_exhausted", "input-limit")
+                }
+                fsl_foundation::stop_record::StopCause::Deadline => {
+                    CatalogCode::new("cancelled", "deadline")
+                }
+                fsl_foundation::stop_record::StopCause::Cancelled => {
+                    CatalogCode::new("cancelled", "cancelled")
+                }
+            },
+            Self::Allocation { .. } => fsl_foundation::diagnostic::ALLOCATION_FAILED,
+            Self::Fault(code) => *code,
+        }
+    }
+
     pub fn is_internal_failure(&self) -> bool {
-        self.kernel.is_none() && category_of(&self.cause) == Some(Category::InternalFailure)
+        matches!(self, Self::Fault(code) if category_of(code) == Some(Category::InternalFailure))
     }
 }
 

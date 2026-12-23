@@ -513,12 +513,9 @@ fn padding_edges_are_charged_against_the_edge_limit() {
     assert!(matches!(
         check(&rpc, &padded, limits),
         Ok(ZoneCertificateVerdict::Stopped(
-            fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::CertificateMaxEdges,
-                value,
-                required: None,
-            }
-        )) if value == own
+            fsl_replay::IncompleteCause::Stopped { stop }
+        )) if stop.setting == Some(fsl_replay::ModelCheckLimit::CertificateMaxEdges.setting())
+            && stop.bound == Some(own)
     ));
 }
 
@@ -560,16 +557,12 @@ fn the_liveness_checker_enforces_its_own_edge_limit_and_deadline() {
         ZoneCertificateVerdict::Accepted
     ));
     let stopped = check(short, &Cancel::new());
-    let ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
-        limit,
-        value,
-        required: None,
-    }) = stopped
+    let ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop }) = stopped
     else {
         panic!("expected the independent edge stop, got {stopped:?}");
     };
-    assert_eq!(limit, ModelCheckLimit::CertificateMaxEdges);
-    assert_eq!(value, 1);
+    assert_eq!(stop.setting, Some(ModelCheckLimit::CertificateMaxEdges.setting()));
+    assert_eq!(stop.bound, Some(1));
 
     let fixture = FixtureContext::new().with_deadline();
     let deadline = fixture.bounds().cancel();

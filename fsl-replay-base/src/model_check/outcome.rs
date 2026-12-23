@@ -7,7 +7,6 @@ use crate::proof_result::proof_certificate::Component;
 use crate::proof_result::proof_certificate::ProofCertificate;
 use crate::proof_result::{InconclusiveCause, InstanceBound, MemoryBound, SymmetryBrokenCause};
 use crate::result::terminal_data::IncompleteCause;
-use crate::result::terminal_data::ReachedLimit;
 use crate::shared_wire::{state_key_text, StateLocus, TransitionIdentity};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::{CopyGroup, HyperForm};
@@ -16,6 +15,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::TimedVacuity;
 use fsl_eval::simulation::protocol::WeakAccessShape;
 use fsl_eval::simulation::{StateKey, SubjectTransition, SymmetryClass};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::ReductionKind;
 use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
@@ -310,23 +310,28 @@ pub enum ModelCheckOutcome<T: SubjectTransition = ModelTransition> {
         /// The run's counts.
         stats: RunStats,
     },
+    /// The run stopped before it could decide because the semantic family
+    /// itself was incomplete, without a size, search, deadline or
+    /// cancellation stop record.
+    Incomplete {
+        /// Why the semantic result could not be established.
+        cause: IncompleteCause,
+        /// The run's counts.
+        stats: RunStats,
+    },
     /// A run budget or cancellation stopped the run before it completed its
     /// method (V-7).
     Stopped {
-        /// `ResourceExhausted` for a limit, `Cancelled` for a cancellation.
-        cause: IncompleteCause,
-        /// The limit reached; `None` for a cancellation.
-        limit: Option<ReachedLimit>,
+        /// The named bound, deadline or cancellation that stopped the run.
+        stop: StopRecord,
         /// The run's counts.
         stats: RunStats,
     },
     /// A stopped run whose original cause is already retained by the
     /// request owner for sharing with sibling graph instances.
     StoppedShared {
-        /// The original cause in request-admitted shared storage.
-        cause: crate::proof_result::SharedOutput<IncompleteCause>,
-        /// The limit reached; `None` for cancellation or an unnamed stop.
-        limit: Option<ReachedLimit>,
+        /// The original stop record in request-admitted shared storage.
+        stop: crate::proof_result::SharedOutput<StopRecord>,
         /// The run's counts.
         stats: RunStats,
     },
@@ -347,6 +352,7 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
             | Self::RefutedIgnoringConstraints { stats }
             | Self::BoundReached { stats, .. }
             | Self::Undecided { stats, .. }
+            | Self::Incomplete { stats, .. }
             | Self::Stopped { stats, .. }
             | Self::StoppedShared { stats, .. } => *stats,
         }
@@ -368,6 +374,7 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
             | Self::RefutedIgnoringConstraints { stats: slot }
             | Self::BoundReached { stats: slot, .. }
             | Self::Undecided { stats: slot, .. }
+            | Self::Incomplete { stats: slot, .. }
             | Self::Stopped { stats: slot, .. }
             | Self::StoppedShared { stats: slot, .. } => *slot = stats,
         }

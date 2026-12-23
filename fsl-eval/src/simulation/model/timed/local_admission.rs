@@ -7,10 +7,10 @@ use std::mem::size_of;
 use ix_trace_rs::implements;
 
 use super::super::key_budget::{KeyPolicy, ModelKeyError};
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 
 #[implements("FR-204-AC-45")]
-pub(super) fn visit(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
+pub(super) fn visit(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionFailure> {
     if let Some(policy) = policy {
         policy.poll()?;
     }
@@ -18,7 +18,7 @@ pub(super) fn visit(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop>
 }
 
 #[implements("FR-204-AC-45")]
-pub(super) fn admit(policy: Option<&dyn KeyPolicy>, bytes: usize) -> Result<(), ExpansionStop> {
+pub(super) fn admit(policy: Option<&dyn KeyPolicy>, bytes: usize) -> Result<(), ExpansionFailure> {
     if let Some(policy) = policy {
         if bytes == usize::MAX {
             return Err(policy.fail(ModelKeyError::SizeOverflow));
@@ -36,18 +36,18 @@ pub(super) fn component<'v>(
     value: &'v filament_exact::Value,
     name: &str,
     policy: &dyn KeyPolicy,
-) -> Result<Option<&'v filament_exact::Value>, ExpansionStop> {
+) -> Result<Option<&'v filament_exact::Value>, ExpansionFailure> {
     policy.poll()?;
     typing
         .component(value, name, policy.bounds(), policy.storage())
-        .map_err(|stop| policy.fail(ModelKeyError::Stopped(stop)))
+        .map_err(|stop| policy.fail(ModelKeyError::from(stop)))
 }
 
 #[implements("FR-204-AC-45")]
 pub(super) fn text_copy(
     value: &str,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<String, ExpansionStop> {
+) -> Result<String, ExpansionFailure> {
     let bytes = super::super::key_budget::copy_bytes(policy, value.as_bytes())?;
     // The source was UTF-8; copying it cannot introduce an invalid byte.
     String::from_utf8(bytes).map_err(|_| super::super::walk::stop(super::super::BROKEN))
@@ -57,7 +57,7 @@ pub(super) fn text_copy(
 pub(in crate::simulation::model) fn map_entry<K, V>(
     policy: Option<&dyn KeyPolicy>,
     _previous: usize,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     // One complete tree node per entry, from the existing map owner. Admission
     // precedes insertion; prior entries' storage remains paid by the caller.
     let bytes = super::super::retained::map::<K, V>(1)
@@ -71,11 +71,11 @@ pub(in crate::simulation::model) fn map_entry<K, V>(
 pub(super) fn formatted(
     args: fmt::Arguments<'_>,
     policy: Option<&dyn KeyPolicy>,
-) -> Result<String, ExpansionStop> {
+) -> Result<String, ExpansionFailure> {
     struct Output<'p> {
         text: String,
         policy: Option<&'p dyn KeyPolicy>,
-        refused: Option<ExpansionStop>,
+        refused: Option<ExpansionFailure>,
     }
     impl Write for Output<'_> {
         fn write_str(&mut self, text: &str) -> fmt::Result {

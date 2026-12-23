@@ -35,8 +35,8 @@ use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
-use ix_trace_rs::trace;
 use ix_trace_rs::implements;
+use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 const PACKAGE: &str = "test/tso-certificate";
@@ -80,7 +80,7 @@ impl RewardEvaluator for ZeroReward {
         _arguments: Vec<Value>,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::Stop> {
+    ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::StopRecord> {
         Ok(Ok(Value::Integer(filament_exact::Integer::from(0_i64))))
     }
 }
@@ -551,11 +551,9 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
     );
 
     let subject = documents.subject(&package, &selection);
-    let model = fsl_eval::simulation::model::ModelSystem::new(
-        subject.model.simulation.clone(),
-        &mut ctx,
-    )
-    .expect("the subject model admits");
+    let model =
+        fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone(), &mut ctx)
+            .expect("the subject model admits");
     let system = ProtocolSystem::new(model, &subject, Tso::new(4), &mut ctx).expect("TSO builds");
     let memory: Vec<_> = system
         .fairness_set(clause(&package).fairness())
@@ -609,11 +607,9 @@ fn tso_component_certificate_names_the_exact_unfair_classes() {
     );
 
     let subject = documents.subject(&package, &selection);
-    let model = fsl_eval::simulation::model::ModelSystem::new(
-        subject.model.simulation.clone(),
-        &mut ctx,
-    )
-    .expect("the subject model admits");
+    let model =
+        fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone(), &mut ctx)
+            .expect("the subject model admits");
     let system = ProtocolSystem::new(model, &subject, Tso::new(4), &mut ctx).expect("TSO builds");
     let resolved = system
         .fairness_set(clause(&package).fairness())
@@ -769,13 +765,10 @@ fn tso_component_certificate_names_the_exact_unfair_classes() {
 
     let assert_witness_fails = |mutated| {
         let mut ctx = fixture_context(&fixture);
-        let TemporalCertificateCheck::Rejected(rejection) = check_protocol_components(
-            &request,
-            &mutated,
-            &ModelCheckLimits::default(),
-            &mut ctx,
-        )
-        .expect("a well-shaped mutation is checked") else {
+        let TemporalCertificateCheck::Rejected(rejection) =
+            check_protocol_components(&request, &mutated, &ModelCheckLimits::default(), &mut ctx)
+                .expect("a well-shaped mutation is checked")
+        else {
             panic!("the substituted component witness must fail");
         };
         assert_eq!(rejection.rule, CertificateRule::WitnessFails);

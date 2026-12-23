@@ -117,7 +117,6 @@ fn assert_same_bound_model(actual: &ModelCheckRecord, expected: &ModelCheckRecor
     assert_eq!(actual.method(), expected.method());
     assert_eq!(actual.depth(), expected.depth());
     assert_eq!(actual.limits(), expected.limits());
-    assert_eq!(actual.limit_reached(), expected.limit_reached());
     assert!(actual.counterexample().is_none());
     assert!(expected.counterexample().is_none());
     assert!(actual.hints().is_empty());
@@ -339,7 +338,6 @@ fn projected_record_capabilities_and_absence_are_preserved() {
     assert_eq!(recovered.method(), expected.method());
     assert_eq!(recovered.depth(), expected.depth());
     assert_eq!(recovered.limits(), expected.limits());
-    assert_eq!(recovered.limit_reached(), expected.limit_reached());
     let bound_depth = |value: &crate::TerminalValue| match value {
         crate::TerminalValue::Inconclusive(crate::InconclusiveCause::BoundReached { depth }) => {
             Some(*depth)

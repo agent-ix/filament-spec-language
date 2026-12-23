@@ -13,6 +13,7 @@ use fsl_eval::hyper::{
     MatchIncomplete, MatchPart, MatchReading, ParameterBinding, StepLabel, StepMatch,
 };
 use fsl_eval::simulation::model::{verdict, ClauseEvaluationVerdict, ClauseOutcome};
+use fsl_eval::value::stop::from_stop as outcome_from_stop;
 use ix_trace_rs::implements;
 
 pub(crate) struct MatchReader<'r, 'p> {
@@ -125,8 +126,50 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                         "step-predicate-label-of-a-trace",
                     )));
                 };
-                let decoded = step_value::slot_value(read, label, ctx.bounds(), ctx.builder())
-                    .map_err(|stop| MatchIncomplete { conjunct, stop })?;
+                let decoded = match step_value::slot_value(read, label, ctx.bounds(), ctx.builder())
+                {
+                    Ok(decoded) => decoded,
+                    Err(stop) => match ctx.portable_stop(stop, None) {
+                        Ok(stop) => return Err(MatchIncomplete {
+                            conjunct,
+                            stop: *stop,
+                        }),
+                        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                            return Ok(MatchReading::Refused {
+                                conjunct,
+                                outcome: match outcome_from_stop::<()>(Err(stop)) {
+                                    filament_exact::Outcome::Stopped(
+                                        filament_exact::Stop::Semantic(
+                                            filament_exact::SemanticStop::Undefined(undefined),
+                                        ),
+                                    ) => ClauseOutcome::KernelUndefined(undefined),
+                                    filament_exact::Outcome::Stopped(
+                                        filament_exact::Stop::Semantic(
+                                            filament_exact::SemanticStop::Refused(refusal),
+                                        ),
+                                    ) => ClauseOutcome::KernelRefused(refusal),
+                                    filament_exact::Outcome::Stopped(
+                                        filament_exact::Stop::Physical(
+                                            filament_exact::PhysicalStop::Allocation {
+                                                requested_bytes,
+                                            },
+                                        ),
+                                    ) => ClauseOutcome::Allocation {
+                                        requested: requested_bytes,
+                                        location: None,
+                                    },
+                                    filament_exact::Outcome::Stopped(_) => {
+                                        return Ok(MatchReading::Fault(InternalFault::new(
+                                            "hyper-match",
+                                            "a-non-stop-is-not-classified",
+                                        )))
+                                    }
+                                    filament_exact::Outcome::Completed(()) => unreachable!(),
+                                },
+                            });
+                        }
+                    },
+                };
                 let Some(value) = decoded else {
                     return Ok(MatchReading::Fault(InternalFault::new(
                         "S6a",

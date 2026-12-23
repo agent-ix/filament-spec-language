@@ -1106,15 +1106,16 @@ fn clock_size_reports_the_original_cancellation_at_the_shape_lookup() {
             IdentityLimits::default(),
             &mut cancelled,
         );
-        let cause = match &interrupted {
-            Err(ModelKeyError::Stopped(Stop::Cancelled { cause })) => Some(*cause),
-            Ok(Err(TimedStop::Expansion(stop))) => match stop.kernel_stop() {
-                Some(Stop::Cancelled { cause }) => Some(*cause),
-                _ => None,
-            },
-            _ => None,
+        let stopped = match &interrupted {
+            Err(ModelKeyError::Stopped(record)) => {
+                record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+            }
+            Ok(Err(TimedStop::Expansion(stop))) => stop.stop_record().is_some_and(|record| {
+                record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+            }),
+            _ => false,
         };
-        assert_eq!(cause, Some(CancelCause::Requested), "{interrupted:?}");
+        assert!(stopped, "{interrupted:?}");
     });
 }
 

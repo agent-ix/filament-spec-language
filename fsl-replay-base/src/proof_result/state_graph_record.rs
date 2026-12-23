@@ -9,7 +9,7 @@ use fsl_eval::temporal::UndefinedCause;
 use ix_trace_rs::implements;
 
 use crate::result::terminal_data::IncompleteCause;
-use crate::result::terminal_data::ReachedLimit;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use super::{RetainedOutput, SharedOutput};
 
 /// How an exploration ended (FR-167).
@@ -18,19 +18,18 @@ pub enum RunEnd {
     /// The frontier emptied.
     Completed,
     /// A limit or a cancellation stopped the run.
-    Stopped {
-        /// `ResourceExhausted` for a limit, `Cancelled` for a cancellation.
-        cause: IncompleteCause,
-        /// The limit reached; `None` for a cancellation or a stop no named
-        /// limit caused.
-        limit: Option<ReachedLimit>,
-    },
+    Stopped(StopRecord),
+    /// A semantic incomplete result that did not stop on a common bound.
+    Incomplete(IncompleteCause),
     /// The same original stop retained by sibling instances and terminal rows.
     StoppedShared {
-        /// The original cause in request-admitted storage.
+        /// The original stop record in request-admitted storage.
+        stop: SharedOutput<StopRecord>,
+    },
+    /// The same semantic incomplete result retained by sibling instances.
+    IncompleteShared {
+        /// The original semantic cause in request-admitted storage.
         cause: SharedOutput<IncompleteCause>,
-        /// The limit reached, if the stop names one.
-        limit: Option<ReachedLimit>,
     },
 }
 
@@ -50,26 +49,32 @@ impl RunEnd {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, (Self, Stop)> {
-        let Self::Stopped { cause, limit } = self else {
-            return Ok(self);
-        };
-        let retained = if matches!(
-            &cause,
-            IncompleteCause::Cancelled { source }
-                if bounds.cancel().cause() == Some(*source)
-        ) {
-            RetainedOutput::admit_observed_stop(cause, storage)
-        } else {
-            RetainedOutput::admit(cause, bounds, storage)
-        };
-        retained
-            .map(|cause| Self::StoppedShared { cause, limit })
-            .map_err(|(cause, stop)| (Self::Stopped { cause, limit }, stop))
+        match self {
+            Self::Stopped(stop) => {
+                let observed = bounds
+                    .cancel()
+                    .cause()
+                    .is_some_and(|cause| stop.cause == StopCause::from(cause));
+                let retained = if observed {
+                    RetainedOutput::admit_observed_stop(stop, storage)
+                } else {
+                    RetainedOutput::admit(stop, bounds, storage)
+                };
+                retained
+                    .map(|stop| Self::StoppedShared { stop })
+                    .map_err(|(stop, failure)| (Self::Stopped(stop), failure))
+            }
+            Self::Incomplete(cause) => RetainedOutput::admit(cause, bounds, storage)
+                .map(|cause| Self::IncompleteShared { cause })
+                .map_err(|(cause, failure)| (Self::Incomplete(cause), failure)),
+            end => Ok(end),
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn shared_stop_bytes() -> usize {
-        super::shared_storage_bytes::<RetainedOutput<IncompleteCause>>()
+        super::shared_storage_bytes::<RetainedOutput<StopRecord>>()
+            .max(super::shared_storage_bytes::<RetainedOutput<IncompleteCause>>())
     }
 
 }

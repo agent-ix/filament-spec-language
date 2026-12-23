@@ -22,7 +22,7 @@ use crate::hyper::seam::{
 };
 use crate::model_subject::AtomStop;
 use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
-use crate::simulation::{ExpansionStop, TransitionSystem};
+use crate::simulation::{ExpansionFailure, TransitionSystem};
 use crate::temporal::{AtomReading, UndefinedCause};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
@@ -113,7 +113,7 @@ impl<'r, 's> Joint<'r, 's> {
 
     /// Record why the run stops, keeping the first reason, and return the stop
     /// the exploration engine takes.
-    pub(super) fn record(&self, halt: HyperProductHalt) -> ExpansionStop {
+    pub(super) fn record(&self, halt: HyperProductHalt) -> ExpansionFailure {
         let mut slot = self.halt.borrow_mut();
         if slot.is_none() {
             *slot = Some(halt);
@@ -121,10 +121,13 @@ impl<'r, 's> Joint<'r, 's> {
         if let Some(HyperProductHalt::Encoding(EncodingRefusal::Allocation { requested })) =
             slot.as_ref()
         {
-            return ExpansionStop::allocation(*requested);
+            return ExpansionFailure::allocation(*requested);
         }
         if let Some(HyperProductHalt::Atom(AtomStop::Unobservable(stop))) = slot.as_ref() {
-            if stop.allocation_requested.is_some() || stop.kernel.is_some() {
+            if matches!(
+                stop,
+                ExpansionFailure::Allocation { .. } | ExpansionFailure::Stopped(_)
+            ) {
                 return stop.clone();
             }
         }
@@ -134,21 +137,19 @@ impl<'r, 's> Joint<'r, 's> {
             }
         }
         if let Some(HyperProductHalt::Expansion { stop, .. }) = slot.as_ref() {
-            if stop.allocation_requested.is_some() || stop.kernel.is_some() {
+            if matches!(
+                stop,
+                ExpansionFailure::Allocation { .. } | ExpansionFailure::Stopped(_)
+            ) {
                 return stop.clone();
             }
         }
-        ExpansionStop {
-            allocation_requested: None,
-            cause: STOPPED,
-            limit: None,
-            kernel: None,
-        }
+        ExpansionFailure::Fault(STOPPED)
     }
 
     /// Whether `ctx`'s bounds still admit work; a stop is recorded and
     /// carried.
-    pub(super) fn poll(&self, ctx: &EvalContext<'_>) -> Result<(), ExpansionStop> {
+    pub(super) fn poll(&self, ctx: &EvalContext<'_>) -> Result<(), ExpansionFailure> {
         ctx.bounds()
             .poll()
             .map_err(|stop| self.record(HyperProductHalt::from(stop)))
@@ -159,11 +160,12 @@ impl<'r, 's> Joint<'r, 's> {
         &self,
         components: &[ModelSimState],
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<crate::simulation::StateKey>, ExpansionStop> {
+    ) -> Result<Vec<crate::simulation::StateKey>, ExpansionFailure> {
         self.systems
             .iter()
             .zip(components)
-            .map(|(system, state)| {
+            .enumerate()
+            .map(|(component, (system, state))| {
                 let keyed = system.state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -179,6 +181,12 @@ impl<'r, 's> Joint<'r, 's> {
                             crate::simulation::StateKeyError::Stopped(stop) => {
                                 HyperProductHalt::from(stop)
                             }
+                            crate::simulation::StateKeyError::NotAStop(stop) => {
+                                HyperProductHalt::Expansion {
+                                    component,
+                                    stop: crate::simulation::ExpansionFailure::from_stop(stop.0),
+                                }
+                            }
                         })
                     })
             })
@@ -192,7 +200,7 @@ impl<'r, 's> Joint<'r, 's> {
         &self,
         components: &[ModelSimState],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Reading, ExpansionStop> {
+    ) -> Result<Reading, ExpansionFailure> {
         let state_keys = self.state_keys(components, ctx)?;
         if let Some(known) = self.readings.borrow().get(&state_keys) {
             return Ok(known.clone());
@@ -240,7 +248,7 @@ impl<'r, 's> Joint<'r, 's> {
         &self,
         step: &HyperTransition,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Matched, ExpansionStop> {
+    ) -> Result<Matched, ExpansionFailure> {
         let Some(matcher) = self.seams.universal else {
             return Ok(Matched::Holds);
         };
@@ -256,7 +264,7 @@ impl<'r, 's> Joint<'r, 's> {
         &self,
         step: &HyperTransition,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Matched, ExpansionStop> {
+    ) -> Result<Matched, ExpansionFailure> {
         let Some(matcher) = self.seams.existential else {
             return Ok(Matched::Holds);
         };
@@ -271,7 +279,7 @@ impl<'r, 's> Joint<'r, 's> {
     fn read(
         &self,
         reading: Result<MatchReading, MatchIncomplete>,
-    ) -> Result<Matched, ExpansionStop> {
+    ) -> Result<Matched, ExpansionFailure> {
         Ok(match reading {
             Ok(MatchReading::Holds) => Matched::Holds,
             Ok(MatchReading::Fails) => Matched::Fails,
@@ -289,16 +297,20 @@ impl<'r, 's> Joint<'r, 's> {
                     self.record(HyperProductHalt::Atom(AtomStop::Refused(Box::new(outcome))))
                 )
             }
-            Err(MatchIncomplete {
-                stop: stop @ Stop::Cancelled { .. },
-                ..
-            }) => return Err(self.record(HyperProductHalt::from(stop))),
+            Err(MatchIncomplete { stop, .. })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+            {
+                return Err(self.record(HyperProductHalt::from(stop)))
+            }
             Ok(MatchReading::Refused { .. }) | Err(_) => Matched::Refused,
         })
     }
 
     /// The labels `μ` reads for `step`, which moves every component.
-    fn labels<'a>(&self, step: &'a HyperTransition) -> Result<Vec<StepLabel<'a>>, ExpansionStop> {
+    fn labels<'a>(
+        &self,
+        step: &'a HyperTransition,
+    ) -> Result<Vec<StepLabel<'a>>, ExpansionFailure> {
         step.labels().ok_or_else(|| {
             self.record(HyperProductHalt::Fault(InternalFault::new(
                 "hyper-product",
@@ -314,7 +326,7 @@ impl<'r, 's> Joint<'r, 's> {
         component: usize,
         model: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Stepping, ExpansionStop> {
+    ) -> Result<Stepping, ExpansionFailure> {
         let system = self.systems.get(component).ok_or_else(|| {
             self.record(HyperProductHalt::Fault(InternalFault::new(
                 "hyper-product",
@@ -341,7 +353,7 @@ impl<'r, 's> Joint<'r, 's> {
             .collect();
         super::pollable_sort_by(
             &mut enabled,
-            |left, right| Ok::<_, ExpansionStop>(left.cmp(right)),
+            |left, right| Ok::<_, ExpansionFailure>(left.cmp(right)),
             || self.poll(ctx),
         )?;
         let mut distinct = Vec::with_capacity(enabled.len());
@@ -375,7 +387,7 @@ impl<'r, 's> Joint<'r, 's> {
         &self,
         options: &[Options],
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<(HyperTransition, Vec<ModelSimState>)>, ExpansionStop> {
+    ) -> Result<Vec<(HyperTransition, Vec<ModelSimState>)>, ExpansionFailure> {
         let mut candidates: Vec<(Vec<u8>, HyperTransition, Vec<ModelSimState>)> = Vec::new();
         for choice in cartesian(options) {
             self.poll(ctx)?;
@@ -387,7 +399,7 @@ impl<'r, 's> Joint<'r, 's> {
         }
         super::pollable_sort_by(
             &mut candidates,
-            |left, right| Ok::<_, ExpansionStop>(left.0.cmp(&right.0)),
+            |left, right| Ok::<_, ExpansionFailure>(left.0.cmp(&right.0)),
             || self.poll(ctx),
         )?;
         self.poll(ctx)?;
@@ -400,7 +412,7 @@ impl<'r, 's> Joint<'r, 's> {
     }
 
     /// The canonical encoding that orders a joint step among its siblings.
-    fn order(&self, step: &HyperTransition) -> Result<Vec<u8>, ExpansionStop> {
+    fn order(&self, step: &HyperTransition) -> Result<Vec<u8>, ExpansionFailure> {
         let identity = IdentityLimits::default();
         filament_canonical::to_vec(step, filament_canonical::Limits::new(identity.input_bytes))
             .map_err(|error| {

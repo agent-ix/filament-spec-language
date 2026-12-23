@@ -21,7 +21,7 @@ use fsl_eval::simulation::model::{
 /// Every state `stream` generates under a fresh test route, in order.
 fn generated_states(
     mut stream: fsl_eval::simulation::model::GeneratedInitial<'_, '_>,
-) -> Vec<Result<fsl_eval::simulation::model::ModelSimState, fsl_eval::simulation::ExpansionStop>> {
+) -> Vec<Result<fsl_eval::simulation::model::ModelSimState, fsl_eval::simulation::ExpansionFailure>> {
     let bounds = route::bounds();
     let ctx = route::root(&bounds);
     std::iter::from_fn(|| stream.pull(&ctx)).collect()
@@ -3954,8 +3954,9 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
     let required = system
         .invariant_findings_at(&roots[0], &mut route::root(&route::bounds()))
         .unwrap_err();
-    assert_eq!(required.cause.code(), "invalid_runtime_input");
-    assert_eq!(required.cause.cause(), "missing-required-artifact");
+    let code = required.catalog_code();
+    assert_eq!(code.code(), "invalid_runtime_input");
+    assert_eq!(code.cause(), "missing-required-artifact");
 }
 
 fn no_initial_two_cell_document() -> Json {

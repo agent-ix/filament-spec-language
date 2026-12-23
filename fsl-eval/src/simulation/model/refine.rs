@@ -28,7 +28,7 @@ use super::{
     ModelSimState, ModelSystem, BROKEN,
 };
 use crate::context::EvalContext;
-use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
+use crate::simulation::expansion::{ExpansionFailure, ExpansionLimit};
 use crate::simulation::key;
 use crate::simulation::subject::InitialStateRefusal;
 use crate::temporal::UndefinedCause;
@@ -41,7 +41,7 @@ fn observation_failure(
     use fsl_semantics::model::observation::ObservationPreparationError;
     match error {
         ObservationPreparationError::Native(original) => original,
-        ObservationPreparationError::Stopped(stop) => AdmissionFailure::Stopped(stop),
+        ObservationPreparationError::Stopped(stop) => stop.into(),
         // A state this system produced carries admitted clock identities,
         // origins and objects.
         ObservationPreparationError::ClockIdentity(_)
@@ -71,7 +71,10 @@ enum InitialSource<'s, 'a> {
 impl GeneratedInitial<'_, '_> {
     /// The next initial state under the bounds of `ctx`; a stop ends them.
     #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-752-AC-12")]
-    pub fn pull(&mut self, ctx: &EvalContext<'_>) -> Option<Result<ModelSimState, ExpansionStop>> {
+    pub fn pull(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, ExpansionFailure>> {
         match &mut self.source {
             InitialSource::Domain(states) => {
                 let state = states.next_with(ctx)?;
@@ -90,13 +93,13 @@ impl GeneratedInitial<'_, '_> {
     }
 }
 
-impl crate::simulation::explore::InitialStream<ModelSimState, ExpansionStop>
+impl crate::simulation::explore::InitialStream<ModelSimState, ExpansionFailure>
     for GeneratedInitial<'_, '_>
 {
     fn next_with(
         &mut self,
         ctx: &mut EvalContext<'_>,
-    ) -> Option<Result<ModelSimState, ExpansionStop>> {
+    ) -> Option<Result<ModelSimState, ExpansionFailure>> {
         self.pull(ctx)
     }
 }
@@ -309,7 +312,7 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn precheck_observation(
         &self,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&ModelSimState>, ExpansionStop> {
+    ) -> Result<Option<&ModelSimState>, ExpansionFailure> {
         if let Some(first) = self.precheck_observation.get() {
             return Ok(first.as_ref());
         }
@@ -331,7 +334,7 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn prepare_precheck_state_with_constructor(
         &mut self,
         construct: &super::walk::DiagnosticValueConstructor<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         if self.precheck_observation.get().is_some() {
             return Ok(());
         }
@@ -384,7 +387,7 @@ impl<'a> ModelSystem<'a> {
         storage: &filament_exact::StorageBudget,
     ) -> Result<
         Option<&Result<fsl_semantics::model::observation::Observation, AdmissionFailure>>,
-        filament_exact::Stop,
+        fsl_foundation::stop_record::StopRecord,
     > {
         let Some(Some(original)) = self.precheck_observation.get() else {
             return Ok(None);
@@ -485,7 +488,7 @@ impl<'a> ModelSystem<'a> {
                 .construct_origin_delta(indices, rows)
                 .map_err(|error| match error {
                     super::ModelKeyExpansionError::Key(super::ModelKeyError::Stopped(stop)) => {
-                        ObservationPreparationError::Stopped(stop)
+                        ObservationPreparationError::Native(AdmissionFailure::Stopped(stop))
                     }
                     // The admission keeps its own first stop; this only unwinds.
                     _ => ObservationPreparationError::Native(AdmissionFailure::Fault(
@@ -552,7 +555,10 @@ impl<'a> ModelSystem<'a> {
 
     /// The initial states, in the order the system was given them, built
     /// under the bounds of `ctx` on the first call.
-    pub fn initial_states(&self, ctx: &EvalContext<'_>) -> Result<&[ModelSimState], ExpansionStop> {
+    pub fn initial_states(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<&[ModelSimState], ExpansionFailure> {
         if let Some(initial) = self.initial_all.get() {
             return Ok(initial);
         }
@@ -612,7 +618,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         index: usize,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<ModelSimState>, ExpansionStop> {
+    ) -> Result<Option<ModelSimState>, ExpansionFailure> {
         let mut initial = self.generated_initial();
         for _ in 0..index {
             if initial.pull(ctx).transpose()?.is_none() {
@@ -747,7 +753,7 @@ impl<'a> ModelSystem<'a> {
                     let value =
                         filament_exact::StorageBox::admitted(value, ctx.bounds(), ctx.builder())
                             .map_err(|stop| {
-                                InitialStateRefusal::Expansion(super::walk::stopped(stop))
+                                InitialStateRefusal::Expansion(ExpansionFailure::from_stop(stop))
                             })?;
                     generated.write_field(
                         &factor.population,
@@ -768,9 +774,9 @@ impl<'a> ModelSystem<'a> {
                         ctx,
                     ) {
                         Ok(bytes) => Ok(Some(bytes)),
-                        Err(super::ModelKeyError::Stopped(stopped)) => {
-                            Err(InitialStateRefusal::Expansion(ExpansionStop::from(stopped)))
-                        }
+                        Err(super::ModelKeyError::Stopped(stopped)) => Err(
+                            InitialStateRefusal::Expansion(ExpansionFailure::from(stopped)),
+                        ),
                         Err(_) => Ok(None),
                     };
                     let comparison = match admitted.symmetry.filter(|group| !group.is_trivial()) {
@@ -785,7 +791,7 @@ impl<'a> ModelSystem<'a> {
                             Err(super::ModelKeyExpansionError::Key(
                                 super::ModelKeyError::Stopped(stopped),
                             )) => {
-                                return Err(InitialStateRefusal::Expansion(ExpansionStop::from(
+                                return Err(InitialStateRefusal::Expansion(ExpansionFailure::from(
                                     stopped,
                                 )))
                             }
@@ -914,7 +920,6 @@ impl<'a> ModelSystem<'a> {
         ctx: &EvalContext<'_>,
     ) -> Result<Option<(Vec<u8>, InitialRecipe<'s>)>, InitialStateRefusal> {
         let expansion = |error| InitialStateRefusal::Expansion(construction_stop(error));
-        let stopped = |stop| InitialStateRefusal::Expansion(super::walk::stopped(stop));
         let exhausted = current
             .as_ref()
             .is_some_and(|(plan, next)| *next >= plan.combinations);
@@ -937,7 +942,7 @@ impl<'a> ModelSystem<'a> {
         };
         let mut values = Vec::new();
         values.try_reserve_exact(plan.factors.len()).map_err(|_| {
-            InitialStateRefusal::Expansion(ExpansionStop::allocation(
+            InitialStateRefusal::Expansion(ExpansionFailure::allocation(
                 plan.factors
                     .len()
                     .saturating_mul(std::mem::size_of::<Value>()),
@@ -965,7 +970,7 @@ impl<'a> ModelSystem<'a> {
             {
                 let value = value
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(stopped)?;
+                    .map_err(|stop| InitialStateRefusal::Expansion(ExpansionFailure::from(stop)))?;
                 overrides
                     .entry(factor.population.clone())
                     .or_default()
@@ -1011,7 +1016,7 @@ impl<'a> ModelSystem<'a> {
                 let universes = self
                     .universes_of(&class.population, ctx.bounds(), ctx.builder())
                     .map_err(|stopped| {
-                        InitialStateRefusal::Expansion(ExpansionStop::from(stopped))
+                        InitialStateRefusal::Expansion(ExpansionFailure::from(stopped))
                     })?;
                 placeholders.push((
                     universes,
@@ -1079,7 +1084,7 @@ impl<'a> ModelSystem<'a> {
                 let universes = self
                     .universes_of(population, ctx.bounds(), ctx.builder())
                     .map_err(|stopped| {
-                        InitialStateRefusal::Expansion(ExpansionStop::from(stopped))
+                        InitialStateRefusal::Expansion(ExpansionFailure::from(stopped))
                     })?;
                 Ok((universes, mapping.clone()))
             })
@@ -1108,7 +1113,7 @@ impl<'a> ModelSystem<'a> {
         observed: &StateObservation,
         bindings: Vec<Value>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<RowReading, ExpansionStop> {
+    ) -> Result<RowReading, ExpansionFailure> {
         let evaluation = self
             .evaluator()
             .evaluate_refinement_row(row, &observed.0.environment, bindings, ctx)
@@ -1128,7 +1133,7 @@ impl<'a> ModelSystem<'a> {
         observed: &StateObservation,
         bindings: Vec<Value>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<RowReading, ExpansionStop> {
+    ) -> Result<RowReading, ExpansionFailure> {
         let evaluation = crate::value::evaluate_bare_refinement_row(
             world,
             expression,
@@ -1151,7 +1156,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelState,
         ctx: &EvalContext<'_>,
-    ) -> Result<StateObservation, ExpansionStop> {
+    ) -> Result<StateObservation, ExpansionFailure> {
         self.observe_with_history(state, BTreeMap::new(), ctx)
     }
 
@@ -1168,12 +1173,12 @@ impl<'a> ModelSystem<'a> {
         state: &ModelState,
         history: BTreeMap<(ObjectReference, String), Value>,
         ctx: &EvalContext<'_>,
-    ) -> Result<StateObservation, ExpansionStop> {
+    ) -> Result<StateObservation, ExpansionFailure> {
         let mut observation = self
             .model
             .observation(state, state_document(), ctx.bounds(), ctx.builder())
             .map_err(|failure| match failure {
-                AdmissionFailure::Stopped(stopped) => ExpansionStop::from(stopped),
+                AdmissionFailure::Stopped(stopped) => ExpansionFailure::from(stopped),
                 _ => stop(BROKEN),
             })?;
         observation.environment = observation.environment.with_history(history);
@@ -1198,7 +1203,7 @@ impl<'a> ModelSystem<'a> {
         (pre, post): (&StateObservation, &StateObservation),
         bindings: Vec<Value>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<RowReading, ExpansionStop> {
+    ) -> Result<RowReading, ExpansionFailure> {
         let evaluation = self
             .evaluator()
             .evaluate_history_update(
@@ -1225,7 +1230,7 @@ impl<'a> ModelSystem<'a> {
         bindings: &[Value],
         input_slots: &[usize],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<RowReading, ExpansionStop> {
+    ) -> Result<RowReading, ExpansionFailure> {
         let bindings = input_slots
             .iter()
             .map(|&slot| {
@@ -1233,7 +1238,7 @@ impl<'a> ModelSystem<'a> {
                     .get(slot)
                     .ok_or_else(|| stop(BROKEN))?
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(ExpansionStop::from)
+                    .map_err(ExpansionFailure::from)
             })
             .collect::<Result<Vec<_>, _>>()?;
         let evaluation = crate::value::evaluate_bare_history_update(
@@ -1318,13 +1323,13 @@ impl<'a> ModelSystem<'a> {
         value_type: &ValueType,
         objects: &[ObjectReference],
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<Value>, ExpansionStop> {
+    ) -> Result<Vec<Value>, ExpansionFailure> {
         let domain = self.bounded_domain(value_type, objects, ctx)?;
         // The candidate ceiling already bounds the cardinality.
         let count = usize::try_from(domain.len()).map_err(|_| stop(BROKEN))?;
         let mut values = Vec::new();
         values.try_reserve_exact(count).map_err(|_| {
-            ExpansionStop::allocation(count.saturating_mul(std::mem::size_of::<Value>()))
+            ExpansionFailure::allocation(count.saturating_mul(std::mem::size_of::<Value>()))
         })?;
         for index in 0..domain.len() {
             let value = domain
@@ -1341,15 +1346,25 @@ impl<'a> ModelSystem<'a> {
         value_type: &ValueType,
         objects: &[ObjectReference],
         ctx: &EvalContext<'_>,
-    ) -> Result<BoundedDomain, ExpansionStop> {
+    ) -> Result<BoundedDomain, ExpansionFailure> {
         let domain = self
             .domain_with_clocks(value_type, objects, ctx)?
-            .ok_or_else(|| exhausted(ExpansionLimit::MaxCandidates))?;
+            .ok_or_else(|| {
+                exhausted(
+                    ExpansionLimit::MaxCandidates,
+                    self.limits.max_candidates,
+                    self.limits.max_candidates.saturating_add(1),
+                )
+            })?;
         let cardinality = domain
             .len(ctx)
             .map_err(super::clock_domain::construction_stop)?;
         if cardinality > u128::from(self.limits.max_candidates) {
-            return Err(exhausted(ExpansionLimit::MaxCandidates));
+            return Err(exhausted(
+                ExpansionLimit::MaxCandidates,
+                self.limits.max_candidates,
+                u64::try_from(cardinality).unwrap_or(u64::MAX),
+            ));
         }
         Ok(BoundedDomain {
             domain,
@@ -1407,7 +1422,7 @@ impl<'a> ModelSystem<'a> {
 fn initial_key_refusal(error: super::ModelKeyError) -> InitialStateRefusal {
     match error {
         super::ModelKeyError::Stopped(stopped) => {
-            InitialStateRefusal::Expansion(ExpansionStop::from_stop(stopped))
+            InitialStateRefusal::Expansion(ExpansionFailure::Stopped(stopped))
         }
         super::ModelKeyError::Encoding(refusal) => InitialStateRefusal::Encoding(refusal),
         _ => InitialStateRefusal::Expansion(stop(BROKEN)),
@@ -1423,7 +1438,7 @@ fn initial_key_refusal(error: super::ModelKeyError) -> InitialStateRefusal {
 fn reading(
     outcome: FamilyOutcome<Value>,
     location: Option<&filament_semantic_value::location::ExpressionLocation>,
-) -> Result<RowReading, ExpansionStop> {
+) -> Result<RowReading, ExpansionFailure> {
     match outcome {
         FamilyOutcome::Evaluated(kernel) => Ok(match kernel {
             Outcome::Completed(value) => RowReading::Value(value),
@@ -1436,10 +1451,13 @@ fn reading(
             // A cancellation is never a reading: it ends the walk with the
             // cause observed.
             Outcome::Stopped(stop @ Stop::Cancelled { .. }) => {
-                return Err(super::walk::stopped(stop))
+                return Err(ExpansionFailure::from_stop(stop))
             }
-            Outcome::Stopped(stop) => RowReading::Undetermined(ClauseOutcome::KernelStopped(stop)),
+            Outcome::Stopped(stop) => {
+                RowReading::Undetermined(ClauseOutcome::from_kernel_stop(stop, location.cloned()))
+            }
         }),
+        FamilyOutcome::Stopped(record) => return Err(ExpansionFailure::Stopped(record)),
         FamilyOutcome::FamilyEvaluated(family) => Ok(match family {
             FamilyResult::Refused(cause) => {
                 RowReading::Undetermined(ClauseOutcome::family_refusal(cause.as_ref(), location))
@@ -1516,7 +1534,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when a slot names no object or field of this
+    /// An [`ExpansionFailure`] when a slot names no object or field of this
     /// system, a field's type is not enumerable, the assignments exceed
     /// the remaining `budget` of assignments (the caller's `max_candidates`,
     /// shared by every call of one opening), or an evaluation stops.
@@ -1527,14 +1545,14 @@ impl<'a> ModelSystem<'a> {
         slots: &[(DeclarationKey, String, DeclarationKey)],
         budget: &mut u128,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelState>, ExpansionStop> {
+    ) -> Result<Vec<ModelState>, ExpansionFailure> {
         let mut references = Vec::new();
         for objects in visible.populations.values() {
             for (key, object) in objects.iter() {
                 references.push(
                     self.object_reference(&object.type_identity, key, ctx)
                         .map_err(|failure| match failure {
-                            AdmissionFailure::Stopped(stopped) => ExpansionStop::from(stopped),
+                            AdmissionFailure::Stopped(stopped) => ExpansionFailure::from(stopped),
                             _ => stop(BROKEN),
                         })?,
                 );
@@ -1554,7 +1572,13 @@ impl<'a> ModelSystem<'a> {
                 .ok_or_else(|| stop(BROKEN))?;
             let domain = self
                 .domain_with_clocks(&declared.value_type, &references, ctx)?
-                .ok_or_else(|| exhausted(ExpansionLimit::MaxCandidates))?;
+                .ok_or_else(|| {
+                    exhausted(
+                        ExpansionLimit::MaxCandidates,
+                        u64::try_from(*budget).unwrap_or(u64::MAX),
+                        u64::try_from(*budget).unwrap_or(u64::MAX).saturating_add(1),
+                    )
+                })?;
             domains.push((domain, declared.optional));
         }
         let radices = domains
@@ -1571,7 +1595,13 @@ impl<'a> ModelSystem<'a> {
             .try_fold(1u128, |total, radix| total.checked_mul(*radix));
         match total {
             Some(total) if total <= *budget => *budget -= total,
-            _ => return Err(exhausted(ExpansionLimit::MaxCandidates)),
+            _ => {
+                return Err(exhausted(
+                    ExpansionLimit::MaxCandidates,
+                    u64::try_from(*budget).unwrap_or(u64::MAX),
+                    total.map_or(u64::MAX, |needed| u64::try_from(needed).unwrap_or(u64::MAX)),
+                ));
+            }
         }
         let mut completed = Vec::new();
         let mut assignments = Odometer::new(radices);
