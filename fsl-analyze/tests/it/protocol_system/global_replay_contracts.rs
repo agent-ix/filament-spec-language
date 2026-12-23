@@ -167,7 +167,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                         &evidence,
                         &mut TestRoot::with_cancel(&cancel).exec(),
                     ),
-                    Err(refusal) if refusal.code().code() == "invalid_runtime_input"
+                    Err(refusal) if refusal.code().code() == "stale_dependency"
                 ));
                 request.claim = &selected.claim;
 
@@ -190,7 +190,7 @@ fn diagnostic_global_replay_binds_the_admitted_kind_owner_claim_and_instance_on_
                         &evidence,
                         &mut TestRoot::with_cancel(&cancel).exec(),
                     ),
-                    Err(refusal) if refusal.code().code() == "invalid_runtime_input"
+                    Err(refusal) if refusal.code().code() == "stale_dependency"
                 ));
                 let mut other_native = crate::package_protocol_forms::copied_subject(route);
                 other_native.over.key = route
