@@ -293,7 +293,7 @@ fn i2_reads_one_thousand_enum_declarations_at_its_counted_boundaries() {
 #[test]
 fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
     let package = checked_package(&flat_source());
-    let emit = EmitLimits::new(1 << 32);
+    let emit = EmitLimits::new(1 << 32).with_read(read_with_storage(1 << 28));
     let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::new(emit))
         .expect("the package emits");
     let package_bytes = emission.package().bytes();
@@ -311,6 +311,7 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
     let mut limits = V2ReadLimits::bounded(1 << 24).with_work(1 << 24);
+    limits.read_storage_bytes = 1 << 28;
     limits.artifact_bytes = package_bytes.len();
     limits.nodes = node_count as u64;
     let read =
@@ -515,7 +516,7 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
 #[test]
 fn i2_reads_one_hundred_thousand_ordered_values_at_exact_byte_and_node_bounds() {
     let package = checked_package(&sequence_source());
-    let emit = EmitLimits::new(1 << 32);
+    let emit = EmitLimits::new(1 << 32).with_read(read_with_storage(1 << 32));
     let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::new(emit))
         .expect("the package emits");
     let bytes = emission.package().bytes();
@@ -553,6 +554,7 @@ fn i2_reads_one_hundred_thousand_ordered_values_at_exact_byte_and_node_bounds() 
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
     let mut limits = V2ReadLimits::bounded(1 << 32);
     limits.artifact_bytes = bytes.len();
+    limits.read_storage_bytes = 1 << 32;
     limits.nodes = node_count as u64;
     limits.edges = edge_count as u64;
     limits.occurrences = 1 << 40;
@@ -596,4 +598,12 @@ fn i2_reads_one_hundred_thousand_ordered_values_at_exact_byte_and_node_bounds() 
     assert_eq!(limit.setting(), fsl_foundation::Setting::I2InputBytes);
     assert_eq!(limit.configured_bound(), (bytes.len() - 1) as u64);
     assert_eq!(limit.actual(), bytes.len() as u128);
+}
+
+/// Read limits whose strict-read workspace is `read_storage_bytes`, for a
+/// package too large for the 16 MiB default workspace.
+fn read_with_storage(read_storage_bytes: u64) -> V2ReadLimits {
+    let mut limits = V2ReadLimits::bounded(1 << 24).with_work(1 << 30);
+    limits.read_storage_bytes = read_storage_bytes;
+    limits
 }

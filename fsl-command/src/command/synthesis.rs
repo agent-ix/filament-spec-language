@@ -936,10 +936,7 @@ fn run_value_synthesis(
         let ctx = run.ctx.borrow();
         return Err(cancellation_failure(&ctx, cause));
     }
-    let checked = {
-        let ctx = run.ctx.borrow();
-        check_candidate(checker, &value, searched_objective, &ctx)
-    };
+    let checked = check_candidate(checker, &value, searched_objective, run.ctx);
     if let Some(cause) = limits.cancellation() {
         let ctx = run.ctx.borrow();
         return Err(cancellation_failure(&ctx, cause));
@@ -989,7 +986,7 @@ fn check_candidate(
     checker: &mut impl CandidateEvaluator,
     candidate: &ExactValue,
     searched_objective: Option<&Integer>,
-    ctx: &EvalContext<'_>,
+    ctx: &RefCell<EvalContext<'_>>,
 ) -> Result<Verdict, CheckCandidateStop> {
     let defined = |evaluated: Result<filament_exact::Value, Halt>| match evaluated {
         Ok(value) => Ok(Ok(value)),
@@ -1012,7 +1009,7 @@ fn check_candidate(
     }
     let seen = |evaluated: &Result<filament_exact::Value, Box<super::RunCause>>| -> Result<_, CheckCandidateStop> {
         match evaluated {
-            Ok(filament_exact::Value::Integer(value)) => integer_value(value, ctx)
+            Ok(filament_exact::Value::Integer(value)) => integer_value(value, &ctx.borrow())
                 .map_err(CheckCandidateStop::Kernel),
             Ok(filament_exact::Value::Boolean(holds)) => Ok(serde_json::json!(holds)),
             Ok(other) => Ok(serde_json::json!({"value": format!("{other:?}")})),
@@ -1020,7 +1017,7 @@ fn check_candidate(
         }
     };
     let searched = searched_objective
-        .map(|value| integer_value(value, ctx).map_err(CheckCandidateStop::Kernel))
+        .map(|value| integer_value(value, &ctx.borrow()).map_err(CheckCandidateStop::Kernel))
         .transpose()?;
     let checked_block = seen(&block)?;
     let checked_objective = objective.as_ref().map(seen).transpose()?;

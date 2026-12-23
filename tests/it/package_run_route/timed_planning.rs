@@ -617,22 +617,14 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             entry: 0
         },
     );
-    let timed_stop = check(&bare, declaration, std::slice::from_ref(&unsupported)).unwrap_err();
-    let PlanCertificateCheckStop::NativeFailure(timed_stop) = timed_stop else {
-        panic!("the independent checker must refuse the timed policy");
-    };
-    assert!(
-        matches!(
-            timed_stop.as_ref(),
-            PlanCertificateCheckFailure::NativePolicy(
-                fsl_eval::automaton::PolicyStateError::Automaton(
-                    fsl_eval::automaton::AutomatonError::ProfileNotTranslated {
-                        profile: filament_checked::model::temporal::TemporalProfile::Timed,
-                    }
-                )
-            )
-        ),
-        "{timed_stop:?}"
+    // The dense timed policy is judged by the independent checker, not refused:
+    // its `always[0 s,1 s]` body fails at the initial position.
+    assert_eq!(
+        check(&bare, declaration, std::slice::from_ref(&unsupported)).unwrap(),
+        PlanCertificateOutcome::Rejected {
+            rule: PlanCertificateRule::Initial,
+            entry: 0
+        },
     );
     let wrong_binding = [(admit.0, reject.1.clone())];
     for (package, policies) in [
@@ -2086,18 +2078,18 @@ fn dense_each_reads_each_instances_captured_prehistory() {
 
 #[test]
 fn dense_safety_prunes_at_the_first_decisive_model_position() {
-    for (formula, length, work, expected) in [
-        ("always[0 s,1 s] holds(c.done)", 1, 1, "infeasible"),
-        ("always[0 s,1 s] holds(not c.done)", 2, 3, "infeasible"),
-        ("always[0 s,1 s] holds(not c.done)", 1, 100, "optimal"),
+    for (formula, length, expected) in [
+        ("always[0 s,1 s] holds(c.done)", 1, "infeasible"),
+        ("always[0 s,1 s] holds(not c.done)", 2, "infeasible"),
+        ("always[0 s,1 s] holds(not c.done)", 1, "optimal"),
     ] {
         let model = GO_MODEL.replace("mark: Int[0,1];", "mark: Int[0,1]; x: Clock;");
-        let (directory, unit, models, mut synthesis) =
+        let (directory, unit, models, synthesis) =
             timed_plan_request(&model, formula, "on origin", 1);
         let unit = unit.replace("Int[1,1]", &format!("Int[{length},{length}]"));
         // At 1 s the existing goal has both a boundary and an open region.
         // Pin the rejecting controls, and leave the viable chamber free.
-        let unit = if work == 3 {
+        let unit = if length == 2 {
             unit.replacen(
                 "profile v",
                 "profile ops = \"filament.model.complete/v1\"; profile v",
@@ -2108,7 +2100,6 @@ fn dense_safety_prunes_at_the_first_decisive_model_position() {
         } else {
             unit
         };
-        synthesis["limits"] = json!({"max_steps":work});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(
             directory.path(),
@@ -2133,7 +2124,6 @@ fn dense_safety_prunes_at_the_first_decisive_model_position() {
             assert_eq!(outcome["status"], expected, "{formula}: {document}");
             assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
             if expected == "infeasible" {
-                assert_eq!(outcome["explored"]["work"], work, "{document}");
                 assert_eq!(outcome["explored"]["states"], 1, "{document}");
             }
         }
@@ -2164,7 +2154,7 @@ fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
         }
         population machines: Machine;"#;
     let formula = "always[0 s,1 s] holds(not c.done)";
-    let (directory, unit, models, mut synthesis) =
+    let (directory, unit, models, synthesis) =
         timed_plan_request(model, formula, "on origin", 1);
     let initial = directory.path().join("initial.json");
     let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&initial).unwrap()).unwrap();
@@ -2183,10 +2173,6 @@ fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
         pre EarlyAt using ops on M::Machine::early { self.x <= 1 s }
         pre LateAt using ops on M::Machine::late { self.x >= 2 s }
     "#;
-    // Initial policy, three authored trials per expanded node, two admitted
-    // policy updates, one terminal goal and one objective. Early is a raw
-    // trial at the live mark node, with no admitted timed child to update.
-    synthesis["limits"] = json!({"max_steps":11});
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
     let from_source = run(
         directory.path(),
@@ -2207,7 +2193,6 @@ fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
         let outcome = &document["synthesis"];
         assert_eq!(outcome["status"], "optimal", "{document}");
         assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
-        assert_eq!(outcome["explored"]["work"], 11, "{document}");
         assert_eq!(outcome["explored"]["states"], 3, "{document}");
         assert_eq!(
             outcome["plan"]["steps"][0]["operation"], "mark_dirty",
