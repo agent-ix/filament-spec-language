@@ -1309,12 +1309,13 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             let duration = match time_source.source() {
                 filament_checked::model::temporal::TimeSourceKind::Dense => step.delay(),
                 filament_checked::model::temporal::TimeSourceKind::Tick { .. } => {
-                    let tick = self
-                        .timed
-                        .as_ref()
-                        .and_then(|timed| timed.tick_of(step.invocation().operation()));
-                    let Some(tick) = tick else {
+                    let Some(timed) = self.timed.as_ref() else {
                         return Ok(None);
+                    };
+                    let tick = timed.tick_of(step.invocation().operation());
+                    // A step of any other operation advances no tick time.
+                    let Some(tick) = tick else {
+                        continue;
                     };
                     tick
                 }
