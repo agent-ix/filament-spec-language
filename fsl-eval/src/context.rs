@@ -170,6 +170,12 @@ impl<'b> EvalContext<'b> {
         &mut self.eval
     }
 
+    /// The exact evaluator execution owner shared by this route context.
+    #[must_use]
+    pub const fn execution(&self) -> &Exec<'b> {
+        &self.eval
+    }
+
     /// Stop before the dispatch `stop_at` names, as a cancellation observed
     /// there would.
     #[must_use]
