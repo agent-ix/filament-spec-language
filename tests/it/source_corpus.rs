@@ -2147,17 +2147,17 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
         use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
         use fsl_route::routing::RouteDisposition;
         match candidates {
-            fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
+            fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => Ok((
                 RouteDisposition::Supported(set.candidates()[0].clone()),
                 None,
-            ),
-            _ => (
+            )),
+            _ => Ok((
                 RouteDisposition::Unsupported,
                 Some(DispositionDiagnostic {
                     code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     payload: Payload::Kind(item.kind),
                 }),
-            ),
+            )),
         }
     }
 }
