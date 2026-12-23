@@ -2531,8 +2531,11 @@ fn a_package_route_terminal_self_is_the_populations_canonical_member() {
     let BareTerminalDeclaration::When(predicate) = &terminal.declaration else {
         panic!("a `when` declaration");
     };
-    let context = format!("{:?}", predicate.context());
-    assert!(context.contains("/Counter"), "{context}");
+    let context = predicate
+        .context()
+        .to_debug_text(TestRoot::new().bounds(), TestRoot::new().exec().builder())
+        .expect("the context's spelling fits");
+    assert!(context.contains("/Counter"), "{context:?}");
 
     let input = PackageModelInput::of_bounded(
         &bare,

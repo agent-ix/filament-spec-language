@@ -113,7 +113,8 @@ fn assurance_profile_native_run(
     if package_route {
         let compile = json!({"format": "native-compile/1", "request": {
             "models": [], "program": {"source": source},
-            "handoff": {"directory": "handoff", "package_name": "test:assurance-profile-run"}
+            "handoff": {"directory": "handoff", "package_name": "test:assurance-profile-run",
+                "native_join": {"storage": 1_u64 << 24}}
         }});
         let compile_path = ws.write("compile.json", compile.to_string().as_bytes());
         fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))

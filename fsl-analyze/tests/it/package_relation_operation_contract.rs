@@ -11,13 +11,13 @@ use crate::analyze_cli_support::{
 use crate::graph_world::{config_version, CONFIG_CONTRACT};
 
 const BOUND_RELATION: &str = "abstraction A using v {\n\
-    type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n\
+    type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 3]; };\n\
     population Config::config_history to \"store::history\";\n\
     operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n\
 }\n";
 
 const INTEGER_PARAMETER_BOUND_RELATION: &str = "abstraction A using v {\n\
-    type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n\
+    type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 3]; };\n\
     population Config::config_history to \"store::history\";\n\
     operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" (delta to \"delta\");\n\
 }\n";

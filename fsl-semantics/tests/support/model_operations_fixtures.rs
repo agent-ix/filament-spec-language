@@ -65,7 +65,7 @@ pub(crate) fn tc464_sub_target_source() -> (Vec<u8>, String) {
         "probeSub",
         json!([operation_parameter(
             "probeSub",
-            "target",
+            "subject",
             "ix://example/config-version/Sub"
         )]),
         None,
@@ -145,7 +145,7 @@ pub(crate) const TC465_CLAUSES: &str =
     post VersionUnchanged using v on Config::ConfigVersion::attemptUpdate { \
     self.versionNumber = pre(self.versionNumber) }\n\
     pre ReachesTarget using v on Config::ConfigVersion::probe { \
-    reaches(self, target, parent) }\n\
+    reaches(self, subject, parent) }\n\
     post ProbeHolds using v on Config::ConfigVersion::probe { true }\n";
 /// The original TC465 hierarchy input, with the caller's exact depth.
 pub(crate) fn tc465_deep_hierarchy_document(depth: usize) -> Vec<u8> {
@@ -216,13 +216,13 @@ pub(crate) fn attempt_update_modifies_version_and_parent() -> serde_json::Value 
     )
 }
 
-/// `probe(target: ConfigVersion)`, no result, empty frame (TC-459 step 5,
+/// `probe(subject: ConfigVersion)`, no result, empty frame (TC-459 step 5,
 /// TC-466 step 3's fixture variant).
 pub(crate) fn probe_operation() -> serde_json::Value {
     let config_version = "ix://example/config-version/ConfigVersion";
     operation(
         "probe",
-        json!([operation_parameter("probe", "target", config_version)]),
+        json!([operation_parameter("probe", "subject", config_version)]),
         None,
         empty_frame(),
     )

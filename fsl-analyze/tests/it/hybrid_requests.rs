@@ -3354,7 +3354,11 @@ fn registered_reference_plan_answers_require_whole_dwell_and_initial_scope() {
         ("h >= 0 and h <= 1", "1", "h = 8", 8),
     ] {
         let answer = registered_exact_plan_answer(initial, rate, guard, dwell);
-        assert_eq!(answer.verdict, fsl_replay::HybridPlanVerdict::Inconclusive);
+        assert_eq!(
+            answer.verdict,
+            fsl_replay::HybridPlanVerdict::Inconclusive,
+            "initial {initial}, rate {rate}, guard {guard}, dwell {dwell}"
+        );
         assert!(answer.exact_certificate.is_none(), "{answer:?}");
     }
     let constant = registered_exact_plan_answer("h = 0", "1", "h = 8", 8);

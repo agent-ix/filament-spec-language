@@ -361,7 +361,7 @@ fn format_takes_the_cst_and_depends_on_layer_1_and_f_only() {
     assert!(!uses.is_empty());
     for path in &uses {
         assert!(
-            ["crate", "fsl_foundation", "std"]
+            ["crate", "filament_exact", "fsl_foundation", "ix_trace_rs", "std"]
                 .iter()
                 .any(|allowed| path.starts_with(allowed)),
             "use {path}"

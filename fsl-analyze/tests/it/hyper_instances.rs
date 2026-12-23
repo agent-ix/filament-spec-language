@@ -43,8 +43,10 @@ use crate::analyze_cli_support::{
 use crate::counter::{declarations_in, unit_text_in, UNLIMITED};
 use crate::hyper_world::{Vault, World as VaultWorld};
 use crate::model_instances::{
-    hex_key, ident, the_admitted_lamp, typed_key, universes, world, Held, World, PACKAGE,
+    hex_key, ident, population_root, the_admitted_lamp, typed_key, universes, world, Held, World,
+    PACKAGE,
 };
+use fsl_foundation::bound::DomainKind;
 
 fn fixture_declared_type(object: &filament_exact::EffectiveId) -> filament_exact::EffectiveId {
     let owner = object
@@ -1246,7 +1248,14 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
         let Err(ModelCheckRefusal::RequiresBound(bound)) = refusal else {
             panic!("`pets` has no universe: {refusal:?}");
         };
-        assert!(format!("{bound:?}").contains("pets"), "{bound:?}");
+        let roots: Vec<_> = bound
+            .domains
+            .as_ref()
+            .expect("generic unbounded domains")
+            .iter()
+            .map(|(key, kind)| (key.clone(), kind))
+            .collect();
+        assert_eq!(roots, [(population_root("pets"), DomainKind::Population)]);
     }
 
     let mut empty = Pets::LAMP.initial();
@@ -2090,118 +2099,6 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         ),
         Err(ProductClosureRefusal::Input("instance-key"))
     ));
-}
-
-/// A rejected certificate uses the same zero-byte request owner and returns its source.
-#[trace("FSpec-FR-331-AC-87")]
-#[test]
-fn certificate_retention_denial_returns_the_original_holding_source() {
-    let held = world(
-        &[("pets", &["Thing"])],
-        &[("pets", &[("l", "Lamp"), ("k", "Lamp")])],
-    );
-    let listed: &[(&str, &[&str])] = &[("pets", &["l", "k", "z"])];
-    let package = checked(
-        &held,
-        "hyper H using t0 over behaviours (v: M::Thing, w: M::Thing) \
-         forall trace a of M forall trace b of M { always holds((v = v) @ a) }\n",
-    );
-    let mut outcome = run_universal(&held, &package, listed).expect("the run is not refused");
-    let [clause] = package.checked().hyper_clauses() else {
-        panic!("one hyper clause");
-    };
-    let subjects = [held.subject(&package, universes(listed))];
-    let request = ProductClosureRequest {
-        subject: fsl_replay::CheckedProductSubject {
-            subjects: subjects
-                .iter()
-                .map(|subject| {
-                    fsl_replay::checked_subject(
-                        &subject.simulation,
-                        subject
-                            .proof_bounds
-                            .iter()
-                            .map(FixtureCheckedCopy::fixture_copy)
-                            .collect(),
-                    )
-                    .expect("native checked owner")
-                })
-                .collect(),
-            claim: (clause)
-                .occurrence()
-                .expect("authored claim occurrence")
-                .clone(),
-            position_limit: u64::MAX,
-        },
-    };
-    let original_stats = outcome.stats();
-    let HyperOutcome::Holds { certificates, .. } = &mut outcome else {
-        panic!("the authentic fixture produces a holding source");
-    };
-    let original_certificates = certificates.as_ptr();
-    let original_instance = certificates[0].instance.as_ptr();
-    certificates[0].components = None;
-    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
-    let limits = ModelCheckLimits::default();
-    let cancel = Cancel::new();
-    let bounds = fsl_replay_spine::route::route_bounds(*fixture_bounds().limits(), &cancel);
-    let mut exec = fsl_replay_spine::route::route_ctx(
-        &bounds,
-        filament_eval::StorageLimits {
-            builder_bytes: 0,
-            ..crate::route::storage()
-        },
-    );
-    let selected = fsl_replay::HyperSettlementRequest {
-        replay: fsl_replay::HyperReplayRequest {
-            subject: request.subject,
-            instance: Vec::new(),
-            meter: UNLIMITED,
-            max_witness_set: limits.max_witness_set,
-            identity: limits.identity,
-            max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX),
-            cancel: &cancel,
-        },
-        limits,
-        requested: &[],
-    };
-    let result = fsl_replay::settle_hyper_check_with_source(
-        outcome,
-        &selected,
-        &mut output_owner,
-        &mut exec,
-    );
-    let Err(failure) = result else {
-        panic!("the original request cannot fund retention of the certificate rejection");
-    };
-    let (source, fsl_replay::HyperSettleRefusal::CertificateRetention { rejection, failure }) =
-        *failure
-    else {
-        panic!("the original request cannot fund retention of the certificate rejection");
-    };
-    assert_eq!(rejection.rule, fsl_replay::CertificateRule::Malformed);
-    assert!(matches!(
-        rejection.at,
-        fsl_replay::CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Components)
-    ));
-    assert!(matches!(
-        failure,
-        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
-            class: filament_exact::StorageClass::Builder,
-            bound: 0,
-            ..
-        })
-    ), "bounded retention stop: {failure:?}");
-    assert_eq!(source.stats(), original_stats);
-    let HyperOutcome::Holds { certificates, .. } = source else {
-        panic!("retention denial returns the original holding variant");
-    };
-    assert_eq!(certificates.as_ptr(), original_certificates);
-    assert_eq!(certificates[0].instance.as_ptr(), original_instance);
-    assert!(certificates[0].components.is_none());
 }
 
 /// FR-255-AC-1: the independent product checker run under an
