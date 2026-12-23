@@ -199,7 +199,7 @@ edges, automaton states and stored zone bytes.
   `zone_check.max_check_work` default of 100000 search visits; an explicit
   positive admitted bound is used as supplied, including a bound above the
   default (FSpec FR-461). This bound is independent of concrete task-product
-  expansion and `plan_search.max_check_work`. A bound
+  expansion. A bound
   stated both by an item member and by the caller's `zone_check.*` setting is
   refused as FR-255 states. On an item that reads no timed model these
   members bound its own engine and state no `zone_check.*` setting.

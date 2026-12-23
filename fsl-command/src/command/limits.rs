@@ -279,6 +279,18 @@ const REPLAY_ONLY: &[Setting] = &[
     Setting::ModelCheckMaxAutomatonStates,
 ];
 
+/// The step counters of the removed work-budget interface. The replay wire
+/// still names them, but no command lists or accepts them.
+const REMOVED_COUNTERS: &[Setting] = &[
+    Setting::S1Steps,
+    Setting::S3Steps,
+    Setting::EnvironmentSteps,
+    Setting::ModelSteps,
+    Setting::AdmissionSteps,
+    Setting::I2Steps,
+    Setting::EmitUseLocationSteps,
+];
+
 /// What `generate` consumes beyond the shared request and package settings.
 const GENERATE_ONLY: &[Setting] = &[Setting::GenerateOutputBytes];
 
@@ -387,10 +399,7 @@ impl CommandLimits {
         // These counters belong to the removed work-budget interface. Keep
         // them out even when an underlying engine or emission catalog still
         // lists them; callers cannot configure or discover them here.
-        if matches!(
-            setting,
-            Setting::S1Steps | Setting::S3Steps | Setting::EmitUseLocationSteps
-        ) {
+        if REMOVED_COUNTERS.contains(&setting) {
             return false;
         }
         setting == Setting::EvaluationDeadlineMs
@@ -870,28 +879,29 @@ mod tests {
     #[trace("TC-721", "FR-255-AC-24", "FR-255-AC-60")]
     #[test]
     fn the_replay_command_and_request_take_the_same_stage_settings() {
+        use fsl_replay_base::limits::spine_limits::StageLimitsExt;
         let replay = CommandLimits::replay();
+        let mut mismatched = Vec::new();
         for &setting in Setting::ALL {
-            if matches!(
-                setting,
-                Setting::S1Steps | Setting::S3Steps | Setting::EmitUseLocationSteps
-            ) {
+            if REMOVED_COUNTERS.contains(&setting) {
                 continue;
             }
-            let on_request_stage = fsl_replay::StageLimits::default()
-                .with_named(setting.name(), 1)
-                .is_ok()
+            let on_request_stage = <fsl_replay::StageLimits as StageLimitsExt>::decode(
+                BTreeMap::from([(setting.name().to_owned(), 1)]),
+                false,
+            )
+            .is_ok()
                 && !VALUE_SETTINGS.contains(&setting);
-            assert_eq!(
-                replay.exposes(setting),
-                on_request_stage
-                    || matches!(
-                        setting,
-                        Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs
-                    ),
-                "{setting}"
-            );
+            let expected = on_request_stage
+                || matches!(
+                    setting,
+                    Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs
+                );
+            if replay.exposes(setting) != expected {
+                mismatched.push(setting.name());
+            }
         }
+        assert!(mismatched.is_empty(), "{mismatched:?}");
     }
 
     /// FR-281-AC-26: a caller's candidate bound replaces that one limit of

@@ -688,8 +688,6 @@ impl CompileRefusal {
                 | Setting::MonitorMaxActivations
                 | Setting::MonitorPreparationSteps
                 | Setting::TaskProductMaxWork
-                | Setting::PlanSearchMaxWork
-                | Setting::PlanSearchMaxCheckWork
                 | Setting::MonitorPreparationStorage
                 | Setting::TemporalEvidenceFormulaNodes
                 | Setting::TemporalEvidenceInstances

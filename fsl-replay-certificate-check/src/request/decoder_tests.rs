@@ -1206,3 +1206,25 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
     assert_eq!(round_trip.occurrence_key(), &occurrence);
     assert_eq!(round_trip.model_subject_target(), Some(&target));
 }
+
+/// FSpec FR-323-AC-8: the owner storage settings and the projected-node
+/// admission are compile-request settings the replay wire refuses as unknown
+/// members, while `with_named` stays open to them for compile requests.
+#[trace("TC-721", "FR-255-AC-24", "FSpec-FR-323-AC-8")]
+#[test]
+fn replay_wire_refuses_the_storage_and_projection_settings() {
+    for setting in fsl_replay_base::limits::spine_limits::REPLAY_REQUEST_REFUSED {
+        let name = setting.name();
+        assert!(StageLimits::default().with_named(name, 1).is_ok(), "{name}");
+        let mut request = wire(999);
+        request.stage_limits.insert(name.to_owned(), 7);
+        assert_eq!(
+            super::decode(request, ReplayLimits::default())
+                .expect_err("a replay request refuses a compile-only setting"),
+            ReplayRequestRefusal::StageLimitEntry {
+                name: name.to_owned()
+            },
+            "{name}"
+        );
+    }
+}

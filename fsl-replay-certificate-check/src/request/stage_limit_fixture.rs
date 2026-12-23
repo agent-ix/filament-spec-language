@@ -93,8 +93,6 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "smt.max_solver_steps",
     "smt.max_solver_time",
     "plan_search.max_states",
-    "plan_search.max_steps",
     "plan_search.max_certificate_entries",
-    "plan_search.max_check_work",
     "plan_search.max_state_key_bytes",
 ];
