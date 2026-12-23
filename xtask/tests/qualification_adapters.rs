@@ -2685,7 +2685,11 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
 #[trace("TC-1325", "FR-350-AC-3", "FR-350-AC-10")]
 fn replay_evaluated_limits_retain_the_named_setting_and_bound() {
     let fixture = replay_fixture();
-    let limited = report(&fixture.execute(&["--limit", "value.value_occurrences=0"]));
+    let path = fixture.corpus.join("inputs/request.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    request["evaluation_bounds"] = json!({"value.value_occurrences": "0"});
+    fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let limited = report(&fixture.execute(&[]));
     assert_eq!(
         limited["capabilities"][0]["outcome"], "incomplete",
         "{limited}"
