@@ -1384,6 +1384,38 @@ fn with_package_settlement<R>(
         BTreeMap::new()
     };
     let execute = Box::new(|| {
+        // The identity graphs are read before any item runs: an item's
+        // cancellation settles that item incomplete and must not stop the
+        // write of the document that reports it.
+        let read_graph = |bytes: &[u8]| {
+            use fsl_package_base::wire_id::BoundedWireGraphError;
+            match super::super::DocumentGraphs::of_bytes(
+                bytes,
+                super::super::reference_output::identity_limits(&limits),
+                exec.bounds(),
+                exec.builder(),
+            ) {
+                Ok(graph) => Ok(Ok(graph)),
+                Err(BoundedWireGraphError::Graph(error)) => Ok(Err(
+                    super::super::GraphUnavailable::Unreadable(error.to_string()),
+                )),
+                Err(BoundedWireGraphError::Stop(stop)) => Err(super::stopped(&exec, stop)),
+            }
+        };
+        let own = match hybrid_reader.wire() {
+            Some(wire) => Ok(std::borrow::Cow::Borrowed(wire)),
+            None => read_graph(package_bytes)?.map(std::borrow::Cow::Owned),
+        };
+        // Only composition items write ids from retained component packages.
+        let dependencies = if facts.is_empty() {
+            BTreeMap::new()
+        } else {
+            supply
+                .dependencies
+                .iter()
+                .map(|artifact| Ok((artifact.identity.clone(), read_graph(&artifact.bytes)?)))
+                .collect::<Result<_, AnalyzeDocumentError>>()?
+        };
         let mut analyzed = Vec::with_capacity(negotiated.len());
         let work = if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
             // A provider's request over the package carries the admitted bytes
@@ -1562,35 +1594,6 @@ fn with_package_settlement<R>(
                 }
             }
         }
-        let read_graph = |bytes: &[u8]| {
-            use fsl_package_base::wire_id::BoundedWireGraphError;
-            match super::super::DocumentGraphs::of_bytes(
-                bytes,
-                super::super::reference_output::identity_limits(&limits),
-                exec.bounds(),
-                exec.builder(),
-            ) {
-                Ok(graph) => Ok(Ok(graph)),
-                Err(BoundedWireGraphError::Graph(error)) => Ok(Err(
-                    super::super::GraphUnavailable::Unreadable(error.to_string()),
-                )),
-                Err(BoundedWireGraphError::Stop(stop)) => Err(super::stopped(&exec, stop)),
-            }
-        };
-        let own = match hybrid_reader.wire() {
-            Some(wire) => Ok(std::borrow::Cow::Borrowed(wire)),
-            None => read_graph(package_bytes)?.map(std::borrow::Cow::Owned),
-        };
-        // Only composition items write ids from retained component packages.
-        let dependencies = if facts.is_empty() {
-            BTreeMap::new()
-        } else {
-            supply
-                .dependencies
-                .iter()
-                .map(|artifact| Ok((artifact.identity.clone(), read_graph(&artifact.bytes)?)))
-                .collect::<Result<_, AnalyzeDocumentError>>()?
-        };
         Ok(write_run(
             SettledParts {
                 output_admission,
