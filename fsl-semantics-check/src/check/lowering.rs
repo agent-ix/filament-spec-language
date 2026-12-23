@@ -1309,9 +1309,9 @@ pub(crate) struct Lowering<'a> {
     draft_index: HashMap<NodeContent, PlaceholderId>,
     /// Occurrences of drafts, recorded once the drafts are keyed.
     draft_occurrences: Vec<(NodeRef, OccurrenceRole, Location, Option<usize>)>,
-    /// The model-selection site of each retained external member type node,
-    /// the generated site of one no source region or enclosing body reaches,
-    /// and of the nodes only it reaches.
+    /// The least model-selection site of each retained external member type
+    /// node: the generated site of that node and of the nodes only it reaches
+    /// when no source region, body, measure, state clause or attempt does.
     selected_model_type_sites: HashMap<NodeKey, Location>,
     /// Each binder's parameter node, by its [`BinderSite`].
     binders: BTreeMap<BinderSite, NodeKey>,
@@ -10459,26 +10459,17 @@ fn enclosing_declarations(
     .collect();
     let declared = relax(graph, &members, declared, &anchors);
     anchors.extend(declared);
-    // A retained external member type node is placed at its model-selection
-    // site, which the assembler also located. The model declaration and
-    // composite type nodes it reaches share that placement; its other
-    // reached nodes (bounds, scalar leaves) stay with the root of FR-093.
+    // FR-093: a node that no body, measure, state clause, protocol attempt or
+    // declared type name reaches, and that only a selected model's member
+    // types reach, is placed at the least selection site (the model alias
+    // span) of the member types that reach it.
     let selected: HashMap<NodeKey, Location> = selected_model_type_sites
         .iter()
         .filter(|(key, _)| !anchors.contains_key(*key))
         .map(|(key, at)| (key.clone(), at.clone()))
         .collect();
     let reached = relax(graph, &members, selected, &anchors);
-    anchors.extend(reached.into_iter().filter(|(key, _)| {
-        selected_model_type_sites.contains_key(key)
-            || graph
-                .nodes
-                .get(key)
-                .is_some_and(|node| matches!(
-                    node.node_tag(),
-                    NodeTag::Model | NodeTag::Relation | NodeTag::CompositeType
-                ))
-    }));
+    anchors.extend(reached);
     anchors
 }
 

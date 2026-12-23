@@ -3600,13 +3600,19 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Note the real model-selection site of one retained member type node.
-    /// Several retained members can share the same type node; the first site
-    /// wins. `Lowering::finish` places the node's `generated` occurrence here
-    /// only when no source region denotes it and no enclosing body reaches it.
+    /// Note the model-selection site of one retained member type node. A node
+    /// shared by several selections keeps the least site, so lowering order
+    /// plays no part. `enclosing_declarations` places the node, and the nodes
+    /// only it reaches, at that site when no region, body, measure, state
+    /// clause or protocol attempt does.
     fn record_selected_model_type(&mut self, key: &NodeKey, location: &Location) {
         self.selected_model_type_sites
             .entry(key.clone())
+            .and_modify(|site| {
+                if location < site {
+                    *site = location.clone();
+                }
+            })
             .or_insert_with(|| location.clone());
     }
 

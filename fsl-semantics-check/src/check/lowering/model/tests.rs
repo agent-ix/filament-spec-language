@@ -244,11 +244,15 @@ fn external_object_mutual_references_terminate_on_the_normal_stack() {
     lower_external_object_references(false, true);
 }
 
-/// Lower the selected external object `CycleA`, whose `self` member is a
-/// reference back to it, and report how many `generated` occurrences the
-/// member's type node ends with and where. When `denoted`, a source region
-/// (a `type` occurrence) already denotes that node.
-fn selected_member_type_generated_sites(denoted: bool) -> (usize, Vec<Location>) {
+/// Lower the selected external object `CycleA` under alias `M`, whose `self`
+/// member has type `member` (`member_ref` in the package). When `denoted`, a
+/// source region (a `type` occurrence) already denotes the member's type node.
+/// Returns that node, the graph and the occurrences.
+fn lower_selected_member(
+    member_ref: ValueTypeRef,
+    member: ValueType,
+    denoted: bool,
+) -> (NodeKey, SemanticGraph, DeclarationOccurrences<Location>) {
     let a = key("CycleA");
     let package = DomainPackage::new(
         DomainPackageRef {
@@ -259,7 +263,7 @@ fn selected_member_type_generated_sites(denoted: bool) -> (usize, Vec<Location>)
             DomainPackageRecord::FieldMember(FieldMemberRecord {
                 key: key("CycleA/self"),
                 owner: a.clone(),
-                value_type: ValueTypeRef::Package(a.clone()),
+                value_type: member_ref,
                 multiplicity: one(),
                 presence: Presence::Required,
                 subsets: Vec::new(),
@@ -283,18 +287,14 @@ fn selected_member_type_generated_sites(denoted: bool) -> (usize, Vec<Location>)
     let types = type_environment(
         [],
         [ObjectTypeDeclaration::new(
-            a_id.clone(),
+            a_id,
             "M::CycleA",
-            vec![FieldDeclaration::new(
-                "self",
-                ValueType::Reference(a_id),
-                Presence::Required,
-            )],
+            vec![FieldDeclaration::new("self", member, Presence::Required)],
         )],
     );
     let scope = crate::check::family::fixtures::scope_with(types, Vec::new());
     let region = type_declaration("Region");
-    let (member_type, _, occurrences) = lower_in_scope(
+    let (member_type, graph, occurrences) = lower_in_scope(
         &scope,
         std::slice::from_ref(&model),
         Default::default(),
@@ -302,7 +302,8 @@ fn selected_member_type_generated_sites(denoted: bool) -> (usize, Vec<Location>)
             let object = lowering
                 .model_node(&a, &generated_location())
                 .expect("the selected object keys");
-            let member_type = lowering.source_value_member_nodes[&(object, "self".to_owned())].clone();
+            let member_type =
+                lowering.source_value_member_nodes[&(object, "self".to_owned())].clone();
             if denoted {
                 lowering
                     .record(member_type.clone(), OccurrenceRole::Type, region.clone())
@@ -311,32 +312,113 @@ fn selected_member_type_generated_sites(denoted: bool) -> (usize, Vec<Location>)
             member_type
         },
     );
-    let generated: Vec<Location> = occurrences
+    (member_type, graph, occurrences)
+}
+
+/// The `generated` occurrences of `node`, as their locations.
+fn generated_sites(
+    occurrences: &DeclarationOccurrences<Location>,
+    node: &NodeKey,
+) -> Vec<Location> {
+    occurrences
         .iter_role(OccurrenceRole::Generated, exact())
         .expect("within the fixture limits")
-        .filter(|(node, _, _)| *node == member_type)
+        .filter(|(key, _, _)| key == node)
         .map(|(_, _, at)| at.clone())
-        .collect();
-    (generated.len(), generated)
+        .collect()
 }
 
-/// FR-093-AC-9: a selected external member type that a source region denotes
+/// FR-093-AC-80: a selected external member type that a source region denotes
 /// carries no `generated` occurrence.
-#[trace("FR-093-AC-9", "FR-094-AC-9")]
+#[trace("FR-093-AC-80")]
 #[test]
 fn a_region_denoted_selected_member_type_has_no_generated_occurrence() {
-    let (count, sites) = selected_member_type_generated_sites(true);
-    assert_eq!(count, 0, "a region denotes the node: {sites:?}");
+    let (member_type, _, occurrences) = lower_selected_member(
+        ValueTypeRef::Native(NativeValueType::Boolean),
+        ValueType::Boolean,
+        true,
+    );
+    assert_eq!(generated_sites(&occurrences, &member_type), Vec::new());
 }
 
-/// FR-093-AC-9: a selected external member type that nothing else reaches
+/// FR-093-AC-80: a selected external member type that nothing else reaches
 /// keeps one `generated` occurrence at its model-selection site.
-#[trace("FR-093-AC-9", "FR-094-AC-9")]
+#[trace("FR-093-AC-80")]
 #[test]
 fn an_unreached_selected_member_type_keeps_its_selection_site() {
-    let (count, sites) = selected_member_type_generated_sites(false);
-    assert_eq!(sites, vec![type_declaration("M")]);
-    assert_eq!(count, 1);
+    let (member_type, _, occurrences) = lower_selected_member(
+        ValueTypeRef::Native(NativeValueType::Boolean),
+        ValueType::Boolean,
+        false,
+    );
+    assert_eq!(
+        generated_sites(&occurrences, &member_type),
+        vec![type_declaration("M")]
+    );
+}
+
+/// FR-093-AC-80: every node that only a selected member's type reaches, a
+/// bound leaf under `Int[0, 10]` among them, takes the selection site, never
+/// the root that resolves to no region.
+#[trace("FR-093-AC-80")]
+#[test]
+fn nodes_reached_only_through_a_selected_member_type_take_its_selection_site() {
+    let (_, graph, occurrences) = lower_selected_member(
+        ValueTypeRef::Native(NativeValueType::Integer),
+        int(0, 10),
+        false,
+    );
+    assert!(
+        graph
+            .nodes()
+            .any(|node| node.node_tag() == NodeTag::BoundedDomain),
+        "the member type carries a bound leaf"
+    );
+    for node in graph.nodes() {
+        if matches!(node.node_tag(), NodeTag::Model | NodeTag::Relation) {
+            continue;
+        }
+        assert_eq!(
+            generated_sites(&occurrences, &node.key()),
+            vec![type_declaration("M")],
+            "{:?} {}",
+            node.node_tag(),
+            node.semantic_form()
+        );
+    }
+}
+
+/// FR-093-AC-80: a node shared by two selections takes the lesser selection
+/// site, whichever selection is lowered first.
+#[trace("FR-093-AC-80")]
+#[test]
+fn a_node_shared_by_two_selections_takes_the_lesser_site() {
+    for order in [["M", "N"], ["N", "M"]] {
+        let (key, occurrences) = {
+            let scope = empty_scope();
+            let (key, _, occurrences) = lower_in_scope(
+                &scope,
+                &[],
+                Default::default(),
+                |lowering| {
+                    let mut shared = None;
+                    for alias in order {
+                        let site = type_declaration(alias);
+                        let node = lowering.type_node(&int(0, 10), &site).expect("keys");
+                        lowering.record_selected_model_type(&node, &site);
+                        shared = Some(node);
+                    }
+                    shared.unwrap()
+                },
+            );
+            (key, occurrences)
+        };
+        assert_eq!(
+            generated_sites(&occurrences, &key),
+            vec![type_declaration("M")],
+            "order {order:?}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------
