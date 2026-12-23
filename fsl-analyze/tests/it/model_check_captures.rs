@@ -787,18 +787,32 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         }
         let bytes_states = bytes_system.initial_states(&bytes_exec).expect("the fixture native initial domain constructs");
         let bytes_state = &bytes_states[0];
+        // Read the state's observation once so the letters hold it: the held
+        // storage then denies the capture's own consuming use, not the
+        // observation that precedes it.
+        bytes_letters
+            .captures(&instance, bytes_state, &mut bytes_exec)
+            .expect("the capture reads with native storage available");
         let storage = bytes_exec.builder().clone();
         let bound = storage.bound();
         let held = storage.reserve(bound - storage.live()).expect("hold the remaining native storage");
         let denied = bytes_letters.captures(&instance, bytes_state, &mut bytes_exec);
         assert!(denied.is_err(), "capture selection must stop when original native storage is full");
-        let failure = bytes_letters.take_use_failure().expect("the native consuming-use refusal survives the letter boundary");
+        // The capture's argument admission reserves the builder storage the
+        // test holds, so the original native denial comes back as the call
+        // failure with its bound (FR-531-AC-69), not as a consuming-use refusal.
+        let failure = bytes_letters.take_call_failure().unwrap_or_else(|| {
+            panic!("the original native failure survives the letter boundary: {denied:?}")
+        });
         assert!(
             matches!(
-                failure.stop(),
-                Some(filament_exact::Stop::Physical(
-                    filament_exact::PhysicalStop::WorkspaceLimit { bound: stopped_bound, .. }
-                )) if *stopped_bound == bound
+                &failure,
+                filament_eval::CallFailure::Storage {
+                    stop: filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { bound: stopped_bound, .. }
+                    ),
+                    ..
+                } if *stopped_bound == bound
             ),
             "{failure:?}"
         );
