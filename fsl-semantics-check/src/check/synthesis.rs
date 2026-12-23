@@ -5,6 +5,7 @@ use filament_checked::node::NodeKind;
 use filament_exact::{IllTypedCause, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use filament_semantic_value::quantity::UnitTable;
 use ix_trace_rs::implements;
 
 use super::check::NamedScope;
@@ -72,6 +73,9 @@ pub struct CheckedSynthesis {
     pub(crate) slot_names: Vec<String>,
     /// Names of the independently typed objective's slots and local binders.
     pub(crate) objective_slot_names: Vec<String>,
+    /// The compound units the `satisfies` and objective expressions formed,
+    /// kept until lowering keys each one's type node.
+    pub(crate) formed_units: UnitTable,
     /// The plan value of a plan synthesis (FSpec FR-800), whose grammar is a
     /// model object type.
     pub(crate) plan: Option<CheckedPlan>,
@@ -497,7 +501,7 @@ pub(crate) fn check_forms(
             limits,
             nodes: &mut nodes_used,
         };
-        let (satisfies, slot_names) = check_expression(
+        let (satisfies, slot_names, mut formed_units) = check_expression(
             &mut expression_context,
             &form.satisfies.expression,
             &parameters,
@@ -506,7 +510,7 @@ pub(crate) fn check_forms(
         )
         .map_err(|refusal| vec![refusal])?;
         let (objective, objective_slot_names) = if let Some(objective) = &form.objective {
-            let (body, objective_slot_names) = check_expression(
+            let (body, objective_slot_names, objective_units) = check_expression(
                 &mut expression_context,
                 &objective.expression.expression,
                 &parameters,
@@ -520,6 +524,7 @@ pub(crate) fn check_forms(
                     IllTypedCause::TypeMismatch,
                 )]);
             }
+            formed_units.append(objective_units);
             (Some(body), objective_slot_names)
         } else {
             (None, Vec::new())
@@ -538,6 +543,7 @@ pub(crate) fn check_forms(
             objective,
             slot_names,
             objective_slot_names,
+            formed_units,
             plan,
             plan_facts,
         });
@@ -663,7 +669,7 @@ fn check_expression(
     parameters: &[(String, ValueType)],
     expected: Option<&ValueType>,
     location: &Location,
-) -> Result<(CheckedBody, Vec<String>), SemanticCheckRefusal> {
+) -> Result<(CheckedBody, Vec<String>, UnitTable), SemanticCheckRefusal> {
     let typer = Typer::new(
         context.scope,
         context.signatures,
@@ -692,7 +698,8 @@ fn check_expression(
             cause: Box::new(CheckCause::NonBooleanRoot),
         });
     }
-    Ok((body, typer.slot_names().to_vec()))
+    let slot_names = typer.slot_names().to_vec();
+    Ok((body, slot_names, typer.into_formed_units()))
 }
 
 /// Return the first component of `value_type` whose value set is unbounded.

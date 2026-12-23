@@ -519,6 +519,9 @@ fn prepare(
     for (_, body, _) in drafts.iter() {
         units.append(copy(&body.formed_units)?);
     }
+    for synthesis in &environment.checked_syntheses {
+        units.append(copy(&synthesis.formed_units)?);
+    }
     for clause in typed_clauses.iter_mut() {
         units.append(std::mem::take(&mut clause.formed_units));
     }

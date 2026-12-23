@@ -1944,22 +1944,13 @@ fn hybrid_plan_search_enforces_actual_state_and_step_limits() {
         "{value}"
     );
     assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
-    assert_eq!(
-        value["synthesis"]["explored"]["work"], 2,
-        "path extension is metered: {value}"
-    );
 
     let mut member = tank_member(Some(rational("1", "1")));
     member["limits"] = json!({"max_steps": 1});
-    let (_, value) = run_with_providers(&unit, member, reference_hybrid_providers());
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(value["synthesis"]["cause"]["limit"], "max_steps", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"]["setting"], "plan_search.max_steps",
-        "{value}"
-    );
-    assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
-    assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
+    let (exit, value) = run_with_providers(&unit, member, reference_hybrid_providers());
+    assert_eq!(exit, 20, "{value}");
+    names(&value, "unknown-member");
+    names(&value, "/synthesis/limits/max_steps");
 }
 
 /// FR-1021-AC-1: finite grid exhaustion has its own stop cause when neither
@@ -2368,7 +2359,7 @@ fn timed_objectives_admit_only_supported_continuous_extrema() {
         let (exit, value) = fixture(
             "timed-go",
             &|unit| unit.replace("minimize Reach.elapsed", objective),
-            json!({"limits":{"max_steps":1}}),
+            json!({}),
         );
         assert_eq!(exit, 21, "{value}");
         assert_eq!(value["code"], "unsupported_construct", "{value}");
@@ -6229,9 +6220,9 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         (4, json!({"policy":["NeverFour"]}), "infeasible", 10, 1),
         (
             4,
-            json!({"policy":["NeverFour"], "limits":{"max_steps":1}}),
-            "incomplete",
-            22,
+            json!({"policy":["NeverFour"], "limits":{"max_states":1}}),
+            "infeasible",
+            10,
             1,
         ),
     ] {
@@ -6307,9 +6298,9 @@ fn an_unbounded_plan_domain_names_its_unbounded_extent() {
 #[trace("FR-1011-AC-1", "FSpec-FR-801", "FSpec-FR-804-AC-4")]
 fn source_step_expansion_preserves_the_canonical_work_prefix() {
     let unit = plan_unit("Int[1,1]", "", "true");
-    for (work, states, expected_plan) in [(1, 2, false), (3, 3, true)] {
-        let (exit, value) = plan(&unit, json!({"limits":{"max_steps":work}}));
-        let (repeat_exit, repeat) = plan(&unit, json!({"limits":{"max_steps":work}}));
+    for (bound, states, expected_plan) in [(1, 1, false), (2, 2, true)] {
+        let (exit, value) = plan(&unit, json!({"limits":{"max_states":bound}}));
+        let (repeat_exit, repeat) = plan(&unit, json!({"limits":{"max_states":bound}}));
         assert_eq!(repeat_exit, exit, "{repeat}");
         assert_eq!(
             repeat.to_string(),
@@ -6320,10 +6311,9 @@ fn source_step_expansion_preserves_the_canonical_work_prefix() {
         let outcome = &value["synthesis"];
         assert_eq!(outcome["status"], "incomplete", "{value}");
         assert_eq!(
-            outcome["cause"]["setting"], "plan_search.max_steps",
+            outcome["cause"]["setting"], "plan_search.max_states",
             "{value}"
         );
-        assert_eq!(outcome["explored"]["work"], work, "{value}");
         assert_eq!(outcome["explored"]["states"], states, "{value}");
         assert_eq!(!outcome["plan"].is_null(), expected_plan, "{value}");
         if expected_plan {
@@ -6874,7 +6864,6 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths
         "{value}"
     );
     assert_eq!(outcome["explored"]["states"], 1, "{value}");
-    assert_eq!(outcome["explored"]["work"], 1, "{value}");
     assert!(outcome["plan"].is_null(), "{value}");
     assert!(outcome["certificate"].is_null(), "{value}");
 }
