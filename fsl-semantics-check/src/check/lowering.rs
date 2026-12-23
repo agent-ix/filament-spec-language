@@ -1310,7 +1310,8 @@ pub(crate) struct Lowering<'a> {
     /// Occurrences of drafts, recorded once the drafts are keyed.
     draft_occurrences: Vec<(NodeRef, OccurrenceRole, Location, Option<usize>)>,
     /// The model-selection site of each retained external member type node,
-    /// the generated site of one no source region or enclosing body reaches.
+    /// the generated site of one no source region or enclosing body reaches,
+    /// and of the nodes only it reaches.
     selected_model_type_sites: HashMap<NodeKey, Location>,
     /// Each binder's parameter node, by its [`BinderSite`].
     binders: BTreeMap<BinderSite, NodeKey>,
@@ -2598,14 +2599,15 @@ impl<'a> Lowering<'a> {
         self.graph
             .rank(self.exec.bounds(), self.exec.storage())
             .map_err(|stop| super::stage_exec::stop_refusal(root, &stop))?;
-        let enclosing = enclosing_declarations(&self.graph, self.occurrences);
+        let enclosing = enclosing_declarations(
+            &self.graph,
+            self.occurrences,
+            &self.selected_model_type_sites,
+        );
         let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
         for key in self.graph.nodes.keys() {
             if !self.occurrences.has(key.clone()) {
-                let at = enclosing
-                    .get(key)
-                    .or_else(|| self.selected_model_type_sites.get(key))
-                    .unwrap_or(root);
+                let at = enclosing.get(key).unwrap_or(root);
                 self.occurrences
                     .record(key.clone(), OccurrenceRole::Generated, at.clone(), exact)
                     .map_err(|stop| super::stage_exec::stop_refusal(at, &stop))?;
@@ -10425,6 +10427,7 @@ fn enum_members(graph: &SemanticGraph) -> HashMap<NodeKey, Vec<NodeKey>> {
 fn enclosing_declarations(
     graph: &SemanticGraph,
     occurrences: &DeclarationOccurrences<Location>,
+    selected_model_type_sites: &HashMap<NodeKey, Location>,
 ) -> HashMap<NodeKey, Location> {
     let members = enum_members(graph);
     // Only a function body or measure, a state clause body (FR-104), or a
@@ -10447,13 +10450,25 @@ fn enclosing_declarations(
         &HashMap::new(),
     );
     // A declared type's `declaration` occurrence names its declared name
-    // (FR-322), which the assembler located.
-    let declared = roots(occurrences, |location| {
+    // (FR-322), which the assembler located. A retained external member type
+    // node is placed at the model-selection site, which the assembler also
+    // located, so the nodes only it reaches share that placement.
+    let mut declared = roots(occurrences, |location| {
         matches!(location.origin, Origin::TypeDeclaration { .. }) && location.depth() == 0
-    })
-    .into_iter()
-    .filter(|(key, _)| !anchors.contains_key(key))
-    .collect();
+    });
+    for (key, site) in selected_model_type_sites {
+        match declared.entry(key.clone()) {
+            hash_map::Entry::Vacant(entry) => {
+                entry.insert(site.clone());
+            }
+            hash_map::Entry::Occupied(mut entry) => {
+                if site < entry.get() {
+                    entry.insert(site.clone());
+                }
+            }
+        }
+    }
+    declared.retain(|key, _| !anchors.contains_key(key));
     let declared = relax(graph, &members, declared, &anchors);
     anchors.extend(declared);
     anchors
