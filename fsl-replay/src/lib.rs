@@ -822,6 +822,7 @@ pub mod spine {
         admission_evidence, bind_scalar_operands, check, check_units, check_with_profile_catalog,
         package, package_with_temporal_selections, request_available_package_selections,
         request_check_selections, request_model_selections, request_package_selections, run,
+        run_with_stop_at_step,
     };
     #[cfg(feature = "filament-extraction")]
     pub use fsl_replay_engine::spine::{check_fences, check_native_fences};

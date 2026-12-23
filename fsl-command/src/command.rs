@@ -3426,6 +3426,12 @@ pub struct RunRequest<'a> {
     /// Require this export selection and execute the export in place of the
     /// run. Read by [`run`] only; [`prepare_run`] ignores it.
     pub export: Option<ExportSelection>,
+    /// Stop the function call before this evaluator dispatch, the local
+    /// `--stop-at-step N` diagnostic (FR-277-AC-17). Read by a function-call
+    /// run without `requirements` only; every other route ignores it. The
+    /// stop is an incomplete outcome; its build-specific step count is
+    /// diagnostic and never a portable comparison.
+    pub stop_at_step: Option<filament_eval::StopAtStep>,
     /// A test-only fault applied to a plan search's certificate or reported
     /// plan. The request and its wire format are unchanged. Read by a run only.
     #[cfg(feature = "test-support")]
@@ -3446,6 +3452,7 @@ impl<'a> RunRequest<'a> {
             cancel: None,
             execution: None,
             export: None,
+            stop_at_step: None,
             #[cfg(feature = "test-support")]
             plan_fault: None,
         }
@@ -3630,6 +3637,7 @@ fn run_with_deadline(
     let options = &request.options;
     let execution = request.execution;
     let export = request.export;
+    let stop_at = request.stop_at_step;
     #[cfg(feature = "test-support")]
     let plan_fault = request.plan_fault;
     let entry = if export.is_some() {
@@ -3687,6 +3695,7 @@ fn run_with_deadline(
             execution,
             deadline,
             trusted_unbounded,
+            stop_at,
             #[cfg(feature = "test-support")]
             plan_fault,
         },
@@ -3702,6 +3711,7 @@ struct Settlement<'a> {
     execution: Option<RunExecution<'a>>,
     deadline: &'a analyze::deadline::RouteDeadline<'a>,
     trusted_unbounded: bool,
+    stop_at: Option<filament_eval::StopAtStep>,
     #[cfg(feature = "test-support")]
     plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
@@ -3724,6 +3734,7 @@ fn run_configured(
         execution,
         deadline,
         trusted_unbounded,
+        stop_at,
         #[cfg(feature = "test-support")]
         plan_fault,
     } = settlement;
@@ -3772,7 +3783,7 @@ fn run_configured(
                 )?;
                 item_sources = prepared.admitted_sources();
                 return publish_run_result(
-                    execute_prepared(prepared, &settle, execution),
+                    execute_prepared(prepared, &settle, execution, stop_at),
                     deadline,
                 );
             }
@@ -3871,7 +3882,10 @@ fn run_configured(
                     )?;
                     *operation = prepared.operation();
                     item_sources = prepared.admitted_sources();
-                    publish_run_result(execute_prepared(prepared, &settle, execution), deadline)
+                    publish_run_result(
+                        execute_prepared(prepared, &settle, execution, stop_at),
+                        deadline,
+                    )
                 }
             }
         },
@@ -7804,6 +7818,7 @@ fn execute_prepared(
     prepared: PreparedRun,
     settle: &settle::Settle<'_, '_>,
     execution: Option<RunExecution<'_>>,
+    stop_at: Option<filament_eval::StopAtStep>,
 ) -> Result<RunResult> {
     poll_cancel(settle.cancel)?;
     let execution_backend = execution.map(|selected| selected.backend);
@@ -7904,7 +7919,11 @@ fn execute_prepared(
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.
-        let outcome = fsl_replay::spine::run(request()).map_err(compile_failure)?;
+        let outcome = match stop_at {
+            Some(stop_at) => fsl_replay::spine::run_with_stop_at_step(request(), &exec, stop_at),
+            None => fsl_replay::spine::run(request()),
+        }
+        .map_err(compile_failure)?;
         let mut result = output::spine_run_result(
             &exec,
             source,
