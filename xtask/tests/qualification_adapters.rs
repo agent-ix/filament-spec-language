@@ -1892,7 +1892,7 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
         "replay_target":{"members":{"function":"negative"},"arguments":false,"occurrence_key":{"node_id":node(declaration.node()),"role":declaration.origin().role().as_str(),"ordinal":declaration.origin().ordinal().to_string()},"over":null},
         "invocation":{"authority":invocation.authority,"identity":invocation.identity,"revision_namespace":invocation.revision_namespace,"revision":invocation.revision},
         "observation":{"authority":observation.authority,"identity":observation.identity},
-        "source":{"kind":"input","invocation":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},"assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"},{"authority":source_invocation.authority,"identity":source_invocation.identity,"bytes_path":"inputs/invocation.native"},{"authority":observation.authority,"identity":observation.identity,"bytes_path":"inputs/observation.native"}]
+        "source":{"kind":"input","invocation":{"authority":source_invocation.authority,"identity":source_invocation.identity,"revision_namespace":source_invocation.revision_namespace,"revision":source_invocation.revision},"assignments":[{"parameter":node(&assignments[0].parameter),"value":{"kind":"integer","decimal":"1"}}]},"obligation_identity":{"node_id":node(obligation.node()),"model":obligation.model().map(|model|model.as_str()),"ordinal":obligation.ordinal()},"backend":"fixture", "state_environment":[],"evaluation_bounds":{},"stage_limits":stage_limits,"supplied_limits":null,"object_environment":null,"declared_domains":[],"byte_provision":[{"authority":"agent-ix","identity":"inputs/unit.native","bytes_path":"inputs/bytes.native"},{"authority":source_invocation.authority,"identity":source_invocation.identity,"bytes_path":"inputs/invocation.native"},{"authority":observation.authority,"identity":observation.identity,"bytes_path":"inputs/observation.native"}]
     });
     native_request.byte_provision.push((
         source_invocation.authority.clone(),
@@ -2638,11 +2638,8 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     let path = fixture.corpus.join("inputs/request.json");
     let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let supplied =
-        filament_semantic_value::supplied_stop::SuppliedLimits::default().with_admission_work_units(0);
-    request["supplied_limits"] = json!({
-        "admission_work_units":"0", "conversion_work_units":supplied.conversion_work_units().to_string(),
-        "numeric_magnitude_bits":supplied.numeric_magnitude_bits().to_string()
-    });
+        filament_semantic_value::supplied_stop::SuppliedLimits::default().with_numeric_magnitude_bits(0);
+    request["supplied_limits"] = json!({"numeric_magnitude_bits": "0"});
     fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     direct.supplied_limits = Some(supplied);
     let mut owner = fixture_output_owner();
@@ -2666,7 +2663,7 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     assert_eq!(row["supplied"]["cause"]["kind"], "limit");
     assert_eq!(
         row["supplied"]["cause"]["field"],
-        "supplied.admission_work_units"
+        "supplied.numeric_magnitude_bits"
     );
     assert_eq!(row["supplied"]["cause"]["limit"], "0");
     assert!(row["value"].is_null());
@@ -2676,10 +2673,11 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     );
     fixture.value["vectors"][0]["expected"] =
         json!({"disposition":"value", "value":{"results":[expected]}});
+    let matched = fixture.execute(&[]);
     assert_eq!(
-        fixture.execute(&[]).outcome.code,
-        0,
-        "an independently expected native limit matches"
+        matched.outcome.code, 0,
+        "an independently expected native limit matches: {}",
+        matched.outcome.stdout
     );
 }
 
