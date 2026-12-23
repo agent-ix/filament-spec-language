@@ -352,7 +352,7 @@ fn an_absent_extracted_selection_and_a_formal_fence_never_become_native_truth() 
     missing["request"]["program"]["clauses"][0]["clause"] = json!("absent");
     let error = command::run(&mut fsl_command::command::RunRequest::new(
         &write(directory.path(), &mut missing),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("selection fails before absent model and observation files are read");
     assert!(matches!(

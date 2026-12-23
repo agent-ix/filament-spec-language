@@ -687,10 +687,10 @@ mod tests {
                 let [candidate] = set.candidates() else {
                     panic!("the selected backend admits the value-validity item")
                 };
-                (
+                Ok((
                     fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                     None,
-                )
+                ))
             }
         }
         let provider = || {

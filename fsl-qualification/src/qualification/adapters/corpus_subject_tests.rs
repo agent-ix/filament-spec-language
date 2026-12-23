@@ -40,12 +40,12 @@ impl NativeAnalysis for Host {
         cancel: &fsl_replay::Cancel,
     ) -> Result<command::RunResult, Box<command::RunError>> {
         self.0.set(self.0.get() + 1);
-        let no_analysis = super::native_run::NoAnalysis(Cell::new(false));
-        command::run(&command::RunRequest {
+        let mut no_analysis = super::native_run::NoAnalysis(Cell::new(false));
+        command::run(&mut command::RunRequest {
             limits,
             overrides: *overrides,
             cancel: Some(cancel),
-            ..command::RunRequest::new(path, &no_analysis)
+            ..command::RunRequest::new(path, &mut no_analysis)
         })
     }
 }

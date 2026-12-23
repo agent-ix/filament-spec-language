@@ -578,7 +578,7 @@ impl fsl_analyze::analyze::document::Negotiate for RejectItems<'_> {
         filament_exact::Stop,
     > {
         self.0.set(self.0.get() + 1);
-        (fsl_route::routing::RouteDisposition::InvalidRequest, None)
+        Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None))
     }
 }
 
@@ -614,13 +614,13 @@ impl fsl_qualification::qualify::NativeAnalysis for MonitorHost {
         cancel: &fsl_replay::Cancel,
     ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
         self.calls.set(self.calls.get() + 1);
-        fsl_command::command::run(&fsl_command::command::RunRequest {
+        fsl_command::command::run(&mut fsl_command::command::RunRequest {
             limits,
             overrides: *overrides,
             providers: Vec::new(),
             options: fsl_analyze::provider::ProviderOptions::default(),
             cancel: Some(cancel),
-            ..fsl_command::command::RunRequest::new(path, &RejectItems(&self.negotiations))
+            ..fsl_command::command::RunRequest::new(path, &mut RejectItems(&self.negotiations))
         })
     }
 }
@@ -2638,9 +2638,9 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     let path = fixture.corpus.join("inputs/request.json");
     let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let supplied =
-        filament_semantic_value::supplied_stop::SuppliedLimits::default().with_admission_steps(0);
+        filament_semantic_value::supplied_stop::SuppliedLimits::default().with_admission_work_units(0);
     request["supplied_limits"] = json!({
-        "admission_steps":"0", "conversion_steps":supplied.conversion_steps().to_string(),
+        "admission_work_units":"0", "conversion_work_units":supplied.conversion_work_units().to_string(),
         "numeric_magnitude_bits":supplied.numeric_magnitude_bits().to_string()
     });
     fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -2666,7 +2666,7 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     assert_eq!(row["supplied"]["cause"]["kind"], "limit");
     assert_eq!(
         row["supplied"]["cause"]["field"],
-        "supplied.admission_steps"
+        "supplied.admission_work_units"
     );
     assert_eq!(row["supplied"]["cause"]["limit"], "0");
     assert!(row["value"].is_null());

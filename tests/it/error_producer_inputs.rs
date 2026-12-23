@@ -2046,6 +2046,8 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
         &packages,
         &envelope,
         fsl_replay::ReplayLimits::default(),
+        &fsl_replay_base::test_support::fixture_bounds(),
+        &fsl_replay_base::test_support::fixture_storage(),
         &Cancel::new(),
     )
     .expect_err("stale identity settles before reading the absent snapshot");

@@ -293,7 +293,7 @@ fn public_monitor_streams_settle_the_three_clock_families() {
             records,
             &mut |event| events.push(event.as_value().clone()),
             MonitorProviders {
-                negotiate: &crate::negotiation::Fr290,
+                negotiate: &mut crate::negotiation::Fr290,
                 providers: Vec::new(),
                 options: &fsl_analyze::provider::ProviderOptions::default(),
             },
@@ -341,7 +341,7 @@ fn public_monitor_refuses_a_missing_clause_before_consuming_the_stream() {
         records,
         &mut |_| {},
         MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
@@ -383,7 +383,7 @@ fn public_analyze_proves_fair_each_service_and_refutes_unfair_service() {
         {"claim":"ServedIfEachAcquireIsStronglyFair"}]);
     let output = command::analyze(
         &write(directory.path(), &request),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &Cancel::new(),
     )
     .expect("the source analysis request settles its claims");
@@ -422,7 +422,7 @@ fn public_analyze_proves_fair_each_service_and_refutes_unfair_service() {
     request["request"]["items"] = json!([{"claim":"AbsentTemporalClaim"}]);
     let unknown = command::analyze(
         &write(directory.path(), &request),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &Cancel::new(),
     )
     .expect("an unknown claim settles its own item");
@@ -446,7 +446,7 @@ fn public_analyze_proves_fair_each_service_and_refutes_unfair_service() {
         "temporal":{"limits":{"max_states":1}}}]);
     let limited = command::analyze(
         &write(directory.path(), &request),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &Cancel::new(),
     )
     .expect("a bounded analysis gives an incomplete item");

@@ -51,7 +51,7 @@ impl Negotiate for SupportedCandidate {
         ),
         filament_exact::Stop,
     > {
-        match candidates {
+        Ok(match candidates {
             fsl_route::CandidateOutcome::Candidates(set) => match set.candidates() {
                 [candidate] => (
                     fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
@@ -62,7 +62,7 @@ impl Negotiate for SupportedCandidate {
             fsl_route::CandidateOutcome::UnknownBackend(_) => {
                 (fsl_route::routing::RouteDisposition::Unsupported, None)
             }
-        }
+        })
     }
 }
 
@@ -686,7 +686,7 @@ fn analyzed_item(name: &str, source: &str) -> Value {
     std::fs::write(&analyze_path, analyze_request.to_string()).unwrap();
     let analyzed = fsl_command::command::analyze(
         Path::new(&analyze_path),
-        &SupportedCandidate,
+        &mut SupportedCandidate,
         &Cancel::new(),
     )
     .expect("fsl analyze runs from source");

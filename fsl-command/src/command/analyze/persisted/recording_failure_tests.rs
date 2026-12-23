@@ -31,10 +31,10 @@ impl Negotiate for NativeOnly {
         let [candidate] = set.candidates() else {
             panic!("the actual native recording route has exactly one candidate");
         };
-        (
+        Ok((
             fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
             None,
-        )
+        ))
     }
 }
 

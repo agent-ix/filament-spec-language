@@ -242,7 +242,7 @@ pub(crate) fn analyze_under(
         path,
         limits,
         &command::CommandLimits::analyze(),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         Vec::new(),
         options,
         cancel,

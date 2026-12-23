@@ -166,7 +166,7 @@ fn fixture_with_model_and_program(model: &str, program: &str) -> tempfile::TempD
 }
 
 fn run(root: &Path, package: bool, member: Value, limits: &BTreeMap<Setting, u64>) -> (u8, Value) {
-    run_with_negotiation(root, package, member, limits, &crate::negotiation::Fr290)
+    run_with_negotiation(root, package, member, limits, &mut crate::negotiation::Fr290)
 }
 
 fn run_with_negotiation(
@@ -189,7 +189,7 @@ fn run_with_negotiation(
         serde_json::to_vec(&json!({"format":"native-run/1","request":body})).unwrap(),
     )
     .unwrap();
-    let request = RunRequest {
+    let mut request = RunRequest {
         overrides: RequestOverrides {
             limits: Some(limits),
             ..Default::default()
@@ -339,7 +339,7 @@ fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
         ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
         {
             self.0.set(self.0.get() + 1);
-            (RouteDisposition::Unsupported, None)
+            Ok((RouteDisposition::Unsupported, None))
         }
     }
     let directory = fixture();
@@ -378,13 +378,13 @@ fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
             serde_json::to_vec(&document).unwrap(),
         )
         .unwrap();
-        let count = Count(std::cell::Cell::new(0));
+        let mut count = Count(std::cell::Cell::new(0));
         let actual = run_with_negotiation(
             root,
             true,
             package_plan(plan_request()),
             &BTreeMap::new(),
-            &count,
+            &mut count,
         );
         assert_eq!(actual.0, 20, "{actual:?}");
         assert_eq!(actual.1["code"], "invalid_runtime_input");

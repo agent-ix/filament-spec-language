@@ -1632,7 +1632,7 @@ protocol Flow using p over (k: M::Cell) on origin {
             .unwrap();
             let result = command::analyze(
                 &path,
-                &crate::negotiation::Fr290,
+                &mut crate::negotiation::Fr290,
                 &filament_exact::Cancel::new(),
             )
             .unwrap_or_else(|error| panic!("{format}/{related}: {error:?}"));

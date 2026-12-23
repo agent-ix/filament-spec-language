@@ -184,12 +184,12 @@ fn a_strict_package_rejects_a_missing_geometric_cell_or_a_wrong_delay() {
         );
 
         let path = directory.path().join("request.json");
-        let dropped = run(&RunRequest {
+        let dropped = run(&mut RunRequest {
             plan_fault: Some(&PlanFault::DropSuccessor {
                 entry: 1,
                 successor: 0,
             }),
-            ..RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
         .expect("a rejected proof still returns its plan outcome");
         let document: Value = serde_json::from_str(&dropped.value.to_string()).unwrap();
@@ -200,9 +200,9 @@ fn a_strict_package_rejects_a_missing_geometric_cell_or_a_wrong_delay() {
         assert_eq!(outcome["certificate"]["entry"], 1, "{document}");
 
         if deadline == 2 {
-            let result = run(&RunRequest {
+            let result = run(&mut RunRequest {
                 plan_fault: Some(&PlanFault::ReportPlan(vec!["go".to_owned()])),
-                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+                ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
             });
             let failure = result
                 .err()
@@ -249,12 +249,12 @@ fn a_strict_package_plan_keeps_the_original_operation_identity_refusal() {
 
     let path = directory.path().join("request.json");
     let limits = std::collections::BTreeMap::from([(Setting::IdentityInputBytes, ceiling)]);
-    let denial = run(&RunRequest {
+    let denial = run(&mut RunRequest {
         overrides: RequestOverrides {
             limits: Some(&limits),
             ..RequestOverrides::default()
         },
-        ..RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("the original operation identity requires precisely one more byte");
@@ -390,12 +390,12 @@ fn assert_removed_weighted_overlap_refuses(directory: &std::path::Path) {
     let path = directory.join("request.json");
     // The first action has one prefix cell. Its single successor is the
     // common boundary where both positive histories enable the second action.
-    let dropped = run(&RunRequest {
+    let dropped = run(&mut RunRequest {
         plan_fault: Some(&PlanFault::DropSuccessor {
             entry: 1,
             successor: 0,
         }),
-        ..RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect("the replayed best survives rejection of its incomplete closure");
     let document: Value = serde_json::from_str(&dropped.value.to_string()).unwrap();
@@ -1068,9 +1068,9 @@ fn one_step_timed_plans_order_the_delay_before_the_operation() {
                 entry: 0,
                 successor,
             };
-            let stopped = fsl_command::command::run(&RunRequest {
+            let stopped = fsl_command::command::run(&mut RunRequest {
                 plan_fault: Some(&fault),
-                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+                ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
             })
             .unwrap();
             let document: Value = serde_json::from_str(&stopped.value.to_string()).unwrap();
@@ -1878,9 +1878,9 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
                 json!({"format": "native-run/1", "request": request}).to_string(),
             )
             .unwrap();
-            match fsl_command::command::run(&RunRequest {
+            match fsl_command::command::run(&mut RunRequest {
                 cancel: Some(cancel),
-                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+                ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
             }) {
                 Ok(result) => (
                     result.exit_code,

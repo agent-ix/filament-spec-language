@@ -430,7 +430,7 @@ fn package_analyze_rejects_an_unknown_law_at_its_lock_row() {
     std::fs::write(&path, serde_json::to_vec(&original).unwrap()).unwrap();
     fsl_command::command::analyze(
         &request_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     )
     .expect("unchanged floor package admits on the analyze route");
@@ -438,7 +438,7 @@ fn package_analyze_rejects_an_unknown_law_at_its_lock_row() {
 
     let error = fsl_command::command::analyze(
         &request_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     )
     .expect_err("unknown package law must be refused before item settlement");
@@ -455,7 +455,7 @@ fn package_analyze_rejects_an_unknown_law_at_its_lock_row() {
         std::fs::write(&path, serde_json::to_vec(&case.package).unwrap()).unwrap();
         let error = fsl_command::command::analyze(
             &request_path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             &filament_exact::Cancel::new(),
         )
         .expect_err("mutated law row must be refused before item settlement");

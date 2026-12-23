@@ -350,7 +350,7 @@ fn analysis(directory: &Path, stem: &str) -> Result<Vec<String>, String> {
     request["request"]["items"] = json!(items);
     let output = command::analyze(
         &write(directory, &request),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &Cancel::new(),
     )
     .map_err(|error| format!("analyze refused: {error}"))?;

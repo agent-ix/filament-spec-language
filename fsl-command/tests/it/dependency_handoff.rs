@@ -361,7 +361,7 @@ fn analyze(directory: &Path, request: Value, replay_input_bytes: u64) -> (u8, Va
         &path,
         fsl_command::command::RunLimits::default(),
         &caller,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     ) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),

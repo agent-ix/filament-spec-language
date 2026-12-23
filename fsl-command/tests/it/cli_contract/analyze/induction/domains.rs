@@ -209,7 +209,7 @@ fn check_base(domain: Domain) {
             &case.json("analyze.json", &input),
             RunLimits::default(),
             &CommandLimits::analyze(),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             vec![induction_engine(Box::new(BaseWitness(domain)))],
             &ProviderOptions::default(),
             &Cancel::new(),
