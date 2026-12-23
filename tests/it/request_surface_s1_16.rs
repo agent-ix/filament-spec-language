@@ -1219,7 +1219,7 @@ fn the_planner_reports_infeasible_and_incomplete() {
     let (_, value) = run_plan(
         &wide,
         json!({"declaration": "Reach",
-        "initial": "spine-snapshot.json", "limits": {"max_steps": 1}}),
+        "initial": "spine-snapshot.json", "limits": {"max_states": 1}}),
     );
     assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
 }
