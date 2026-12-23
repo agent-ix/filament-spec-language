@@ -107,8 +107,8 @@ use fsl_foundation::stop_record::StopRecord;
 use fsl_semantics::model::observation::AdmissionFailure;
 
 use crate::certificate::check::{
-    admit, admit_read_identities, expansion_halt, family_incomplete, finish, poll, stopped, widen,
-    Budgets, Checker, Halt, Step,
+    admission_halt, admit, admit_read_identities, expansion_halt, family_incomplete, finish, poll,
+    stopped, widen, Budgets, Checker, Halt, Step,
 };
 use crate::certificate::exact_ops::{growth, LentRoute, Settle as _};
 use crate::certificate::protocol_fairness::{ClauseConstraints, FairnessInputs};
@@ -351,12 +351,15 @@ fn check_model(
         Err(stop) => return finish(Err(Halt::Kernel(stop)), &*exec),
     };
     let simulation = subject.simulation.clone();
-    let system = if matches!(request.item, CheckItem::DeadlockFreedom) {
+    let admitted = if matches!(request.item, CheckItem::DeadlockFreedom) {
         admit_read_identities(simulation, &subject.proof_bounds, exec)
     } else {
         admit(simulation, &subject.proof_bounds, exec)
-    }?
-    .with_identity_limits(limits.identity);
+    };
+    let system = match admitted {
+        Ok(system) => system.with_identity_limits(limits.identity),
+        Err(refusal) => return finish(Err(admission_halt(refusal)), &*exec),
+    };
     let clause = match own_clause(&request.subject.package, &request.item, exec) {
         Ok(clause) => clause,
         Err(settled) => return settled,
@@ -537,11 +540,14 @@ fn check_protocol(
         Ok(subject) => subject,
         Err(stop) => return finish(Err(Halt::Kernel(stop)), &*exec),
     };
-    let model = admit(
+    let model = match admit(
         subject.model.simulation.clone(),
         &subject.model.proof_bounds,
         exec,
-    )?;
+    ) {
+        Ok(model) => model,
+        Err(refusal) => return finish(Err(admission_halt(refusal)), &*exec),
+    };
     let input = &subject.model.simulation.input;
     // One rule, both routes (FR-1051-AC-20/21): the capacity bindings and the
     // `requires` bounds admit as the replay route admits them, and the
