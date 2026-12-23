@@ -69,8 +69,9 @@ mod source_journeys {
     }
 
     fn run_rover_example(path: &Path) -> (u8, Value, Value) {
-        let request = fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290);
-        let output = fsl_command::command::run(&request)
+        let mut negotiate = crate::negotiation::Fr290;
+        let mut request = fsl_command::command::RunRequest::new(path, &mut negotiate);
+        let output = fsl_command::command::run(&mut request)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let outcome = output.outcome.as_ref().expect("a lifecycle outcome");
         let document = serde_json::from_slice(

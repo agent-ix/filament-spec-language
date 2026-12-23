@@ -182,8 +182,9 @@ fn parts_saga_observations_distinguish_tracked_untracked_and_third_rework() {
     ] {
         let request = authoritative_request(&saga().join(format!("requests/{name}.json")));
         let request_path = write(directory.path(), &request);
-        let run_request = command::RunRequest::new(&request_path, &mut crate::negotiation::Fr290);
-        let output = command::run(&run_request).unwrap_or_else(|error| panic!("{name}: {error}"));
+        let mut negotiate = crate::negotiation::Fr290;
+        let mut run_request = command::RunRequest::new(&request_path, &mut negotiate);
+        let output = command::run(&mut run_request).unwrap_or_else(|error| panic!("{name}: {error}"));
         let native = output.value.as_value();
         fsl_replay::spine::read_native_run_result(&serde_json::to_vec(native).unwrap())
             .unwrap_or_else(|error| panic!("{name}: strict native result: {error}"));
