@@ -327,9 +327,11 @@ pub fn run(
                     fsl_semantics::model::observation::AdmissionFailure::Refused(record) => {
                         (Some(ProofRefusalCause::InvalidInput), record.catalog, None)
                     }
-                    fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
-                        (Some(ProofRefusalCause::IncompleteInput), record.catalog, None)
-                    }
+                    fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => (
+                        Some(ProofRefusalCause::IncompleteInput),
+                        record.catalog,
+                        None,
+                    ),
                     fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => {
                         (None, fault.catalog_code(), None)
                     }
@@ -574,6 +576,9 @@ pub struct ProviderRequest<'r> {
     /// The package's dependency closure, each after the dependencies it
     /// imports (FSpec FR-331 `request.dependencies`).
     dependencies: Vec<fsl_replay::HybridProcessDependency>,
+    /// The evaluator's execution owner supplied to this analyze request.
+    /// External providers may use it for bounded decoding and related work.
+    exec: &'r filament_eval::Exec<'r>,
     /// The request wire value, fully projected under the route's bounded
     /// execution context before the provider is called.
     wire: serde_json::Value,
@@ -583,6 +588,13 @@ pub struct ProviderRequest<'r> {
 }
 
 impl<'r> ProviderRequest<'r> {
+    /// The exact execution owner used to build this provider request. Its
+    /// bounds and storage ledger belong to the caller's analyze route; this
+    /// accessor creates no new owner.
+    pub fn exec(&self) -> &'r filament_eval::Exec<'r> {
+        self.exec
+    }
+
     /// The package's dependency closure by identity with each package's v2
     /// bytes, empty when it imports nothing.
     pub fn dependencies(&self) -> &[fsl_replay::HybridProcessDependency] {
@@ -1256,8 +1268,7 @@ fn decode_scalar_model(
     selection: &ScalarQuerySelection<'_, '_>,
     bytes: &[u8],
     exec: &EvalContext<'_>,
-) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop>
-{
+) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop> {
     if bytes.len() > SCALAR_MODEL_MAX_BYTES {
         return Ok(Err(ScalarSmtModelFailure::TooManyBytes));
     }
@@ -1426,8 +1437,11 @@ impl<'a, 'c> ScalarSexpParser<'a, 'c> {
     }
 
     fn parse(&mut self, depth: usize) -> Result<Option<ScalarSexp<'a>>, ScalarSmtModelFailure> {
-        self.bounds.poll().map_err(ScalarSmtModelFailure::ExecutionStopped)?;
-        self.skip_space().map_err(ScalarSmtModelFailure::ExecutionStopped)?;
+        self.bounds
+            .poll()
+            .map_err(ScalarSmtModelFailure::ExecutionStopped)?;
+        self.skip_space()
+            .map_err(ScalarSmtModelFailure::ExecutionStopped)?;
         if self.offset == self.text.len() {
             return Ok(None);
         }
@@ -1439,7 +1453,8 @@ impl<'a, 'c> ScalarSexpParser<'a, 'c> {
             self.offset += 1;
             let mut children = Vec::new();
             loop {
-                self.skip_space().map_err(ScalarSmtModelFailure::ExecutionStopped)?;
+                self.skip_space()
+                    .map_err(ScalarSmtModelFailure::ExecutionStopped)?;
                 if self.offset >= self.text.len() {
                     return Err(ScalarSmtModelFailure::TooComplex);
                 }
@@ -1458,7 +1473,9 @@ impl<'a, 'c> ScalarSexpParser<'a, 'c> {
             && !self.text.as_bytes()[self.offset].is_ascii_whitespace()
             && !matches!(self.text.as_bytes()[self.offset], b'(' | b')')
         {
-            self.bounds.poll().map_err(ScalarSmtModelFailure::ExecutionStopped)?;
+            self.bounds
+                .poll()
+                .map_err(ScalarSmtModelFailure::ExecutionStopped)?;
             self.offset += 1;
         }
         if start == self.offset {
@@ -3280,6 +3297,7 @@ pub(crate) fn settle_items(
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
             limits,
+            exec: exec.execution(),
             wire,
             _wire_storage: wire_storage,
         };
@@ -3784,8 +3802,8 @@ fn finish_supported(
             ProviderVerdict::Mismatch(claimed) if composition_scope.is_some() => {
                 if let Some(scope) = composition_scope {
                     use fsl_replay::settle::mismatch::{
-                        settle_package_interface_mismatch_bounded, settle_source_interface_mismatch,
-                        MismatchSettlementRefusal,
+                        settle_package_interface_mismatch_bounded,
+                        settle_source_interface_mismatch, MismatchSettlementRefusal,
                     };
                     let mut native_denial = None;
                     let issued = match scope {
@@ -3817,7 +3835,8 @@ fn finish_supported(
                                 native_denial = Some(fsl_package_base::NativeRowError::stopped(
                                     stop.clone(),
                                     filament_contract_model::NativeJoinLocus {
-                                        source: filament_contract_model::NativeJoinLocusSource::Package,
+                                        source:
+                                            filament_contract_model::NativeJoinLocusSource::Package,
                                         form: "interface-mismatch",
                                     },
                                 ));

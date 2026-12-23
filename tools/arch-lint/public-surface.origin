@@ -789,6 +789,7 @@ origin	fsl-analyze	method	provider::ProviderRequest::backend
 origin	fsl-analyze	method	provider::ProviderRequest::deadline_ms
 origin	fsl-analyze	method	provider::ProviderRequest::dependencies
 origin	fsl-analyze	method	provider::ProviderRequest::descriptor
+origin	fsl-analyze	method	provider::ProviderRequest::exec
 origin	fsl-analyze	method	provider::ProviderRequest::items
 origin	fsl-analyze	method	provider::ProviderRequest::limits
 origin	fsl-analyze	method	provider::ProviderRequest::manifest
@@ -4583,6 +4584,7 @@ origin	fsl-eval	method	automaton::policy::StepPolicy::reads
 origin	fsl-eval	method	automaton::policy::StepPolicy::rejects
 origin	fsl-eval	method	automaton::policy::StepPolicy::terminal
 origin	fsl-eval	method	automaton::policy::StepPolicy::uses_compact_source_monitor
+origin	fsl-eval	method	context::EvalContext::execution
 origin	fsl-eval	method	execution::BackendCoverage::contains_form
 origin	fsl-eval	method	execution::EntrySelection::expression
 origin	fsl-eval	method	execution::PrepareMeter::charge_block
