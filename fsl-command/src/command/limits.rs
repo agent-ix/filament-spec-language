@@ -269,7 +269,7 @@ const MONITOR_ONLY: &[Setting] = &[
 
 /// What `replay` executes beyond [`COMMON`]: the reader bound, the package
 /// emission bound of its recompile and the three model-check bounds graph
-/// replay consumes, the projected-node admission and the four storage owners.
+/// replay consumes.
 const REPLAY_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
     Setting::EmitOutputBytes,
@@ -277,11 +277,6 @@ const REPLAY_ONLY: &[Setting] = &[
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
-    Setting::OutputProjectedNodes,
-    Setting::StorageCheckerBytes,
-    Setting::StorageCacheBytes,
-    Setting::StorageSessionBytes,
-    Setting::StorageBuilderBytes,
 ];
 
 /// The step counters of the removed work-budget interface. The replay wire
