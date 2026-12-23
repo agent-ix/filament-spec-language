@@ -1917,7 +1917,7 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
         };
         let search_cutoff = json!({
             "type": "limit-reached", "limit": "max_steps",
-            "setting": "synthesis.max_steps", "value": AFTER_BEST,
+            "setting": "plan_search.max_steps", "value": AFTER_BEST,
         });
         assert_best(run(AFTER_BEST, &Cancel::new()), search_cutoff);
     }
