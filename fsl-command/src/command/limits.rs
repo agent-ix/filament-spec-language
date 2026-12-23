@@ -269,7 +269,7 @@ const MONITOR_ONLY: &[Setting] = &[
 
 /// What `replay` executes beyond [`COMMON`]: the reader bound, the package
 /// emission bound of its recompile and the three model-check bounds graph
-/// replay consumes.
+/// replay consumes, the projected-node admission and the four storage owners.
 const REPLAY_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
     Setting::EmitOutputBytes,
@@ -277,6 +277,11 @@ const REPLAY_ONLY: &[Setting] = &[
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
     Setting::ModelCheckMaxAutomatonStates,
+    Setting::OutputProjectedNodes,
+    Setting::StorageCheckerBytes,
+    Setting::StorageCacheBytes,
+    Setting::StorageSessionBytes,
+    Setting::StorageBuilderBytes,
 ];
 
 /// The step counters of the removed work-budget interface. The replay wire
@@ -880,6 +885,7 @@ mod tests {
     #[test]
     fn the_replay_command_and_request_take_the_same_stage_settings() {
         let replay = CommandLimits::replay();
+        let mut mismatched = Vec::new();
         for &setting in Setting::ALL {
             if REMOVED_COUNTERS.contains(&setting) {
                 continue;
@@ -888,16 +894,16 @@ mod tests {
                 .with_named(setting.name(), 1)
                 .is_ok()
                 && !VALUE_SETTINGS.contains(&setting);
-            assert_eq!(
-                replay.exposes(setting),
-                on_request_stage
-                    || matches!(
-                        setting,
-                        Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs
-                    ),
-                "{setting}"
-            );
+            let expected = on_request_stage
+                || matches!(
+                    setting,
+                    Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs
+                );
+            if replay.exposes(setting) != expected {
+                mismatched.push(setting.name());
+            }
         }
+        assert!(mismatched.is_empty(), "{mismatched:?}");
     }
 
     /// FR-281-AC-26: a caller's candidate bound replaces that one limit of
