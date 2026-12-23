@@ -537,7 +537,7 @@ fn repeated_unknown_and_element_free_selectors_keep_ordered_rows() {
             let (bounds, storage) = test_wire();
             let wire = WireLimits::new(&bounds, &storage);
             let unknown_node = fsl_foundation::identity_text::node_from_text(
-                r#"{"package":"foreign","path":["unknown"],"index":0}"#,
+                r#"{"package":"foreign","path":["unknown"],"ordinal":0}"#,
                 &wire,
             )
             .expect("bounded node text")
@@ -669,7 +669,7 @@ fn invariant_operation_refusals_preserve_the_operation_link_reason() {
     let (bounds, storage) = test_wire();
     let wire = WireLimits::new(&bounds, &storage);
     let item_node = fsl_foundation::identity_text::node_from_text(
-        r#"{"package":"example","path":["invariant"],"index":0}"#,
+        r#"{"package":"example","path":["invariant"],"ordinal":0}"#,
         &wire,
     )
     .expect("bounded node text")

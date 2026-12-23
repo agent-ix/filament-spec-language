@@ -1041,7 +1041,7 @@ mod case_error_source_tests {
         );
         assert_eq!(
             format!("{error:?}"),
-            "CaseError { stage: Document, cause: Some(CauseProjection(OutputAdmission(ProjectedNodes { limit: 0, consumed: 0, requested: 1 }))) }"
+            "CaseError { stage: Document, cause: Some(CauseProjection(OutputAdmission(ProjectedNodes { limit: 0, consumed: 0, requested: 1 }))), stop: None }"
         );
     }
 
@@ -1055,7 +1055,7 @@ mod case_error_source_tests {
         assert_eq!(error.to_string(), "running the case failed at stage Read");
         assert_eq!(
             format!("{error:?}"),
-            "CaseError { stage: Read, cause: None }"
+            "CaseError { stage: Read, cause: None, stop: None }"
         );
     }
 }
