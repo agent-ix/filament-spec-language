@@ -13,7 +13,7 @@ fn fixture() -> tempfile::TempDir {
     std::fs::write(root.path().join("good.native"), "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction Keep using v(): Boolean pure { true }\n").unwrap();
     std::fs::write(
         root.path().join("call.json"),
-        br#"{"function":"Keep","arguments":[],"accounting":{}}"#,
+        br#"{"function":"Keep","arguments":[],"value_limits":{}}"#,
     )
     .unwrap();
     std::fs::write(root.path().join("native.json"), br#"{"format":"native-run/1","request":{"program":{"source":{"file":"good.native","authority":"test","identity":"native","document":"Native","formal_revision":1}},"models":[],"call":{"function":"Keep","arguments":[],"accounting":{}}}}"#).unwrap();
