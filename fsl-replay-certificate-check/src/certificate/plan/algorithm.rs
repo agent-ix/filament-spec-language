@@ -86,11 +86,8 @@ fn distribution_key(
 }
 
 /// The checker's own count of discrete entry and candidate visits against
-/// `plan_search.max_check_work`.
-struct CheckVisits {
-    bound: u64,
-    used: u64,
-}
+/// Poll-only checkpointing for bounded certificate traversal.
+struct CheckPolls;
 
 pub(super) struct CheckRequest<'call, 'model, 'exec, R> {
     pub(super) system: &'call ModelSystem<'model>,
@@ -111,21 +108,15 @@ struct DeterministicSuccessorRequest<'call, 'model, 'exec, R> {
     entries: &'call [Entry],
     states: &'call [ModelSimState],
     steps: &'call [PlanStep],
-    visits: &'call mut CheckVisits,
+    visits: &'call mut CheckPolls,
     exec: &'call mut EvalContext<'exec>,
     dense_regions: Option<&'call mut [Option<super::timed_regions::Regions>]>,
 }
 
-impl CheckVisits {
-    /// Count one visit. A cancel or deadline keeps its own cause; reaching the
-    /// bound is the existing `max_check_work` limit.
+impl CheckPolls {
+    /// Observe caller cancellation or deadline at a traversal point.
     fn admit(&mut self, route: &(impl Route + ?Sized)) -> Result<(), PlanStopCause> {
         route.bounds().poll().map_err(kernel_cause)?;
-        let next = self.used.saturating_add(1);
-        if next > self.bound {
-            return Err(limit_reached(PlanLimit::MaxCheckWork, self.bound));
-        }
-        self.used = next;
         Ok(())
     }
 }
@@ -164,8 +155,8 @@ fn copy_step(
 /// certificate of infeasibility.
 ///
 /// # Errors
-/// [`PlanStopCause`] when `max_check_work`, a value or storage bound or a
-/// cancellation stops the check before a verdict.
+/// [`PlanStopCause`] when a value or storage bound or a cancellation stops the
+/// check before a verdict.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
@@ -182,10 +173,7 @@ pub(crate) fn check<R: PlanRules>(
         exec,
         plan_value,
     } = request;
-    let mut visits = CheckVisits {
-        bound: limits.get(PlanLimit::MaxCheckWork),
-        used: 0,
-    };
+    let mut visits = CheckPolls;
     let reject = |rule, entry| Ok(CertificateOutcome::Rejected { rule, entry });
     let entries = &certificate.entries;
     // Rule `initial`: entry 0 is the initial node.
@@ -455,7 +443,7 @@ struct EntryGoals<'a, 'model> {
 fn check_entry_goals<R: PlanRules>(
     goals: EntryGoals<'_, '_>,
     rules: &mut R,
-    visits: &mut CheckVisits,
+    visits: &mut CheckPolls,
     exec: &mut EvalContext<'_>,
     weighted: Option<(&weighted_timed::Timing, &[Option<CheckedWeightedCell>])>,
     mut dense_regions: Option<&mut [Option<super::timed_regions::Regions>]>,
@@ -861,14 +849,14 @@ impl NativeCandidate {
 }
 
 /// Walk the native candidates of `entry` and keep each completed one. Every
-/// completed candidate is one visit against `max_check_work`.
+/// completed candidate is polled under the caller's bounds.
 #[implements("FR-1012-AC-19", "FR-090-AC-27")]
 fn native_candidates<R: PlanRules>(
     system: &ModelSystem<'_>,
     entry: &Entry,
     operations: &[(filament_exact::EffectiveId, String)],
     rules: &R,
-    visits: &mut CheckVisits,
+    visits: &mut CheckPolls,
     exec: &mut EvalContext<'_>,
 ) -> Result<Vec<NativeCandidate>, PlanStopCause> {
     use fsl_eval::simulation::model::{
@@ -996,7 +984,7 @@ struct ProbabilisticSuccessorContext<'a, 's, 'exec, R> {
     states: &'a [ModelSimState],
     steps: &'a [PlanStep],
     certificate: &'a Certificate,
-    visits: &'a mut CheckVisits,
+    visits: &'a mut CheckPolls,
     exec: &'a mut EvalContext<'exec>,
     limits: PlanSearchLimits,
 }
@@ -1681,7 +1669,7 @@ fn timed_value<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
     timed: TimedEntry<'_>,
-    visits: &mut CheckVisits,
+    visits: &mut CheckPolls,
     exec: &mut EvalContext<'_>,
 ) -> Result<Option<Option<Rational>>, PlanStopCause> {
     let TimedEntry {

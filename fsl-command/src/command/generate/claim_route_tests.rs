@@ -73,7 +73,6 @@ impl GenerateExecutor for Recorder {
         let context = FixtureContext::new().with_cancel(cancel.clone());
         let (bounds, storage) = (context.bounds(), context.storage());
         let subject = package.subject().clone();
-        let read_limit = package.limits().read.work;
         let mut selections = Vec::new();
         for (index, item) in items.iter().enumerate() {
             if self.settle_all {
@@ -101,16 +100,15 @@ impl GenerateExecutor for Recorder {
                         .expect("fixture claim resolution completes"),
                 ),
                 Ok(route) => {
-                    let (_, _, parts) = match package
-                        .route_context_for(&route, index, &subject, read_limit, bounds, storage)
-                    {
-                        Ok(context) => context,
-                        Err(error) => {
-                            return Err(error
-                                .settlement_for_item(index, item, None, bounds, storage)
-                                .expect("fixture claim projection completes"));
-                        }
-                    };
+                    let (_, _, parts) =
+                        match package.route_context_for(&route, index, &subject, bounds, storage) {
+                            Ok(context) => context,
+                            Err(error) => {
+                                return Err(error
+                                    .settlement_for_item(index, item, None, bounds, storage)
+                                    .expect("fixture claim projection completes"));
+                            }
+                        };
                     assert_eq!(parts.kind, kind);
                     self.parts.push(parts);
                     GenerateSelection::Selected {
@@ -315,13 +313,12 @@ fn function_claim_join_preserves_its_storage_stop() {
             )
             .expect("the function claim resolves before storage is exhausted");
         let subject = inputs.subject().clone();
-        let read_limit = inputs.limits().read.work;
         let owner = context.storage();
         let _reserved = owner
             .reserve(owner.bound() - owner.live())
             .expect("the fixture can reserve the remaining live storage");
         let failure = inputs
-            .route_context_for(&route, 0, &subject, read_limit, context.bounds(), owner)
+            .route_context_for(&route, 0, &subject, context.bounds(), owner)
             .expect_err("the function identity join requires more storage");
         assert!(
             matches!(
@@ -779,14 +776,20 @@ struct NoProvider;
 
 impl fsl_analyze::analyze::document::Negotiate for NoProvider {
     fn negotiate(
-        &self,
+        &mut self,
         _item: &fsl_analyze::analyze::ClaimItem,
         _candidates: &fsl_route::CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
-        (fsl_route::routing::RouteDisposition::Unsupported, None)
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
+        Ok((fsl_route::routing::RouteDisposition::Unsupported, None))
     }
 }
 
@@ -824,7 +827,7 @@ fn analyze_text(directory: &Path, extensions: Option<Value>) -> (Option<u8>, Str
         json!({"format":"native-analyze/1","request":request}).to_string(),
     )
     .unwrap();
-    match crate::command::analyze::analyze(&path, &NoProvider, &Cancel::new()) {
+    match crate::command::analyze::analyze(&path, &mut NoProvider, &Cancel::new()) {
         Err(error) => (None, format!("{error:?}")),
         Ok(result) => (Some(result.exit_code), format!("{:?}", result.value)),
     }
@@ -1188,13 +1191,11 @@ fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
             semantic_type: None,
         };
         let subject = inputs.subject().clone();
-        let read_limit = inputs.limits().read.work;
         let error = inputs
             .route_context_for(
                 &ClaimRoute::FunctionClause(forced),
                 0,
                 &subject,
-                read_limit,
                 bounds,
                 storage,
             )

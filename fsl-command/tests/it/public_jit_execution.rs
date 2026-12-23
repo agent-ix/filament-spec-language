@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public source calls through the linked execution factory and command::run.
 
-use crate::negotiation::Fr290;
 use crate::support::canonical_reference::config_version;
 use crate::support::config_version_spine::{spine, Case};
 use filament_eval::{ExecutionBackendChoice as Choice, UnsupportedCause, UntranslatableConstruct};
@@ -51,10 +50,11 @@ fn add(directory: &Path, requirements: bool) -> PathBuf {
     )
 }
 
-fn linked(request: RunRequest<'_>, choice: Choice) -> Result<RunResult, Box<RunError>> {
+fn linked(mut request: RunRequest<'_>, choice: Choice) -> Result<RunResult, Box<RunError>> {
     let cancel = request.cancel.cloned().unwrap_or_default();
     let selection = command::preflight_execution(choice, request.path, request.limits, &cancel)?;
-    command::run(&RunRequest {
+    command::run(&mut RunRequest {
+        negotiate: &mut *request.negotiate,
         execution: Some(selection.execution()),
         cancel: Some(&cancel),
         ..request
@@ -123,9 +123,9 @@ fn linked_jit_executes_add_and_preserves_the_semantic_document() {
     let directory = tempfile::tempdir().unwrap();
     for requirements in [false, true] {
         let path = add(directory.path(), requirements);
-        let request = || RunRequest::new(&path, &Fr290);
+        let request = || RunRequest::new(&path, crate::negotiation::fr290());
         arithmetic();
-        let default = command::run(&request()).unwrap();
+        let default = command::run(&mut request()).unwrap();
         let interpreter = linked(request(), Choice::Interpreter).unwrap();
         let value = json!({"type":"integer", "value":"3"});
         let expected = completion(&default, "interpreter", value.clone());
@@ -150,9 +150,9 @@ fn public_jit_prepare_limits() {
         let bound = 1;
         let cause = "input-bytes-exceeded";
         let single = BTreeMap::from([(setting, bound)]);
-        let mut interpreter = RunRequest::new(&path, &Fr290);
+        let mut interpreter = RunRequest::new(&path, crate::negotiation::fr290());
         interpreter.overrides.limits = Some(&single);
-        let failure = command::run(&interpreter).unwrap_err();
+        let failure = command::run(&mut interpreter).unwrap_err();
         assert_eq!(failure.category().exit_code(), 20);
         assert!(matches!(
             failure.cause,
@@ -161,7 +161,7 @@ fn public_jit_prepare_limits() {
 
         let mut bounds = BTreeMap::from([(bytes, 1 << 26)]);
         bounds.insert(setting, bound);
-        let mut request = RunRequest::new(&path, &Fr290);
+        let mut request = RunRequest::new(&path, crate::negotiation::fr290());
         request.overrides.limits = Some(&bounds);
         arithmetic();
         let failure = linked(request, Choice::Jit).unwrap_err();
@@ -175,7 +175,7 @@ fn public_jit_prepare_limits() {
         assert!(details["actual"].as_str().unwrap().parse::<u64>().unwrap() > bound);
         assert!(arithmetic().is_empty());
         bounds.insert(setting, 1 << 26);
-        let mut retry = RunRequest::new(&path, &Fr290);
+        let mut retry = RunRequest::new(&path, crate::negotiation::fr290());
         retry.overrides.limits = Some(&bounds);
         check_add(&linked(retry, Choice::Jit).unwrap());
     }
@@ -195,7 +195,7 @@ fn execution_deadline_wins() {
                 let cancel = Cancel::new();
                 cancel.cancel(first);
                 cancel.cancel(CancelCause::Requested);
-                let mut request = RunRequest::new(&path, &Fr290);
+                let mut request = RunRequest::new(&path, crate::negotiation::fr290());
                 request.cancel = Some(&cancel);
                 arithmetic();
                 let error = linked(request, choice).unwrap_err();
@@ -218,7 +218,7 @@ fn with_duplicate_provider(path: &Path) -> RunRequest<'_> {
     let engine = Engine::model_check().unwrap();
     RunRequest {
         providers: vec![engine.clone(), engine],
-        ..RunRequest::new(path, &Fr290)
+        ..RunRequest::new(path, crate::negotiation::fr290())
     }
 }
 
@@ -274,7 +274,7 @@ fn engine_preflight_order() {
                 let mut request = with_duplicate_provider(&path);
                 request.execution = Some(RunExecution::supplied(choice, &supplies));
                 request.export = export;
-                unavailable(&command::run(&request).unwrap_err(), choice, name);
+                unavailable(&command::run(&mut request).unwrap_err(), choice, name);
             }
         }
     }
@@ -333,7 +333,7 @@ fn linked_jit_rejects_non_calls() {
         aot: None,
     };
     let path = add(directory.path(), false);
-    let duplicate = command::run(&with_duplicate_provider(&path)).unwrap_err();
+    let duplicate = command::run(&mut with_duplicate_provider(&path)).unwrap_err();
     assert_eq!(duplicate.category().exit_code(), 20);
     assert!(
         matches!(&duplicate.cause,command::RunCause::AnalyzeRequest{member,..} if member == "providers"),
@@ -353,14 +353,14 @@ fn linked_jit_rejects_non_calls() {
         .unwrap_or_else(|| panic!("linked JIT accepted {job}"));
         unavailable(&error, Choice::Jit, "jit");
         request.execution = Some(RunExecution::supplied(Choice::Jit, &supplies));
-        unavailable(&command::run(&request).unwrap_err(), Choice::Jit, "jit");
+        unavailable(&command::run(&mut request).unwrap_err(), Choice::Jit, "jit");
         assert!(arithmetic().is_empty());
     }
     let path = directory.path().join("unreadable.json");
     let mut request = with_duplicate_provider(&path);
     request.export = Some(ExportSelection::Ordinary);
     request.execution = Some(RunExecution::supplied(Choice::Jit, &supplies));
-    unavailable(&command::run(&request).unwrap_err(), Choice::Jit, "jit");
+    unavailable(&command::run(&mut request).unwrap_err(), Choice::Jit, "jit");
 }
 
 #[trace("FR-296-AC-8")]
@@ -374,8 +374,8 @@ fn linked_jit_preserves_malformed_envelope_errors() {
     ] {
         let path = directory.path().join("bad.json");
         std::fs::write(&path, text).unwrap();
-        let request = RunRequest::new(&path, &Fr290);
-        let baseline = command::run(&request).unwrap_err();
+        let mut request = RunRequest::new(&path, crate::negotiation::fr290());
+        let baseline = command::run(&mut request).unwrap_err();
         assert_eq!(baseline.category().exit_code(), 20);
         let failure = linked(request, Choice::Jit).unwrap_err();
         assert_eq!(failure.value().unwrap(), baseline.value().unwrap());
@@ -387,7 +387,7 @@ fn linked_jit_preserves_malformed_envelope_errors() {
 fn linked_jit_uses_only_the_preflighted_call_and_respects_the_run_limit() {
     let directory = tempfile::tempdir().unwrap();
     let path = add(directory.path(), false);
-    let mut request = RunRequest::new(&path, &Fr290);
+    let mut request = RunRequest::new(&path, crate::negotiation::fr290());
     let cancel = filament_exact::Cancel::new();
     let selection =
         command::preflight_execution(Choice::Jit, &path, request.limits, &cancel).unwrap();
@@ -396,10 +396,10 @@ fn linked_jit_uses_only_the_preflighted_call_and_respects_the_run_limit() {
     // Provider startup may change the request file after preflight.
     write(directory.path(), &json!({"argv":["check","unit.native"]}));
     arithmetic();
-    check_add(&command::run(&request).unwrap());
+    check_add(&command::run(&mut request).unwrap());
     request.limits.request_bytes = 1;
     assert_eq!(
-        command::run(&request).unwrap_err().category().exit_code(),
+        command::run(&mut request).unwrap_err().category().exit_code(),
         22
     );
     assert!(arithmetic().is_empty());
@@ -431,7 +431,7 @@ fn jit_snapshot_selection() {
         {"parameter":"a","value":config_version("root")},
         {"parameter":"b","value":config_version("child")}]});
     let missing = snapshot_call(directory.path(), call.clone());
-    let failure = linked(RunRequest::new(&missing, &Fr290), Choice::Jit).unwrap_err();
+    let failure = linked(RunRequest::new(&missing, crate::negotiation::fr290()), Choice::Jit).unwrap_err();
     assert_eq!(failure.category().exit_code(), 20);
     let error = failure.value().unwrap();
     assert_eq!(error["cause"], "missing-member", "{error}");
@@ -443,14 +443,14 @@ fn jit_snapshot_selection() {
     let mut dangling = call.clone();
     dangling["arguments"][1]["value"] = config_version("ghost");
     let path = snapshot_call(directory.path(), dangling);
-    let failure = linked(RunRequest::new(&path, &Fr290), Choice::Jit).unwrap_err();
+    let failure = linked(RunRequest::new(&path, crate::negotiation::fr290()), Choice::Jit).unwrap_err();
     assert_eq!(failure.category().exit_code(), 20);
     let error = failure.value().unwrap();
     assert_eq!(error["code"], "dangling_reference", "{error}");
     assert_eq!(error["cause"], "absent-target-in-complete-population");
     assert_eq!(error["details"]["position"], 1);
     let path = snapshot_call(directory.path(), call);
-    let run = |choice| linked(RunRequest::new(&path, &Fr290), choice).unwrap();
+    let run = |choice| linked(RunRequest::new(&path, crate::negotiation::fr290()), choice).unwrap();
     let expected = json!({"type":"boolean","value":false});
     assert_eq!(
         completion(&run(Choice::Jit), "jit", expected.clone()),
@@ -471,7 +471,7 @@ fn jit_population_requires_a_binding_before_reporting_unsupported_type() {
             "snapshot":"spine-snapshot.json",
             "arguments":[{"parameter":"p","value":{"population":population}}]}),
         );
-        linked(RunRequest::new(&path, &Fr290), choice)
+        linked(RunRequest::new(&path, crate::negotiation::fr290()), choice)
     };
     let absent = run("no_such_history", Choice::Jit).unwrap_err();
     assert_eq!(absent.category().exit_code(), 20);
@@ -549,9 +549,9 @@ fn executable_memory_denial_and_grant_run_the_kernel() {
             jit: Some(&backend),
             aot: None,
         };
-        let mut request = RunRequest::new(&path, &Fr290);
+        let mut request = RunRequest::new(&path, crate::negotiation::fr290());
         request.execution = Some(RunExecution::supplied(Choice::Jit, &supplied));
-        command::run(&request)
+        command::run(&mut request)
     };
     arithmetic();
     let failure = run(false).unwrap_err();
@@ -595,7 +595,7 @@ fn public_jit_evaluation_bytes_match_completed_rounded_and_bounded_calls() {
             "models":[],"program":{"source":source("unit.native")},"call":call}}),
         );
         let run = |choice, backend: &str| {
-            let result = linked(RunRequest::new(&path, &Fr290), choice).unwrap();
+            let result = linked(RunRequest::new(&path, crate::negotiation::fr290()), choice).unwrap();
             let outer = result.value.as_value();
             assert_eq!(outer["backend"], backend, "{outer}");
             assert_eq!(outer["outcome"]["kind"], kind, "{outer}");
@@ -614,7 +614,7 @@ fn public_jit_evaluation_bytes_match_completed_rounded_and_bounded_calls() {
 fn public_jit_admits_canonical_values_and_returns_identical_bytes() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("request.json");
-    let run = |choice| linked(RunRequest::new(&path, &Fr290), choice).unwrap();
+    let run = |choice| linked(RunRequest::new(&path, crate::negotiation::fr290()), choice).unwrap();
     let composite = |function| {
         crate::run_values::write_request(directory.path(), function, json!([]));
         run(Choice::Interpreter).value.as_value()["outcome"]["value"].clone()
@@ -793,7 +793,7 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
 }
 
 fn assert_jit_request_error(path: &Path) -> Value {
-    let baseline = command::run(&RunRequest::new(path, &Fr290)).unwrap_err();
+    let baseline = command::run(&mut RunRequest::new(path, crate::negotiation::fr290())).unwrap_err();
     assert_eq!(baseline.category().exit_code(), 20, "{baseline:?}");
     let expected = baseline.value().unwrap();
     let supplies = SuppliedBackends {
@@ -810,7 +810,7 @@ fn assert_jit_request_error(path: &Path) -> Value {
     .err()
     .expect("a malformed call must refuse before provider startup");
     request.execution = Some(RunExecution::supplied(Choice::Jit, &supplies));
-    let supplied = command::run(&request).unwrap_err();
+    let supplied = command::run(&mut request).unwrap_err();
     for error in [preflight, supplied] {
         assert_eq!(error.category().exit_code(), 20, "{error:?}");
         assert_eq!(error.value().unwrap(), expected);

@@ -245,20 +245,12 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
     )
     .expect("emission");
     let admitted = compiled.admitted();
-    let identities = fsl_package::identity_rows(
-        &emission,
-        admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("identities");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("equality");
+    let identities =
+        fsl_package::identity_rows(&emission, admitted, fixture_bounds(), fixture_storage())
+            .expect("identities");
+    let equality =
+        fsl_package::equality_witness(&emission, admitted, fixture_bounds(), fixture_storage())
+            .expect("equality");
     let bare = BarePackage::new(admitted)
         .with_supply(
             BareSupply {
@@ -301,7 +293,11 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
         .expect("package memory"),
     };
     let mut source_system = ProtocolSystem::new(
-        ModelSystem::new(source.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("source model"),
+        ModelSystem::new(
+            source.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("source model"),
         &source,
         memory.clone(),
         &mut crate::route::TestRoot::new().exec(),
@@ -320,7 +316,11 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
             .expect("source removed before package execution");
     }
     let mut package_system = ProtocolSystem::new_package(
-        ModelSystem::new(package.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package model"),
+        ModelSystem::new(
+            package.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("package model"),
         &package,
         memory,
         &mut crate::route::TestRoot::new().exec(),
@@ -1683,8 +1683,12 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
             roundtrip, original,
             "the official conversion preserves every unedited wire fact"
         );
-        let graph = fsl_package::wire_id::WireGraph::of_package_value(&wire, fixture_bounds(), fixture_storage())
-            .expect("the emitted identities");
+        let graph = fsl_package::wire_id::WireGraph::of_package_value(
+            &wire,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the emitted identities");
         let nodes = wire["semantic_graph"]["nodes"]
             .as_array_mut()
             .expect("nodes");
@@ -1753,7 +1757,11 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
         nodes[inspected]["dependencies"]
             .as_array_mut()
             .expect("dependencies")
-            .sort_by_key(|target| graph.key_of_value(target, fixture_bounds(), fixture_storage()).expect("an emitted identity"));
+            .sort_by_key(|target| {
+                graph
+                    .key_of_value(target, fixture_bounds(), fixture_storage())
+                    .expect("an emitted identity")
+            });
         fsl_package::wire_id::write_operand_rows(&mut wire);
         let event = if kind == "send" {
             channel_send("Inspected", "seen", "seen.n = handed.n")
@@ -1925,7 +1933,10 @@ fn package_receive_fifo_runs_the_complete_example_body() {
                 "{item}"
             );
             assert_eq!(received["transition"]["delivery"], "0");
-            assert_eq!(received["transition"]["record"], sent["transition"]["record"]);
+            assert_eq!(
+                received["transition"]["record"],
+                sent["transition"]["record"]
+            );
             let fields = sent["send_record"]["payload"]["fields"]
                 .as_array()
                 .expect("payload fields");
@@ -2464,10 +2475,16 @@ fn copy_capacity_subject<'a>(
     fsl_eval::model_subject::ProtocolSubject {
         model: fsl_eval::model_subject::ModelSubject {
             simulation: subject.model.simulation.clone(),
-            proof_bounds: subject.model.proof_bounds.iter().map(|bound| {
-                bound.checked_copy(fixture_bounds(), fixture_storage())
-                    .expect("fixture proof bound copies")
-            }).collect(),
+            proof_bounds: subject
+                .model
+                .proof_bounds
+                .iter()
+                .map(|bound| {
+                    bound
+                        .checked_copy(fixture_bounds(), fixture_storage())
+                        .expect("fixture proof bound copies")
+                })
+                .collect(),
         },
         protocol: subject.protocol.clone(),
         over: subject.over.clone(),
@@ -3224,13 +3241,17 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                     .collect::<Vec<_>>();
                 assert_eq!(sends.len(), 1, "the original fixture has exactly one send");
                 let slot = bare
-                    .select_protocol_slot(&ProtocolSlotDescriptor::new(
-                        bare.node_key(&sends[0].node.node_id, root.bounds(), exec.builder())
-                            .expect("the native send key")
-                            .expect("the admitted send key"),
-                        "constraint".to_owned(),
-                        None,
-                    ), root.bounds(), exec.builder())
+                    .select_protocol_slot(
+                        &ProtocolSlotDescriptor::new(
+                            bare.node_key(&sends[0].node.node_id, root.bounds(), exec.builder())
+                                .expect("the native send key")
+                                .expect("the admitted send key"),
+                            "constraint".to_owned(),
+                            None,
+                        ),
+                        root.bounds(),
+                        exec.builder(),
+                    )
                     .expect("native constraint selection");
                 let origin = if position == "inside" {
                     "protocol Flow run Main Both left Left Only body"
@@ -4351,7 +4372,7 @@ fn prove_reads_native_diagnostics_on_route(route: &str) {
     );
     let result = fsl_command::command::prove(
         &path,
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &filament_exact::Cancel::new(),
     )
     .unwrap_or_else(|error| panic!("{route} validates its originally granted outcome: {error:?}"));
@@ -4557,7 +4578,10 @@ fn race_freedom_spill_preserves_the_tso_witness_on_both_routes() {
         assert_eq!(item["counterexample"], control["counterexample"]);
         assert_eq!(item["replay"]["reproduced"], true);
         let cut = analyze_under(&route, &[(ModelCheckSpillMemoryCeilingBytes, 1)]);
-        assert_eq!(cut.item(0)["record"]["cause"]["limit"], "spill_memory_bytes");
+        assert_eq!(
+            cut.item(0)["record"]["cause"]["limit"],
+            "spill_memory_bytes"
+        );
     }
 }
 
@@ -4656,20 +4680,12 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
     )
     .expect("the helper-call package emits");
     let admitted = compiled.admitted();
-    let identities = fsl_package::identity_rows(
-        &emission,
-        admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("package identities admit");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("package equality admits");
+    let identities =
+        fsl_package::identity_rows(&emission, admitted, fixture_bounds(), fixture_storage())
+            .expect("package identities admit");
+    let equality =
+        fsl_package::equality_witness(&emission, admitted, fixture_bounds(), fixture_storage())
+            .expect("package equality admits");
     let bare = BarePackage::new(admitted)
         .with_supply(
             BareSupply {
@@ -4706,14 +4722,22 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
             .expect("the package TSO selection resolves"),
     };
     let source_system = ProtocolSystem::new(
-        ModelSystem::new(source.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("source model admits"),
+        ModelSystem::new(
+            source.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("source model admits"),
         &source,
         Tso::default(),
         &mut crate::route::TestRoot::new().exec(),
     )
     .expect("source protocol builds");
     let package_system = ProtocolSystem::new_package(
-        ModelSystem::new(package.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package model admits"),
+        ModelSystem::new(
+            package.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("package model admits"),
         &package,
         Tso::default(),
         &mut crate::route::TestRoot::new().exec(),
@@ -5414,7 +5438,8 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
                     clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                     replay: Err(fsl_replay::ReplayRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
-                            "fixture", "holding-has-no-counterexample",
+                            "fixture",
+                            "holding-has-no-counterexample",
                         ),
                     )),
                 },

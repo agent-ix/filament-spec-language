@@ -396,18 +396,15 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
     let admitted = read.into_value().admitted;
     let identities = checked
         .selected_rows()
-        .exact_identities(
-            &admitted,
-            &bounds,
-            &storage,
-        )
+        .exact_identities(&admitted, &bounds, &storage)
         .expect("the model declaration and field rows join admission");
     let projected = admitted
-        .project_selected_type_declarations(
+        .project_selected_type_declarations_bounded(
             &identities,
             emission.selected_tuple_declaration_rows(),
             emission.selected_source_unit_rows(),
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            &bounds,
+            &storage,
         )
         .expect("the source-owned unit row joins the admitted type view");
     assert_eq!(projected.units().len(), 1);
@@ -420,18 +417,20 @@ fn a_checked_time_source_emits_and_reads_back_its_resolved_nodes() {
         projected.units()[0].source_identity.as_ref(),
         raw_source.identity()
     );
-    assert_eq!(
-        admitted
-            .project_selected_type_declarations(
-                &identities,
-                emission.selected_tuple_declaration_rows(),
-                &[],
-                &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000)
-            )
-            .expect_err("a missing source-unit row refuses the whole projection")
-            .code,
-        filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
-    );
+    let refusal = admitted
+        .project_selected_type_declarations_bounded(
+            &identities,
+            emission.selected_tuple_declaration_rows(),
+            &[],
+            &bounds,
+            &storage,
+        )
+        .expect_err("a missing source-unit row refuses the whole projection");
+    assert!(matches!(
+        refusal,
+        filament_contract_model::SelectedTypeDeclarationsBoundedError::Refused(refusal)
+            if refusal.code == filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    ));
     let typed = TimedModelNodes::from_admitted(&admitted, &bounds, &storage)
         .expect("I2 reconstructs the typed timed model");
     let [timed] = typed.as_slice() else {
@@ -677,13 +676,8 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
     else {
         panic!("the genuine unit package admits");
     };
-    let rows = crate::emit::identity_rows::identity_rows(
-        &emission,
-        &package,
-        &bounds,
-        &storage,
-    )
-    .unwrap();
+    let rows =
+        crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage).unwrap();
     let unit_index = rows
         .declarations()
         .iter()
@@ -693,12 +687,7 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         .expect("an actual producer-issued declared unit row");
     let bytes = rows.to_bytes(&package, &bounds, &storage).unwrap();
     assert_eq!(
-        crate::ReadIdentityRows::read(
-            &bytes,
-            &package,
-            &bounds, &storage
-        )
-        .unwrap(),
+        crate::ReadIdentityRows::read(&bytes, &package, &bounds, &storage).unwrap(),
         rows
     );
     let original: Value = serde_json::from_slice(&bytes).unwrap();
@@ -708,7 +697,8 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&kind).unwrap(),
             &package,
-            &bounds, &storage
+            &bounds,
+            &storage
         ),
         Err(crate::IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::ExactIdentity
@@ -721,7 +711,8 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&foreign).unwrap(),
             &package,
-            &bounds, &storage
+            &bounds,
+            &storage
         ),
         Err(crate::IdentityFileRefusal::Unjoined {
             member: crate::IdentityMember::Declarations,
@@ -734,7 +725,8 @@ fn an_authentic_selected_model_unit_round_trips_in_required_identity_handoff() {
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&wrong).unwrap(),
             &package,
-            &bounds, &storage
+            &bounds,
+            &storage
         ),
         Err(crate::IdentityFileRefusal::Unjoined {
             member: crate::IdentityMember::Declarations,
@@ -1071,12 +1063,8 @@ fn a_declared_unit_reads_alike_on_the_reader_and_literal_routes() {
         panic!("the genuine unit package admits");
     };
     let (bounds, storage) = crate::emit::tests::execution();
-    let rows = crate::emit::identity_rows::identity_rows(
-        &emission,
-        &package,
-        &bounds,
-        &storage,
-    ).unwrap();
+    let rows =
+        crate::emit::identity_rows::identity_rows(&emission, &package, &bounds, &storage).unwrap();
     let (declaration, declared) = rows
         .declarations()
         .iter()

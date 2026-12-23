@@ -54,7 +54,7 @@ fn decimal_parity_fixture() -> TempDir {
     .expect("decimal source");
     fs::write(
         directory.path().join("call.json"),
-        r#"{"function":"half","arguments":[],"accounting":{}}"#,
+        r#"{"function":"half","arguments":[],"value_limits":{}}"#,
     )
     .expect("decimal call");
     let corpus = serde_json::json!({
@@ -204,10 +204,11 @@ impl fsl_eval::execution::PreparedEntries for RoundingPrepared<'_> {
         &self,
         clause: &fsl_foundation::QualifiedName,
         input: &fsl_semantics::model::observation::AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &filament_exact::Cancel,
     ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
-        fsl_eval::execution::PreparedEntries::evaluate(&self.0, clause, input, ctx, cancel)
+        fsl_eval::execution::PreparedEntries::evaluate(&self.0, clause, input, limits, ctx, cancel)
     }
 }
 
@@ -1297,7 +1298,7 @@ fn native_request_parity_orders_arguments_excludes_clauses_and_reports_bad_input
         if !native {
             write(
                 "prefix.json",
-                &json!({"function":"digits", "arguments":[{"kind":"integer","decimal":"1"}], "accounting":{}}),
+                &json!({"function":"digits", "arguments":[{"kind":"integer","decimal":"1"}], "value_limits":{}}),
             );
             selected["vectors"][0]["input"]["files"] = json!([{"kind":"source", "path":"unit.native"}, {"kind":"call", "path":"prefix.json"}]);
         }
@@ -1465,13 +1466,19 @@ mod backend_reports {
     struct NoWitnessNegotiation;
     impl fsl_analyze::analyze::document::Negotiate for NoWitnessNegotiation {
         fn negotiate(
-            &self,
+            &mut self,
             _item: &fsl_analyze::analyze::ClaimItem,
             _candidates: &fsl_route::CandidateOutcome,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             panic!("plain function calls do not negotiate witness items")
         }
     }
@@ -1496,9 +1503,9 @@ mod backend_reports {
             "models":[], "program":{"source":{"file":"unit.native", "authority":"backend-contract", "identity":"unit", "document":"Contract", "formal_revision":1}}, "call":call,
         }})).unwrap()).unwrap();
             let run = |backend| {
-                command::run(&RunRequest {
+                command::run(&mut RunRequest {
                     execution: Some(RunExecution::supplied(backend, &backends)),
-                    ..RunRequest::new(&path, &NoWitnessNegotiation)
+                    ..RunRequest::new(&path, &mut NoWitnessNegotiation)
                 })
                 .expect("the supplied backend runs")
             };

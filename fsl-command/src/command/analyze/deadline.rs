@@ -475,13 +475,19 @@ mod tests {
 
     impl fsl_analyze::analyze::document::Negotiate for NoNegotiation {
         fn negotiate(
-            &self,
+            &mut self,
             _: &fsl_analyze::analyze::ClaimItem,
             _: &fsl_route::CandidateOutcome,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             panic!("a stopped route must not reach negotiation")
         }
     }
@@ -539,7 +545,7 @@ mod tests {
             let path = directory.path().join("request.json");
             std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
             let error = super::with_fake_elapsed(Duration::from_millis(2), || {
-                command::run(&RunRequest::new(&path, &NoNegotiation))
+                command::run(&mut RunRequest::new(&path, &mut NoNegotiation))
             })
             .expect_err("the authored deadline is measured from intake");
             assert_intake_stop(error, &path, operation);
@@ -588,9 +594,9 @@ mod tests {
                     Duration::from_millis(now.load(Ordering::Relaxed))
                 }),
                 || {
-                    command::run(&RunRequest {
+                    command::run(&mut RunRequest {
                         cancel: Some(&cancel),
-                        ..RunRequest::new(&path, &NoNegotiation)
+                        ..RunRequest::new(&path, &mut NoNegotiation)
                     })
                 },
             );
@@ -662,23 +668,29 @@ mod tests {
         struct Select;
         impl fsl_analyze::analyze::document::Negotiate for Select {
             fn negotiate(
-                &self,
+                &mut self,
                 _: &fsl_analyze::analyze::ClaimItem,
                 candidates: &CandidateOutcome,
-            ) -> (
-                fsl_route::routing::RouteDisposition,
-                Option<fsl_analyze::analyze::DispositionDiagnostic>,
-            ) {
+                _bounds: &filament_exact::Bounds,
+                _storage: &filament_exact::StorageBudget,
+                _cancel: &filament_exact::Cancel,
+            ) -> Result<
+                (
+                    fsl_route::routing::RouteDisposition,
+                    Option<fsl_analyze::analyze::DispositionDiagnostic>,
+                ),
+                filament_exact::Stop,
+            > {
                 let CandidateOutcome::Candidates(set) = candidates else {
                     panic!("the supplied backend is registered")
                 };
                 let [candidate] = set.candidates() else {
                     panic!("the selected backend admits the value-validity item")
                 };
-                (
+                Ok((
                     fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                     None,
-                )
+                ))
             }
         }
         let provider = || {
@@ -740,7 +752,7 @@ mod tests {
                                 &path,
                                 RunLimits::default(),
                                 &CommandLimits::prove(),
-                                &Select,
+                                &mut Select,
                                 vec![provider()],
                                 &ProviderOptions::default(),
                                 &cancel,
@@ -751,7 +763,7 @@ mod tests {
                         } else {
                             let result = command::analyze_with_providers(
                                 &path,
-                                &Select,
+                                &mut Select,
                                 vec![provider()],
                                 &ProviderOptions::default(),
                                 &cancel,
@@ -815,7 +827,8 @@ mod tests {
             ..RequestOverrides::default()
         };
         let cancel = Cancel::new();
-        let mut run = RunRequest::new(&path, &NoNegotiation);
+        let mut negotiator = NoNegotiation;
+        let mut run = RunRequest::new(&path, &mut negotiator);
         run.overrides = overrides;
         let selection = super::with_fake_elapsed(
             Duration::from_millis(super::DEFAULT_DEADLINE_MS + 1),
@@ -834,7 +847,7 @@ mod tests {
         run.execution = Some(selection.execution());
         run.cancel = Some(&cancel);
         run.limits.deadline_ms = Some(1);
-        let error = command::run(&run).unwrap_err();
+        let error = command::run(&mut run).unwrap_err();
         assert_intake_stop(error, &path, "execute");
         assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
     }
@@ -961,7 +974,7 @@ mod tests {
         }});
         std::fs::write(&path, request.to_string()).unwrap();
         let control = command::run_trusted_local(
-            &RunRequest::new(&path, &NoNegotiation),
+            &mut RunRequest::new(&path, &mut NoNegotiation),
             DeadlineSupply::Unbounded,
         )
         .unwrap();
@@ -969,7 +982,7 @@ mod tests {
         request["request"]["deadline_ms"] = serde_json::json!(0);
         std::fs::write(&path, request.to_string()).unwrap();
         let error = command::run_trusted_local(
-            &RunRequest::new(&path, &NoNegotiation),
+            &mut RunRequest::new(&path, &mut NoNegotiation),
             DeadlineSupply::Unbounded,
         )
         .unwrap_err();
@@ -980,7 +993,7 @@ mod tests {
         ] {
             std::fs::write(&path, external).unwrap();
             let error = command::run_trusted_local(
-                &RunRequest::new(&path, &NoNegotiation),
+                &mut RunRequest::new(&path, &mut NoNegotiation),
                 DeadlineSupply::Unbounded,
             )
             .unwrap_err();
@@ -1009,7 +1022,7 @@ mod tests {
                 &path,
                 RunLimits::default(),
                 &expire(CommandLimits::analyze()),
-                &NoNegotiation,
+                &mut NoNegotiation,
                 &cancel,
             )
         })
@@ -1021,7 +1034,7 @@ mod tests {
                 &path,
                 RunLimits::default(),
                 &expire(CommandLimits::prove()),
-                &NoNegotiation,
+                &mut NoNegotiation,
                 &cancel,
             )
         })
@@ -1045,7 +1058,7 @@ mod tests {
                 std::iter::empty(),
                 &mut |_| panic!("an expired open must not publish an event"),
                 MonitorProviders {
-                    negotiate: &NoNegotiation,
+                    negotiate: &mut NoNegotiation,
                     providers: Vec::new(),
                     options: &fsl_analyze::provider::ProviderOptions::default(),
                 },
@@ -1154,9 +1167,9 @@ mod tests {
                     })
                 }),
                 || {
-                    command::run(&RunRequest {
+                    command::run(&mut RunRequest {
                         cancel: Some(&cancel),
-                        ..RunRequest::new(&path, &NoNegotiation)
+                        ..RunRequest::new(&path, &mut NoNegotiation)
                     })
                 },
             )

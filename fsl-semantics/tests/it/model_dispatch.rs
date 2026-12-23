@@ -21,7 +21,7 @@ use fsl_semantics::check::{
     checked_dispatch_operation, DispatchBridgeRefusal, DispatchRoot, OperationClauses,
 };
 use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind, NormalizationMeter,
+    ModelNormalizationLimits, NormalizationLimitKind, NormalizationSteps,
 };
 use fsl_semantics::model::dispatch::{
     link_dispatch, DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome,
@@ -122,8 +122,8 @@ fn effective_view(
     }
 }
 
-fn unlimited_meter() -> fsl_semantics::model::accounting::NormalizationMeter {
-    fsl_semantics::model::accounting::NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED)
+fn unlimited_meter() -> fsl_semantics::model::accounting::NormalizationSteps {
+    fsl_semantics::model::accounting::NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED)
 }
 
 /// D01: `A.size`/`B.size` (`B.size` redefines `A.size`) each have a body.
@@ -170,25 +170,6 @@ fn d01_a_closed_diamond_links_every_subtype_to_its_unique_undominated_candidate(
     assert_eq!(linked("model.B"), Some("model.B.size".to_owned()));
     assert_eq!(linked("model.A"), Some("model.A.size".to_owned()));
 
-    // Eight dispatch.candidate charges (2 candidates x 4 subtypes), one
-    // dispatch.subtype per subtype, and dispatch.dominance only for D and B
-    // (the two subtypes with more than one applicable candidate).
-    let admitted = meter.admitted_charges();
-    let candidate_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchCandidate)
-        .count();
-    let subtype_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchSubtype)
-        .count();
-    let dominance_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchDominance)
-        .count();
-    assert_eq!(candidate_count, 8);
-    assert_eq!(subtype_count, 4);
-    assert_eq!(dominance_count, 2);
 }
 
 /// D05 (`model-complete.md:156`, FR-151-AC-3: "an abstract subtype is
@@ -197,10 +178,7 @@ fn d01_a_closed_diamond_links_every_subtype_to_its_unique_undominated_candidate(
 /// with `model.B` declared abstract. `B` never enters the linked table at
 /// all (not even as a no-applicable refusal); `D` still links to
 /// `B.size` (an abstract type's own concrete subtypes remain valid
-/// candidates and targets), and the charge counts drop by exactly `B`'s own
-/// share (one fewer subtype, two fewer candidate checks, one fewer
-/// dominance enumeration since only `D` still has two applicable
-/// candidates).
+/// candidates and targets), while `B` itself is absent from the linked table.
 #[trace("FSpec-TC-196")]
 #[test]
 fn an_abstract_subtype_is_never_linked_as_a_dispatch_target() {
@@ -247,30 +225,14 @@ fn an_abstract_subtype_is_never_linked_as_a_dispatch_target() {
     assert_eq!(linked("model.C"), Some("model.A.size".to_owned()));
     assert_eq!(linked("model.A"), Some("model.A.size".to_owned()));
 
-    let admitted = meter.admitted_charges();
-    let candidate_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchCandidate)
-        .count();
-    let subtype_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchSubtype)
-        .count();
-    let dominance_count = admitted
-        .iter()
-        .filter(|c| **c == NormalizationChargePoint::DispatchDominance)
-        .count();
-    assert_eq!(candidate_count, 6);
-    assert_eq!(subtype_count, 3);
-    assert_eq!(dominance_count, 1);
 }
 
-/// D01's `dispatch_candidates` boundary: the eighth `dispatch.candidate`
-/// charge is denied when the counter's limit is `7`.
+/// D01's `dispatch_candidates` boundary: the eighth candidate visit is denied
+/// when the counter's limit is `7`.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-8")]
 #[trace("TC-720", "FR-255-AC-1")]
 #[test]
-fn d01_the_eighth_dispatch_candidate_charge_is_incomplete_at_the_named_limit() {
+fn d01_the_eighth_dispatch_candidate_visit_is_incomplete_at_the_named_limit() {
     let mut records = fixture_g();
     records.push(operation("model.A.size", "model.A", true, None));
     records.push(operation(
@@ -283,7 +245,7 @@ fn d01_the_eighth_dispatch_candidate_charge_is_incomplete_at_the_named_limit() {
     let view = effective_view(&domain_package);
 
     let mut meter =
-        fsl_semantics::model::accounting::NormalizationMeter::new(ModelNormalizationLimits {
+        fsl_semantics::model::accounting::NormalizationSteps::new(ModelNormalizationLimits {
             dispatch_candidates: 7,
             ..ModelNormalizationLimits::UNLIMITED
         });
@@ -306,20 +268,15 @@ fn d01_the_eighth_dispatch_candidate_charge_is_incomplete_at_the_named_limit() {
         fsl_foundation::Setting::ModelDispatchCandidates
     );
     assert_eq!(incomplete.limit, 7);
-    assert_eq!(incomplete.consumed, 7);
-    assert_eq!(incomplete.next_charge, 8);
-    assert_eq!(
-        incomplete.charge_point,
-        NormalizationChargePoint::DispatchCandidate
-    );
+    assert_eq!(incomplete.actual, 8);
 }
 
 /// D01's `dispatch_candidates` boundary, the other half of FR-151-AC-8: the
-/// exact bound (`8`, the real count D01 charges) completes.
+/// exact bound (`8`, the real count D01 visits) completes.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-8")]
 #[trace("TC-721", "FR-255-AC-4")]
 #[test]
-fn d01_the_eighth_dispatch_candidate_charge_completes_at_the_exact_limit() {
+fn d01_the_eighth_dispatch_candidate_visit_completes_at_the_exact_limit() {
     let mut records = fixture_g();
     records.push(operation("model.A.size", "model.A", true, None));
     records.push(operation(
@@ -332,7 +289,7 @@ fn d01_the_eighth_dispatch_candidate_charge_completes_at_the_exact_limit() {
     let view = effective_view(&domain_package);
 
     let mut meter =
-        fsl_semantics::model::accounting::NormalizationMeter::new(ModelNormalizationLimits {
+        fsl_semantics::model::accounting::NormalizationSteps::new(ModelNormalizationLimits {
             dispatch_candidates: 8,
             ..ModelNormalizationLimits::UNLIMITED
         });
@@ -446,7 +403,7 @@ fn d02_an_undominated_multi_way_tie_refuses_and_a_strict_descendant_resolves_it(
 
 /// D03: neither `A.size` nor `B.size` has a body. Every subtype has zero
 /// applicable candidates: four `ambiguous_dispatch`/`no-applicable`
-/// refusals, one per subtype, and no `dispatch.candidate` charge at all
+/// refusals, one per subtype, and no candidate examination
 /// (there is nothing to test a subtype against).
 #[trace("TC-223", "FR-083-AC-2")]
 #[test]
@@ -484,17 +441,6 @@ fn d03_no_candidate_with_a_body_refuses_every_subtype_as_no_applicable() {
         .iter()
         .all(|r| r.cause == ModelRefusalCause::NoApplicable));
     assert!(refusals.iter().all(|r| r.candidates.is_empty()));
-    assert!(!meter
-        .admitted_charges()
-        .contains(&NormalizationChargePoint::DispatchCandidate));
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|c| **c == NormalizationChargePoint::DispatchSubtype)
-            .count(),
-        4
-    );
 }
 
 /// D04: D01 with every domain package record supplied in reverse declared order and
@@ -540,10 +486,10 @@ fn d04_registration_order_does_not_change_the_linked_table() {
 
 /// D05: an open generalization closure has no dispatch table at all — the
 /// incomplete outcome `incomplete_population`/`unclosed-method-set`, not a
-/// refusal, and no dispatch charge of any kind.
+/// refusal.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-3")]
 #[test]
-fn d05_an_open_generalization_closure_is_incomplete_before_any_dispatch_charge() {
+fn d05_an_open_generalization_closure_is_incomplete_before_dispatch_linking() {
     let mut records = fixture_g();
     records.push(operation("model.A.size", "model.A", true, None));
     records.push(operation(
@@ -567,7 +513,6 @@ fn d05_an_open_generalization_closure_is_incomplete_before_any_dispatch_charge()
     };
     assert_eq!(unclosed.cause, ModelRefusalCause::UnclosedMethodSet);
     assert_eq!(unclosed.operation.node, "model.A.size");
-    assert!(meter.admitted_charges().is_empty());
 }
 
 /// FR-154: "Two nodes share one identity" refuses
@@ -696,7 +641,7 @@ fn link_chain(
         &effective_view(domain_package),
         &DeclarationKey::fixture(chain_op(0)),
         GeneralizationClosure::Closed,
-        &mut NormalizationMeter::new(limits),
+        &mut NormalizationSteps::new(limits),
     )
 }
 
@@ -775,7 +720,7 @@ fn a_dispatch_family_with_more_than_128_redefinition_steps_passes_the_checked_br
             b"",
         ),
         crate::TEST_PACKAGE_NAME.to_owned(),
-        &mut NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED),
+        &mut NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         &roomy().0,
         &roomy().1,
@@ -879,7 +824,7 @@ fn the_checked_bridge_counts_every_walk_against_one_family_steps() {
                 b"",
             ),
             crate::TEST_PACKAGE_NAME.to_owned(),
-            &mut NormalizationMeter::new(ModelNormalizationLimits {
+            &mut NormalizationSteps::new(ModelNormalizationLimits {
                 family_steps,
                 ..ModelNormalizationLimits::UNLIMITED
             }),
@@ -960,26 +905,20 @@ fn a_family_at_the_configured_bound_links_and_one_step_more_stops_incomplete() {
         panic!("the family walk is denied at the first edge past the bound");
     };
     assert_eq!(stop.limit_kind, NormalizationLimitKind::FamilySteps);
-    assert_eq!(
-        (stop.limit, stop.consumed, stop.next_charge),
-        (BOUND, BOUND, 1)
-    );
-    assert_eq!(stop.charge_point, NormalizationChargePoint::ModelFamilyEdge);
+    assert_eq!((stop.limit, stop.actual), (BOUND, 51));
     let denial = stop.denial();
     assert_eq!(denial.setting(), fsl_foundation::Setting::ModelFamilySteps);
     assert_eq!(denial.actual(), 51);
 }
 
 /// TC-196 C10, zero limit: on a nonempty family, `family_steps: 0` denies the
-/// first followed `redefines` edge. The record is exactly
-/// `incomplete(family_steps, 0, 0, 1, model.family-edge)` at stage
-/// `model-normalization`, with consumed 0 and no linked table or ambiguity
-/// result.
+/// first followed `redefines` edge. FR-255 AC-1/9 require the typed denial to
+/// name its setting, bound and needed count; charge counters are diagnostic.
 ///
 /// Mutation used (derived by reading, not executed): treating a zero limit as
 /// "unlimited", or admitting the first edge before comparing, links the
 /// family and fails the `Incomplete` match.
-#[trace("FSpec-TC-196", "FSpec-FR-150-AC-18")]
+#[trace("FSpec-TC-196", "FSpec-FR-150-AC-18", "FR-255-AC-1", "FR-255-AC-9")]
 #[test]
 fn c10_a_zero_family_steps_limit_denies_the_first_followed_edge() {
     let limits = ModelNormalizationLimits {
@@ -989,21 +928,13 @@ fn c10_a_zero_family_steps_limit_denies_the_first_followed_edge() {
     let LinkCheckOutcome::Incomplete(stop) = link_chain(&chain_package(3), limits) else {
         panic!("a nonempty family at family_steps 0 must be denied at its first edge");
     };
-    let fields = stop.denial().catalog_fields();
-    for (name, expected) in [
-        ("stage", "model-normalization"),
-        ("limit_kind", "family_steps"),
-        ("limit", "0"),
-        ("consumed", "0"),
-        ("next_charge", "1"),
-        ("charge_point", "model.family-edge"),
-    ] {
-        assert_eq!(
-            fields.get(name).map(String::as_str),
-            Some(expected),
-            "{name} in {fields:?}"
-        );
-    }
+    let denial = stop.denial();
+    let catalog = denial.catalog_code();
+    assert_eq!(catalog.code(), "stage_limit_exceeded");
+    assert_eq!(catalog.cause(), "node-count-exceeded");
+    assert_eq!(denial.setting(), fsl_foundation::Setting::ModelFamilySteps);
+    assert_eq!(denial.limit(), 0);
+    assert_eq!(denial.actual(), 1);
 }
 
 /// FR-083-AC-5: every published normalization default, the chain's own size.
@@ -1065,7 +996,7 @@ fn link_chain_at_defaults(
         &view,
         &DeclarationKey::fixture(chain_op(0)),
         GeneralizationClosure::Closed,
-        &mut NormalizationMeter::new(limits),
+        &mut NormalizationSteps::new(limits),
     )
 }
 
@@ -1086,7 +1017,7 @@ fn a_thousand_link_chain_refuses_typed_one_edge_short_of_family_steps() {
         panic!("the family walk is denied at the edge past 999");
     };
     assert_eq!(stop.limit_kind, NormalizationLimitKind::FamilySteps);
-    assert_eq!((stop.limit, stop.consumed), (EDGES - 1, EDGES - 1));
+    assert_eq!(stop.actual, u128::from(EDGES));
     let denial = stop.denial();
     assert_eq!(denial.setting(), fsl_foundation::Setting::ModelFamilySteps);
     assert_eq!(denial.actual(), u128::from(EDGES));

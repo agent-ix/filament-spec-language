@@ -87,9 +87,9 @@ fn run_request(
         serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
     )
     .unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         limits,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
@@ -361,7 +361,7 @@ fn analyze(directory: &Path, request: Value, replay_input_bytes: u64) -> (u8, Va
         &path,
         fsl_command::command::RunLimits::default(),
         &caller,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     ) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),

@@ -378,7 +378,7 @@ fn a_timestamped_trace_runs_from_a_request_file_and_returns_the_ledger() {
         // file's, the selection is built by hand.
         let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
             limits: Default::default(),
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
         .unwrap_or_else(|error| panic!("the request prepares: {error:?}"));
         let fsl_command::command::PreparedRun::Clause(mut typed) = prepared else {
@@ -1040,7 +1040,7 @@ fn an_in_process_trace_refusal_carries_no_request_pointer() {
     );
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
         limits: Default::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("the request prepares: {error:?}"));
     let fsl_command::command::PreparedRun::Clause(request) = prepared else {
@@ -1511,7 +1511,7 @@ fn command_monitor_streams_events_to_its_sink() {
             seen.push(event.clone());
         },
         fsl_command::command::MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
@@ -1551,7 +1551,7 @@ fn command_monitor_streams_events_to_its_sink() {
         lines.iter().map(|line| Ok(line.clone().into_bytes())),
         &mut |_| nothing += 1,
         fsl_command::command::MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
@@ -1651,7 +1651,7 @@ fn command_monitor_takes_the_started_providers() {
             }),
             &mut |event: &MonitorEvent| seen.push(event.as_value().clone()),
             fsl_command::command::MonitorProviders {
-                negotiate: &crate::negotiation::Fr290,
+                negotiate: &mut crate::negotiation::Fr290,
                 providers,
                 options: &fsl_analyze::provider::ProviderOptions::default(),
             },
@@ -1742,7 +1742,7 @@ fn monitor_records(
         lines,
         &mut |event| seen.push(event.clone()),
         fsl_command::command::MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
@@ -2391,7 +2391,7 @@ fn monitor_with_members(
             seen.push(event.as_value().clone());
         },
         MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers,
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
@@ -2433,7 +2433,7 @@ fn equivalent_package_analyze(items: Value, providers: Vec<fsl_analyze::analyze:
     .unwrap();
     let result = fsl_command::command::analyze_with_providers(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         providers,
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
@@ -2891,7 +2891,7 @@ fn a_monitor_routed_item_and_the_caller_may_not_both_state_a_limit() {
         ac1_lines().iter().map(|line| Ok(line.clone().into_bytes())),
         &mut |_| events += 1,
         MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },

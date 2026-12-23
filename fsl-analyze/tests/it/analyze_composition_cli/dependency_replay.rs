@@ -11,8 +11,8 @@ use fsl_package::{
     AdmittedDependencyPackage, BarePackage, BareSupply, DependencyArtifact, ReadEqualityRows,
     ReadIdentityRows, V2ReadLimits,
 };
-use fsl_semantics::library::bundle::DefinitionCatalog;
 use fsl_replay_base::test_support::{fixture_origin, FixtureContext};
+use fsl_semantics::library::bundle::DefinitionCatalog;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -46,15 +46,20 @@ fn dependency(
     .expect("the component admits");
     let identity_bytes = file("identities.json");
     let equality_bytes = file("equality.json");
-    let identities = ReadIdentityRows::read(&identity_bytes, package.package(), fixture.bounds(), fixture.storage())
-        .expect("the component identities");
+    let identities = ReadIdentityRows::read(
+        &identity_bytes,
+        package.package(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the component identities");
     let equality = ReadEqualityRows::read(
         &equality_bytes,
         package.package(),
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("the component equalities");
+    .expect("the component equalities");
     DependencyArtifact::from_admission(
         package,
         (identity_bytes.into(), identities),
@@ -77,11 +82,11 @@ fn clause_occurrence(artifact: &DependencyArtifact) -> OccurrenceKey {
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("the clause form fits the bounds")
-        .expect("the clause form")
-        .declaration_key(fixture.bounds(), fixture.storage())
-        .expect("the declaration key fits the bounds")
-        .expect("the declaration key");
+    .expect("the clause form fits the bounds")
+    .expect("the clause form")
+    .declaration_key(fixture.bounds(), fixture.storage())
+    .expect("the declaration key fits the bounds")
+    .expect("the declaration key");
     OccurrenceKey::new(node, fixture_origin("claim", row.occurrence))
 }
 
@@ -179,14 +184,20 @@ fn package_item(
         fixture.storage(),
     )
     .expect("the root admits against these component admissions");
-    let identities =
-        ReadIdentityRows::read(&identity_bytes, &package, fixture.bounds(), fixture.storage()).expect("root identities");
+    let identities = ReadIdentityRows::read(
+        &identity_bytes,
+        &package,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("root identities");
     let equality = ReadEqualityRows::read(
         &equality_bytes,
         &package,
         fixture.bounds(),
         fixture.storage(),
-    ).expect("root equalities");
+    )
+    .expect("root equalities");
     let bare = BarePackage::new(&package)
         .with_canonical_bytes(&bytes)
         .with_dependency_artifacts(owners, fixture.bounds(), fixture.storage())
@@ -232,7 +243,7 @@ fn package_item(
             invocation: input.invocation,
             source_observation: input.source_observation,
         },
-        &Fr290,
+        &mut Fr290,
         fixture.bounds().cancel(),
     )
     .expect("the composition settles");

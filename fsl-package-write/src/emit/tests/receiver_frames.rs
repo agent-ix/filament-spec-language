@@ -510,11 +510,12 @@ fn ledger_operation_effects_read_back_with_selected_type_projection() {
         )
         .expect("selected declarations join the admitted model");
     let projected = admitted
-        .project_selected_type_declarations(
+        .project_selected_type_declarations_bounded(
             &identities,
             emission.selected_tuple_declaration_rows(),
             emission.selected_source_unit_rows(),
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            &bounds,
+            &storage,
         )
         .expect("the selected type declaration projection succeeds");
     let ledger = projected
@@ -1062,7 +1063,7 @@ fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type()
     use fsl_semantics::model::intake::{admit, read_domain_package};
     use fsl_semantics::model::normalize::ModelRefusalCause;
     use fsl_semantics::model::population::{
-        decide_frame, FrameCharge, FrameDecision, FrameObject, FrameStop,
+        decide_frame, FrameDecision, FrameObject, FrameStop, FrameVisit,
     };
 
     let dropall = json!({"modifies": [], "creates": [], "deletes": [fixture::id("Counter")]});
@@ -1136,7 +1137,7 @@ fn a_deletes_self_frame_grants_the_receiver_only_and_differs_from_deletes_type()
             &objects(&["c1", "c2"]),
             &objects(remaining),
             |_, before, after| Ok(before == after),
-            &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
+            &mut |_: FrameVisit| Ok::<(), std::convert::Infallible>(()),
         )
         .map_err(|stop| match stop {
             FrameStop::Refused(refusal) => Box::new(refusal),

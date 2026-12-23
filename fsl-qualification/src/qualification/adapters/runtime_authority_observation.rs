@@ -62,7 +62,6 @@ fn limit(value: CheckedPackageLimit) -> &'static str {
         CheckedPackageLimit::Edges => "edges",
         CheckedPackageLimit::Occurrences => "occurrences",
         CheckedPackageLimit::Diagnostics => "diagnostics",
-        CheckedPackageLimit::Work => "work",
     }
 }
 

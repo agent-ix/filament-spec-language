@@ -935,7 +935,7 @@ fn tc_759_the_emitted_provision_recompiles_to_the_same_package() {
     let emitted = fsl_replay_spine::spine::package::<fsl_package::UseEmissionBudget>(
         &checked,
         fsl_replay_spine::spine::PackageEmissionLimits::default(),
-        &Cancel::new(),
+        &cancel,
     )
     .expect("the unit emits")
     .into_value();
@@ -2448,7 +2448,7 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
     use fsl_semantics::model::normalize::{normalize, NormalizeOutcome};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
     let object = DeclarationKey::fixture("model.A");
@@ -2481,7 +2481,7 @@ fn actual_empty_admitted_identity_fault_propagates_from_package_into_replay_fail
         panic!("real domain admission");
     };
     let owner = view.type_identities().get(&object).unwrap().clone();
-    let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
+    let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED);
     let document = PopulationDocument {
         model_identity: domain.model_selection.identity.clone(),
         members: vec![PopulationMember {

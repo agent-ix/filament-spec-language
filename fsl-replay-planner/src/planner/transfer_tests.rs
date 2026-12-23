@@ -158,17 +158,17 @@ fn transfer_settlement_checks_premise_form_then_premise_values() {
 
 #[test]
 #[ix_trace_rs::trace("FSpec-TC-2000", "FSpec-FR-820-AC-5")]
-fn transfer_work_limit_keeps_the_complete_transfer_record() {
+fn transfer_step_limit_keeps_the_complete_transfer_record() {
     let result = settle_transfer(
         &request(true, None),
-        Budget { max_work: 0 },
+        Budget { max_steps: 0 },
         CertificationPolicy::AdmitAny,
     )
     .expect("a record is writable")
     .wire;
     assert_eq!(result["value"], "incomplete");
     assert_eq!(result["cause"]["type"], "limit-reached");
-    assert_eq!(result["cause"]["limit"], "max_work");
+    assert_eq!(result["cause"]["limit"], "max_steps");
     assert_eq!(result["transfer"]["step_for_step"]["holds"], true);
     assert_eq!(result["transfer"]["fragment"]["class"], "stutter-invariant");
     assert_eq!(result["transfer"]["fairness"]["implied"], true);

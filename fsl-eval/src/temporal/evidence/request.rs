@@ -394,7 +394,7 @@ pub struct EvidenceResult {
     pub subject: ResultSubject,
     /// The assessed trigger identity, echoed byte for byte.
     pub trigger: Option<SemanticTriggerIdentity>,
-    /// The work the call charged on the thirteen counters.
+    /// The sizes and discrete visit counts of this evidence call.
     pub usage: EvidenceUsage,
     /// The relation, echoed with its predecessor.
     pub relation: Relation,

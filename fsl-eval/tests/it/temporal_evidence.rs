@@ -605,7 +605,7 @@ fn exercise(call: &mut CallCounters<'_, '_>) -> Result<(), EvidenceStop> {
             ClauseStop::Unreadable(fault) => panic!("a bounded formula: {fault}"),
         })?;
     call.assess(b"t1".to_vec());
-    call.charge(&[(EvidenceCounter::Instances, 1)])
+    call.admit_counts(&[(EvidenceCounter::Instances, 1)])
         .map_err(EvidenceStop::Limit)?;
     call.visit(Visit::Step)?; // the origin resolved
     call.visit(Visit::Step)?; // `eventually` at position 0
@@ -613,7 +613,7 @@ fn exercise(call: &mut CallCounters<'_, '_>) -> Result<(), EvidenceStop> {
         call.visit(Visit::Lookup)?;
         call.visit(Visit::Scan)?;
     }
-    call.charge(&[
+    call.admit_counts(&[
         (EvidenceCounter::Support, 3),
         (EvidenceCounter::Lineage, 1),
         (EvidenceCounter::RequestBytes, 10),
@@ -746,11 +746,11 @@ fn a_ceiling_above_its_default_is_not_clamped() {
     assert_eq!(raised.ceiling(EvidenceCounter::Positions), 2_000_000);
     let mut meter = crate::ctx();
     let mut call = CallCounters::new(raised, &mut meter);
-    call.charge(&[(EvidenceCounter::Positions, 2_000_000)])
+    call.admit_counts(&[(EvidenceCounter::Positions, 2_000_000)])
         .expect("2,000,000 positions are within the raised ceiling");
     assert_eq!(call.usage().get(EvidenceCounter::Positions), 2_000_000);
     let reached = call
-        .charge(&[(EvidenceCounter::Positions, 1)])
+        .admit_counts(&[(EvidenceCounter::Positions, 1)])
         .expect_err("the raised ceiling is reached");
     assert_eq!(reached.value, 2_000_000);
 }

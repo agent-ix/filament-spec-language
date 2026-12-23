@@ -184,12 +184,12 @@ fn a_strict_package_rejects_a_missing_geometric_cell_or_a_wrong_delay() {
         );
 
         let path = directory.path().join("request.json");
-        let dropped = run(&RunRequest {
+        let dropped = run(&mut RunRequest {
             plan_fault: Some(&PlanFault::DropSuccessor {
                 entry: 1,
                 successor: 0,
             }),
-            ..RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
         .expect("a rejected proof still returns its plan outcome");
         let document: Value = serde_json::from_str(&dropped.value.to_string()).unwrap();
@@ -200,9 +200,9 @@ fn a_strict_package_rejects_a_missing_geometric_cell_or_a_wrong_delay() {
         assert_eq!(outcome["certificate"]["entry"], 1, "{document}");
 
         if deadline == 2 {
-            let result = run(&RunRequest {
+            let result = run(&mut RunRequest {
                 plan_fault: Some(&PlanFault::ReportPlan(vec!["go".to_owned()])),
-                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+                ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
             });
             let failure = result
                 .err()
@@ -249,12 +249,12 @@ fn a_strict_package_plan_keeps_the_original_operation_identity_refusal() {
 
     let path = directory.path().join("request.json");
     let limits = std::collections::BTreeMap::from([(Setting::IdentityInputBytes, ceiling)]);
-    let denial = run(&RunRequest {
+    let denial = run(&mut RunRequest {
         overrides: RequestOverrides {
             limits: Some(&limits),
             ..RequestOverrides::default()
         },
-        ..RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("the original operation identity requires precisely one more byte");
@@ -390,12 +390,12 @@ fn assert_removed_weighted_overlap_refuses(directory: &std::path::Path) {
     let path = directory.join("request.json");
     // The first action has one prefix cell. Its single successor is the
     // common boundary where both positive histories enable the second action.
-    let dropped = run(&RunRequest {
+    let dropped = run(&mut RunRequest {
         plan_fault: Some(&PlanFault::DropSuccessor {
             entry: 1,
             successor: 0,
         }),
-        ..RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect("the replayed best survives rejection of its incomplete closure");
     let document: Value = serde_json::from_str(&dropped.value.to_string()).unwrap();
@@ -441,21 +441,21 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
     let unit = r#"language "ix:native" edition "1-draft";
         profile v = "filament.value.complete/v1";
         profile t = "filament.temporal.infinite-trace/v1";
-        profile unsupported = "filament.temporal.timed/v1";
+        profile unsupported = "filament.temporal.fixed-sample.false-extension/v1";
         profile timing = "filament.temporal.complete/v1";
         model M = "test/plan-time";
         dimension Time;
         unit s : Time = rational(1,1);
         time M dense unit s;
-        type Lengths = Int[0,0];
+        type Lengths = Int[0,1];
         temporal Reject using t over (c: M::Machine) clock "model-steps" on origin {
             always[0,0] holds(c.done)
         }
         temporal Admit using t over (c: M::Machine) clock "model-steps" on origin {
             always[0,0] holds(not c.done)
         }
-        temporal Unsupported using unsupported over (c: M::Machine) clock "model-time" on origin {
-            always[0 s,1 s] holds(not c.done)
+        temporal Unsupported using unsupported over (c: M::Machine) clock "model-steps" on origin {
+            always[0,0] holds(not c.done)
         }
         synthesis Reach using v grammar M::Machine domain Lengths satisfies { true };
     "#;
@@ -589,9 +589,8 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             merges: false,
             config: PlanCertificateCheckConfig {
                 min_length: 0,
-                max_length: 0,
+                max_length: 1,
                 max_state_key_bytes: 1 << 20,
-                max_check_work: 1 << 20,
             },
             entries: Vec::new(),
         };
@@ -628,7 +627,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             PlanCertificateCheckFailure::NativePolicy(
                 fsl_eval::automaton::PolicyStateError::Automaton(
                     fsl_eval::automaton::AutomatonError::ProfileNotTranslated {
-                        profile: filament_checked::model::temporal::TemporalProfile::Timed,
+                        profile: filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension,
                     }
                 )
             )
@@ -1069,9 +1068,9 @@ fn one_step_timed_plans_order_the_delay_before_the_operation() {
                 entry: 0,
                 successor,
             };
-            let stopped = fsl_command::command::run(&RunRequest {
+            let stopped = fsl_command::command::run(&mut RunRequest {
                 plan_fault: Some(&fault),
-                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+                ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
             })
             .unwrap();
             let document: Value = serde_json::from_str(&stopped.value.to_string()).unwrap();
@@ -1776,7 +1775,6 @@ fn directly_check_policy_admission(
                     min_length: length,
                     max_length: length,
                     max_state_key_bytes: 1 << 20,
-                    max_check_work: 1 << 20,
                 },
                 entries: Vec::new(),
             },
@@ -1846,9 +1844,9 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
         type Lengths = Int[1,2];
         synthesis Reach using v grammar M::Machine domain Lengths satisfies { Reach.final.mark >= 1 };
     "#;
-    // Admit the first invocation, its goal and its objective. The second
-    // invocation requires another search charge after the winner is stored.
-    const AFTER_BEST: u64 = 3;
+    // The first invocation admits its states and stores the winner. The second
+    // invocation needs one more state than this bound admits.
+    const AFTER_BEST: u64 = 2;
     const FULL_SEARCH: u64 = 100;
 
     let (directory, _, models, _) = timed_plan_request(MODEL, "holds(c.done)", "on origin", 1);
@@ -1863,12 +1861,12 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
         } else {
             json!({"program": {"source": source("unit.native")}})
         };
-        let run = |search_work, cancel: &Cancel| {
+        let run = |search_states, cancel: &Cancel| {
             let mut request = json!({
                 "models": models,
                 "synthesis": {
                     "declaration": "Reach", "initial": "initial.json",
-                    "limits": {"max_work": search_work},
+                    "limits": {"max_states": search_states},
                 },
             });
             request
@@ -1880,9 +1878,9 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
                 json!({"format": "native-run/1", "request": request}).to_string(),
             )
             .unwrap();
-            match fsl_command::command::run(&RunRequest {
+            match fsl_command::command::run(&mut RunRequest {
                 cancel: Some(cancel),
-                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+                ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
             }) {
                 Ok(result) => (
                     result.exit_code,
@@ -1918,8 +1916,8 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
             assert_eq!(outcome["cause"], cause, "{outcome}");
         };
         let search_cutoff = json!({
-            "type": "limit-reached", "limit": "max_work",
-            "setting": "plan_search.max_work", "value": AFTER_BEST,
+            "type": "limit-reached", "limit": "max_states",
+            "setting": "plan_search.max_states", "value": AFTER_BEST,
         });
         assert_best(run(AFTER_BEST, &Cancel::new()), search_cutoff);
     }
@@ -2110,7 +2108,6 @@ fn dense_safety_prunes_at_the_first_decisive_model_position() {
         } else {
             unit
         };
-        synthesis["limits"] = json!({"max_work":work});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(
             directory.path(),
@@ -2135,7 +2132,6 @@ fn dense_safety_prunes_at_the_first_decisive_model_position() {
             assert_eq!(outcome["status"], expected, "{formula}: {document}");
             assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
             if expected == "infeasible" {
-                assert_eq!(outcome["explored"]["work"], work, "{document}");
                 assert_eq!(outcome["explored"]["states"], 1, "{document}");
             }
         }
@@ -2185,10 +2181,8 @@ fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
         pre EarlyAt using ops on M::Machine::early { self.x <= 1 s }
         pre LateAt using ops on M::Machine::late { self.x >= 2 s }
     "#;
-    // Initial policy, three authored trials per expanded node, two admitted
-    // policy updates, one terminal goal and one objective. Early is a raw
-    // trial at the live mark node, with no admitted timed child to update.
-    synthesis["limits"] = json!({"max_work":11});
+    // Early is a raw trial at the live mark node, with no admitted timed
+    // child to update, so only three search states are admitted.
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
     let from_source = run(
         directory.path(),
@@ -2209,7 +2203,6 @@ fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
         let outcome = &document["synthesis"];
         assert_eq!(outcome["status"], "optimal", "{document}");
         assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
-        assert_eq!(outcome["explored"]["work"], 11, "{document}");
         assert_eq!(outcome["explored"]["states"], 3, "{document}");
         assert_eq!(
             outcome["plan"]["steps"][0]["operation"], "mark_dirty",

@@ -19,7 +19,7 @@ pub(super) fn compile(dir: &Path) -> (tempfile::TempDir, std::path::PathBuf) {
     let mut compile = json!({
         "models":request["request"]["models"], "program":request["request"]["program"],
         "handoff":{"directory":directory,"package_name":request["request"]["program"]["source"]["identity"],
-        }
+            "native_join":{"storage":1_u64 << 24}}
     });
     if let Some(clocks) = request["request"].get("clocks") {
         compile["clocks"] = clocks.clone();
@@ -42,7 +42,7 @@ pub(super) fn compile(dir: &Path) -> (tempfile::TempDir, std::path::PathBuf) {
 
 pub(super) fn prepare(
     related: bool,
-    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
 ) -> (tempfile::TempDir, String, String) {
     let file = |name: &str| {
         filament_specification::published_file(&format!(

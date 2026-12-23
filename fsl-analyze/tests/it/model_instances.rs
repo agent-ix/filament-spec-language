@@ -487,7 +487,7 @@ fn instance(population: &str, key: &str) -> ModelInstance {
 
 /// The requires-bound root of `population`: its declaration node, as FR-120
 /// names a population root.
-fn population_root(population: &str) -> DomainKey {
+pub(crate) fn population_root(population: &str) -> DomainKey {
     DomainKey::Node {
         node: fsl_replay_base::test_support::fixture_key(
             PACKAGE,
@@ -784,7 +784,10 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     assert!(
         held_references.iter().any(|(_, reference)| {
             reference.object().as_str() == "s"
-                && format!("{:?}", reference.object_type()).contains("Switch")
+                && reference
+                    .object_type()
+                    .to_debug_text(fixture_bounds(), fixture_storage())
+                    .is_ok_and(|text| text.contains("Switch"))
         }),
         "the initial state must hold key s with its most-specific Switch type: {held_references:?}"
     );
@@ -2952,6 +2955,9 @@ fn given_initial_states_write_the_admitted_member_type() {
         .expect("the fixture reference fits")
         .expect("the binding is written");
     assert_eq!(written.object().as_str(), "l");
-    let admitted_type = format!("{:?}", written.object_type());
-    assert!(admitted_type.contains("Lamp"), "{admitted_type}");
+    let admitted_type = written
+        .object_type()
+        .to_debug_text(fixture_bounds(), fixture_storage())
+        .expect("the admitted type's spelling fits");
+    assert!(admitted_type.contains("Lamp"), "{admitted_type:?}");
 }

@@ -1891,17 +1891,20 @@ fn unbounded_roots(refusal: &ModelCheckRefusal) -> Vec<(DomainKey, DomainKind)> 
 }
 
 /// FR-336-AC-2: a population root with no universe is refused
-/// `RequiresBound` naming it, before any state is sampled -- zero value limits,
-/// which stops any exploration, changes nothing. This covers the refusal
-/// half of FR-336-AC-2 only: its "explores and returns FR-126-AC-1's
-/// outcome" half needs `Holds` over 15 product states for `always
-/// eventually`, which EN-1 refuses as `FormNotDecided` yet, so the AC is
-/// not tagged.
+/// `RequiresBound` naming it, and no state is explored: the run is a refusal
+/// with no outcome or statistics. A caller bound too small to admit the
+/// subject's own text stops the run at admission instead, as any caller-bound
+/// stop does (FR-255 "Value and storage limits"), so this run is unbounded.
+/// This covers the refusal half of FR-336-AC-2 only: its "explores and
+/// returns FR-126-AC-1's outcome" half needs `Holds` over 15 product states
+/// for `always eventually`, which EN-1 refuses as `FormNotDecided` yet, so
+/// the AC is not tagged.
 #[trace("TC-846")]
 #[test]
 fn a_population_with_no_universe_is_refused_before_exploring() {
     let world = self::world("", &[&[("c", 0)]]);
-    let refusal = run_with(&world, Vec::new(), Vec::new(), ZERO).expect_err("no universe");
+    let refusal =
+        run_with(&world, Vec::new(), Vec::new(), UNLIMITED).expect_err("no universe");
     let roots = unbounded_roots(&refusal);
     assert_eq!(roots.len(), 1, "{roots:?}");
     assert_eq!(roots[0].1, DomainKind::Population);

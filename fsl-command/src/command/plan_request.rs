@@ -16,9 +16,11 @@ use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
     PlanStopCause,
 };
+use fsl_foundation::{Setting, VALUE_SETTINGS};
 use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
@@ -37,6 +39,10 @@ pub struct PlanRequest {
     pub policy: Vec<String>,
     /// The planner limits in force, defaults filled.
     pub limits: PlanSearchLimits,
+    /// The eight per-value size limits requested for this plan.
+    pub accounting: BTreeMap<Setting, NonZeroU64>,
+    /// The discrete work bound for the I2 package reader.
+    pub i2_steps: Option<NonZeroU64>,
     /// The wall-clock deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// A hybrid plan's exact positive dwell grid (FSpec FR-819).
@@ -93,11 +99,13 @@ pub enum PlanRequestReadError {
     Stopped(Stop),
 }
 
-const MEMBERS: [&str; 6] = [
+const MEMBERS: [&str; 8] = [
     "declaration",
     "initial",
     "policy",
     "limits",
+    "accounting",
+    "i2",
     "deadline_ms",
     "dwell_grid",
 ];
@@ -181,6 +189,26 @@ impl PlanRequest {
             }
             Some(_) => return Err(refuse("/limits", PlanRequestCause::WrongValueKind)),
         }
+        let mut accounting = BTreeMap::new();
+        match object.get("accounting") {
+            None => {}
+            Some(Value::Object(members)) => {
+                for (name, value) in members {
+                    let path = format!("/accounting/{}", escape(name));
+                    let setting = Setting::from_name(&format!("value.{name}"))
+                        .filter(|setting| VALUE_SETTINGS.contains(setting));
+                    let Some(setting) = setting else {
+                        return Err(refuse(&path, PlanRequestCause::UnknownMember));
+                    };
+                    accounting.insert(
+                        setting,
+                        positive(value).map_err(|cause| refuse(&path, cause))?,
+                    );
+                }
+            }
+            Some(_) => return Err(refuse("/accounting", PlanRequestCause::WrongValueKind)),
+        }
+        let i2_steps = read_i2(object, pointer)?;
         let deadline_ms = match object.get("deadline_ms") {
             None => None,
             Some(Value::Number(number)) => match number.as_u64() {
@@ -206,6 +234,8 @@ impl PlanRequest {
             initial,
             policy,
             limits,
+            accounting,
+            i2_steps,
             deadline_ms,
             dwell_grid,
         })
@@ -238,6 +268,34 @@ impl PlanRequest {
 /// An RFC 6901 reference token.
 fn escape(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
+}
+
+/// Read the optional I2 reader's discrete work bound (FSpec FR-805-AC-13).
+fn read_i2(
+    object: &Map<String, Value>,
+    pointer: &str,
+) -> Result<Option<NonZeroU64>, PlanRequestRefusal> {
+    let refuse = |path: String, cause| PlanRequestRefusal {
+        pointer: format!("{pointer}{path}"),
+        cause,
+    };
+    let Some(member) = object.get("i2") else {
+        return Ok(None);
+    };
+    let Value::Object(members) = member else {
+        return Err(refuse("/i2".to_owned(), PlanRequestCause::WrongValueKind));
+    };
+    if let Some(unknown) = members.keys().find(|key| key.as_str() != "steps") {
+        return Err(refuse(
+            format!("/i2/{}", escape(unknown)),
+            PlanRequestCause::UnknownMember,
+        ));
+    }
+    members
+        .get("steps")
+        .map(positive)
+        .transpose()
+        .map_err(|cause| refuse("/i2/steps".to_owned(), cause))
 }
 
 /// A limit value: an unsigned 64-bit integer of at least 1 (FSpec FR-801
@@ -532,7 +590,7 @@ pub fn plan_outcome(
     let explored: &fsl_analyze::plan_search::PlanExplored = &result.explored;
     document.insert(
         "explored".to_owned(),
-        json!({"states": explored.states, "work": explored.work,
+        json!({"states": explored.states,
             "nan_objectives": explored.nan_objectives,
             "undefined_objectives": explored.undefined_objectives}),
     );
@@ -559,7 +617,7 @@ pub fn unsupported_outcome(header: OutcomeHeader<'_>, cause: Value) -> Value {
     }
     document.insert(
         "explored".to_owned(),
-        json!({"states": 0, "work": 0, "nan_objectives": 0, "undefined_objectives": 0}),
+        json!({"states": 0, "nan_objectives": 0, "undefined_objectives": 0}),
     );
     document.insert("limits".to_owned(), limits_member(header.limits));
     document.insert("cause".to_owned(), cause);
@@ -611,7 +669,16 @@ fn cause_member(
             limit,
             value,
             setting,
-        } => json!({"type": "limit-reached", "limit": limit, "value": value, "setting": setting}),
+        } => {
+            // FSpec FR-802 names a plan request's scalar value bounds in the
+            // `accounting` namespace, even though the execution kernel owns
+            // the corresponding `value.*` counters.
+            let (limit, setting) = setting.strip_prefix("value.").map_or_else(
+                || (limit.to_owned(), setting.to_owned()),
+                |name| (name.to_owned(), format!("accounting.{name}")),
+            );
+            json!({"type": "limit-reached", "limit": limit, "value": value, "setting": setting})
+        }
         PlanStopCause::Cancelled(source) => json!({"type": "cancelled", "source": match source {
             CancelCause::Requested => "requested",
             CancelCause::Deadline => "deadline",
@@ -775,23 +842,23 @@ mod tests {
                 "wrong-value-kind",
             ),
             (
-                json!({"limits": {"max_work": 0}}),
-                "/request/synthesis/limits/max_work",
+                json!({"limits": {"max_states": 0}}),
+                "/request/synthesis/limits/max_states",
                 "invalid-value",
             ),
             (
-                json!({"limits": {"max_work": -1}}),
-                "/request/synthesis/limits/max_work",
+                json!({"limits": {"max_states": -1}}),
+                "/request/synthesis/limits/max_states",
                 "invalid-value",
             ),
             (
-                json!({"limits": {"max_work": 1.5}}),
-                "/request/synthesis/limits/max_work",
+                json!({"limits": {"max_states": 1.5}}),
+                "/request/synthesis/limits/max_states",
                 "invalid-value",
             ),
             (
-                json!({"limits": {"max_work": "10"}}),
-                "/request/synthesis/limits/max_work",
+                json!({"limits": {"max_states": "10"}}),
+                "/request/synthesis/limits/max_states",
                 "wrong-value-kind",
             ),
             (
@@ -822,13 +889,13 @@ mod tests {
             );
         }
         let above: Value = serde_json::from_str(
-            r#"{"declaration": "Reach", "initial": "s.json", "limits": {"max_work": 18446744073709551616}}"#,
+            r#"{"declaration": "Reach", "initial": "s.json", "limits": {"max_states": 18446744073709551616}}"#,
         )
         .unwrap();
         assert_eq!(
             refusal(above),
             (
-                "/request/synthesis/limits/max_work".to_owned(),
+                "/request/synthesis/limits/max_states".to_owned(),
                 "invalid-value"
             )
         );
@@ -888,7 +955,8 @@ mod tests {
                 "occurrence_index": 2,
             })
         );
-        // A value-limit stop of the search keeps its own setting.
+        // A value-limit stop of the search names the scalar bound in the plan
+        // `accounting` namespace (FSpec FR-802-AC-2).
         assert_eq!(
             cause_member(
                 fsl_analyze::plan_search::PlanStopCause::LimitReached {
@@ -906,9 +974,9 @@ mod tests {
             .unwrap(),
             json!({
                 "type": "limit-reached",
-                "limit": "value-limit",
+                "limit": "integer_bits",
                 "value": 7,
-                "setting": "value.integer_bits",
+                "setting": "accounting.integer_bits",
             })
         );
     }
@@ -959,9 +1027,7 @@ mod tests {
         .unwrap();
         let limits = request.limits.by_setting();
         assert_eq!(limits["plan_search.max_states"], 500);
-        assert_eq!(limits["plan_search.max_work"], 100_000_000);
         assert_eq!(limits["plan_search.max_certificate_entries"], 16_777_216);
-        assert_eq!(limits["plan_search.max_check_work"], 100_000_000);
         assert_eq!(limits["plan_search.max_state_key_bytes"], 1_048_576);
     }
 

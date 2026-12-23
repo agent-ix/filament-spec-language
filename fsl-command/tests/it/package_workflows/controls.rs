@@ -389,12 +389,16 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
     struct Count(std::cell::Cell<u64>);
     impl Negotiate for Count {
         fn negotiate(
-            &self,
+            &mut self,
             _: &ClaimItem,
             _: &CandidateOutcome,
-        ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
+        {
             self.0.set(self.0.get() + 1);
-            (RouteDisposition::Unsupported, None)
+            Ok((RouteDisposition::Unsupported, None))
         }
     }
     let directory = fixture();
@@ -410,13 +414,13 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
             serde_json::to_vec(&document).unwrap(),
         )
         .unwrap();
-        let count = Count(std::cell::Cell::new(0));
+        let mut count = Count(std::cell::Cell::new(0));
         let excluded = run_with_negotiation(
             root,
             true,
             package_plan(plan_request()),
             &BTreeMap::new(),
-            &count,
+            &mut count,
         );
         assert_domain_absence(&excluded, 2, name);
         assert_eq!(count.0.get(), 0);
@@ -455,7 +459,7 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
                 true,
                 package_plan(plan_request()),
                 &BTreeMap::new(),
-                &count,
+                &mut count,
             );
             assert_eq!(refused.0, 20);
             assert_eq!(refused.1["code"], "invalid_runtime_input");
@@ -480,7 +484,7 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
             true,
             package_plan(plan_request()),
             &BTreeMap::new(),
-            &count,
+            &mut count,
         );
         assert_eq!(
             refused.0, 20,
@@ -570,14 +574,22 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
     use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic};
     use fsl_route::{routing::RouteDisposition, CandidateOutcome};
     #[derive(Default)]
-    struct Recording(std::cell::RefCell<Vec<(usize, filament_semantic_value::provenance::OccurrenceKey)>>);
+    struct Recording(
+        std::cell::RefCell<Vec<(usize, filament_semantic_value::provenance::OccurrenceKey)>>,
+    );
     impl Negotiate for Recording {
         fn negotiate(
-            &self,
+            &mut self,
             item: &ClaimItem,
             candidates: &CandidateOutcome,
-        ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-            self.0.borrow_mut().push((item.request_index.get(), item.claim.clone()));
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
+        {
+            self.0
+                .borrow_mut()
+                .push((item.request_index.get(), item.claim.clone()));
             assert_eq!(item.backend.as_ref().unwrap().as_str(), fsl_route::tie::EN1);
             assert!(item.options.required);
             assert_eq!(item.options.max_cases.unwrap().get(), 6);
@@ -589,7 +601,10 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
                 item.kind,
                 filament_checked::model::capability::Capability::TemporalSatisfaction
             );
-            assert_eq!(item.extent, fsl_route::request::ExtentClassification::Bounded);
+            assert_eq!(
+                item.extent,
+                fsl_route::request::ExtentClassification::Bounded
+            );
             let Some(fsl_analyze::analyze::ItemForm::Temporal(form)) = &item.form else {
                 panic!("the authored model_check method retains its temporal form");
             };
@@ -601,7 +616,7 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
                 if set.candidates().iter().any(|candidate| candidate.id().as_str() == fsl_route::tie::EN1)),
                 "the published digital-clocks option must admit the named backend"
             );
-            crate::negotiation::Fr290.negotiate(item, candidates)
+            crate::negotiation::Fr290.negotiate(item, candidates, _bounds, _storage, _cancel)
         }
     }
     let declarations = PROGRAM.split("verify Release").next().unwrap();
@@ -620,13 +635,13 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         );
         let mut requested = plan_request();
         requested["requirements"]["options"] = json!({"method":"digital-clocks"});
-        let source_calls = Recording::default();
+        let mut source_calls = Recording::default();
         let expected = run_with_negotiation(
             root,
             false,
             requested.clone(),
             &BTreeMap::new(),
-            &source_calls,
+            &mut source_calls,
         );
         assert_eq!(expected.0, 22, "{expected:?}");
         assert_eq!(
@@ -641,13 +656,13 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         assert_eq!(source_calls.len(), 1);
         assert_eq!(source_calls[0].0, usize::from(tester_first));
         std::fs::remove_file(root.join("program.native")).unwrap();
-        let package_calls = Recording::default();
+        let mut package_calls = Recording::default();
         let actual = run_with_negotiation(
             root,
             true,
             package_plan(requested),
             &BTreeMap::new(),
-            &package_calls,
+            &mut package_calls,
         );
         assert_run_equal(&actual, &expected);
         let package_calls = package_calls.0.into_inner();

@@ -43,6 +43,7 @@ fn replay_request(extra: Value) -> Value {
         "obligation_identity": {"node_id": {}, "model": null, "ordinal": "0"},
         "backend": "fsl",
         "state_environment": [],
+        "evaluation_bounds": {},
         "stage_limits": {},
         "supplied_limits": null,
         "object_environment": null,
@@ -217,7 +218,7 @@ impl Fixture {
 
     /// The `native-replay/1` request over `package`, in FSpec FR-336's
     /// mapping, with the sources in `byte_provision` files.
-    fn request_file(&self, package: &Value) -> PathBuf {
+    fn request_file(&self, package: &Value, value_limits: ValueLimits) -> PathBuf {
         let site = self.site();
         let context = FixtureContext::new();
         let graph =
@@ -272,6 +273,7 @@ impl Fixture {
                 "ordinal": obligation.ordinal()},
             "backend": "fr-862-ac-2",
             "state_environment": [],
+            "evaluation_bounds": evaluation_bounds_json(value_limits),
             "stage_limits": {},
             "supplied_limits": null,
             "object_environment": null,
@@ -345,7 +347,9 @@ impl Fixture {
     /// Run the request file through `command::run`, check its result is the
     /// in-process replay's, and return that result row.
     fn assert_replays_as_in_process(&self) -> Value {
-        let output = run_file(&self.request_file(&self.package));
+        let mut wire = self.wire(&self.package);
+        wire.value_limits.text_scalars -= 1;
+        let output = run_file(&self.request_file(&self.package, wire.value_limits));
         assert_eq!(
             output.status.code(),
             Some(0),
@@ -354,7 +358,7 @@ impl Fixture {
         );
         let document: Value = serde_json::from_slice(&output.stdout).unwrap();
         let expected = crate::support::replay_with_model_input(
-            self.wire(&self.package),
+            wire,
             ReplayLimits::default(),
         )
         .expect("the in-process replay settles");
@@ -369,6 +373,19 @@ impl Fixture {
         assert_eq!(document, json!({"results": [expected]}));
         document["results"][0].clone()
     }
+}
+
+fn evaluation_bounds_json(limits: ValueLimits) -> Value {
+    json!({
+        "value.integer_bits": limits.integer_bits.to_string(),
+        "value.decimal_digits": limits.decimal_digits.to_string(),
+        "value.scale_expansion": limits.scale_expansion.to_string(),
+        "value.text_input_bytes": limits.text_input_bytes.to_string(),
+        "value.text_scalars": limits.text_scalars.to_string(),
+        "value.normalized_scalars": limits.normalized_scalars.to_string(),
+        "value.unit_edges": limits.unit_edges.to_string(),
+        "value.value_occurrences": limits.value_occurrences.to_string(),
+    })
 }
 
 fn entry() -> QualifiedName {
@@ -390,7 +407,7 @@ fn canonical(package: &Value) -> ReplayPackage {
 /// replays to the value the in-process replay of the same members gives,
 /// for a library whose clauses need no clock configuration.
 #[test]
-#[trace("TC-2443", "FR-121-AC-12")]
+#[trace("TC-2443", "FR-121-AC-12", "FR-862-AC-2")]
 fn a_replay_request_file_replays_as_the_in_process_request_does() {
     let row = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None).assert_replays_as_in_process();
     assert_eq!(row["arm"], "input", "{row}");
@@ -537,9 +554,9 @@ fn counterexample_request(directory: &Path) -> PathBuf {
 fn a_reproduced_input_counterexample_is_a_successful_replay() {
     let directory = tempfile::tempdir().unwrap();
     let path = counterexample_request(directory.path());
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the command replays the predicate");
     let row = &result.value.as_value()["results"][0];
@@ -600,7 +617,10 @@ fn a_reproduced_input_counterexample_is_a_successful_replay() {
 /// A controlled Witness request exercises the public reader and native
 /// evaluator. Its transcript is authored test input, not a backend receipt.
 fn controlled_witness_request(fixture: &Fixture) -> (PathBuf, Value) {
-    let path = fixture.request_file(&fixture.package);
+    let path = fixture.request_file(
+        &fixture.package,
+        fsl_replay_base::limits::default_value_limits(),
+    );
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let invocation = request["request"]["source"]["invocation"].clone();
     request["request"]["source"] = json!({
@@ -639,9 +659,9 @@ fn controlled_witness_requests_keep_agreement_and_disagreement_distinct() {
             serde_json::from_slice(&std::fs::read(&invocation_path).unwrap()).unwrap();
         invocation["result"] = json!(value);
         std::fs::write(invocation_path, serde_json::to_vec(&invocation).unwrap()).unwrap();
-        let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .expect("the controlled Witness request settles through native replay");
         let row = &result.value.as_value()["results"][0];
@@ -703,9 +723,9 @@ fn controlled_witness_requests_refuse_malformed_and_substituted_sources() {
     let mut substituted = request.clone();
     substituted["request"]["replay_target"]["members"]["function"] = json!("missing");
     std::fs::write(&path, serde_json::to_vec(&substituted).unwrap()).unwrap();
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .err()
     .expect("a substituted function cannot discharge the selected claim");
@@ -782,7 +802,7 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
         "obligation_identity":{"node_id":graph.wire_value(obligation.node()).unwrap(),
             "model":obligation.model().map(|model| model.as_str()),"ordinal":obligation.ordinal()},
         "backend":"controlled-frame-boundary", "state_environment":[],
-        "stage_limits":{}, "supplied_limits":null,"object_environment":null,"declared_domains":[],
+        "evaluation_bounds":{}, "stage_limits":{}, "supplied_limits":null,"object_environment":null,"declared_domains":[],
         "byte_provision":[
             {"authority":identity.authority,"identity":identity.identity,"bytes_path":"unit.native"},
             {"authority":"model","identity":config_version::PACKAGE_IDENTITY,"bytes_path":"model.json"}
@@ -808,9 +828,9 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
         "frame.json",
         &json!({"format":"native-replay/1","request":request}),
     );
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .err()
     .expect("generic replay cannot invent the frame-family envelope");
@@ -859,7 +879,10 @@ fn a_replay_request_file_replays_a_library_clock_from_the_package() {
         .as_object_mut()
         .unwrap()
         .remove("dependency_clock_selections");
-    let output = run_file(&fixture.request_file(&missing));
+    let output = run_file(&fixture.request_file(
+        &missing,
+        fsl_replay_base::limits::default_value_limits(),
+    ));
     assert_ne!(output.status.code(), Some(0));
     let envelope = refusal(&output).to_string();
     for named in ["missing-clock-selection", "lib-ms", LIBRARY] {
@@ -873,10 +896,13 @@ fn a_replay_request_file_replays_a_library_clock_from_the_package() {
 #[trace("TC-2963", "FR-286-AC-21", "FR-121-AC-12")]
 fn a_replay_outcome_carries_and_renders_its_results() {
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
-    let path = fixture.request_file(&fixture.package);
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let path = fixture.request_file(
+        &fixture.package,
+        fsl_replay_base::limits::default_value_limits(),
+    );
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("replays");
     let rows = result.value.as_value()["results"].clone();
@@ -900,16 +926,19 @@ fn injected_deadline_stops_replay_after_admitting_real_source_and_event_inputs()
     };
     use std::time::Duration;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
-    let path = fixture.request_file(&fixture.package);
+    let path = fixture.request_file(
+        &fixture.package,
+        fsl_replay_base::limits::default_value_limits(),
+    );
     let run = |expire: bool| {
         let reached = Arc::new(AtomicBool::new(false));
         let observed = reached.clone();
         let cancel = Cancel::new();
-        let mut request = RunRequest::new(&path, &crate::negotiation::Fr290);
+        let mut request = RunRequest::new(&path, crate::negotiation::fr290());
         request.cancel = Some(&cancel);
         request.limits.deadline_ms = Some(100);
         let result = run_with_test_clock(
-            &request,
+            &mut request,
             Arc::new(move |checkpoint| {
                 if checkpoint == DeadlineCheckpoint::ReplayInput(2) {
                     observed.store(true, Ordering::Relaxed);
@@ -964,7 +993,10 @@ fn injected_deadline_stops_replay_after_admitting_real_source_and_event_inputs()
 #[trace("TC-3081", "FR-267-AC-27", "FR-121-AC-12")]
 fn a_replay_package_member_refusal_uses_the_request_document_locus() {
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
-    let path = fixture.request_file(&fixture.package);
+    let path = fixture.request_file(
+        &fixture.package,
+        fsl_replay_base::limits::default_value_limits(),
+    );
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let package = &mut request["request"]["package"];
     package
@@ -972,9 +1004,9 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
         .expect("the compiled package is an object")
         .remove("name");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("a request package without its name refuses");
     let outcome = error.outcome_document();
@@ -990,9 +1022,9 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
     assert!(locus["object"].is_null(), "{document}");
 
     let absent = fixture.directory.path().join("absent-replay.json");
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &absent,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("an absent request refuses");
     let outcome = error.outcome_document();
@@ -1018,7 +1050,7 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
         absent,
         RunLimits::default(),
         &CommandLimits::replay(),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     )
     .expect_err("analyze refuses replay limits");
@@ -1041,7 +1073,7 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
         std::iter::empty(),
         &mut |_| {},
         fsl_command::command::MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
@@ -1087,7 +1119,10 @@ fn replay_with_limits_applies_the_callers_settings() {
     use fsl_command::command::{CommandLimits, RunLimits};
     use fsl_foundation::Setting;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
-    let path = fixture.request_file(&fixture.package);
+    let path = fixture.request_file(
+        &fixture.package,
+        fsl_replay_base::limits::default_value_limits(),
+    );
     let settled = fsl_command::command::replay_with_limits(
         &path,
         RunLimits::default(),
@@ -1167,7 +1202,10 @@ fn replay_with_limits_applies_the_callers_settings() {
 fn a_replay_run_applies_or_refuses_each_override() {
     use fsl_command::command::{run, RequestOverrides};
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
-    let path = fixture.request_file(&fixture.package);
+    let path = fixture.request_file(
+        &fixture.package,
+        fsl_replay_base::limits::default_value_limits(),
+    );
     let supplied = serde_json::value::RawValue::from_string("{}".to_owned()).unwrap();
     let output = fixture.directory.path().join("replayed.json");
     for (overrides, member) in [
@@ -1186,9 +1224,9 @@ fn a_replay_run_applies_or_refuses_each_override() {
             "output override",
         ),
     ] {
-        let error = run(&fsl_command::command::RunRequest {
+        let error = run(&mut fsl_command::command::RunRequest {
             overrides,
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
         .expect_err("the override cannot be applied");
         let envelope = error.value().unwrap();
@@ -1210,26 +1248,29 @@ fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
     use fsl_command::command::{run, RequestOverrides};
     use fsl_foundation::Setting;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
-    let path = fixture.request_file(&fixture.package);
+    let path = fixture.request_file(
+        &fixture.package,
+        fsl_replay_base::limits::default_value_limits(),
+    );
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     request["request"]["stage_limits"] = json!({"s1.tokens": "1"});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
 
-    let error = run(&fsl_command::command::RunRequest {
+    let error = run(&mut fsl_command::command::RunRequest {
         overrides: Default::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect_err("the request's one token cannot recompile the program");
     let envelope = error.value().unwrap();
     assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
 
     let limits = BTreeMap::from([(Setting::S1Tokens, 100_000)]);
-    let replayed = run(&fsl_command::command::RunRequest {
+    let replayed = run(&mut fsl_command::command::RunRequest {
         overrides: RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect("the caller's value replaces the request's");
     assert_eq!(replayed.exit_code, 0, "{}", replayed.value);
@@ -1244,21 +1285,24 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
     use fsl_command::command::{run, RequestOverrides};
     use fsl_foundation::Setting;
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
-    let path = fixture.request_file(&fixture.package);
-    let control = run(&fsl_command::command::RunRequest {
+    let path = fixture.request_file(
+        &fixture.package,
+        fsl_replay_base::limits::default_value_limits(),
+    );
+    let control = run(&mut fsl_command::command::RunRequest {
         overrides: Default::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect("the control replays");
     assert_eq!(control.exit_code, 0, "{}", control.value);
 
     let limits = BTreeMap::from([(Setting::AnalysisRetainedBytes, 1)]);
-    let error = run(&fsl_command::command::RunRequest {
+    let error = run(&mut fsl_command::command::RunRequest {
         overrides: RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect_err("the override cannot be applied");
     let envelope = error.value().unwrap();
@@ -1271,9 +1315,9 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     request["request"]["stage_limits"] = json!({"analysis.retained_bytes": "1"});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = run(&fsl_command::command::RunRequest {
+    let error = run(&mut fsl_command::command::RunRequest {
         overrides: Default::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect_err("the request entry cannot be applied");
     let envelope = error.value().unwrap();
@@ -1294,7 +1338,10 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
 #[test]
 fn a_noncanonical_replay_package_refusal_message_names_the_reason() {
     let fixture = Fixture::compile(OWN_VALUE, LIBRARY_HEAD, None);
-    let path = fixture.request_file(&fixture.package);
+    let path = fixture.request_file(
+        &fixture.package,
+        fsl_replay_base::limits::default_value_limits(),
+    );
     let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
     assert!(text.contains("\"package\":{\""), "{text}");
     std::fs::write(
@@ -1302,9 +1349,9 @@ fn a_noncanonical_replay_package_refusal_message_names_the_reason() {
         text.replacen("\"package\":{\"", "\"package\":{ \"", 1),
     )
     .unwrap();
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("a noncanonical package refuses");
     let outcome = error.outcome_document();

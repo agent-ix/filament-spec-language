@@ -260,7 +260,9 @@ impl ClauseDispositionWire for Disposition {
                     RunRefusal::Unsupported(entry) => Some(entry.catalog_code().cause()),
                     RunRefusal::Supplied(stop) => fsl_eval::value::supplied_stop_cause(stop),
                     RunRefusal::ObjectEnvironment(record) => Some(record.catalog.cause()),
-                    RunRefusal::PopulationIncomplete { .. } => Some("insufficient-next-charge"),
+                    RunRefusal::PopulationIncomplete { incomplete, .. } => {
+                        Some(incomplete.denial().catalog_code().cause())
+                    }
                     // A storage refusal is an environment failure, never a
                     // stop: it names no allocation cause.
                     RunRefusal::Storage { .. } => None,
@@ -309,13 +311,6 @@ impl ClauseDispositionWire for Disposition {
                     }
                     RunRefusal::Reference(error) => {
                         let fields = match error.as_ref() {
-                            fsl_replay_base::reference_codec::ReferenceCodecError::Normalization {
-                                cause,
-                                ..
-                            } => {
-                                fsl_semantics::model::observation::normalization_limit_record(cause)
-                                    .fields
-                            }
                             fsl_replay_base::reference_codec::ReferenceCodecError::Native {
                                 cause, ..
                             } => match cause {
@@ -438,15 +433,9 @@ impl ClauseDispositionWire for Disposition {
                         position,
                         incomplete,
                     } => {
-                        record = record.fields(BTreeMap::from([
-                            ("position", position.to_string()),
-                            ("limit_kind", incomplete.limit_kind.as_str().to_owned()),
-                            ("limit", incomplete.limit.to_string()),
-                            ("setting", incomplete.limit_kind.setting().name().to_owned()),
-                            ("consumed", incomplete.consumed.to_string()),
-                            ("next_charge", incomplete.next_charge.to_string()),
-                            ("charge_point", incomplete.charge_point.as_str().to_owned()),
-                        ]));
+                        let mut fields = incomplete.denial().catalog_fields();
+                        fields.insert("position", position.to_string());
+                        record = record.fields(fields);
                     }
                     RunRefusal::SourceNotSupplied { .. } => {
                         record = record.fields(BTreeMap::from([("field", "sources".to_owned())]));

@@ -164,9 +164,6 @@ impl UseSourceRefusal {
             return (stop_code(stop), stop_cause(stop));
         }
         match self {
-            Self::Source(OccurrenceSourceRefusal::Use(
-                filament_contract_model::CheckedUseLocationReadError::VisitLimit { .. },
-            )) => (Code::StageLimitExceeded, "exhausted_work"),
             Self::Key(Key::Allocation(_)) | Self::Allocation { .. } => {
                 (Code::ResourceExhausted, "allocation-failed")
             }
@@ -269,7 +266,7 @@ fn admitted_use_rows_using<'p, B: VisitFunding>(
     let mut end = 0;
     let mut closed = false;
     for (index, row) in all.iter().enumerate() {
-        native_row::work(budget, locus, 1)?;
+        native_row::poll(budget, locus)?;
         if same_root(&row.root, budget)? {
             if closed {
                 return Err(OccurrenceSourceRefusal::Use(ReadError::MissingRow).into());
@@ -400,18 +397,18 @@ impl UsePathState {
             Self::copy_origin(&self.current, budget, locus)?;
             let mut current = self.current.clone();
             for _ in 0..delta.up {
-                native_row::work(budget, locus, 1)?;
+                native_row::poll(budget, locus)?;
                 Self::copy_origin(&current, budget, locus)?;
                 current = current.parent().ok_or_else(missing)?;
             }
             for step in &delta.down {
-                native_row::work(budget, locus, 1)?;
+                native_row::poll(budget, locus)?;
                 let index = match step {
                     filament_contract_model::CheckedKeyOrdinal::Safe(value) => {
                         usize::try_from(*value).map_err(|_| missing())?
                     }
                     filament_contract_model::CheckedKeyOrdinal::BeyondSafe(text) => {
-                        native_row::work(budget, locus, text.len() as u128)?;
+                        native_row::poll(budget, locus)?;
                         text.parse::<usize>().map_err(|_| missing())?
                     }
                 };
@@ -492,7 +489,7 @@ struct Metered<'a, 'l> {
 impl SourceWork for Metered<'_, '_> {
     type Error = MeteredOccurrenceSourceRefusal;
     fn visit(&mut self) -> Result<(), Self::Error> {
-        Ok(native_row::work(self.budget, self.locus, 1)?)
+        Ok(native_row::poll(self.budget, self.locus)?)
     }
     fn items(&mut self, count: usize) -> Result<(), Self::Error> {
         Ok(native_row::items(self.budget, self.locus, count)?)

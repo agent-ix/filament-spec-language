@@ -40,12 +40,12 @@ impl NativeAnalysis for Host {
         cancel: &fsl_replay::Cancel,
     ) -> Result<command::RunResult, Box<command::RunError>> {
         self.0.set(self.0.get() + 1);
-        let no_analysis = super::native_run::NoAnalysis(Cell::new(false));
-        command::run(&command::RunRequest {
+        let mut no_analysis = super::native_run::NoAnalysis(Cell::new(false));
+        command::run(&mut command::RunRequest {
             limits,
             overrides: *overrides,
             cancel: Some(cancel),
-            ..command::RunRequest::new(path, &no_analysis)
+            ..command::RunRequest::new(path, &mut no_analysis)
         })
     }
 }
@@ -627,9 +627,9 @@ synthesis Reach using p grammar Tank domain Lengths satisfies { Reach.final.mode
         "format":"filament.plan-outcome/v1","package":"hybrid-subject","declaration":"Reach","status":"unsupported",
         "objective":{"direction":"minimize","expression":"elapsed","value":null},
         "plan":null,"replay":null,"certificate":null,"certification":null,"bound":null,
-        "explored":{"states":0,"work":0,"nan_objectives":0,"undefined_objectives":0},
-        "limits":{"plan_search.max_certificate_entries":16777216,"plan_search.max_check_work":100000000,
-            "plan_search.max_state_key_bytes":1048576,"plan_search.max_states":10000000,"plan_search.max_work":100000000},
+        "explored":{"states":0,"nan_objectives":0,"undefined_objectives":0},
+        "limits":{"plan_search.max_certificate_entries":16777216,
+            "plan_search.max_state_key_bytes":1048576,"plan_search.max_states":10000000},
         "cause":{"code":"unsupported_projection","cause":"unsupported-requested-capability",
             "capability":"temporal-satisfaction","dynamics":"hybrid-dynamics"}
     }});

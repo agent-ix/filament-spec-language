@@ -3488,11 +3488,17 @@ fn a_given_draw_product_over_the_edge_limit_is_refused() {
         crate::route::TestRoot::new().bounds().cancel(),
     );
     match refused {
-        Err(ProbabilityDocumentError::Limit {
-            limit: fsl_replay::ProbabilityDocumentLimit::Edges,
-            bound: 3,
-            actual: 4,
-        }) => {}
+        Err(ProbabilityDocumentError::Stopped(ref record))
+            if record.cause == fsl_foundation::stop_record::StopCause::SearchLimit
+                && record.setting == Some("exact_prob.max_transitions")
+                && record.bound == Some(3)
+                && record.position == Some(fsl_foundation::stop_record::RoutePosition {
+                    kind: "edge",
+                    index: 3,
+                })
+                && record.needed.as_ref().is_some_and(|needed|
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Count
+                        && needed.amount == filament_exact::Needed::Exact(4)) => {}
         other => panic!("expected the edge limit at 4 against 3, got {other:?}"),
     }
 }

@@ -38,7 +38,7 @@ fn zero_formal_revision_names_the_request_member_and_revision_one_is_admitted() 
     let path = write_request(directory.path(), 0);
     let error = command::prepare_run(&fsl_command::command::RunRequest {
         limits: RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("revision zero is refused");
@@ -66,7 +66,7 @@ fn zero_formal_revision_names_the_request_member_and_revision_one_is_admitted() 
     assert!(matches!(
         command::prepare_run(&fsl_command::command::RunRequest {
             limits: RunLimits::default(),
-            ..fsl_command::command::RunRequest::new(&positive, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&positive, &mut crate::negotiation::Fr290)
         })
         .unwrap(),
         PreparedRun::Function(_)

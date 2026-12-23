@@ -194,9 +194,10 @@ fn the_package_records_the_observe_boundary() {
             .structural_value_in_row(
                 holder,
                 &node["body"],
-                &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                &fsl_package_base::NativeLedger::new(&bounds, &storage)
+                    .expect("an empty reservation is admitted"),
                 Default::default(),
-                &filament_exact::Cancel::new(),
+                bounds.cancel(),
             )
             .expect("a structural node body")
     };

@@ -201,7 +201,7 @@ fn finite(case: &Case, records: &[Value]) -> (Value, u8) {
         "items": [{"claim": "Flow", "kind": "global-conformance",
             "recording": recording_identity(), "execution_instance": key()}]}});
     let path = case.write("analyze.json", analyze.to_string().as_bytes());
-    let result = command::analyze(&path, &crate::negotiation::Fr290, &Cancel::new())
+    let result = command::analyze(&path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("the finite package request settles");
     (
         result.value.as_value()["items"][0].clone(),
@@ -302,7 +302,7 @@ fn monitor_records(
             events.push(event.as_value().clone());
         },
         MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &ProviderOptions::default(),
         },
@@ -811,7 +811,7 @@ fn run_with(
         records,
         &mut |event| sink(event.as_value()),
         MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &ProviderOptions::default(),
         },
@@ -927,9 +927,9 @@ fn protocol_deadlines_at_record_commit_and_final_settlement_preserve_the_prefix(
         let observed = reached.clone();
         let cancel = Cancel::new();
         let result = command::run_with_test_clock(
-            &RunRequest {
+            &mut RunRequest {
                 cancel: Some(&cancel),
-                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+                ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
             },
             Arc::new(move |checkpoint| {
                 if checkpoint == target {

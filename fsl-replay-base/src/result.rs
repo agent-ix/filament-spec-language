@@ -1930,7 +1930,7 @@ fn common_measured_bytes(resolved_regions: &[SourceRegion]) -> usize {
 /// [`read_bounded`]'s own measurement of `result`'s encoded size
 /// (FR-072-AC-5): every variable-length member's own byte length -- the
 /// nested FR-351 record's value-path segments and an incomplete record's
-/// arbitrary-precision `next_charge` among them -- never a caller-declared
+/// arbitrary-precision `next_steps` among them -- never a caller-declared
 /// number a result could understate to launder oversized content past the
 /// bound (B3).
 pub(crate) fn measured_encoded_bytes(result: &ReplayResult) -> usize {

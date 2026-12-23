@@ -454,7 +454,7 @@ mod tests {
                 "node-count-exceeded",
             ),
             (
-                SyntaxLimit::Work { bound: 4 },
+                SyntaxLimit::Steps { bound: 4 },
                 CompleteCode::StageLimitExceeded,
                 "work-budget-exceeded",
             ),

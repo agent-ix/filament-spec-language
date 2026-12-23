@@ -41,7 +41,7 @@ pub enum ValueOutcome<Refutation, StopReason, Form, Unsupported> {
 /// Producer-specific refusal, replay, cancellation and meter data are
 /// parameters so this base type does not depend on producer payloads.
 #[derive(Debug)]
-pub enum ContractOutcome<Refutation, Wire, Form, Unsupported, Cancelled, StopReason, Meter> {
+pub enum ContractOutcome<Refutation, Wire, Form, Unsupported, Cancelled, StopReason, StepCount> {
     /// Every checked case held.
     Proved {
         /// Number of checked cases that held.
@@ -66,7 +66,7 @@ pub enum ContractOutcome<Refutation, Wire, Form, Unsupported, Cancelled, StopRea
         /// The stop.
         stop: StopReason,
         /// The evaluation meter limits.
-        meter: Meter,
+        meter: StepCount,
         /// The per-expansion candidate bound.
         max_candidates: u64,
     },

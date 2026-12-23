@@ -65,9 +65,9 @@ fn run(directory: &Path, request: Value) -> (u8, Value) {
         serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
     )
     .unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (
             result.exit_code,
@@ -352,7 +352,7 @@ fn a_package_synthesis_outcome_equals_the_source_outcome() {
         ),
         (
             pick("Pick >= 3", "minimize Pick"),
-            json!({"declaration": "Pick", "limits": {"max_work": 2}}),
+            json!({"declaration": "Pick", "limits": {"max_steps": 2}}),
         ),
     ] {
         let from_source = tempfile::tempdir().unwrap();

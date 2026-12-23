@@ -676,7 +676,7 @@ pub(crate) struct ParentSlot<T> {
 /// Why a parent slot could not be read.
 pub(crate) enum ParentSlotFailure {
     /// A conformance walk reached its ancestor-edge ceiling.
-    Incomplete(crate::model::accounting::NormalizationIncomplete),
+    Incomplete(crate::model::accounting::NormalizationStepLimit),
     /// The staged admission refused the read.
     Pending(filament_semantic_value::declaration::PendingFieldFailure),
     /// Keeping a parent's declared type stopped under the bounds.
@@ -689,8 +689,8 @@ impl From<Stop> for ParentSlotFailure {
     }
 }
 
-impl From<crate::model::accounting::NormalizationIncomplete> for ParentSlotFailure {
-    fn from(incomplete: crate::model::accounting::NormalizationIncomplete) -> Self {
+impl From<crate::model::accounting::NormalizationStepLimit> for ParentSlotFailure {
+    fn from(incomplete: crate::model::accounting::NormalizationStepLimit) -> Self {
         Self::Incomplete(incomplete)
     }
 }
@@ -774,14 +774,16 @@ impl AdmittedModel {
     pub(crate) fn connection_admission(
         &self,
         key: &DeclarationKey,
+        cancel: &filament_exact::Cancel,
     ) -> Option<crate::model::systems::ConnectionCheckOutcome> {
-        use crate::model::accounting::NormalizationMeter;
+        use crate::model::accounting::NormalizationSteps;
         use crate::model::systems::{check_connection, Kind};
         let systems = self.systems.as_ref()?;
         if systems.actual_kind(key) != Kind::Connection {
             return None;
         }
-        let mut meter = NormalizationMeter::new(self.normalization_limits);
+        let mut meter =
+            NormalizationSteps::new(self.normalization_limits).with_cancel(cancel.clone());
         Some(check_connection(&self.index, systems, key, &mut meter))
     }
 
@@ -1328,13 +1330,20 @@ impl AdmittedModel {
         view: &EffectiveView,
         exact: Exact<'_>,
     ) -> Result<Self, Stop> {
+        use crate::model::accounting::{NormalizationSteps, NormalizationVisitFailure};
+        let mut steps = NormalizationSteps::new(*view.effective_limits())
+            .with_cancel(exact.bounds().cancel().clone());
+        let systems = match crate::model::systems::classify(
+            view.shared_model_index().package(),
+            &mut steps,
+        ) {
+            Ok(systems) => Some(systems),
+            Err(NormalizationVisitFailure::Limit(_)) => None,
+            Err(NormalizationVisitFailure::Stopped(stop)) => return Err(stop),
+        };
         Self {
             index: view.shared_model_index().clone(),
-            systems: crate::model::systems::classify(
-                view.shared_model_index().package(),
-                &mut crate::model::accounting::NormalizationMeter::new(*view.effective_limits()),
-            )
-            .ok(),
+            systems,
             normalization_limits: *view.effective_limits(),
             supertypes: view
                 .declarations()
@@ -1402,7 +1411,7 @@ impl AdmittedModel {
             )),
             systems: crate::model::systems::classify(
                 domain_package,
-                &mut crate::model::accounting::NormalizationMeter::new(
+                &mut crate::model::accounting::NormalizationSteps::new(
                     crate::model::accounting::ModelNormalizationLimits::default(),
                 ),
             )
@@ -3506,7 +3515,7 @@ impl<'a> Lowering<'a> {
         let source_location = selected_model_type_location(model, location);
         for field in fields {
             let type_node = self.type_node(field.value_type(), &source_location)?;
-            self.record_selected_model_type(&type_node, &source_location)?;
+            self.record_selected_model_type(&type_node, &source_location);
             self.source_value_member_nodes
                 .insert((key.clone(), field.name().to_owned()), type_node);
         }
@@ -3538,7 +3547,7 @@ impl<'a> Lowering<'a> {
         let source_location = selected_model_type_location(model, location);
         for (position, value_type) in positions.iter().enumerate() {
             let type_node = self.type_node(value_type, &source_location)?;
-            self.record_selected_model_type(&type_node, &source_location)?;
+            self.record_selected_model_type(&type_node, &source_location);
             self.source_value_member_nodes
                 .insert((key.clone(), position.to_string()), type_node);
         }
@@ -3567,7 +3576,7 @@ impl<'a> Lowering<'a> {
         for attribute in attributes.iter() {
             let field = attribute.field();
             let value_node = self.type_node(field.value_type(), &source_location)?;
-            self.record_selected_model_type(&value_node, &source_location)?;
+            self.record_selected_model_type(&value_node, &source_location);
             self.source_value_member_nodes
                 .insert((key.clone(), field.name().to_owned()), value_node);
         }
@@ -3575,7 +3584,7 @@ impl<'a> Lowering<'a> {
         for operation in scope.operations().declared_by(effective) {
             for (parameter, value_type) in operation.parameters() {
                 let value_node = self.type_node(value_type, &source_location)?;
-                self.record_selected_model_type(&value_node, &source_location)?;
+                self.record_selected_model_type(&value_node, &source_location);
                 self.source_parameter_nodes.insert(
                     (key.clone(), operation.name().to_owned(), parameter.clone()),
                     value_node,
@@ -3583,7 +3592,7 @@ impl<'a> Lowering<'a> {
             }
             if let Some(value_type) = operation.result() {
                 let value_node = self.type_node(value_type, &source_location)?;
-                self.record_selected_model_type(&value_node, &source_location)?;
+                self.record_selected_model_type(&value_node, &source_location);
                 self.source_result_nodes
                     .insert((key.clone(), operation.name().to_owned()), value_node);
             }
@@ -3591,21 +3600,20 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Keep one generated value-type occurrence at the real model-selection
-    /// site. Several retained members can share the same type node.
-    fn record_selected_model_type(
-        &mut self,
-        key: &NodeKey,
-        location: &Location,
-    ) -> Result<(), SemanticCheckRefusal> {
-        if self
-            .occurrences
-            .first_origin(key, OccurrenceRole::Generated, |at| at == location)
-            .is_none()
-        {
-            self.record(key.clone(), OccurrenceRole::Generated, location.clone())?;
-        }
-        Ok(())
+    /// Note the model-selection site of one retained member type node. A node
+    /// shared by several selections keeps the least site, so lowering order
+    /// plays no part. `enclosing_declarations` places the node, and the nodes
+    /// only it reaches, at that site when no region, body, measure, state
+    /// clause or protocol attempt does.
+    pub(super) fn record_selected_model_type(&mut self, key: &NodeKey, location: &Location) {
+        self.selected_model_type_sites
+            .entry(key.clone())
+            .and_modify(|site| {
+                if location < site {
+                    *site = location.clone();
+                }
+            })
+            .or_insert_with(|| location.clone());
     }
 
     /// Root one checked object in the unit's source model. The placeholder is

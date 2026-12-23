@@ -541,10 +541,17 @@ fn long_run_control_stops_preserve_actual_causes_without_acceptance() {
     capped.states = 1;
     assert!(matches!(
         check(&world, "Lower", &bytes, &Cancel::new(), capped),
-        Err(ProbabilityDocumentError::Limit {
-            limit: fsl_replay::ProbabilityDocumentLimit::States,
-            ..
-        })
+        Err(ProbabilityDocumentError::Stopped(ref stop))
+            if stop.cause == fsl_foundation::stop_record::StopCause::SearchLimit
+                && stop.setting == Some("exact_prob.max_states")
+                && stop.bound == Some(1)
+                && stop.position == Some(fsl_foundation::stop_record::RoutePosition {
+                    kind: "state",
+                    index: 1,
+                })
+                && stop.needed.as_ref().is_some_and(|needed|
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Count
+                        && needed.amount == filament_exact::Needed::Exact(2))
     ));
     let mut capped = limits();
     capped.storage_bytes = 0;
@@ -552,7 +559,7 @@ fn long_run_control_stops_preserve_actual_causes_without_acceptance() {
         check(&world, "Lower", &bytes, &Cancel::new(), capped),
         Err(ProbabilityDocumentError::Stopped(record))
             if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
-                && record.setting == Some("exact_prob.storage_bytes")
+                && record.setting == Some("certificate_check.max_working_bytes")
                 && record.bound == Some(0)
                 && record.needed.is_some_and(|needed|
                     needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)

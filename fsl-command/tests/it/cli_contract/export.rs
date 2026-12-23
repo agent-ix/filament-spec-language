@@ -147,11 +147,11 @@ fn export_publication_samples_the_deadline_and_preserves_a_committed_target() {
                     )
                 });
                 let cancel = Cancel::new();
-                let mut request = RunRequest::new(&path, &crate::negotiation::Fr290);
+                let mut request = RunRequest::new(&path, crate::negotiation::fr290());
                 request.cancel = Some(&cancel);
                 request.limits.deadline_ms = Some(100);
                 request.export = explicit.then_some(ExportSelection::Ordinary);
-                let result = command::run_with_test_clock(&request, now.clone());
+                let result = command::run_with_test_clock(&mut request, now.clone());
                 assert!(
                     reached.load(Ordering::Relaxed),
                     "the assembled export reached final publication"
@@ -259,11 +259,11 @@ fn an_export_deadline_after_staging_begins_stops_before_the_target_link() {
             Duration::from_millis(now.load(Ordering::Relaxed))
         });
         let cancel = Cancel::new();
-        let mut request = RunRequest::new(&path, &crate::negotiation::Fr290);
+        let mut request = RunRequest::new(&path, crate::negotiation::fr290());
         request.cancel = Some(&cancel);
         request.limits.deadline_ms = Some(100);
         request.export = Some(ExportSelection::Ordinary);
-        let result = command::run_with_test_clock(&request, clock);
+        let result = command::run_with_test_clock(&mut request, clock);
         assert!(
             observed_staging.load(Ordering::Relaxed),
             "the staging poll sees actual written bytes"
@@ -384,11 +384,11 @@ fn an_assembled_package_reaches_the_typed_evidence_result() {
             .all(|name| std::env::var_os(name).is_none()),
         "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
     );
-    let result = run(&fsl_command::command::RunRequest {
+    let result = run(&mut fsl_command::command::RunRequest {
         export: Some(ExportSelection::Evidence),
         limits: RunLimits::default(),
         overrides: RequestOverrides::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap();
     assert_eq!(result.exit_code, 21);
@@ -406,9 +406,9 @@ fn an_assembled_package_reaches_the_typed_evidence_result() {
         "{document}"
     );
 
-    let generic = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let generic = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap();
     assert_eq!(generic.exit_code, 21);
@@ -427,38 +427,38 @@ fn explicit_export_selection_preserves_bounds_and_output_overrides() {
         output: Some(&target),
         ..RequestOverrides::default()
     };
-    let limited = run(&fsl_command::command::RunRequest {
+    let limited = run(&mut fsl_command::command::RunRequest {
         export: Some(ExportSelection::Ordinary),
         limits: RunLimits {
             dependent_bytes: 1,
             ..RunLimits::default()
         },
         overrides,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap_err();
     assert_eq!(limited.category().exit_code(), 22);
     assert!(!target.exists());
 
     let spine = std::collections::BTreeMap::from([(fsl_foundation::Setting::ExportOutputBytes, 1)]);
-    let exhausted = run(&fsl_command::command::RunRequest {
+    let exhausted = run(&mut fsl_command::command::RunRequest {
         export: Some(ExportSelection::Ordinary),
         limits: RunLimits::default(),
         overrides: RequestOverrides {
             limits: Some(&spine),
             ..overrides
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap();
     assert_eq!(exhausted.exit_code, 22);
     assert!(!target.exists());
 
-    let result = run(&fsl_command::command::RunRequest {
+    let result = run(&mut fsl_command::command::RunRequest {
         export: Some(ExportSelection::Ordinary),
         limits: RunLimits::default(),
         overrides,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap();
     assert_eq!(result.exit_code, 0);

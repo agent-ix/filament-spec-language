@@ -131,7 +131,7 @@ fn stopped_candidate_selection_never_returns_a_partial_item_list() {
                 path,
                 fsl_command::command::RunLimits::default(),
                 &limits,
-                &Fr290,
+                &mut Fr290,
                 &filament_exact::Cancel::new(),
             ))
         };

@@ -37,14 +37,14 @@ impl PackageModelInput<'_> {
             form: "selected-timed-model-input",
         };
         let mut preparation = InputPreparation::new(bounds, storage, locus);
-        preparation.work(1).map_err(InputPreparationFailure::from)?;
+        preparation.poll().map_err(InputPreparationFailure::from)?;
         let mut selected = PreparedTimedSource::Untimed;
         for root in self.unavailable_sources.timed_model_nodes() {
             let key = self
                 .timed_keys
                 .try_key_native(&root.model, &mut preparation)
                 .map_err(InputPreparationFailure::from)?;
-            preparation.work(1).map_err(InputPreparationFailure::from)?;
+            preparation.poll().map_err(InputPreparationFailure::from)?;
             if key.package() != identity {
                 continue;
             }
@@ -73,7 +73,7 @@ impl PackageModelInput<'_> {
             }
             if let Some(model) = model {
                 for source in &self.time_sources {
-                    preparation.work(1).map_err(InputPreparationFailure::from)?;
+                    preparation.poll().map_err(InputPreparationFailure::from)?;
                     if compare_node_keys_native(source.model_node(), &key, &mut preparation)
                         .map_err(InputPreparationFailure::from)?
                         .is_eq()
@@ -123,7 +123,7 @@ impl PackageModelInput<'_> {
             },
         );
         for (index, claim) in self.source_probabilistic.claims().iter().enumerate() {
-            preparation.work(1)?;
+            preparation.poll()?;
             let Some(candidate) = claim.occurrence() else {
                 continue;
             };
@@ -140,8 +140,7 @@ impl PackageModelInput<'_> {
                 let Some(facts) = self.probability_facts.claim(index) else {
                     return Ok(None);
                 };
-                preparation.storage(
-                    2,
+                preparation.reserve_bytes(
                     std::mem::size_of::<fsl_semantics::source::ClaimRef<'_>>() as u128,
                 )?;
                 return Ok(Some(fsl_semantics::source::ClaimRef::new(claim, facts)));

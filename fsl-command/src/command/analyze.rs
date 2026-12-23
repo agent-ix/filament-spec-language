@@ -625,7 +625,7 @@ fn package_route_ctx<'a>(
 #[implements("FR-1051-AC-43")]
 fn run_package_with<R>(
     selection: PackageSelection,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -1077,7 +1077,7 @@ mod package_intake_tests {
         );
         for (refusal, bound) in [
             (
-                PackageClauseRefusal::Horizon(LimitExceeded::new(Setting::S3WorkUnits, 7, 8)),
+                PackageClauseRefusal::Horizon(LimitExceeded::new(Setting::S3Steps, 7, 8)),
                 7,
             ),
             (refusal, 0),
@@ -1617,7 +1617,7 @@ pub(super) fn read_certification_override(
 /// `analyze` refusal document.
 pub fn analyze(
     path: &Path,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     analyze_with_limits(
@@ -1638,7 +1638,7 @@ pub fn analyze_with_limits(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     analyze_with_providers_and_limits(
@@ -1668,7 +1668,7 @@ pub fn analyze_with_limits(
 /// repeats a registered `BackendId`, before any item runs.
 pub fn analyze_with_providers(
     path: &Path,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -1696,7 +1696,7 @@ pub fn analyze_with_providers_and_limits(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -1732,7 +1732,7 @@ pub fn with_analyze_execution<R>(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -1924,7 +1924,7 @@ pub(super) fn run_prove(
     path: &Path,
     limits: RunLimits,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -2147,7 +2147,7 @@ fn run_input_with<R>(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
     caller: &CommandLimits,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
     cancel: &Cancel,
@@ -2215,7 +2215,7 @@ fn run_input_with<R>(
                 Some(catalog),
                 &routed,
                 &Settle {
-                    negotiate,
+                    negotiator: std::cell::RefCell::new(negotiate),
                     engines: &engines,
                     cancel,
                     deadline: Some(deadline),
@@ -2289,7 +2289,7 @@ pub(super) fn settle_items<'u>(
     units: impl IntoIterator<Item = &'u FormalSource>,
     selections: &[fsl_package_base::TemporalClockSelection],
     routed: &RoutedItems,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
 ) -> Result<SettledRun> {
     with_settled_items(
         package,
@@ -2694,7 +2694,7 @@ fn settle_over_admitted_package<R>(
     selections: &[fsl_package_base::TemporalClockSelection],
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     routed: &RoutedItems,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     route_ctx: &mut fsl_eval::context::EvalContext<'_>,
     visit: &mut Option<impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R>,
 ) -> AdmittedAttempt<R> {
@@ -2716,7 +2716,7 @@ fn settle_over_admitted_package<R>(
             let name = run.package.package().name().to_owned();
             let settled = with_admitted_package_and_checkpoint(
                 run,
-                settle.negotiate,
+                &mut *settle.negotiator(),
                 settle.cancel,
                 fsl_replay::Operation::Analyze,
                 &|index| settle.checkpoint(index),
@@ -2761,7 +2761,7 @@ pub(super) fn over_admitted_package<R>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     routed: &RoutedItems,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     route_ctx: &mut fsl_eval::context::EvalContext<'_>,
     read: Option<fsl_package::AdmittedPackageRead<'_>>,
     run: impl FnOnce(
@@ -2943,13 +2943,12 @@ fn with_settled_items<'u, R>(
     selections: &[fsl_package_base::TemporalClockSelection],
     catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>,
     routed: &RoutedItems,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     operation: fsl_replay::Operation,
     visit: impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R,
 ) -> Result<R> {
     let bounds = fsl_replay_spine::route::route_bounds(routed.limits.value, settle.cancel);
-    let mut route_ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let mut route_ctx = package_route_ctx(&bounds, &routed.storage);
     let mut visit = Some(visit);
     let mut protocol_ordinals = std::collections::BTreeMap::new();
     let mut package_route_attempted = false;
@@ -3089,6 +3088,8 @@ fn with_settled_items<'u, R>(
             "a selected function-target replay requires the caller-selected source observation identity",
         ));
     }
+    let root = routed.limits.route_root(settle.cancel);
+    let mut owner = root.exec();
     let run = AnalyzeRun {
         selections: routed.items.as_deref().unwrap_or_default(),
         package,
@@ -3107,8 +3108,8 @@ fn with_settled_items<'u, R>(
     if operation != fsl_replay::Operation::Analyze {
         let mut settled = settle_run_with_checkpoint(
             run,
-            settle.negotiate,
-            settle.cancel,
+            &mut *settle.negotiator(),
+            &mut owner,
             fsl_replay::Operation::Prove,
             &|index| settle.checkpoint(index),
         )
@@ -3127,8 +3128,8 @@ fn with_settled_items<'u, R>(
     with_admitted_analyze_and_checkpoint(
         run,
         &registry,
-        settle.negotiate,
-        settle.cancel,
+        &mut *settle.negotiator(),
+        &mut owner,
         &|index| settle.checkpoint(index),
         |admitted| {
             visit(admitted.map_settlement(|result| {
@@ -4013,7 +4014,7 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         }
         AnalyzeDocumentError::Accounting(_) => RunCause::AnalyzeFault,
         // A bound or an interruption of the run's own work is the run's stop.
-        AnalyzeDocumentError::Stopped(record) => {
+        AnalyzeDocumentError::Stopped { record, .. } => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
         }
         AnalyzeDocumentError::Kernel(stop) => input_stop_cause(

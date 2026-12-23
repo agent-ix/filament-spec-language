@@ -40,7 +40,7 @@ pub use crate::exact_probabilistic::{
 };
 pub(crate) use crate::proof_result::claim_forms::ProbabilisticSchedulerChoice;
 use crate::ProductAction;
-use crate::{ExactProbLimits, ModelCheckLimit};
+use crate::{ExactProbBuildIssue, ExactProbLimits, ModelCheckLimit};
 use filament_exact::Value as SemanticValue;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::{
@@ -55,6 +55,24 @@ mod subsystem;
 mod undefined;
 mod undefined_timed;
 pub(in crate::probability_certificate) use undefined::replay_undefined_owned;
+
+#[implements("FR-203-AC-39")]
+pub(super) fn claim_binding_with_meter(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Option<super::ClaimBinding>, ProbabilityWitnessError> {
+    match super::claim_binding(system, claim, meter.bounds(), meter.storage()) {
+        Ok(binding) => Ok(binding),
+        Err(ExactProbabilityGraphError::NativeConstruction(mut stop)) => match stop.kernel.take() {
+            Some(kernel) => Err(bounded::document_error(meter.stop_error(*kernel))),
+            None => Err(ProbabilityWitnessError::Graph(
+                ExactProbabilityGraphError::NativeConstruction(stop),
+            )),
+        },
+        Err(error) => Err(ProbabilityWitnessError::Graph(error)),
+    }
+}
 
 fn same_draw(left: &Option<Vec<SemanticValue>>, right: &Option<Vec<SemanticValue>>) -> bool {
     match (left, right) {
@@ -830,8 +848,21 @@ fn replay_probabilistic_witness_impl(
             if let Some(error) = key_error.borrow_mut().take() {
                 return error;
             }
-            issue.map_or(ProbabilityWitnessError::Graph(error), |issue| {
-                ProbabilityWitnessError::Build(Box::new(issue))
+            issue.map_or(ProbabilityWitnessError::Graph(error), |issue| match issue {
+                ExactProbBuildIssue::Expansion(stop) => match stop.kernel.as_deref() {
+                    Some(filament_exact::Stop::ValueLimit {
+                        limit: filament_exact::LimitKind::IntegerBits,
+                        bound,
+                        ..
+                    }) => ProbabilityWitnessError::Limit {
+                        limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                        value: *bound,
+                    },
+                    _ => ProbabilityWitnessError::Build(Box::new(
+                        ExactProbBuildIssue::Expansion(stop),
+                    )),
+                },
+                issue => ProbabilityWitnessError::Build(Box::new(issue)),
             })
         })?;
         let mut storage = graph_storage.into_inner();

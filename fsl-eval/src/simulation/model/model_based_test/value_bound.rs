@@ -98,6 +98,7 @@ pub(super) struct ValueBitsGuard<'a> {
 
 impl Drop for ValueBitsGuard<'_> {
     fn drop(&mut self) {
+        self.system.forget_bounded_expansions();
         self.system
             .max_value_bits
             .store(self.previous, Ordering::Relaxed);
@@ -145,6 +146,7 @@ pub(super) fn install_value_bits<'a>(
     let previous = system.max_value_bits.swap(bits, Ordering::Relaxed);
     let previous_tester_quantities =
         include_model_roots.then(|| system.tester_quantities.swap(true, Ordering::Relaxed));
+    system.forget_bounded_expansions();
     Ok(ValueBitsGuard {
         system,
         previous,

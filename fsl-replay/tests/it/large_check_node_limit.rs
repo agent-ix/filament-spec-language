@@ -10,12 +10,12 @@ use fsl_foundation::Setting;
 use fsl_replay::spine::{self, PackageEmissionLimits, ParseRequest, SpineLimits};
 use fsl_replay::{DependencyInput, SourceIdentity};
 use fsl_replay_base::limits::default_value_limits;
-use fsl_replay_spine::route::{route_bounds, DEFAULT_BUILDER_BYTES};
+use fsl_replay_spine::route::route_bounds;
 use ix_trace_rs::trace;
 
-/// The builder storage a route gives its checker, at the route's default bound.
+/// Builder storage for the large source fixture, above its 256 MiB source size.
 fn builder_storage() -> filament_exact::StorageBudget {
-    filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, DEFAULT_BUILDER_BYTES)
+    filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30)
 }
 
 const TERMS: usize = 100_000;
@@ -54,7 +54,7 @@ fn a_100000_term_sum_checks_at_its_node_count_on_the_default_stack() {
         parse_limits.source.source_bytes = 1 << 28;
         parse_limits.source.tokens = 1 << 28;
         parse_limits.source.nodes = 1 << 28;
-        parse_limits.source.work_units = 1 << 40;
+        parse_limits.source.steps = 1 << 40;
         let cancel = Cancel::new();
         let bounds = route_bounds(default_value_limits(), &cancel);
         let storage = builder_storage();
@@ -100,11 +100,7 @@ fn a_100000_term_sum_checks_at_its_node_count_on_the_default_stack() {
             let Ok(admitted) = check_at(NODE_COUNT) else {
                 panic!("the exact 200,001 expression nodes admit");
             };
-            assert_names_no_depth(&format!(
-                "{:?} {:?}",
-                admitted.work(),
-                admitted.value().build_provenance(),
-            ));
+            assert_names_no_depth(&format!("{:?}", admitted.value().build_provenance()));
         }
         let Err(StageFailure::Limit(limit)) = check_at(NODE_COUNT - 1) else {
             panic!("one below s3.nodes must be LimitExceeded");
@@ -146,7 +142,7 @@ fn a_100000_term_package_and_node_keys_match_on_512kib_and_8mib_stacks() {
                 limits.source.source_bytes = 1 << 28;
                 limits.source.tokens = 1 << 28;
                 limits.source.nodes = 1 << 28;
-                limits.source.work_units = 1 << 40;
+                limits.source.steps = 1 << 40;
                 limits.checking = CheckingLimits::new(NODE_COUNT).with_input_bytes(1 << 40);
                 limits.package = PackageEmissionLimits::default().with_output_bytes(1 << 30);
 

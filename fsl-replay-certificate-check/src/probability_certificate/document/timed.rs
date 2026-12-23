@@ -9076,6 +9076,13 @@ fn digital_workload_choices(
         )?;
         let (time_actions, time_choices): (Vec<_>, Vec<_>) = time_choices.into_iter().unzip();
         choices.extend(time_choices);
+        // A time-lock with no enabled discrete actions has no workload
+        // distribution to resolve. Its terminal non-target state is a valid
+        // infinite-time branch (FR-921-AC-7), not a zero-weight workload.
+        if free_now.is_empty() {
+            scheduler_actions.resize_with(choices.len(), Vec::new);
+            return Ok((choices, scheduler_actions));
+        }
         // The workload resolves the free identity enabled now.
         let weighted = weigh(
             run.system,

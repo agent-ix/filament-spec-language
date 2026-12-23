@@ -6,9 +6,9 @@
 //!
 //! [`activate`] resolves the ordered `deliveries` (or `origins`) against the
 //! caller's [`EvidenceLedger`]. The resolution that can refuse
-//! ([`ActivationInput::contradiction`]) charges nothing, so a refused call
-//! has an empty charge log; the establishment that follows charges each
-//! delivery, capture, evicted record and instance on the call's counters.
+//! ([`ActivationInput::contradiction`]) precedes establishment. Establishment
+//! admits each delivery, capture, evicted record and instance against the
+//! call's discrete counters.
 
 use std::collections::BTreeMap;
 
@@ -235,9 +235,9 @@ pub struct SurplusCapture {
 /// Why [`activate`] returned no activation.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ActivationStop {
-    /// A contradiction refusal; nothing was charged.
+    /// A contradiction refusal before establishment.
     Contradiction(Contradiction),
-    /// A surplus-capture refusal; nothing was charged.
+    /// A surplus-capture refusal before establishment.
     Surplus(SurplusCapture),
     /// A counter or the execution context stopped the work.
     Stop(EvidenceStop),
@@ -252,7 +252,7 @@ impl From<EvidenceStop> for ActivationStop {
 impl ActivationInput {
     /// The first identity, in list order, that carries a payload different
     /// from an earlier delivery's, an earlier origin's or the retained
-    /// instance's (FR-524 "Instance identity"). Nothing is charged.
+    /// instance's (FR-524 "Instance identity").
     pub fn contradiction(&self, obligation: &ObligationKey) -> Option<Contradiction> {
         let mut seen: BTreeMap<&SemanticTriggerIdentity, &[u8]> = BTreeMap::new();
         if let Some(ledger) = &self.ledger {
@@ -286,7 +286,7 @@ impl ActivationInput {
     }
 
     /// The first delivery or origin, in list order, that supplies more capture
-    /// facts than `clause` declares. Nothing is charged.
+    /// facts than `clause` declares.
     pub fn surplus(&self, clause: &ClauseShape) -> Option<SurplusCapture> {
         let declared = clause.captures.len();
         let listed = self
@@ -332,8 +332,8 @@ struct Arrival<'a> {
 /// # Errors
 ///
 /// [`ActivationStop::Contradiction`] when one identity carries two payloads
-/// (nothing is charged and the ledger is as it was), and
-/// [`ActivationStop::Stop`] when a counter or the execution context refuses a charge.
+/// (the ledger is as it was), and [`ActivationStop::Stop`] when a count
+/// exceeds its bound or the execution context stops.
 pub fn activate(
     clause: &ClauseShape,
     obligation: &ObligationKey,
@@ -549,7 +549,7 @@ fn establish(
             }
         }
     }
-    call.charge(&[(EvidenceCounter::Instances, created + 1)])
+    call.admit_counts(&[(EvidenceCounter::Instances, created + 1)])
         .map_err(EvidenceStop::Limit)?;
     Ok(Established::Created(RetainedInstance::created(
         arrival.payload.clone(),

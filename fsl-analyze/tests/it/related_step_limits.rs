@@ -15,14 +15,14 @@ mod fixture;
 #[test]
 #[trace("FR-941-AC-16")]
 fn diagnostic_cancellation_preserves_first_stop_and_candidate_order() {
-    let (dir, _, guarded) = fixture::prepare(false, &Fr290);
+    let (dir, _, guarded) = fixture::prepare(false, &mut Fr290);
     std::fs::write(dir.path().join("order.native"), guarded).unwrap();
     let (_handoff, package) = fixture::compile(dir.path());
     for path in [dir.path().join("positive.json"), package] {
         let run = |target| {
             let cancel = Cancel::new();
             let (result, events) = observe(target, &cancel, CancelCause::Requested, || {
-                command::analyze(&path, &Fr290, &cancel)
+                command::analyze(&path, &mut Fr290, &cancel)
             });
             (Run::from_analyze_result(result), events, cancel.cause())
         };

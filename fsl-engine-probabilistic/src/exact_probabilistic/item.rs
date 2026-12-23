@@ -26,6 +26,7 @@ use filament_exact::{
     StorageBudget,
 };
 use fsl_eval::context::{EvalContext, StorageSettings};
+use fsl_foundation::exec::Exec as RouteExec;
 use fsl_foundation::stop_record::{NotAStop, StopRecord};
 use fsl_replay_base::limits::model_check_limits::ExactProbLimits;
 use ix_trace_rs::implements;
@@ -64,6 +65,7 @@ pub enum Fail {
 /// visit bound.
 pub struct ItemExec<'a> {
     ctx: RefCell<EvalContext<'a>>,
+    route: RouteExec<'a>,
     bounds: &'a Bounds,
     storage: StorageBudget,
     max_state_edge_visits: u64,
@@ -73,16 +75,17 @@ impl<'a> ItemExec<'a> {
     /// Wrap the route root of one item with its state and edge visit bound.
     #[must_use]
     pub fn new(ctx: EvalContext<'a>, max_state_edge_visits: u64) -> Self {
+        let route = RouteExec::route_root(ctx.bounds(), ctx.route().storage().clone());
         Self {
             bounds: ctx.bounds(),
             storage: ctx.builder().clone(),
             ctx: RefCell::new(ctx),
+            route,
             max_state_edge_visits,
         }
     }
 
-    /// The evaluation context, borrowed shared. Hold it only across the one
-    /// call that needs it.
+    /// The evaluation context, borrowed shared for a single evaluator call.
     #[must_use]
     pub fn ctx(&self) -> Ref<'_, EvalContext<'a>> {
         self.ctx.borrow()
@@ -99,6 +102,13 @@ impl<'a> ItemExec<'a> {
     #[must_use]
     pub const fn bounds(&self) -> &'a Bounds {
         self.bounds
+    }
+
+    /// The route's stop recorder and visit counters, copied from the route
+    /// root so metadata reads never borrow the evaluator context.
+    #[must_use]
+    pub const fn route(&self) -> &RouteExec<'a> {
+        &self.route
     }
 
     /// The original cancellation handle.
@@ -120,7 +130,7 @@ impl<'a> ItemExec<'a> {
     ///
     /// [`NotAStop`] for a semantic refusal or a physical failure.
     pub fn stop_record(&self, stop: Stop) -> Result<Box<StopRecord>, NotAStop> {
-        self.ctx().route().stop_record(stop)
+        self.route.stop_record(stop)
     }
 
     /// A kernel stop as the failure that carries its record.
@@ -162,9 +172,8 @@ impl<'a> ItemExec<'a> {
     /// `cancelled` or `deadline` record when the caller stopped the item.
     #[implements("FR-203-AC-13", "FR-203-AC-41")]
     pub fn visit(&self) -> Result<(), Box<StopRecord>> {
-        let ctx = self.ctx();
-        ctx.poll()?;
-        ctx.route()
+        self.route.poll()?;
+        self.route
             .visit(MAX_STATE_EDGE_VISITS, self.max_state_edge_visits)
     }
 
@@ -174,7 +183,7 @@ impl<'a> ItemExec<'a> {
     ///
     /// A `cancelled` or `deadline` record.
     pub fn poll(&self) -> Result<(), Box<StopRecord>> {
-        self.ctx().poll()
+        self.route.poll()
     }
 
     /// Share `value` as one leased allocation of the item's storage.

@@ -25,7 +25,7 @@ pub(crate) use bare::call_prepared_package_function;
 pub(crate) use bare::evaluate_hyper_holds_with_component_bindings as evaluate_bare_hyper_holds_with_component_bindings;
 pub(crate) use bare::evaluate_join_predicate as evaluate_bare_join_predicate;
 pub(crate) use bare::evaluate_prepared_package_join_with_points_diagnostic;
-pub(crate) use bare::evaluate_state_clause_with_types;
+pub(crate) use bare::evaluate_state_clause_with_types_and_session;
 #[cfg(feature = "test-support")]
 pub use bare::funded_state::evaluate_funded_state_clause;
 pub(crate) use bare::{
@@ -4045,6 +4045,7 @@ pub(crate) fn evaluate_source_clause_with_observation(
     clause: &QualifiedName,
     observations: &fsl_semantics::model::observation::AdmittedObservations,
     types: Option<&TypeEnvironment>,
+    session: SessionLimits,
     ctx: &mut EvalContext<'_>,
     limits: Option<ConsequentObservationLimits>,
 ) -> Result<ClauseEvaluation, CallFailure> {
@@ -4074,6 +4075,7 @@ pub(crate) fn evaluate_source_clause_with_observation(
         setup.pre,
         setup.bindings,
         setup.trail,
+        session,
     )
     .with_type_environment(types)
     .with_checked_population_bounds(bounds)
@@ -4884,7 +4886,15 @@ impl CheckedPackageEvaluation for CheckedPackage {
         ctx: &mut EvalContext<'_>,
         limits: Option<ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        evaluate_source_clause_with_observation(self, clause, observations, None, ctx, limits)
+        evaluate_source_clause_with_observation(
+            self,
+            clause,
+            observations,
+            None,
+            SessionLimits::default(),
+            ctx,
+            limits,
+        )
     }
 
     fn evaluate_clause_set(

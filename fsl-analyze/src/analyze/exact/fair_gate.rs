@@ -71,7 +71,7 @@ pub(super) fn admit<'a>(
     // One shared allowance for this gate's retained vectors.
     let failure = std::cell::RefCell::new(None);
     let mut retained = source.retained_bytes;
-    let mut charge = |_: usize, bytes: usize| -> Result<(), ()> {
+    let mut reserve_storage = |bytes: usize| -> Result<(), ()> {
         let stop = |refusal| {
             *failure.borrow_mut() = Some(refusal);
         };
@@ -96,8 +96,7 @@ pub(super) fn admit<'a>(
         })
     };
     for (_, reference) in bindings {
-        charge(
-            1,
+        reserve_storage(
             source
                 .states
                 .len()
@@ -131,8 +130,7 @@ pub(super) fn admit<'a>(
             };
             let mut actions = Vec::with_capacity(state.choices.len());
             for choice in &state.choices {
-                charge(
-                    1 + choice.draws.len(),
+                reserve_storage(
                     choice
                         .draws
                         .len()

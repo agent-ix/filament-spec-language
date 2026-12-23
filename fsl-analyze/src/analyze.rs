@@ -951,8 +951,8 @@ const MODEL_CHECK_COUNTS: [Setting; 11] = [
 /// exception: it is accepted and carried in [`EngineBounds`], but no engine
 /// in this repository reads it yet (FR-255 states only that it is carried).
 /// `plan_search.*` is never listed: neither operation executes it.
-pub const ENGINE_SETTINGS: [Setting; 49] = {
-    let mut settings = [Setting::IdentityInputBytes; 49];
+pub const ENGINE_SETTINGS: [Setting; 50] = {
+    let mut settings = [Setting::IdentityInputBytes; 50];
     settings[1] = Setting::ExpansionMaxCandidates;
     let (_, engines) = settings.split_at_mut(2);
     let (counts, other) = engines.split_at_mut(MODEL_CHECK_COUNTS.len());
@@ -974,6 +974,7 @@ pub const ENGINE_SETTINGS: [Setting; 49] = {
         Setting::ZoneCheckMaxAutomatonStates,
         Setting::ZoneCheckMaxZoneBytes,
         Setting::ZoneCheckMaxCheckWork,
+        Setting::TaskProductMaxWork,
         Setting::AnalysisRetainedBytes,
         Setting::SimulationMaxSteps,
         Setting::ScheduleMaxDemandPoints,
@@ -1610,7 +1611,7 @@ impl EngineBounds {
 /// A route root holds one and builds its [`EvalContext`] over it; nested work
 /// borrows that context and never builds one of its own.
 #[derive(Debug)]
-pub(crate) struct RouteRoot {
+pub struct RouteRoot {
     bounds: Bounds,
 }
 
@@ -1623,12 +1624,14 @@ impl RouteRoot {
     }
 
     /// The execution context of the route, which nested work borrows.
-    pub(crate) fn exec(&self) -> EvalContext<'_> {
+    pub fn exec(&self) -> EvalContext<'_> {
         let mut storage = filament_eval::StorageLimits::default();
-        // Deep generated operation-contract types retain intermediate values
-        // while the iterative walk runs; allow headroom above the default
-        // builder budget for those nested inputs.
-        storage.builder_bytes = 40 * 1024 * 1024;
+        // The route builds under the published `storage.builder_bytes` bound:
+        // a bounded expansion reaches its candidate bound before the builder
+        // owner refuses.
+        if let Some(bound) = Setting::StorageBuilderBytes.default_bound() {
+            storage.builder_bytes = bound;
+        }
         fsl_replay_spine::route::route_ctx(&self.bounds, storage)
     }
 }
@@ -1701,6 +1704,8 @@ pub struct AnalyzeLimits {
     pub subject: SubjectRunLimits,
     /// The eight value limits every route of the request evaluates under.
     pub value: ValueLimits,
+    /// The live evaluation occurrence ceiling for model-check clauses.
+    pub evaluation: filament_eval::SessionLimits,
     /// The state exploration and trace length of a `model_based_test` plan
     /// step; an `analyze` item's own `simulation` member keeps its settings.
     pub simulation: SimulationLimits,
@@ -1738,7 +1743,7 @@ impl AnalyzeLimits {
     /// The execution context of one route of this request. The request's
     /// cancel handle, armed by the frontend's deadline, is the context's
     /// cancel handle, so every poll and kernel operation observes it.
-    pub(crate) fn route_root(&self, cancel: &Cancel) -> RouteRoot {
+    pub fn route_root(&self, cancel: &Cancel) -> RouteRoot {
         RouteRoot::new(self.value, cancel)
     }
 
@@ -1806,6 +1811,7 @@ impl AnalyzeLimits {
             protocol_selection_bound: None,
             diagnostics: None,
             value: fsl_foundation::default_value_limits(),
+            evaluation: filament_eval::SessionLimits::default(),
             subject: SubjectRunLimits {
                 observation: ObservationLimits::default(),
                 normalization: ModelNormalizationLimits::default(),
@@ -6976,10 +6982,10 @@ fn settle_model_record(
     })
 }
 
-/// The output bytes one retained protocol or model record is charged: the
-/// record with its diagnostic stream inline, whatever its stored layout.
+/// The bytes reserved for a retained protocol or model record with its
+/// diagnostic stream inline, whatever its stored layout.
 #[implements("FR-226-AC-6", "FR-226-AC-16")]
-const fn model_record_charge<T: fsl_eval::simulation::SubjectTransition>() -> usize {
+const fn model_record_storage_bytes<T: fsl_eval::simulation::SubjectTransition>() -> usize {
     std::mem::size_of::<
         ModelCheckRecord<T, ProtocolDiagnosticSource<fsl_replay::RecordedDiagnosticStream>>,
     >()
@@ -7016,7 +7022,7 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
         )));
     }
     let lease = match exec.bounds().poll().and_then(|()| {
-        exec.builder().reserve(filament_exact::length_amount(model_record_charge::<T>()))
+        exec.builder().reserve(filament_exact::length_amount(model_record_storage_bytes::<T>()))
     }) {
         Ok(lease) => lease,
         Err(failure) => return Err(NativeModelRetention::Metadata { original: model, failure }),
@@ -7048,8 +7054,9 @@ fn protocol_retention_refusal(error: NativeModelRetention<ProtocolTransition>) -
 }
 
 /// The incomplete cause of a stopped context: a deadline is `TimedOut`, a
-/// cancel is `Cancelled`, and every bound stop is `ResourceExhausted`. None of
-/// them is a verdict.
+/// cancel is `Cancelled`, a search limit of an EN-6 or retained-state setting
+/// is `LimitReached` naming it (FSpec FR-418-AC-20), and every other bound
+/// stop is `ResourceExhausted`. None of them is a verdict.
 pub(crate) fn stop_cause(record: &fsl_foundation::stop_record::StopRecord) -> IncompleteCause {
     use fsl_foundation::stop_record::StopCause;
     match record.cause {
@@ -7057,6 +7064,18 @@ pub(crate) fn stop_cause(record: &fsl_foundation::stop_record::StopRecord) -> In
         StopCause::Cancelled => IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Requested,
         },
+        StopCause::SearchLimit => record
+            .setting
+            .and_then(Setting::from_name)
+            .and_then(fsl_replay::ModelCheckLimit::from_setting)
+            .zip(record.bound)
+            .map_or(IncompleteCause::ResourceExhausted, |(limit, value)| {
+                IncompleteCause::LimitReached {
+                    limit,
+                    value,
+                    required: None,
+                }
+            }),
         _ => IncompleteCause::ResourceExhausted,
     }
 }
@@ -8090,13 +8109,13 @@ mod proof_value_tests {
     }
 
     /// The concrete search's outcome: closed (`RegionClosureRequired`), or
-    /// stopped at its work limit.
+    /// stopped before closure.
     fn outcome(closed: bool) -> TaskProductSearchOutcome {
         TaskProductSearchOutcome::Stopped {
             cause: if closed {
                 TaskProductSearchStop::RegionClosureRequired
             } else {
-                TaskProductSearchStop::WorkLimit(5)
+                TaskProductSearchStop::UnresolvedChoice
             },
             frontier: Vec::new(),
             expanded: 0,

@@ -690,11 +690,9 @@ impl Forms<'_> {
                         | crate::reference_codec::ReferenceCodecError::Refused {
                             pointer, ..
                         }
-                        | crate::reference_codec::ReferenceCodecError::Key { pointer, .. }
-                        | crate::reference_codec::ReferenceCodecError::Normalization {
-                            pointer,
-                            ..
-                        } => pointer,
+                        | crate::reference_codec::ReferenceCodecError::Key { pointer, .. } => {
+                            pointer
+                        }
                     };
                     *pointer = format!("{}{pointer}", path.pointer());
                 }

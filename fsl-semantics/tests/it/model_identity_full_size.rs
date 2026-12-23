@@ -73,7 +73,7 @@ fn child() {
             .stack_size(STACK_BYTES)
             .spawn_scoped(scope, || {
                 let started = Instant::now();
-                let (outcome, meter) = crate::kernel::normalize_with_meter(
+                let (outcome, meter) = crate::kernel::normalize_with_steps(
                     &package,
                     ModelNormalizationLimits::default(),
                 );
@@ -82,7 +82,7 @@ fn child() {
                     elapsed,
                     meter.consumed(NormalizationLimitKind::EffectiveDeclarations),
                     meter.consumed(NormalizationLimitKind::DerivationFacts),
-                    meter.consumed(NormalizationLimitKind::WorkUnits),
+                    meter.consumed(NormalizationLimitKind::Steps),
                     outcome,
                 )
             })

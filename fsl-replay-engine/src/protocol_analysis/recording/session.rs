@@ -467,8 +467,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         }
         let bytes = observation.to_string().len() as u64;
         if bytes > self.observation_input_bytes {
-            return Err(RecordingRefusal::limit(
-                "observation-input-bytes",
+            return Err(RecordingRefusal::input_bytes_exceeded(
                 format!(
                     "the observation record has {bytes} bytes, over the bound {} of observation.input_bytes",
                     self.observation_input_bytes

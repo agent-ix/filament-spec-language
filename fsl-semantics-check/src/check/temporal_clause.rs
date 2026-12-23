@@ -1992,7 +1992,7 @@ fn formula_horizon(
     horizon(&declaration.form.formula).map_err(|fault| match fault {
         HorizonFault::Overflow { span, deepest, own } => {
             let limit = LimitExceeded::new(
-                Setting::S3WorkUnits,
+                Setting::S3Steps,
                 u64::MAX,
                 u128::from(deepest) + u128::from(own),
             );
@@ -2532,7 +2532,7 @@ pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClaus
     greatest_reach(nodes.len(), 0, rows).map_err(|fault| match fault {
         ReachFault::Overflow { deepest, own, .. } => {
             PackageClauseRefusal::Horizon(LimitExceeded::new(
-                Setting::S3WorkUnits,
+                Setting::S3Steps,
                 u64::MAX,
                 u128::from(deepest) + u128::from(own),
             ))

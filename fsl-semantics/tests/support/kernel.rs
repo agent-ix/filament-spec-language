@@ -133,19 +133,28 @@ pub(crate) fn assemble_units(
     )
 }
 
-pub(crate) fn normalize_with_meter(
+pub(crate) fn normalize_with_steps(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
 ) -> (
     NormalizeOutcome,
-    fsl_semantics::model::accounting::NormalizationMeter,
+    fsl_semantics::model::accounting::NormalizationSteps,
 ) {
-    fsl_semantics::model::normalize::normalize_with_meter(
+    fsl_semantics::model::normalize::normalize_with_steps(
         domain_package,
         limits,
         &bounds(),
         &storage(),
     )
+}
+
+pub(crate) fn normalized_view(
+    domain_package: &DomainPackage,
+) -> fsl_semantics::model::normalize::EffectiveView {
+    match normalize_with_steps(domain_package, ModelNormalizationLimits::default()).0 {
+        NormalizeOutcome::Completed(view) => view,
+        other => panic!("test package must normalize: {other:?}"),
+    }
 }
 
 pub(crate) fn read_domain_package(

@@ -91,7 +91,8 @@ fn counter_refutation(query: &[u8]) -> String {
 
 fn assert_item_round_trip(settled: &SettledRun, item_index: usize) {
     let serialized = settled_bytes(settled);
-    let read_back = settled.read_outcome(&serialized)
+    let read_back = settled
+        .read_outcome(&serialized)
         .expect("the serialized FR-621 document reads back strictly");
     assert_eq!(read_back.items()[item_index], settled.items[item_index]);
 }
@@ -217,18 +218,20 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     let request_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&request_limits);
-    let evidence = |output_admission: &mut fsl_foundation::budget::OutputAdmission| fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
-        &bound_request,
-        Ok(&cg_settlement.outcome),
-        vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
-            tool: "z3".to_owned(),
-            verdict: fsl_replay::CrossCheckVerdict::Refuted,
-        })],
-        &CertificateCheckLimits::default(),
-        output_admission,
-        &mut root.exec(),
-    )
-    .expect("the fixture native construction succeeds");
+    let evidence = |output_admission: &mut fsl_foundation::budget::OutputAdmission| {
+        fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+            &bound_request,
+            Ok(&cg_settlement.outcome),
+            vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
+                tool: "z3".to_owned(),
+                verdict: fsl_replay::CrossCheckVerdict::Refuted,
+            })],
+            &CertificateCheckLimits::default(),
+            output_admission,
+            &mut root.exec(),
+        )
+        .expect("the fixture native construction succeeds")
+    };
     let second_node = &package.checked().temporal_clauses()[1];
     let second_item = || ClaimItem {
         request_index: RequestIndex::new(1),
@@ -306,11 +309,14 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         certification: Default::default(),
         invocation: None,
     };
-    let duplicated = vec![evidence(&mut output_admission), evidence(&mut output_admission)];
+    let duplicated = vec![
+        evidence(&mut output_admission),
+        evidence(&mut output_admission),
+    ];
     assert!(matches!(
-        settle_run_with_temporal_smt_outcomes(
+        crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             duplicated,
         ),
@@ -340,9 +346,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        settle_run_with_temporal_smt_outcomes(
+        crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             vec![multiple_runs],
         ),
@@ -366,9 +372,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        settle_run_with_temporal_smt_outcomes(
+        crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             vec![wrong_tool],
         ),
@@ -414,9 +420,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        settle_run_with_temporal_smt_outcomes(
+        crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             vec![unknown_evidence],
         ),
@@ -452,9 +458,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         invocation: None,
     };
     assert!(matches!(
-        settle_run_with_temporal_smt_outcomes(
+        crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             non_temporal_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             vec![evidence(&mut output_admission)],
         ),
@@ -464,9 +470,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             )
         ) if request_index == RequestIndex::new(0)
     ));
-    let settled = settle_run_with_temporal_smt_outcomes(
+    let settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
         make_run(),
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &cancel,
         vec![evidence(&mut output_admission)],
     )
@@ -502,9 +508,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             &mut root.exec(),
         )
         .expect("the fixture native construction succeeds");
-        let settled = settle_run_with_temporal_smt_outcomes(
+        let settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             vec![evidence],
         )
@@ -546,9 +552,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             &mut root.exec(),
         )
         .expect("the fixture native construction succeeds");
-        let settled = settle_run_with_temporal_smt_outcomes(
+        let settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             vec![evidence],
         )
@@ -607,19 +613,25 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             &mut root.exec(),
         )
         .expect("the fixture native construction succeeds");
-        let settled = settle_run_with_temporal_smt_outcomes(
+        let settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             vec![evidence],
         )
         .expect("the FSL refutation settles through the AC-16 table");
         assert_item_round_trip(&settled, 1);
-        let mut base_run = settle_run_with_temporal_smt_outcomes(
-            make_run(), &crate::analyze_cli_support::Fr290, &cancel, Vec::new(),
-        )
-        .expect("the base FSL records settle without SMT outcomes");
-        let expected_record = base_run.records.remove(1)
+        let mut base_run =
+            crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
+                make_run(),
+                &mut crate::analyze_cli_support::Fr290,
+                &cancel,
+                Vec::new(),
+            )
+            .expect("the base FSL records settle without SMT outcomes");
+        let expected_record = base_run
+            .records
+            .remove(1)
             .with_cross_check(fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
                 tool: "z3".to_owned(),
                 verdict,
@@ -627,7 +639,10 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             .expect("the base FSL record has an AC-16 row");
         assert_eq!(settled.records[1].value(), expected_record.value());
         assert_eq!(settled.records[1].label(), expected_record.label());
-        assert_eq!(settled.records[1].cross_check(), expected_record.cross_check());
+        assert_eq!(
+            settled.records[1].cross_check(),
+            expected_record.cross_check()
+        );
         let serialized = settled_bytes(&settled);
         let document: serde_json::Value =
             serde_json::from_slice(&serialized).expect("the serialized document parses");
@@ -659,9 +674,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        settle_run_with_temporal_smt_outcomes(
+        crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             vec![sat_without_replay],
         ),
@@ -688,9 +703,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        settle_run_with_temporal_smt_outcomes(
+        crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             vec![missing_tool],
         ),
@@ -724,9 +739,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             &mut root.exec(),
         )
         .expect("the fixture native construction succeeds");
-        let settled = settle_run_with_temporal_smt_outcomes(
+        let settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             vec![evidence],
         )
@@ -780,9 +795,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             &mut root.exec(),
         )
         .expect("the fixture native construction succeeds");
-        let settled = settle_run_with_temporal_smt_outcomes(
+        let settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
             vec![evidence],
         )
@@ -841,9 +856,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
-    let settled = settle_run_with_temporal_smt_outcomes(
+    let settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
         make_run(),
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &cancel,
         vec![inconclusive_absent],
     )
@@ -872,8 +887,10 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         let document = OutcomeDocument::settled(
             Operation::Analyze,
             Some(OutcomeStage::S4),
-            vec![OutcomeItem::from_terminal_using(&mut record, &mut output_admission)
-                .expect("bounded terminal projection")],
+            vec![
+                OutcomeItem::from_terminal_using(&mut record, &mut output_admission)
+                    .expect("bounded terminal projection"),
+            ],
         )
         .with_empty_analyze_members();
         let serialized = document
@@ -907,9 +924,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     )
     .expect("the fixture native construction succeeds");
     let absent_evidence = vec![absent_evidence];
-    let settled = settle_run_with_temporal_smt_outcomes(
+    let settled = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
         make_run(),
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &cancel,
         absent_evidence,
     )
@@ -956,9 +973,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
-    let rejected = settle_run_with_temporal_smt_outcomes(
+    let rejected = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
         make_run(),
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &cancel,
         vec![rejected_evidence],
     )
@@ -1013,9 +1030,9 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
-    let agreement = settle_run_with_temporal_smt_outcomes(
+    let agreement = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
         make_run(),
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &cancel,
         vec![agreement_evidence],
     )

@@ -170,8 +170,8 @@ impl TraceBinding {
         })
     }
 
-    /// Compare this binding with the clause's selection, before any position,
-    /// stamp or meter is touched.
+    /// Compare this binding with the clause's selection before reading any
+    /// position or stamp.
     ///
     /// The dimensions are tested in the order `Profile`, `Clock`,
     /// `ClockParameters`, then the member dimensions, and the first that

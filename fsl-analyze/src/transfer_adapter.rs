@@ -495,8 +495,8 @@ pub struct TransferRouteInput<'a> {
     supplied_refinement: Option<&'a Value>,
     /// Optional supplied claim premise results by clause name.
     supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
-    /// Optional planner work limit from the request.
-    max_work: Option<u64>,
+    /// Optional `planner.max_steps` search-step bound from the request.
+    max_steps: Option<u64>,
     /// Effective caller limits.
     limits: &'a fsl_replay::CallerLimits,
     /// Registered analyzers for premise settlement.
@@ -504,7 +504,7 @@ pub struct TransferRouteInput<'a> {
     /// Effective certification policy.
     certification: CertificationPolicy,
     /// Analyzer negotiation supplied by the command edge.
-    negotiate: &'a dyn Negotiate,
+    negotiate: &'a mut dyn Negotiate,
     /// Cancellation token for this request.
     cancel: &'a Cancel,
 }
@@ -525,11 +525,11 @@ impl<'a> TransferRouteInput<'a> {
         clauses: &'a [String],
         supplied_refinement: Option<&'a Value>,
         supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
-        max_work: Option<u64>,
+        max_steps: Option<u64>,
         limits: &'a fsl_replay::CallerLimits,
         engines: &'a Engines,
         certification: CertificationPolicy,
-        negotiate: &'a dyn Negotiate,
+        negotiate: &'a mut dyn Negotiate,
         cancel: &'a Cancel,
     ) -> Self {
         Self {
@@ -545,7 +545,7 @@ impl<'a> TransferRouteInput<'a> {
             clauses,
             supplied_refinement,
             supplied_claims,
-            max_work,
+            max_steps,
             limits,
             engines,
             certification,
@@ -581,7 +581,7 @@ pub fn execute_transfer_route(
         clauses,
         supplied_refinement,
         supplied_claims,
-        max_work,
+        max_steps,
         limits,
         engines,
         certification,
@@ -607,7 +607,7 @@ pub fn execute_transfer_route(
         clauses,
         supplied_refinement,
         supplied_claims,
-        max_work,
+        max_steps,
         engines,
         transfer_analysis_limits(limits),
         certification,
@@ -642,8 +642,8 @@ pub struct TransferExecutionInput<'a> {
     supplied_refinement: Option<&'a Value>,
     /// Optional supplied claim premise results by clause name.
     supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
-    /// Optional planner work limit from the request.
-    max_work: Option<u64>,
+    /// Optional `planner.max_steps` search-step bound from the request.
+    max_steps: Option<u64>,
     /// Registered analyzers for premise settlement.
     engines: &'a Engines,
     /// Effective limits for premise admission and settlement.
@@ -651,7 +651,7 @@ pub struct TransferExecutionInput<'a> {
     /// Effective certification policy for the selected profile.
     certification: CertificationPolicy,
     /// Analyzer negotiation supplied by the command edge.
-    negotiate: &'a dyn Negotiate,
+    negotiate: &'a mut dyn Negotiate,
     /// Cancellation token for this request.
     cancel: &'a Cancel,
 }
@@ -671,11 +671,11 @@ impl<'a> TransferExecutionInput<'a> {
         clauses: &'a [String],
         supplied_refinement: Option<&'a Value>,
         supplied_claims: Option<&'a std::collections::BTreeMap<String, Value>>,
-        max_work: Option<u64>,
+        max_steps: Option<u64>,
         engines: &'a Engines,
         limits: AnalyzeLimits,
         certification: CertificationPolicy,
-        negotiate: &'a dyn Negotiate,
+        negotiate: &'a mut dyn Negotiate,
         cancel: &'a Cancel,
     ) -> Self {
         Self {
@@ -690,7 +690,7 @@ impl<'a> TransferExecutionInput<'a> {
             clauses,
             supplied_refinement,
             supplied_claims,
-            max_work,
+            max_steps,
             engines,
             limits,
             certification,
@@ -797,7 +797,7 @@ pub fn execute_transfer(
         clauses,
         supplied_refinement,
         supplied_claims,
-        max_work,
+        max_steps,
         engines,
         limits,
         certification,
@@ -994,7 +994,7 @@ pub fn execute_transfer(
     let mut analyzed = analyzed.into_iter();
 
     let budget = fsl_replay::planner::Budget {
-        max_work: max_work.unwrap_or(fsl_replay::planner::DEFAULT_MAX_WORK),
+        max_steps: max_steps.unwrap_or(fsl_replay::planner::DEFAULT_MAX_STEPS),
     };
     let mut transfers = Vec::new();
     let mut values = Vec::new();
@@ -1184,7 +1184,7 @@ pub(crate) fn analyze_transfer_items(
     limits: AnalyzeLimits,
     certification: CertificationPolicy,
     (negotiate, cancel): (
-        &dyn crate::analyze::document::Negotiate,
+        &mut dyn crate::analyze::document::Negotiate,
         &filament_exact::Cancel,
     ),
 ) -> Result<Vec<TerminalRecord>, AnalyzeDocumentError> {
@@ -1192,6 +1192,8 @@ pub(crate) fn analyze_transfer_items(
     for source in std::iter::once(checked.source()).chain(checked.libraries()) {
         provision.insert(source.reference(), source.text().as_bytes().to_vec());
     }
+    let root = limits.route_root(cancel);
+    let mut owner = root.exec();
     let analyzed = settle_run(
         AnalyzeRun {
             source_observation: None,
@@ -1206,7 +1208,7 @@ pub(crate) fn analyze_transfer_items(
             invocation: None,
         },
         negotiate,
-        cancel,
+        &mut owner,
     )?;
     Ok(analyzed.records)
 }

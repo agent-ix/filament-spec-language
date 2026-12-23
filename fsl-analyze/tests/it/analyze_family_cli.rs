@@ -235,8 +235,7 @@ fn a_refinement_budget_of_one_state_is_incomplete() {
     assert_eq!(item["record"]["cause"]["limit"], "max_states", "{item}");
     assert_eq!(item["record"]["cause"]["value"], 1, "{item}");
     assert_eq!(
-        item["record"]["cause"]["setting"],
-        "model_check.max_states",
+        item["record"]["cause"]["setting"], "model_check.max_states",
         "{item}"
     );
 }
@@ -602,13 +601,19 @@ struct ClosedFormNegotiation(std::cell::Cell<usize>);
 
 impl fsl_analyze::analyze::document::Negotiate for ClosedFormNegotiation {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         assert_eq!(
             item.extent,
             fsl_route::request::ExtentClassification::Unbounded {
@@ -630,7 +635,7 @@ impl fsl_analyze::analyze::document::Negotiate for ClosedFormNegotiation {
         assert_eq!(item.candidates.len(), 1);
         assert_eq!(item.candidates[0].id().as_str(), "en-7");
         self.0.set(self.0.get() + 1);
-        crate::analyze_cli_support::Fr290.negotiate(item, candidates)
+        crate::analyze_cli_support::Fr290.negotiate(item, candidates, _bounds, _storage, _cancel)
     }
 }
 
@@ -662,9 +667,10 @@ fn closed_form_schedule_request(claim: &str, expected: &str, exit: i32, analysis
         &[],
         json!({"models": [], "items": [{"claim": claim}]}),
     );
-    let negotiation = ClosedFormNegotiation(std::cell::Cell::new(0));
-    let result = fsl_command::command::analyze(&path, &negotiation, &filament_exact::Cancel::new())
-        .expect("a valid schedule request");
+    let mut negotiation = ClosedFormNegotiation(std::cell::Cell::new(0));
+    let result =
+        fsl_command::command::analyze(&path, &mut negotiation, &filament_exact::Cancel::new())
+            .expect("a valid schedule request");
     assert_eq!(negotiation.0.get(), 1, "{claim}");
     assert_eq!(i32::from(result.exit_code), exit, "{}", result.value);
     let document: Value =
@@ -958,7 +964,10 @@ impl fsl_analyze::provider::ExternalProvider for AnsweringProvider {
             }
             crate::provider_test_support::answers(
                 request,
-                request.items().iter().map(|_| crate::provider_test_support::copy_verdict(&self.0)),
+                request
+                    .items()
+                    .iter()
+                    .map(|_| crate::provider_test_support::copy_verdict(&self.0)),
             )
         })
     }
@@ -1097,7 +1106,10 @@ impl fsl_analyze::provider::ExternalProvider for RecordingProvider {
                 .push((wire, request.descriptor().id().to_string()));
             crate::provider_test_support::answers(
                 request,
-                request.items().iter().map(|_| fsl_analyze::provider::ProviderVerdict::Proved),
+                request
+                    .items()
+                    .iter()
+                    .map(|_| fsl_analyze::provider::ProviderVerdict::Proved),
             )
         })
     }
@@ -1343,7 +1355,11 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = settle_hyper_check(
         outcome,
-        &fsl_replay::HyperSettlementRequest { replay, limits, requested: &[] },
+        &fsl_replay::HyperSettlementRequest {
+            replay,
+            limits,
+            requested: &[],
+        },
         &mut output_admission,
         &mut exec,
     )
@@ -1597,13 +1613,46 @@ fn native_spill_parity(
         let path = prepare(&ws);
         native_with_search_controls(&ws, &path, fp, ceiling)
     };
+    // FR-621-AC-37: the item's accounting retains the spill ceiling it was run
+    // under, so the in-memory document has no such member; every other byte of
+    // an item is the same under both strategies (FR-126-AC-34).
+    let without_ceiling = |document: &Value| {
+        let mut items = document["items"].clone();
+        for item in items.as_array_mut().into_iter().flatten() {
+            if let Some(accounting) = item["accounting"].as_object_mut() {
+                accounting.remove("spill_memory_ceiling_bytes");
+            }
+        }
+        serde_json::to_vec(&items).unwrap()
+    };
     let run = |fp| {
         let memory = execute(fp, None);
         let disk = execute(fp, Some(1024));
-        assert_eq!(
-            serde_json::to_vec(&disk["items"]).unwrap(),
-            serde_json::to_vec(&memory["items"]).unwrap()
+        assert!(
+            memory["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|item| item["accounting"].get("spill_memory_ceiling_bytes").is_none()),
+            "the in-memory run records no spill ceiling: {memory}"
         );
+        // The first item is the claim's state search: the disk run ran it under
+        // the 1024-byte ceiling and its accounting says so; no item carries any
+        // other ceiling.
+        assert_eq!(
+            disk["items"][0]["accounting"]["spill_memory_ceiling_bytes"], 1024,
+            "the disk run's state search retains its spill ceiling: {disk}"
+        );
+        assert!(
+            disk["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item["accounting"].get("spill_memory_ceiling_bytes"))
+                .all(|ceiling| *ceiling == 1024),
+            "an item names the ceiling it ran under: {disk}"
+        );
+        assert_eq!(without_ceiling(&disk), without_ceiling(&memory));
         disk
     };
     run(None);
@@ -1619,16 +1668,16 @@ fn measured_search_results(document: &Value, seed: &str, selected_items: usize) 
     for item in items.iter().take(selected_items) {
         if item["record"]["result"] == "inconclusive" {
             let cause = &item["record"]["cause"];
-            assert_eq!(
-                cause["kind"], "fingerprint-collision-bound"
-            );
+            assert_eq!(cause["kind"], "fingerprint-collision-bound");
             assert!(
                 cause["fingerprint_bits"] == 64,
                 "the selected fingerprint width is retained: {item}"
             );
             assert_eq!(cause["fingerprint_seed"], seed, "{item}");
             assert!(
-                cause["fingerprint_key_inputs"].as_u64().is_some_and(|count| count > 0),
+                cause["fingerprint_key_inputs"]
+                    .as_u64()
+                    .is_some_and(|count| count > 0),
                 "the collision bound retains its input count: {item}"
             );
         }

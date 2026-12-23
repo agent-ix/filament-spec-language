@@ -92,7 +92,7 @@ use super::exact_ops::Exact;
 use super::navigation::{EndDeclaration, RelationshipDeclaration, Relationships};
 use super::SourceCheckedGraph;
 use super::{HybridClaimDeclaration, HybridDeclaration, RefinementDeclaration};
-use crate::model::accounting::NormalizationMeter;
+use crate::model::accounting::NormalizationSteps;
 use crate::model::domain_package::{
     unaliased, AliasTypeRecord, DomainPackage, DomainPackageRecord, FieldMemberRecord,
     MapTypeRecord, Multiplicity, NativeValueType, OperationMemberRecord, OptionTypeRecord,
@@ -208,7 +208,7 @@ impl SettingLimits for AssemblyLimits {
     }
 }
 
-/// The default of `environment.ancestor_steps` and `environment.work_units` (FR-255).
+/// The default of `environment.ancestor_steps` and `environment.steps` (FR-255).
 const DEFAULT_ENVIRONMENT_STEPS: u64 = 16_777_216;
 
 /// The default decimal-scale bound (FR-091).
@@ -320,7 +320,7 @@ pub enum SourceObjectFault {
     /// Normalizing the source objects as a domain package refused.
     Normalization(Box<crate::model::normalize::ModelRefusal>),
     /// Normalizing the source objects as a domain package reached a limit.
-    Limit(crate::model::accounting::NormalizationIncomplete),
+    Limit(crate::model::accounting::NormalizationStepLimit),
 }
 
 /// Why the assembler refused one part of a unit (FR-091 "The assembler
@@ -643,7 +643,7 @@ impl AssemblyCause {
                 | SourceObjectFault::ModelAliasAsType { .. } => Code::MissingDeclaration,
                 SourceObjectFault::SupertypeCycle { .. } => Code::InvalidPackage,
                 SourceObjectFault::Normalization(refusal) => refusal.code,
-                SourceObjectFault::Limit(_) => Code::ResourceExhausted,
+                SourceObjectFault::Limit(limit) => limit.denial().code(),
                 SourceObjectFault::NotAnObjectType { .. }
                 | SourceObjectFault::NotAReference { .. } => Code::InvalidModelBinding,
             },
@@ -770,7 +770,7 @@ impl AssemblyCause {
                 | SourceObjectFault::ModelAliasAsType { .. } => "missing-name",
                 SourceObjectFault::SupertypeCycle { .. } => "definition-cycle",
                 SourceObjectFault::Normalization(refusal) => refusal.cause.as_str(),
-                SourceObjectFault::Limit(_) => "insufficient-next-charge",
+                SourceObjectFault::Limit(limit) => limit.denial().catalog_code().cause(),
                 SourceObjectFault::NotAnObjectType { .. }
                 | SourceObjectFault::NotAReference { .. } => "malformed-declaration",
             },
@@ -858,11 +858,12 @@ impl AssemblyCause {
         CatalogCode::new(self.code().as_str(), cause)
     }
 
-    /// The typed catalog payload for a kernel storage refusal: the bytes of
-    /// a denied allocation, or the unrepresentable request of a size
-    /// overflow.
+    /// The typed payload for model stage bounds and kernel storage refusals.
     pub fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
+            Self::SourceObject(SourceObjectFault::Limit(limit)) => {
+                Some(limit.denial().catalog_fields())
+            }
             Self::Stopped(Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => Some(
                 BTreeMap::from([("requested", format!("bytes:{requested_bytes}"))]),
             ),
@@ -1765,7 +1766,7 @@ fn source_model(
     declared_types: &BTreeSet<String>,
     foreign: &[(&str, &DomainPackage)],
     identity: String,
-    meter: &mut crate::model::accounting::NormalizationMeter,
+    meter: &mut crate::model::accounting::NormalizationSteps,
     exact: Exact<'_>,
     errors: &mut Vec<AssemblyError>,
 ) -> Option<(
@@ -4329,7 +4330,7 @@ struct AssemblyStage0<'a> {
     selections: SourceSelections,
     models: Vec<SelectedModel>,
     model_versions: BTreeMap<String, String>,
-    model_meter: NormalizationMeter,
+    model_meter: NormalizationSteps,
     rows: crate::model::intake::SelectedExactRows,
     unit: Unit,
     owner: SourceOwner,

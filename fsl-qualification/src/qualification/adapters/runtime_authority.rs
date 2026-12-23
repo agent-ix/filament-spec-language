@@ -245,7 +245,7 @@ pub(super) fn with_settlement<R>(
         Err(failure) => return settle(Err(failure), None, None),
     };
     let observation = observation_limits(input.authority_limits);
-    let [read_bytes, nodes, edges, occurrences, diagnostics, work] = input.read_limits;
+    let [read_bytes, nodes, edges, occurrences, diagnostics] = input.read_limits;
     let validation = PlanAuthorityValidationCaps {
         read: CheckedPackageReadLimits {
             bytes: read_bytes,
@@ -253,7 +253,6 @@ pub(super) fn with_settlement<R>(
             edges,
             occurrences,
             diagnostics,
-            work,
         },
         order: filament_canonical::Limits::new(input.order_bytes),
     };

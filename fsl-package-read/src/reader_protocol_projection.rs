@@ -39,7 +39,8 @@ use filament_contract_model::{
     ModelForm, OperationModeKind, ScalarTypeForm, ValueForm,
 };
 use filament_exact::{
-    ArithmeticOperator, NodeKey, OrderingOperator, Timestamp, Uuid, Value, ValueType,
+    ArithmeticOperator, Bounds, NodeKey, OrderingOperator, StorageBudget, Timestamp, Uuid, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{
@@ -144,7 +145,7 @@ impl ReaderProtocolProjection {
                 additional: self.nodes.len() as u128,
                 source,
             })?;
-        crate::native_row::work(budget, locus, self.nodes.len() as u128)?;
+        crate::native_row::poll(budget, locus)?;
         crate::native_row::items(budget, locus, self.nodes.len())?;
         self.runtime_positions
             .try_reserve_exact(self.nodes.len())
@@ -158,7 +159,7 @@ impl ReaderProtocolProjection {
         let mut path = UsePathState::new(Location::root(owner));
         let mut visit = 0_usize;
         while let Some(position) = pending.pop() {
-            crate::native_row::work(budget, locus, 1)?;
+            crate::native_row::poll(budget, locus)?;
             *self
                 .runtime_positions
                 .get_mut(position)
@@ -176,7 +177,7 @@ impl ReaderProtocolProjection {
                 let Some(application) = application else {
                     continue;
                 };
-                crate::native_row::work(budget, locus, 1)?;
+                crate::native_row::poll(budget, locus)?;
                 let expected_visit =
                     u64::try_from(visit).map_err(|_| UseSourceRefusal::SizeOverflow)?;
                 let row = rows
@@ -1814,7 +1815,7 @@ impl<'wire> WireIndex<'wire> {
         );
         if native.is_none() {
             for node in &admitted.resolved_graph().nodes {
-                input.work(0)?;
+                input.poll()?;
                 input.reserve_bytes(2 * 8)?;
                 nodes.insert(&node.node_id, node);
                 let key = graph.try_key_with(&node.node_id, &mut input)?;
@@ -1934,8 +1935,10 @@ impl<'wire> WireIndex<'wire> {
         &self,
         root: &CheckedNodeId,
         caller: &mut dyn crate::introduced_binders::BinderBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Option<EqualityWitnessRefusal>, crate::wire_id::WireGraphPreparationError> {
-        preparation::equality::refusal_with(self, root, caller)
+        preparation::equality::refusal_with(self, root, caller, bounds, storage)
     }
 
     /// The type a print walk gives node `id` when its exact type is not
@@ -8636,7 +8639,7 @@ mod order_tests {
             RouteTypesRefusal::Fault(actual) if actual == internal_fault
         ));
         let exhausted = fsl_package_base::NativeJoinFailure::UnitDefinitions {
-            setting: fsl_foundation::Setting::I2WorkUnits,
+            setting: fsl_foundation::Setting::I2NativeJoinStorage,
         };
         assert!(matches!(
             RouteTypesRefusal::from(PackageRefusal::Exhausted(exhausted.clone())),

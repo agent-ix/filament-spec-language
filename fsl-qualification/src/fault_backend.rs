@@ -60,6 +60,7 @@ impl PreparedEntries for FaultInjectingPrepared {
         &self,
         _clause: &QualifiedName,
         _input: &AdmittedObservations,
+        _limits: &CallLimits,
         _ctx: &mut EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {

@@ -46,9 +46,9 @@ fn systems_interface_public_native_run() {
         "type-029-positive-request.json",
         "type-029-refusal-request.json",
     ] {
-        let (exit, document) = match command::run(&fsl_command::command::RunRequest::new(
+        let (exit, document) = match command::run(&mut fsl_command::command::RunRequest::new(
             &directory.path().join(request),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         )) {
             Ok(result) => (
                 result.exit_code,

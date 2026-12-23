@@ -2,21 +2,9 @@
 //! Fund every original reference occurrence before computing source availability.
 
 use super::*;
-use filament_contract_model::CheckedTraversalBudget;
 use filament_contract_model::{CheckedNodeComparisonError, CheckedReferenceTraversalError};
 use fsl_package_base::wire_id::{WireGraph, WireGraphPreparationError};
 use std::collections::HashMap;
-
-struct Traversal<'a, 'b>(&'a mut InputPreparation<'b>);
-impl CheckedTraversalBudget for Traversal<'_, '_> {
-    type Error = SourceModelInputReadError;
-    fn bounds(&self) -> &filament_exact::Bounds {
-        CheckedTraversalBudget::bounds(&*self.0)
-    }
-    fn storage(&self) -> &filament_exact::StorageBudget {
-        CheckedTraversalBudget::storage(&*self.0)
-    }
-}
 
 struct Positions<'a, 'package> {
     package: &'a BarePackage<'package>,
@@ -49,7 +37,7 @@ impl Positions<'_, '_> {
                     ))
                 }
             })?;
-        charge(preparation, row, NativeChargeKind::Work, 1)?;
+        poll(preparation)?;
         Ok(key.and_then(|key| self.rows.get(&(key as *const CheckedNodeId)).copied()))
     }
 }
@@ -64,7 +52,7 @@ fn edge(
 ) -> Result<(), SourceModelInputReadError> {
     // Do not deduplicate: each repeated reference is an original traversal and
     // retained edge, even when the later fixed-point visit has seen its target.
-    charge(preparation, source, NativeChargeKind::Work, 1)?;
+    poll(preparation)?;
     if let Some(target) = positions.find(target, preparation, source)? {
         room(preparation, source, &mut reverse[target])?;
         reverse[target].push(source);
@@ -80,15 +68,15 @@ fn indices<'a, 'package>(
     let mut rows = HashMap::new();
     let mut reverse = Vec::new();
     for row in 0..package.package().resolved_graph().nodes.len() {
-        charge(preparation, row, NativeChargeKind::Work, 1)?;
+        poll(preparation)?;
         room(preparation, row, &mut reverse)?;
         reverse.push(Vec::new());
         let Some(key) = package.package().structural_key_at(row) else {
             continue;
         };
-        charge(preparation, row, NativeChargeKind::Storage, 1)?;
+        poll(preparation)?;
         preparation
-            .storage(0, std::mem::size_of::<(*const CheckedNodeId, usize)>() as u128)
+            .reserve_bytes(std::mem::size_of::<(*const CheckedNodeId, usize)>() as u128)
             .map_err(|stop| SourceModelInputReadError::Preparation(stop.into()))?;
         rows.try_reserve(1).map_err(|error| {
             SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(
@@ -114,21 +102,42 @@ fn graph_edges(
         .iter()
         .enumerate()
     {
-        let mut traversal = Traversal(preparation);
-        node.body
-            .visit_reference_targets_with_budget(&mut traversal, locus(row), |target, owner| {
-                edge(positions, reverse, row, target, owner.0)
-            })
-            .map_err(|error| match error {
-                CheckedReferenceTraversalError::Budget(original) => original,
-                CheckedReferenceTraversalError::Allocation { requested } => {
-                    SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(
-                        WireGraphPreparationError::References(
-                            CheckedReferenceTraversalError::Allocation { requested },
-                        ),
-                    ))
+        let bounds = preparation.bounds();
+        let storage = preparation.storage_owner();
+        let mut callback_failure = None;
+        let walked = node
+            .body
+            .visit_reference_targets_bounded(bounds, storage, |target| {
+                match edge(positions, reverse, row, target, preparation) {
+                    Ok(()) => Ok(()),
+                    Err(SourceModelInputReadError::Preparation(InputPreparationFailure::Stop(
+                        stop,
+                    ))) => Err(stop),
+                    Err(error) => {
+                        callback_failure = Some(error);
+                        Err(filament_exact::Stop::Physical(
+                            filament_exact::PhysicalStop::Capacity {
+                                requested: filament_exact::Needed::Unrepresentable,
+                            },
+                        ))
+                    }
                 }
-            })?;
+            });
+        if let Some(error) = callback_failure {
+            return Err(error);
+        }
+        walked.map_err(|error| match error {
+            CheckedReferenceTraversalError::Budget(stop) => {
+                SourceModelInputReadError::Preparation(stop.into())
+            }
+            CheckedReferenceTraversalError::Allocation { requested } => {
+                SourceModelInputReadError::Preparation(InputPreparationFailure::Codec(
+                    WireGraphPreparationError::References(
+                        CheckedReferenceTraversalError::Allocation { requested },
+                    ),
+                ))
+            }
+        })?;
         edge(positions, reverse, row, &node.semantic_type, preparation)?;
     }
     Ok(())
@@ -142,7 +151,7 @@ fn unit_edges(
     preparation: &mut InputPreparation<'_>,
 ) -> Result<(), SourceModelInputReadError> {
     for (row, (_, declarations)) in units.iter().enumerate() {
-        charge(preparation, row, NativeChargeKind::Work, 1)?;
+        poll(preparation)?;
         let Some(first) = declarations.first() else {
             continue;
         };
@@ -150,7 +159,7 @@ fn unit_edges(
             continue;
         };
         for declaration in declarations.iter().skip(1) {
-            charge(preparation, row, NativeChargeKind::Work, 1)?;
+            poll(preparation)?;
             if let Some(other) = positions.find(declaration, preparation, row)? {
                 room(preparation, row, &mut reverse[first_row])?;
                 reverse[first_row].push(other);
@@ -189,10 +198,10 @@ fn affected(
     let mut cursor = 0;
     while cursor < pending.len() {
         let row = pending[cursor];
-        charge(preparation, row, NativeChargeKind::Work, 1)?;
+        poll(preparation)?;
         cursor += 1;
         for &dependent in &reverse[row] {
-            charge(preparation, row, NativeChargeKind::Work, 1)?;
+            poll(preparation)?;
             if affected[dependent].is_none() {
                 room(preparation, row, &mut pending)?;
                 pending.push(dependent);
@@ -213,7 +222,7 @@ fn task_edge(
     claim: &filament_contract_model::CheckedSchedulabilityClaimRef<'_>,
     declaring: &CheckedNodeId,
 ) -> Result<(), SourceModelInputReadError> {
-    charge(preparation, row, NativeChargeKind::Work, 1)?;
+    poll(preparation)?;
     let Some(index) = positions
         .find(declaring, preparation, row)?
         .and_then(|position| affected[position])
@@ -236,7 +245,7 @@ fn task_edge(
             .map_err(|error| SourceModelInputReadError::Preparation(error.into()))?;
         }
     }
-    charge(preparation, row, NativeChargeKind::Storage, 1)?;
+    poll(preparation)?;
     output.task_dependents.entry(key).or_insert(index);
 
     Ok(())
@@ -307,13 +316,13 @@ pub(super) fn read(
         &owned_keys
     };
     for (row, index) in affected.iter().enumerate() {
-        charge(preparation, row, NativeChargeKind::Work, 1)?;
+        poll(preparation)?;
         let Some(index) = index else { continue };
         let node = &graph.nodes[row].node_id;
         let key = keys
             .try_key_native(node, preparation)
             .map_err(|error| SourceModelInputReadError::Preparation(error.into()))?;
-        charge(preparation, row, NativeChargeKind::Storage, 1)?;
+        poll(preparation)?;
         for original in output.dependents.keys() {
             for _ in 0..2 {
                 fsl_package_base::wire_id::compare_node_ids_native(original, node, preparation)

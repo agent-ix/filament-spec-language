@@ -38,14 +38,20 @@ struct SupportedCandidate;
 
 impl Negotiate for SupportedCandidate {
     fn negotiate(
-        &self,
+        &mut self,
         _item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<DispositionDiagnostic>,
-    ) {
-        match candidates {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
+        Ok(match candidates {
             fsl_route::CandidateOutcome::Candidates(set) => match set.candidates() {
                 [candidate] => (
                     fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
@@ -56,7 +62,7 @@ impl Negotiate for SupportedCandidate {
             fsl_route::CandidateOutcome::UnknownBackend(_) => {
                 (fsl_route::routing::RouteDisposition::Unsupported, None)
             }
-        }
+        })
     }
 }
 
@@ -75,42 +81,49 @@ fn compile_source(
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     super::bounded::with_route(&cancel, |ctx| {
-    let packages = match fsl_model_intake::package_input([DOMAIN], ctx.bounds(), ctx.builder()) {
-        Ok(packages) => packages,
-        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
-            panic!("the roundtrip fixture package is admitted: {refusal:?}")
-        }
-        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
-    };
-    let parsed = spine::parse_with_context(
-        &ParseRequest {
-            source: &identity,
-            path: "certificate.native",
-            bytes: source.as_bytes(),
-        },
-        limits.source,
-        &cancel,
-        &qsl3309_parser_context,
-    )
-    .unwrap()
-    .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, ctx.bounds(), ctx.builder())
+        let packages = match fsl_model_intake::package_input([DOMAIN], ctx.bounds(), ctx.builder())
+        {
+            Ok(packages) => packages,
+            Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+                panic!("the roundtrip fixture package is admitted: {refusal:?}")
+            }
+            Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+        };
+        let parsed = spine::parse_with_context(
+            &ParseRequest {
+                source: &identity,
+                path: "certificate.native",
+                bytes: source.as_bytes(),
+            },
+            limits.source,
+            &cancel,
+            &qsl3309_parser_context,
+        )
         .unwrap()
         .into_value();
-    let checked = spine::check(
-        &parsed,
-        fsl_replay::spine::UnitCheckOptions::new(
-            "certificate-fixture".to_owned(),
-            &models,
-            &DependencyInput::default(),
-            limits,
+        let models = spine::select(
+            &parsed,
+            &packages,
+            limits.model,
             ctx.bounds(),
             ctx.builder(),
-        ),
-    )
-    .unwrap()
-    .into_value();
-    (checked, packages)
+        )
+        .unwrap()
+        .into_value();
+        let checked = spine::check(
+            &parsed,
+            fsl_replay::spine::UnitCheckOptions::new(
+                "certificate-fixture".to_owned(),
+                &models,
+                &DependencyInput::default(),
+                limits,
+                ctx.bounds(),
+                ctx.builder(),
+            ),
+        )
+        .unwrap()
+        .into_value();
+        (checked, packages)
     })
 }
 
@@ -318,11 +331,7 @@ fn try_proof_source_request(
 
 /// The checker's source request for `certificate` over `source`, naming
 /// `item`.
-fn source_request(
-    source: &str,
-    item: &ObligationIdentity,
-    certificate: String,
-) -> Value {
+fn source_request(source: &str, item: &ObligationIdentity, certificate: String) -> Value {
     try_source_request(source, item, certificate).unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
@@ -677,7 +686,7 @@ fn analyzed_item(name: &str, source: &str) -> Value {
     std::fs::write(&analyze_path, analyze_request.to_string()).unwrap();
     let analyzed = fsl_command::command::analyze(
         Path::new(&analyze_path),
-        &SupportedCandidate,
+        &mut SupportedCandidate,
         &Cancel::new(),
     )
     .expect("fsl analyze runs from source");

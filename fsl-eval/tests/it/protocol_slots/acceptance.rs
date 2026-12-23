@@ -2818,7 +2818,7 @@ fn reader_backed_tc1070_slots_match_the_checked_view_for_supported_roots() {
             "{label}: complete results (value, losses)"
         );
 
-        // Running the call twice gives equal results and charge logs.
+        // Running the call twice gives equal results.
         let again_bounds = route::bounds();
         let mut again = route::root(&again_bounds);
         let second = reader_view.evaluate_protocol_slot(&selected, &reader_supply, &mut again);
@@ -2851,8 +2851,7 @@ fn reader_backed_tc1070_slots_match_the_checked_view_for_supported_roots() {
             filament_exact::CancelCause::Deadline,
         );
 
-        // Unavailable supply: the halt reports the same binder, cause and
-        // charges made before the read (the location is not compared).
+        // Unavailable supply: the halt reports the same binder and cause.
         let unavailable = |keyed: &[(&'static str, Value)]| ProtocolSupply {
             binders: keyed
                 .iter()
@@ -3026,8 +3025,8 @@ fn assert_selection_refusals_match_across_the_checked_and_reader_views() {
     }
 }
 
-/// FR-390-AC-15: every TC-1070 protocol slot keeps the complete result and
-/// ordered charges when evaluated through the bytes the I2 reader admits.
+/// FR-390-AC-15: every TC-1070 protocol slot keeps the complete result when
+/// evaluated through the bytes the I2 reader admits.
 #[test]
 #[trace("TC-1070", "TC-1073", "FR-390-AC-15")]
 fn reader_parity_matches_every_tc1070_slot_result_and_stop() {
@@ -3074,7 +3073,7 @@ fn reader_parity_matches_every_tc1070_slot_result_and_stop() {
         assert_eq!(
             format!("{checked:?}"),
             format!("{reader:?}"),
-            "{}: full outcome and ordered charge-bearing result",
+            "{}: full outcome",
             spec.name
         );
         // The `Debug` above names only the kind of a completed value.
@@ -3115,8 +3114,7 @@ fn reader_parity_matches_every_tc1070_slot_result_and_stop() {
             filament_exact::CancelCause::Deadline,
         );
 
-        // Unavailable sources stop at the same binder with the same cause and
-        // the same ordered charges already made before the halt.
+        // Unavailable sources stop at the same binder with the same cause.
         if !values.is_empty() {
             let unavailable = ProtocolSupply {
                 binders: values
@@ -3512,10 +3510,10 @@ fn reader_backed_projection_preserves_nested_option_and_collection_value_types()
 }
 
 /// FR-390-AC-24: native String, UUID and Timestamp equality keeps its exact
-/// result and charges when protocol slot evaluation crosses the I2 reader.
+/// result when protocol slot evaluation crosses the I2 reader.
 #[test]
 #[trace("TC-1289", "FR-390-AC-24")]
-fn reader_backed_projection_native_equality_preserves_scalar_identity_and_charges() {
+fn reader_backed_projection_native_equality_preserves_scalar_identity() {
     let source = SOURCE
         .replace(
             "profile P = \"filament.protocol.finite-global/v1\";",
@@ -4418,7 +4416,7 @@ fn a_seed_population_without_a_row_is_a_missing_required_artifact() {
 
 /// FR-390-AC-20: a successful immutable observation authority remains usable
 /// when an unrelated population is incomplete; completing that population
-/// does not change the call result or ordered charges.
+/// does not change the call result.
 #[test]
 #[trace("TC-1071", "FR-390-AC-20")]
 fn unrelated_incomplete_population_does_not_change_a_successful_slot() {
@@ -5217,7 +5215,7 @@ fn guard_source(headers: &str, declarations: &str, guard: &str) -> String {
 
 /// Evaluates the `Refunds` activation guard through the checked package, then
 /// asserts it completes `true`, and only then through the reader view of the
-/// same package, comparing value, outcome and charge log.
+/// same package, comparing value and outcome.
 fn assert_guard_true_on_both_routes(source: &str, expected: &str) {
     let (package, _) = fixture_from_source(source);
     let tick = record(
@@ -5283,7 +5281,7 @@ fn reader_backed_activation_guard_keeps_a_bounded_rational_literal_fraction() {
 }
 
 /// FR-390-AC-75: dividing two `Rational` operands whose quotient is
-/// not an integer gives the same value, outcome and charge log through the
+/// not an integer gives the same value and outcome through the
 /// reader view as through the checked package.
 #[test]
 #[trace("TC-1070", "FR-390-AC-75")]
@@ -5297,7 +5295,7 @@ fn reader_backed_activation_guard_keeps_rational_division_fractional() {
 }
 
 /// FR-390-AC-75: integer `div` under the truncating law gives the same
-/// value, outcome and charge log through the reader view as through the
+/// value and outcome through the reader view as through the
 /// checked package.
 #[test]
 #[trace("TC-1070", "FR-390-AC-75")]
@@ -5311,8 +5309,8 @@ fn reader_backed_activation_guard_runs_integer_division() {
 }
 
 /// FR-390-AC-75: integer operands of `/` with a `Rational` result
-/// (the expected type promotes them exactly) give the same value, outcome and
-/// charge log through the reader view as through the checked package.
+/// (the expected type promotes them exactly) give the same value and outcome
+/// through the reader view as through the checked package.
 #[test]
 #[trace("TC-1070", "FR-390-AC-75")]
 fn reader_backed_activation_guard_keeps_integer_slash_fractional() {

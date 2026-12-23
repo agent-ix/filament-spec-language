@@ -49,7 +49,8 @@ use filament_eval::{
     StorageLimits,
 };
 use filament_exact::{
-    Bounds, Location, NodeKey, Origin, Outcome, PhysicalStop, Stop, StorageBudget, StorageClass,
+    Bounds, Cancel, Location, NodeKey, Origin, Outcome, PhysicalStop, Stop, StorageBudget,
+    StorageClass,
 };
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_foundation::exec::{Exec as RouteExec, StorageOwner};
@@ -63,6 +64,12 @@ pub struct StorageSettings {
     /// The setting that raises the pending byte bound.
     pub pending: &'static str,
 }
+
+/// The storage-setting labels used by an owner-aware route root.
+pub const ROUTE_STORAGE_SETTINGS: StorageSettings = StorageSettings {
+    builder: "storage.builder_bytes",
+    pending: "storage.pending_bytes",
+};
 
 /// Located nodes carry their own checked location, so the evaluator's stops
 /// never resolve one through the origin tables.
@@ -115,6 +122,26 @@ impl<'b> EvalContext<'b> {
         }
     }
 
+    /// Create a route root using the caller's bounds and existing
+    /// builder-storage ledger.
+    ///
+    /// Builder operations, pending-frame accounting, and the route's storage
+    /// owner all clone the same `StorageBudget`, so every charge contributes
+    /// to the one caller-owned ledger. No storage budget is created here.
+    #[must_use]
+    pub fn route_root_with_owner(
+        bounds: &'b Bounds,
+        storage: filament_exact::StorageBudget,
+    ) -> Self {
+        let eval = Exec::new_with_storage(bounds, &NO_ORIGINS, storage.clone());
+        let owner = StorageOwner::new(storage, ROUTE_STORAGE_SETTINGS.builder);
+        Self {
+            route: RouteExec::route_root(bounds, owner),
+            eval,
+            settings: ROUTE_STORAGE_SETTINGS,
+        }
+    }
+
     /// Run `body` over a context that borrows the evaluator's `exec` of an
     /// enclosing session instead of creating a root: the counter, frame stack
     /// and budgets stay the session's, so a nested evaluation shares them. The
@@ -142,6 +169,12 @@ impl<'b> EvalContext<'b> {
     /// The evaluator's own context, for entries that take it directly.
     pub fn exec_mut(&mut self) -> &mut Exec<'b> {
         &mut self.eval
+    }
+
+    /// The exact evaluator execution owner shared by this route context.
+    #[must_use]
+    pub const fn execution(&self) -> &Exec<'b> {
+        &self.eval
     }
 
     /// Stop before the dispatch `stop_at` names, as a cancellation observed
@@ -211,7 +244,7 @@ impl<'b> EvalContext<'b> {
     /// The evaluator's record of a stop arising now, located at `location`.
     #[must_use]
     pub fn stop_record(&self, location: Option<Location>) -> EvalStopRecord {
-        self.eval.stop_record(location)
+        self.eval.stop_record(None, location)
     }
 
     /// Poll cancellation where no dispatch is taken: tail calls and cache hits.
@@ -250,7 +283,10 @@ impl<'b> EvalContext<'b> {
         }
         if let Some(at) = at {
             record.location.clone_from(&at.location);
-            record.call_stack = call_stack(&at.frames, self.bounds(), self.builder());
+            // Names are rendered under the same limits but a live handle: a
+            // cancelled stop must still say where it was.
+            let rendering = Bounds::new(*self.bounds().limits(), Cancel::new());
+            record.call_stack = call_stack(&at.frames, &rendering, self.builder());
             record.steps = Some(at.steps);
         }
         Ok(record)
@@ -297,7 +333,7 @@ mod tests {
     use super::*;
     use core::num::NonZeroU64;
 
-    use filament_exact::{Cancel, CancelCause, ValueLimits};
+    use filament_exact::{Cancel, CancelCause, Stop, ValueLimits};
     use fsl_foundation::stop_record::StopCause;
     use ix_trace_rs::trace;
 
@@ -352,6 +388,27 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-286-AC-5")]
+    fn a_stop_under_a_tripped_handle_still_names_its_callees() {
+        let cancel = Cancel::new();
+        let bounds = bounds(cancel.clone());
+        let mut ctx = EvalContext::route_root(&bounds, limits(), SETTINGS);
+        ctx.push_frame(FrameRecord {
+            callee: Some(fsl_replay_base::test_support::fixture_node(1)),
+            site: None,
+        });
+        ctx.begin_dispatch().expect("the evaluation is under way");
+        cancel.cancel(CancelCause::Requested);
+        let stop = ctx.begin_dispatch().expect_err("the handle is cancelled");
+        let at = ctx.stop_record(None);
+        let record = ctx.portable_stop(stop, Some(&at)).expect("a stop");
+        assert_eq!(record.cause, StopCause::Cancelled);
+        assert_eq!(record.call_stack.len(), 1);
+        assert_ne!(record.call_stack[0].callee, UNRENDERED_FRAME);
+        assert_ne!(record.call_stack[0].callee, EXPRESSION_FRAME);
+    }
+
+    #[test]
     #[trace("FR-286-AC-5", "FR-620-AC-6")]
     fn a_deadline_stop_reports_its_call_stack_and_steps_and_replays_at_its_step() {
         let cancel = Cancel::new();
@@ -390,6 +447,32 @@ mod tests {
         let record = ctx.portable_stop(stop, None).expect("a stop");
         assert_eq!(record.setting, Some(SETTINGS.builder));
         assert_eq!(ctx.pending().bound(), 1024);
+    }
+
+    #[test]
+    #[trace("FR-255-AC-8")]
+    fn a_caller_storage_budget_is_shared_by_builder_pending_and_route_owners() {
+        let bounds = bounds(Cancel::new());
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 100);
+        let ctx = EvalContext::route_root_with_owner(&bounds, storage.clone());
+
+        let builder = ctx.builder().reserve(40).expect("builder reserves");
+        let pending = ctx
+            .pending()
+            .reserve(40)
+            .expect("pending shares the ledger");
+        let route_stop = ctx
+            .route()
+            .storage()
+            .budget()
+            .reserve(21)
+            .expect_err("route storage shares the same ledger");
+
+        assert!(matches!(route_stop, Stop::Physical(_)));
+        assert_eq!(storage.live(), 80);
+        drop((builder, pending));
+        assert_eq!(storage.live(), 0);
     }
 
     #[test]

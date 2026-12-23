@@ -28,10 +28,9 @@ use crate::temporal::plan::{fault, slot, Direction, Node, Plan, Window};
 use crate::temporal::position::TemporalPosition;
 use crate::temporal::window::WindowLimitReached;
 
-/// One unit of the work of a finite-window evaluation, one dispatch of the
-/// step counter, named for the FR-523 counters it spends.
+/// One finite-window visit, classified for the stage-owned FR-523 counts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WindowUnit {
+pub enum WindowVisit {
     /// A temporal operator node visited at its activation.
     Step,
     /// One position scanned by an operator node.
@@ -47,19 +46,18 @@ pub enum WindowUnit {
     SilentScan,
 }
 
-/// Where an evaluation charges its units of work in addition to the step
-/// counter (FR-523): the temporal evidence call's counters, which refuse a
-/// unit before the step counter begins its dispatch.
-pub trait WindowCharge {
-    /// Charge one unit of work.
+/// Admission to the temporal evidence call's discrete visit bounds (FR-523).
+/// A visit is admitted before the diagnostic dispatch begins.
+pub trait WindowVisitAdmission {
+    /// Admit one window visit.
     ///
     /// # Errors
     ///
-    /// The stop record that ends the evaluation; a refused unit is not
+    /// The stop record that ends the evaluation; a refused visit is not
     /// performed.
-    fn charge(&mut self, unit: WindowUnit) -> Result<(), Box<StopRecord>>;
+    fn admit_visit(&mut self, visit: WindowVisit) -> Result<(), Box<StopRecord>>;
 
-    /// Charge one aggregate window read against the call's counters.
+    /// Admit one aggregate window read against the call's counters.
     ///
     /// # Errors
     ///
@@ -262,8 +260,8 @@ pub(super) struct Run<'a, 'c, L: TemporalLetters> {
     watermark: i128,
     letters: &'a mut L,
     ctx: &'a mut EvalContext<'c>,
-    /// The caller's own charging of the visits, when it has one.
-    units: Option<&'a mut dyn WindowCharge>,
+    /// The caller's own visit admission, when it has one.
+    units: Option<&'a mut dyn WindowVisitAdmission>,
     visited: HashSet<(usize, usize)>,
     /// The atom each node stands for: nodes whose conditions are the same
     /// atom share one valuation at a position (FSpec FR-160).
@@ -276,7 +274,7 @@ pub(super) struct Run<'a, 'c, L: TemporalLetters> {
     /// `IncompleteInput`, never read.
     incomplete: HashSet<(usize, usize)>,
     frames: HashMap<(usize, usize), ScanFrame>,
-    /// The `temporal.visit` charges admitted so far.
+    /// The `temporal.visit` visits admitted so far.
     visits: u64,
 }
 
@@ -288,7 +286,7 @@ pub(super) struct Run<'a, 'c, L: TemporalLetters> {
 /// closed and the evidence through it is complete, or a decisive witness or
 /// counterexample every admissible continuation preserves exists;
 /// `Pending` and `Indeterminate` only for an obligation that is genuinely
-/// unresolved. The charge count depends on the trace and its progress, not on
+/// unresolved. The visit count depends on the trace and its progress, not on
 /// the valuations.
 ///
 /// # Errors
@@ -307,8 +305,8 @@ pub fn evaluate_finite_window<L: TemporalLetters>(
 
 /// [`evaluate_finite_window`] for the one activation anchored at the
 /// admitted position `anchor` (an `on each` clause activates once per
-/// instance, FR-516), with every unit of work charged through
-/// `units` before it begins a dispatch (FR-523). An `on origin` clause
+/// instance, FR-516), with each visit admitted through `units` before the
+/// diagnostic dispatch begins (FR-523). An `on origin` clause
 /// activates at position 0 whatever `anchor` names.
 ///
 /// # Errors
@@ -319,7 +317,7 @@ pub fn evaluate_finite_window_at<L: TemporalLetters>(
     trace: &TimestampedTrace,
     anchor: usize,
     letters: &mut L,
-    units: &mut dyn WindowCharge,
+    units: &mut dyn WindowVisitAdmission,
     ctx: &mut EvalContext<'_>,
 ) -> Result<WindowEvaluation, TemporalRefusal> {
     run_window(clause, trace, letters, ctx, Some(units), Some(anchor))
@@ -330,7 +328,7 @@ fn run_window<'a, 'c, L: TemporalLetters>(
     trace: &'a TimestampedTrace,
     letters: &'a mut L,
     ctx: &'a mut EvalContext<'c>,
-    units: Option<&'a mut dyn WindowCharge>,
+    units: Option<&'a mut dyn WindowVisitAdmission>,
     only: Option<usize>,
 ) -> Result<WindowEvaluation, TemporalRefusal> {
     let anchors = anchors(clause, trace, only);
@@ -396,7 +394,7 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
         trace: &'a TimestampedTrace,
         letters: &'a mut L,
         ctx: &'a mut EvalContext<'c>,
-        units: Option<&'a mut dyn WindowCharge>,
+        units: Option<&'a mut dyn WindowVisitAdmission>,
         anchors: Anchors,
         seed: Seed,
     ) -> Result<Self, TemporalRefusal> {
@@ -626,9 +624,9 @@ fn position_of(index: usize) -> Result<TemporalPosition, InternalFault> {
 }
 
 impl<L: TemporalLetters> Run<'_, '_, L> {
-    fn charge(&mut self, unit: WindowUnit) -> Result<(), Stop> {
+    fn visit(&mut self, visit: WindowVisit) -> Result<(), Stop> {
         if let Some(units) = self.units.as_deref_mut() {
-            units.charge(unit)?;
+            units.admit_visit(visit)?;
         }
         crate::temporal::visit::visit(self.ctx)?;
         self.visits = self.visits.saturating_add(1);
@@ -911,10 +909,10 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
     /// "Verdicts"), whatever order they were listed in.
     fn read_atom(&mut self, node: usize, position: usize) -> Result<(), Stop> {
         let silent = position >= self.trace.observed;
-        self.charge(if silent {
-            WindowUnit::SilentLookup
+        self.visit(if silent {
+            WindowVisit::SilentLookup
         } else {
-            WindowUnit::Lookup
+            WindowVisit::Lookup
         })?;
         let class = self.class(node);
         let stamp = self.stamp(position)?;
@@ -960,14 +958,14 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
     }
 
     /// One visit of the scan `node` at `position`: scan every position in the
-    /// scan's direction (one charge each), keep the ones whose stamp lies in
+    /// scan's direction (one visit each), keep the ones whose stamp lies in
     /// the interval, and read what a continuation could still add.
     fn scan(&mut self, node: usize, position: usize) -> Result<ScanFrame, Stop> {
         let silent = position >= self.trace.observed;
-        self.charge(if silent {
-            WindowUnit::SilentStep
+        self.visit(if silent {
+            WindowVisit::SilentStep
         } else {
-            WindowUnit::Step
+            WindowVisit::Step
         })?;
         let Node::Scan(scan) = slot(&self.plan.nodes, node)? else {
             return Err(fault("scan-node").into());
@@ -985,10 +983,10 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
         let anchor_extent = self.extent(position)?;
         let mut candidates: Vec<Candidate> = Vec::new();
         for candidate in order {
-            self.charge(if candidate >= self.trace.observed {
-                WindowUnit::SilentScan
+            self.visit(if candidate >= self.trace.observed {
+                WindowVisit::SilentScan
             } else {
-                WindowUnit::Scan
+                WindowVisit::Scan
             })?;
             let part = match super::cover::Extent::eligible(
                 anchor_extent,

@@ -69,11 +69,9 @@ pub use package_provision::PackageProvision;
 mod native_row;
 #[cfg(feature = "std")]
 pub use native_row::{
-    NativeChargeKind, NativeDeniedCharge, NativeLedger, NativeRowError, NativeRowErrorCode,
-    NativeRowFunding,
+    NativeLedger, NativeRowError, NativeRowErrorCode,
+    NativeRowFunding, selected_source_collection_row_to_ir,
 };
-#[cfg(all(feature = "std", any(test, feature = "test-support")))]
-pub use native_row::selected_source_collection_row_to_ir;
 
 #[cfg(feature = "std")]
 #[doc(hidden)]

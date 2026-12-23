@@ -82,7 +82,7 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
-    fn native_read(&self) -> fsl_package::AdmittedPackageRead<'_> {
+    pub(crate) fn native_read(&self) -> fsl_package::AdmittedPackageRead<'_> {
         fsl_package::read_evaluation_package(
             &self.checked,
             fsl_semantics::library::LibraryName::new(self.checked.checked().package_name().to_owned()).unwrap(),
@@ -92,7 +92,7 @@ impl Fixture {
         ).expect("the original checked source and its own emission admit together")
     }
 
-    fn bind_native<'a>(&'a self, read: &'a fsl_package::AdmittedPackageRead<'_>, mut request: RealizabilityRequest<'a>) -> RealizabilityRequest<'a> {
+    pub(crate) fn bind_native<'a>(&'a self, read: &'a fsl_package::AdmittedPackageRead<'_>, mut request: RealizabilityRequest<'a>) -> RealizabilityRequest<'a> {
         assert!(std::ptr::eq(request.subject.model.simulation.input.reference_source_owner().unwrap(), &self.checked));
         request.subject.model.simulation.input.source_read = Some(fsl_package::SourceRead::new(read, &self.documents.packages, &[]));
         request
@@ -161,7 +161,7 @@ impl Fixture {
         model: &[u8],
         snapshot: &[u8],
     ) -> Self {
-        let checked = crate::fill::package_source_over_local(
+        let checked = package_source_over_local(
             model.to_vec(),
             package_name,
             source,
@@ -218,7 +218,7 @@ impl Fixture {
             &format!("model M = \"{PACKAGE}\";"),
             &format!("model M = \"{domain}\";"),
         );
-        let checked = crate::fill::package_source_over_local(
+        let checked = package_source_over_local(
             model.to_vec(),
             package_name,
             &source,
@@ -2727,3 +2727,77 @@ fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
         })
     ));
 }
+
+/// Compile a published vector's exact source without routing it through the
+/// shared-world declaration fixture. The vector keys pin checked expression
+/// identities from this local source pipeline.
+fn package_source_over_local(
+    document: Vec<u8>,
+    package_name: &str,
+    text: &str,
+    mode: filament_semantic_value::checking::CheckMode,
+) -> CheckedPackage {
+    use filament_semantic_value::checking::CheckingLimits;
+    use fsl_foundation::SourceIdentity;
+    use fsl_replay_base::test_support::FixtureContext;
+    use fsl_semantics::check::PackageDeclarations;
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::intake::admit_unit;
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the model package admits");
+    let context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(
+        &context,
+        SourceIdentity::new("agent-ix", "counter"),
+        "counter.native",
+        text.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .expect("S1 parses the unit");
+    assert!(
+        parsed.is_admissible(),
+        "S1: {text}: {:?}",
+        parsed.diagnostics()
+    );
+    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let models = admit_unit(
+        &built.selections().models,
+        &packages,
+        ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the model selection admits")
+    .with_parsed_operation_clauses(|clause| {
+        fsl_forms::parse_clause_form(
+            &context,
+            clause,
+            fsl_cst::SyntaxLimits::default(),
+            fixture.bounds().cancel(),
+        )
+    })
+    .expect("the operation clauses parse");
+    let graph = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        package_name.to_owned(),
+        built,
+        models,
+        Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the unit assembles")
+    .check(
+        mode,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
+    CheckedPackage::link(graph)
+}
+

@@ -70,6 +70,90 @@ fn measured_request_size_counts_both_observation_labels() {
     assert_eq!(refusal.actual, actual);
 }
 
+#[trace("FR-071-AC-7", "FR-255-AC-8")]
+#[test]
+fn borrowed_owner_decode_admits_size_then_charges_and_polls_the_caller_owner() {
+    let request = wire(1);
+    let cancel = filament_exact::Cancel::new();
+    let bounds = filament_exact::Bounds::new(crate::limits::default_value_limits(), cancel.clone());
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
+
+    let too_small = super::decode_borrowed_with_owner(
+        &request,
+        ReplayLimits::default().with_input_bytes(0),
+        &bounds,
+        &storage,
+    )
+    .expect_err("input-size admission precedes the copy reservation");
+    assert!(matches!(too_small, ReplayRequestRefusal::BoundExceeded(_)));
+    assert_eq!(storage.live(), 0);
+
+    let storage_stop =
+        super::decode_borrowed_with_owner(&request, ReplayLimits::default(), &bounds, &storage)
+            .expect_err("the caller's zero-byte ledger denies the retained wire");
+    assert!(matches!(
+        storage_stop,
+        ReplayRequestRefusal::Stopped(filament_exact::Stop::Physical(_))
+    ));
+    assert_eq!(storage.live(), 0);
+
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20);
+    let decoded =
+        super::decode_borrowed_with_owner(&request, ReplayLimits::default(), &bounds, &storage)
+            .expect("a sufficient caller ledger admits the copied request");
+    assert!(storage.live() > 0);
+    drop(decoded);
+    assert_eq!(storage.live(), 0);
+
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let bounds = filament_exact::Bounds::new(crate::limits::default_value_limits(), cancel);
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20);
+    let cancelled =
+        super::decode_borrowed_with_owner(&request, ReplayLimits::default(), &bounds, &storage)
+            .expect_err("the caller's cancelled bounds stop before reservation");
+    assert!(matches!(
+        cancelled,
+        ReplayRequestRefusal::Stopped(filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Requested
+        })
+    ));
+    assert_eq!(storage.live(), 0);
+}
+
+#[trace("FR-255-AC-8")]
+#[test]
+fn borrowed_owner_decode_charges_empty_document_slots() {
+    let baseline = wire(1);
+    let cancel = filament_exact::Cancel::new();
+    let bounds = filament_exact::Bounds::new(crate::limits::default_value_limits(), cancel);
+    let (_, measurement_storage) = fsl_replay_base::shared_wire::serde_context();
+    let baseline_bytes =
+        super::measured_retained_bytes_with(&baseline, &bounds, measurement_storage)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, baseline_bytes);
+    let decoded =
+        super::decode_borrowed_with_owner(&baseline, ReplayLimits::default(), &bounds, &storage)
+            .expect("the baseline request fits its measured retained storage");
+    drop(decoded);
+    assert_eq!(storage.live(), 0);
+
+    let mut request = baseline;
+    request.documents.extend((0..128).map(|_| Vec::new()));
+
+    let refusal =
+        super::decode_borrowed_with_owner(&request, ReplayLimits::default(), &bounds, &storage)
+            .expect_err("empty document vector slots still use retained storage");
+    assert!(matches!(
+        refusal,
+        ReplayRequestRefusal::Stopped(filament_exact::Stop::Physical(_))
+    ));
+    assert_eq!(storage.live(), 0);
+}
+
 #[trace("FR-071-AC-33", "FSpec-FR-323-AC-50")]
 #[test]
 fn function_source_and_request_invocation_references_must_match() {
@@ -499,8 +583,8 @@ fn dependency_internal_strings_are_bounded_before_request_retention() {
         dependency_bytes,
     ));
     absent.dependencies.push(entry);
-    let baseline = super::measured_encoded_bytes(&absent)
-        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    let baseline =
+        super::measured_encoded_bytes(&absent).unwrap_or_else(|stop| std::panic::panic_any(stop));
     let rows = vec![
         CheckedRefinementInternal {
             refinement: "r".repeat(DEFAULT_INPUT_BYTES + 1).into_boxed_str(),
@@ -1121,4 +1205,26 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
     assert_eq!(round_trip.obligation_identity(), identity);
     assert_eq!(round_trip.occurrence_key(), &occurrence);
     assert_eq!(round_trip.model_subject_target(), Some(&target));
+}
+
+/// FSpec FR-323-AC-8: the owner storage settings and the projected-node
+/// admission are compile-request settings the replay wire refuses as unknown
+/// members, while `with_named` stays open to them for compile requests.
+#[trace("TC-721", "FR-255-AC-24", "FSpec-FR-323-AC-8")]
+#[test]
+fn replay_wire_refuses_the_storage_and_projection_settings() {
+    for setting in fsl_replay_base::limits::spine_limits::REPLAY_REQUEST_REFUSED {
+        let name = setting.name();
+        assert!(StageLimits::default().with_named(name, 1).is_ok(), "{name}");
+        let mut request = wire(999);
+        request.stage_limits.insert(name.to_owned(), 7);
+        assert_eq!(
+            super::decode(request, ReplayLimits::default())
+                .expect_err("a replay request refuses a compile-only setting"),
+            ReplayRequestRefusal::StageLimitEntry {
+                name: name.to_owned()
+            },
+            "{name}"
+        );
+    }
 }

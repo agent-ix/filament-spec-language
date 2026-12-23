@@ -255,7 +255,7 @@ pub enum UnbuildableCause {
     DuplicateFile,
     /// The named call file is not a JSON document, is not an FR-336
     /// `CallInput` in a way no other cause names, or holds a refused
-    /// accounting value.
+    /// value limit.
     InvalidCall(String),
     /// An object context or population file is not an identified state
     /// snapshot.
@@ -1051,7 +1051,7 @@ fn compare_unit(
                 // The gap is decided on every construct of the entry, whichever
                 // construct the backend names. An entry whose constructs cannot
                 // be read is not shown to be outside the coverage, so it fails.
-                let within = match entry_within_coverage(
+                let gap = match entry_within_coverage(
                     package,
                     selection,
                     coverage,
@@ -1063,9 +1063,9 @@ fn compare_unit(
                         return Err(ParityRefusal::Stopped(stop));
                     }
                     Err(PrepareFailure::Cancelled(_)) => return Err(ParityRefusal::Cancelled),
-                    Err(PrepareFailure::Limit(_) | PrepareFailure::Fault(_)) => false,
+                    Err(PrepareFailure::Limit(_) | PrepareFailure::Fault(_)) => true,
                 };
-                if !within {
+                if gap {
                     record_finding(
                         report,
                         limits.max_reported,
@@ -1463,7 +1463,15 @@ fn evaluate_clause(
     let bounds = fsl_replay_spine::route::route_bounds(value_limits, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    prepared.evaluate(clause, observations, &mut ctx, cancel)
+    prepared.evaluate(
+        clause,
+        observations,
+        &CallLimits {
+            session: Default::default(),
+        },
+        &mut ctx,
+        cancel,
+    )
 }
 
 fn copy_values(
@@ -1997,19 +2005,19 @@ fn build_call(
             .position(|argument| !schemas.admits_argument(argument))
             .map_or_else(invalid_call, UnbuildableCause::UndecodableArgument));
     }
-    // The schema bounds an accounting value's digits, not its size.
-    let accounting_refused = call
-        .get("accounting")
+    // The schema bounds a value limit's digits, not its size.
+    let value_limit_refused = call
+        .get("value_limits")
         .and_then(serde_json::Value::as_object)
-        .is_some_and(|counters| {
-            counters.values().any(|value| {
+        .is_some_and(|bounds| {
+            bounds.values().any(|value| {
                 value
                     .as_str()
                     .and_then(|spelling| spelling.parse::<u64>().ok())
                     .is_none()
             })
         });
-    if accounting_refused {
+    if value_limit_refused {
         return Err(invalid_call());
     }
     let compiled = compile_sources_with_models(&inputs.sources, models, cancel).map_err(
@@ -2838,10 +2846,11 @@ mod generator_tests {
             &self,
             clause: &QualifiedName,
             input: &AdmittedObservations,
+            limits: &CallLimits,
             ctx: &mut fsl_eval::context::EvalContext<'_>,
             cancel: &Cancel,
         ) -> Result<Evaluation, CallFailure> {
-            self.inner.evaluate(clause, input, ctx, cancel)
+            self.inner.evaluate(clause, input, limits, ctx, cancel)
         }
 
         fn evaluate_expression(

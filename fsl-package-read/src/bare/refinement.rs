@@ -53,17 +53,31 @@ impl BarePackage<'_> {
     ) -> Result<bool, NativeRowError> {
         let stopped = |stop| crate::row_ledger::stopped("refinement-source-rows")(stop);
         budget.bounds().poll().map_err(stopped)?;
-        let objects = rows.selected_source_objects(self.package);
+        let objects = rows.selected_source_objects(self.package, budget.bounds(), budget.owner());
         budget.bounds().poll().map_err(stopped)?;
-        let Ok(objects) = objects else {
-            return Ok(false);
+        let objects = match objects {
+            Ok(objects) => objects,
+            Err(error)
+                if error.code
+                    == filament_contract_model::SelectedSourceObjectErrorCode::Stopped =>
+            {
+                if let Some(stop) = error.stop {
+                    return Err(stopped(stop));
+                }
+                return Ok(false);
+            }
+            Err(_) => return Ok(false),
         };
-        let work_limit = rows.source_operation_validation_work_limit(self.package)
-            .map_err(stopped)?;
-        let index = rows.selected_source_operations(self.package, work_limit);
+        let index = rows.selected_source_operations(self.package, budget.bounds(), budget.owner());
         budget.bounds().poll().map_err(stopped)?;
-        let Ok(index) = index else {
-            return Ok(false);
+        let index = match index {
+            Ok(index) => index,
+            Err(filament_contract_model::SelectedSourceOperationBoundedError::Stopped(stop)) => {
+                return Err(stopped(stop));
+            }
+            Err(filament_contract_model::SelectedSourceOperationBoundedError::Refused(_)) => {
+                return Ok(false);
+            }
         };
         if rows.source_object_member_facts().len() != objects.rows().len()
             || rows.source_object_operations().len() != objects.rows().len()
@@ -75,7 +89,7 @@ impl BarePackage<'_> {
         }
         let locus = native_row::start(budget, "refinement-source-rows")?;
         for node in &self.package.resolved_graph().nodes {
-            native_row::work(budget, locus, 1)?;
+            native_row::poll(budget, locus)?;
             if self.package.node_kind(&node.node_id)
                 == Some(CheckedNodeKind::State(StateForm::OperationAnchor))
             {
@@ -122,7 +136,7 @@ impl BarePackage<'_> {
                     return Ok(false);
                 }
                 for (held, fact) in row.members.iter().zip(fields) {
-                    native_row::work(budget, locus, 1)?;
+                    native_row::poll(budget, locus)?;
                     if held.name != fact.admitted_name
                         || held.optional != (fact.presence == filament_exact::Presence::Optional)
                         || held.type_node.is_some() != fact.value_type.is_some()
@@ -132,7 +146,7 @@ impl BarePackage<'_> {
                     // Inherited fields retain their declaring object's facts.
                     let mut inherited = false;
                     for parent in &row.supertypes {
-                        native_row::work(budget, locus, objects.len() as u128)?;
+                        native_row::poll(budget, locus)?;
                         let Some(parent_fields) = objects
                             .iter()
                             .position(|obj| obj.structural_node == *parent)
@@ -140,7 +154,7 @@ impl BarePackage<'_> {
                         else {
                             return Ok(false);
                         };
-                        native_row::work(budget, locus, parent_fields.len() as u128)?;
+                        native_row::poll(budget, locus)?;
                         if let Some(original) =
                             parent_fields.iter().find(|f| f.admitted_name == held.name)
                         {
@@ -185,7 +199,7 @@ impl BarePackage<'_> {
         let locus = native_row::start(budget, "refinement-operation-facts")?;
         let effects = self.package.operation_effect_rows();
         if let Some(effects) = effects {
-            native_row::work(budget, locus, effects.len() as u128)?;
+            native_row::poll(budget, locus)?;
             if effects
                 .iter()
                 .filter(|row| row.declaring == object.structural_node)
@@ -196,7 +210,7 @@ impl BarePackage<'_> {
             }
         }
         for (i, (held, fact)) in object.operations.iter().zip(facts).enumerate() {
-            native_row::work(budget, locus, (i as u128).saturating_add(1))?;
+            native_row::poll(budget, locus)?;
             if held.identity != fact.identity
                 || held.query != fact.query
                 || facts
@@ -207,7 +221,7 @@ impl BarePackage<'_> {
                 return Ok(false);
             }
             if let Some(effects) = effects {
-                native_row::work(budget, locus, effects.len() as u128)?;
+                native_row::poll(budget, locus)?;
                 let Some(row) = effects.iter().find(|row| {
                     row.declaring == object.structural_node
                         && row.provenance.member == fact.identity

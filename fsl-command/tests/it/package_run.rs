@@ -47,13 +47,13 @@ mod backend_conformance {
                 serde_json::to_vec(&json!({"format":"native-run/1", "request":request})).unwrap(),
             )
             .unwrap();
-            let control = command::run(&RunRequest::new(&path, &crate::negotiation::Fr290))
+            let control = command::run(&mut RunRequest::new(&path, &mut crate::negotiation::Fr290))
                 .expect("the interpreter control is an admitted executable request");
             assert_eq!(control.exit_code, 0, "route {route}");
             for backend in [ExecutionBackendChoice::Jit, ExecutionBackendChoice::Aot] {
-                let result = command::run(&RunRequest {
+                let result = command::run(&mut RunRequest {
                     execution: Some(RunExecution::supplied(backend, &backends)),
-                    ..RunRequest::new(&path, &crate::negotiation::Fr290)
+                    ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
                 });
                 let code = result.as_ref().map(|result| result.exit_code).unwrap_or_else(|error| error.category().exit_code());
                 let refused = matches!(result, Err(ref error)
@@ -146,9 +146,9 @@ pub(super) fn run(directory: &Path, request: Value) -> (u8, Value) {
         serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
     )
     .unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
@@ -173,9 +173,9 @@ fn run_with_read_storage_limit(
         limits: Some(&limits),
         ..Default::default()
     };
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         overrides,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (result.exit_code, result.value.as_value().clone(), None),
         Err(error) => {
@@ -430,7 +430,7 @@ fn package_analyze_rejects_an_unknown_law_at_its_lock_row() {
     std::fs::write(&path, serde_json::to_vec(&original).unwrap()).unwrap();
     fsl_command::command::analyze(
         &request_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     )
     .expect("unchanged floor package admits on the analyze route");
@@ -438,7 +438,7 @@ fn package_analyze_rejects_an_unknown_law_at_its_lock_row() {
 
     let error = fsl_command::command::analyze(
         &request_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     )
     .expect_err("unknown package law must be refused before item settlement");
@@ -455,7 +455,7 @@ fn package_analyze_rejects_an_unknown_law_at_its_lock_row() {
         std::fs::write(&path, serde_json::to_vec(&case.package).unwrap()).unwrap();
         let error = fsl_command::command::analyze(
             &request_path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             &filament_exact::Cancel::new(),
         )
         .expect_err("mutated law row must be refused before item settlement");
@@ -858,7 +858,7 @@ fn a_prepared_package_call_runs_through_its_executor() {
     .unwrap();
     let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
         limits: fsl_command::command::RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("the package request prepares: {error}"));
     let fsl_command::command::PreparedRun::Package(prepared) = prepared else {

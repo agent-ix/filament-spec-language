@@ -30,7 +30,7 @@ use fsl_semantics::model::observation::{
     declared_type_universe_for, DocumentRef, ObservationLimits,
 };
 use fsl_semantics::model::population::{
-    decide_frame, FrameCharge, FrameDecision, FrameObject, FrameStop,
+    decide_frame, FrameDecision, FrameObject, FrameStop, FrameVisit,
 };
 use fsl_semantics::model::refusal::ModelRefusalCause;
 use fsl_semantics::model::state::StateObjects;
@@ -1002,7 +1002,7 @@ fn enforced_steps_pass_the_frame_decision_and_footprints_are_functions_of_the_pa
                     },
                 )
             },
-            &mut |_: FrameCharge| Ok::<(), std::convert::Infallible>(()),
+            &mut |_: FrameVisit| Ok::<(), std::convert::Infallible>(()),
         )
         .map(|_| ())
         .map_err(|stop| match stop {

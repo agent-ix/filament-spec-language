@@ -301,21 +301,72 @@ fn declaration_name(v: &Value) -> Option<Made> {
 
 fn declaration_requirement(v: &Value) -> Option<Made> {
     let mut w = clone(v);
-    let index = nodes(v)?.iter().position(|node| {
-        node.get("semantic_form") == Some(&json!(ProtocolForm::ProtocolClause.as_wire()))
-    })?;
-    let protocol = nodes(v)?.get(index)?.to_string();
     let ids = clause_ids(v);
-    let from = ids
+    let (node_index, from) = nodes(v)?
         .iter()
-        .find(|id| protocol.contains(&id.to_string()))?
+        .enumerate()
+        .filter(|(_, node)| {
+            node.get("semantic_form") == Some(&json!(ProtocolForm::ProtocolClause.as_wire()))
+        })
+        .find_map(|(node_index, node)| {
+            let arguments = node.get("body")?.get("arguments")?.as_array()?;
+            arguments.iter().find_map(|argument| {
+                if argument.get("name")?.as_str()? != "requirements" {
+                    return None;
+                }
+                let members = argument.get("value")?.get("members")?.as_array()?;
+                members.iter().find_map(|member| {
+                    let from = member.get("target")?;
+                    ids.iter()
+                        .any(|id| id == from)
+                        .then(|| (node_index, from.clone()))
+                })
+            })
+        })?;
+    let dependencies = nodes(v)?.get(node_index)?.get("dependencies")?.as_array()?;
+    let protocol_id = nodes(v)?.get(node_index)?.get("node_id")?;
+    let to = ids
+        .iter()
+        .filter(|id| **id != from && !dependencies.contains(id))
+        .next()?
         .clone();
-    let to = ids.iter().find(|id| **id != from)?.clone();
+    let temporal_ordinal = v
+        .get("source_map")?
+        .as_array()?
+        .iter()
+        .find(|row| {
+            row.get("node_id") == Some(&to)
+                && row.get("role").and_then(Value::as_str) == Some("claim")
+        })?
+        .get("ordinal")?
+        .clone();
+    let temporal_declaration_position = ids
+        .iter()
+        .position(|id| id == &to)?;
+    let temporal_declaration_position = json!(temporal_declaration_position);
+    let temporal_occurrence = json!({"role": "claim", "ordinal": temporal_ordinal});
     let node = w
         .get_mut("semantic_graph")?
         .get_mut("nodes")?
-        .get_mut(index)?;
+        .get_mut(node_index)?;
+    // The reader requires each node's dependency list to match its semantic
+    // references. The protocol requirements member is the selected mutation;
+    // moving that reference and its dependency together keeps the package
+    // admitted so selection, not the reader, reports the adverse case.
     replace_id(node, &from, &to);
+    let carrier_rows = w
+        .get_mut("protocol_requirement_occurrences")?
+        .as_array_mut()?;
+    for row in carrier_rows {
+        if row.get("protocol") == Some(protocol_id)
+            && row.get("required_temporal") == Some(&from)
+        {
+            *row.get_mut("required_temporal")? = to.clone();
+            *row.get_mut("temporal_occurrence")? = temporal_occurrence.clone();
+            *row.get_mut("temporal_declaration_position")? =
+                temporal_declaration_position.clone();
+        }
+    }
     ok(w, Expected::Selection(SelectionAxis::ClauseRequirement))
 }
 
@@ -373,6 +424,14 @@ fn profile_law(v: &Value, value: &str, axis: SelectionAxis) -> Option<Made> {
         .get_mut("nodes")?
         .as_array_mut()?
     {
+        if let Some(profile) = node
+            .get_mut("body")
+            .and_then(|body| body.get_mut("temporal_profile"))
+        {
+            if let Some(current) = rewrite_definition(profile, axis, value) {
+                *profile = current;
+            }
+        }
         if !carries_profile_law(node) {
             continue;
         }
@@ -382,7 +441,8 @@ fn profile_law(v: &Value, value: &str, axis: SelectionAxis) -> Option<Made> {
             .get_mut("laws")?
             .get_mut(0)?
             .get_mut("definition")?;
-        rewritten = Some(rewrite_definition(definition, axis, value)?);
+        let current = rewrite_definition(definition, axis, value)?;
+        rewritten = Some(current);
     }
     let rewritten = rewritten?;
     if axis != SelectionAxis::DefinitionAuthority {
@@ -402,13 +462,15 @@ fn profile_law(v: &Value, value: &str, axis: SelectionAxis) -> Option<Made> {
                     .is_none_or(|id| !compensations.contains(id))
             });
     }
-    let first = first_clause_node(v)?;
+    let first_profile = nodes(v)?.iter().position(|node| {
+        node.pointer("/body/temporal_profile").is_some()
+    })?;
     let expected = match axis {
         SelectionAxis::DefinitionAuthority => Expected::Selection(axis),
         _ => reader(
             "unknown_profile",
             Some("unsupported-selection"),
-            format!("/semantic_graph/nodes/{first}/body/operation/laws/0/definition"),
+            format!("/semantic_graph/nodes/{first_profile}/body/temporal_profile"),
         ),
     };
     let selection = selection_mut(&mut w, "profile_selections")?
@@ -447,7 +509,13 @@ fn definition_identity(v: &Value) -> Option<Made> {
         .get_mut("nodes")?
         .as_array_mut()?
     {
-        if node.get("semantic_form") == Some(&json!(TemporalForm::TemporalClause.as_wire())) {
+        if let Some(profile) = node
+            .get_mut("body")
+            .and_then(|body| body.get_mut("temporal_profile"))
+        {
+            *profile.get_mut("identity")? = json!(other);
+        }
+        if carries_profile_law(node) {
             *node
                 .get_mut("body")?
                 .get_mut("operation")?

@@ -48,7 +48,7 @@ fn declaration_index_using(
         _units: usize,
     ) -> Result<(), Error> {
         if let Some(budget) = budget.as_deref_mut() {
-            budget.work(0)?;
+            budget.poll()?;
         }
         Ok(())
     }

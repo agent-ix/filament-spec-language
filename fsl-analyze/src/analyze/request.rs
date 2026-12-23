@@ -70,8 +70,6 @@ pub struct ItemOptions {
     pub required: bool,
     /// Optional finite assignment/case budget of the native check arms.
     pub max_cases: Option<std::num::NonZeroU64>,
-    /// EN-6's work bound for release-backed task-product search (FR-415).
-    pub max_task_product_work: Option<std::num::NonZeroU64>,
     /// EN-6's search-pass and checker work bound, `zone_check.max_check_work`.
     pub max_check_work: Option<std::num::NonZeroU64>,
     /// A schedulability item's `max_states`: EN-6's symbolic states.
@@ -797,7 +795,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             exec.builder(),
         )
         .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
-    // Continuation users share the prepared owners and their spent meters.
+    // Continuation users share the original prepared owners and route bounds.
     let source_input = analysis.model.clone();
     let input = &analysis.model;
     let simulation = simulation(input, binding, limits);
@@ -1170,7 +1168,7 @@ pub(crate) fn simulation<'a>(
     limits: &super::AnalyzeLimits,
 ) -> fsl_eval::simulation::model::ModelSimulationRequest<'a> {
     fsl_eval::simulation::model::ModelSimulationRequest {
-        input: input.clone(),
+        input: input.clone().with_session_limits(limits.evaluation),
         packages: binding.packages,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),

@@ -17,7 +17,7 @@ use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
     CallLimits, EntrySelection, ExecuteLimits, ExecuteRequest, ExecuteSelection, ExecutionBackend,
-    Interpreter, PrepareFailure, PrepareLimits, PrepareMeter, PreparedCall, PreparedEntries,
+    Interpreter, PrepareFailure, PrepareLimits, PrepareSteps, PreparedCall, PreparedEntries,
     SuppliedBackends,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -120,6 +120,7 @@ impl PreparedEntries for RunFieldPrepared {
         &self,
         _clause: &QualifiedName,
         _input: &AdmittedObservations,
+        _limits: &CallLimits,
         _ctx: &mut EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -417,6 +418,7 @@ impl PreparedEntries for StubPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &CallLimits,
         ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -428,7 +430,7 @@ impl PreparedEntries for StubPrepared<'_> {
             return Err(CallFailure::Unsupported(copy_unsupported_entry(unsupported)));
         }
         self.interpreted.set(self.interpreted.get() + 1);
-        self.inner.evaluate(clause, input, ctx, cancel)
+        self.inner.evaluate(clause, input, limits, ctx, cancel)
     }
 
     fn evaluate_expression(
@@ -777,7 +779,7 @@ fn a_limit_that_is_not_a_prepare_limit_is_a_fault() {
 }
 
 /// FR-279-AC-5: over FR-100-AC-4's unit, `execute` with the interpreter for
-/// `id(4)` under `supplied.admission_work_units` 0 returns the same
+/// `id(4)` under `supplied.numeric_magnitude_bits` 0 returns the same
 /// `CallFailure::Supplied` that `call_supplied` returns under a supplied-value
 /// run with those limits, while `SuppliedLimits::default()` returns the
 /// `Evaluation` of FR-279-AC-1. (The `compile_fail` doctest for
@@ -789,7 +791,7 @@ fn supplied_limits_reach_the_function_call() {
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let cancel = Cancel::new();
     let unit = checked();
-    let tight = SuppliedLimits::default().with_admission_work_units(0);
+    let tight = SuppliedLimits::default().with_numeric_magnitude_bits(0);
     let execute_limits = limits();
     let mut through_run = supplied(tight, cancel.clone());
     let through = fsl_eval::execution::execute(
@@ -1053,7 +1055,7 @@ impl ExecutionBackend for Translator {
         cancel: &Cancel,
     ) -> Result<Self::Prepared<'p>, PrepareFailure> {
         let graph = package.checker_record();
-        let mut meter = PrepareMeter::new(limits, cancel);
+        let mut prepare = PrepareSteps::new(limits, cancel);
         let mut unsupported = Vec::new();
         for entry in entries {
             let Some(function) = entry.name() else {
@@ -1095,7 +1097,7 @@ impl ExecutionBackend for Translator {
                 continue;
             }
             for _ in &nodes {
-                meter.charge_block(BLOCK_BYTES)?;
+                prepare.visit_block(BLOCK_BYTES)?;
                 let seen = self.observed.fetch_add(1, Ordering::SeqCst) + 1;
                 self.record(Step::ChargedBlock(BLOCK_BYTES));
                 self.record(Step::KeptBlock(BLOCK_BYTES));

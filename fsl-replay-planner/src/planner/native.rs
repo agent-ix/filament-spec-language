@@ -149,8 +149,8 @@ pub fn settle_native(
         fixed_point_comparisons: 0,
         fixed_point_exhausted: false,
         discharges: Vec::new(),
-        max_work: None,
-        admission_budget: Budget::default().max_work,
+        max_steps: None,
+        admission_budget: Budget::default().max_steps,
         run,
         declaration,
     };

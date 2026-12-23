@@ -4,7 +4,6 @@
 //! adapter, which builds the product, solves it exactly, has the core's
 //! checker accept the certificate and only then settles `proved`.
 //!
-use filament_eval::StopAtStep;
 use filament_exact::{Cancel, CancelCause, Rational};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, Engines,
@@ -26,7 +25,6 @@ use fsl_replay::{
 use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
-use std::num::NonZeroU64;
 use std::sync::{atomic::Ordering, Arc};
 
 fn bounded_object_reference(
@@ -1517,13 +1515,17 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
     ));
     let mut stopped = limits;
     stopped.document.storage_bytes = 0;
-    assert!(matches!(
-        run(&stopped, &Cancel::new()),
-        Err(ProbabilityWitnessError::Limit {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-            value: 0
-        })
-    ));
+    let result = run(&stopped, &Cancel::new());
+    assert!(
+        matches!(
+            &result,
+            Err(ProbabilityWitnessError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting.as_deref() == Some("exact_prob.storage_bytes")
+                    && record.bound == Some(0)
+        ),
+        "{result:?}"
+    );
     assert!(matches!(
         run(&limits, &Cancel::new()),
         Ok(ProbabilityWitnessReplay::Reproduced(_))
@@ -2368,6 +2370,20 @@ fn only_an_interval_documents_scalar_bound_widens_and_names_its_own_setting() {
             setting
         );
     }
+    assert_eq!(
+        ProbabilityDocumentLimits::interval_scalar_needed(filament_exact::Needed::Exact(33)),
+        filament_exact::Needed::Exact(3)
+    );
+    assert_eq!(
+        ProbabilityDocumentLimits::interval_scalar_needed(filament_exact::Needed::AtLeast(33)),
+        filament_exact::Needed::AtLeast(3)
+    );
+    assert_eq!(
+        ProbabilityDocumentLimits::interval_scalar_needed(
+            filament_exact::Needed::Unrepresentable
+        ),
+        filament_exact::Needed::AtLeast(u64::MAX / 16 + 1)
+    );
 }
 
 /// FR-281 "Engine refusals": a document-storage budget or a cancel that stops a
@@ -2379,7 +2395,7 @@ fn only_an_interval_documents_scalar_bound_widens_and_names_its_own_setting() {
 fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellation() {
     let world = World::new(&prob_world::link(CLAIMS));
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let run = |storage: Option<u64>, cancel: &Cancel, stop_at: Option<u64>| {
+    let run = |storage: Option<u64>, cancel: &Cancel| {
         let mut request = world.request("Unlikely", ModelCheckLimits::default());
         if let Some(bytes) = storage {
             request.limits.document.storage_bytes = bytes;
@@ -2390,13 +2406,7 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         let item =
             exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits());
         let root = crate::route::TestRoot::with_cancel(cancel);
-        let mut context = root.exec();
-        if let Some(step) = stop_at {
-            context = context.stopping_at(StopAtStep {
-                step: NonZeroU64::new(step).expect("dispatch steps are one-based"),
-                cause: CancelCause::Requested,
-            });
-        }
+        let context = root.exec();
         {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -2443,7 +2453,7 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         }
     };
     let live = FixtureContext::new();
-    let control = run(None, live.bounds().cancel(), None);
+    let control = run(None, live.bounds().cancel());
     assert!(
         matches!(
             control
@@ -2457,7 +2467,7 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
     );
     let mut stopped = 0_u32;
     for bytes in [0_u64, 1, 16, 64, 256, 1024, 4096, 16_384, 65_536] {
-        let record = run(Some(bytes), &Cancel::new(), None);
+        let record = run(Some(bytes), &Cancel::new());
         settled_or_stopped(&record, &format!("storage {bytes}"));
         stopped += u32::from(matches!(
             record
@@ -2476,7 +2486,7 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         ),
         (FixtureContext::new().with_deadline(), CancelCause::Deadline),
     ] {
-        let record = run(None, fixture.bounds().cancel(), None);
+        let record = run(None, fixture.bounds().cancel());
         assert!(matches!(
             record.terminal().expect("pre-cancelled terminal").value().native_value(),
             TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause
@@ -2484,45 +2494,4 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         assert!(record.probabilistic_counterexample.is_none());
         assert!(record.exact_probabilistic.is_none());
     }
-    let mut dispatch_stopped = 0_u32;
-    for step in [1, 4, 16, 64, 256, 1024] {
-        let cancel = Cancel::new();
-        let record = run(None, &cancel, Some(step));
-        if matches!(
-            record
-                .terminal()
-                .expect("terminal record")
-                .value()
-                .native_value(),
-            TerminalValue::Refuted
-        ) {
-            break;
-        }
-        assert!(
-            matches!(
-                record
-                    .terminal()
-                    .expect("cancelled terminal")
-                    .value()
-                    .native_value(),
-                TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                    source: CancelCause::Requested
-                })
-            ),
-            "cancel at dispatch step {step}: {record:#?}"
-        );
-        assert!(
-            record.probabilistic_counterexample.is_none(),
-            "cancel at dispatch step {step}: no partial witness may escape"
-        );
-        assert!(
-            record.exact_probabilistic.is_none(),
-            "cancel at dispatch step {step}: no exact proof evidence may escape"
-        );
-        dispatch_stopped += 1;
-    }
-    assert!(
-        dispatch_stopped > 0,
-        "at least one dispatch step must stop the refutation"
-    );
 }

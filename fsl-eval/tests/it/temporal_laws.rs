@@ -278,7 +278,7 @@ mod operator_laws {
         evaluate, evaluate_at, evaluate_finite_window_at, AtomReading, CaptureReading, ClockCover,
         LetterStop, LowerBoundary, TemporalLetters, TemporalOutcome, TemporalPosition,
         TemporalRefusal, TemporalTrace, TimestampedObservation, TimestampedTrace, Watermark,
-        WindowCharge, WindowClock, WindowProgress, WindowUnit, WindowVerdict,
+        WindowVisitAdmission, WindowClock, WindowProgress, WindowVisit, WindowVerdict,
     };
     use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
     use fsl_proptest_policy as prop;
@@ -617,12 +617,12 @@ mod operator_laws {
         )
     }
 
-    struct NoopWindowCharge;
+    struct NoopWindowVisits;
 
-    impl WindowCharge for NoopWindowCharge {
-        fn charge(
+    impl WindowVisitAdmission for NoopWindowVisits {
+        fn admit_visit(
             &mut self,
-            _unit: WindowUnit,
+            _unit: WindowVisit,
         ) -> Result<(), Box<fsl_foundation::stop_record::StopRecord>> {
             Ok(())
         }
@@ -669,7 +669,7 @@ mod operator_laws {
             valuations: &run.valuations,
             atom_reads: 0,
         };
-        let mut units = NoopWindowCharge;
+        let mut units = NoopWindowVisits;
         let mut meter = crate::ctx();
         evaluate_finite_window_at(
             &fsl_eval::temporal::evidence::ClauseFacts::of_checked(

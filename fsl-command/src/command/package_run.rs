@@ -1804,7 +1804,7 @@ pub(super) fn execute(prepared: PreparedPackageRun) -> Result<RunResult> {
 
 pub(super) fn execute_with_settle(
     prepared: PreparedPackageRun,
-    settle: &super::settle::Settle<'_>,
+    settle: &super::settle::Settle<'_, '_>,
 ) -> Result<RunResult> {
     execute_inner(prepared, Some(settle), settle.cancel)
 }
@@ -1815,7 +1815,7 @@ pub(super) fn execute_with_settle(
 #[implements("FR-1051-AC-43")]
 fn execute_inner(
     prepared: PreparedPackageRun,
-    settle: Option<&super::settle::Settle<'_>>,
+    settle: Option<&super::settle::Settle<'_, '_>>,
     execution_cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let PreparedPackageRun {
@@ -1873,6 +1873,7 @@ fn execute_inner(
             let identity_bytes = identities
                 .to_bytes(bare.package(), budget.bounds(), budget.storage())
                 .map_err(|original| match original {
+                    fsl_package::IdentityFileRefusal::Stopped(stop) => route_stop(&route_ctx, stop),
                     fsl_package::IdentityFileRefusal::Rows(rows) => rows
                         .stop()
                         .cloned()
@@ -2295,7 +2296,7 @@ fn execute_inner(
     Ok(result)
 }
 
-struct ValueCall<'a> {
+struct ValueCall<'a, 'n> {
     bare: &'a fsl_package::BarePackage<'a>,
     bytes: &'a [u8],
     dependencies: &'a [fsl_package::DependencyArtifact],
@@ -2303,7 +2304,7 @@ struct ValueCall<'a> {
     packages: &'a fsl_semantics::model::intake::ModelPackageInput,
     function: &'a str,
     requirements: &'a super::requirements::Requirements,
-    settle: &'a super::settle::Settle<'a>,
+    settle: &'a super::settle::Settle<'n, 'a>,
     certification: CertificationPolicy,
     limits: fsl_analyze::analyze::AnalyzeLimits,
     budget: fsl_eval::simulation::model::ReferenceExecution,
@@ -2332,7 +2333,7 @@ fn settle_value_call(
         bounds,
         storage,
         cancel,
-    }: ValueCall<'_>,
+    }: ValueCall<'_, '_>,
     context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<fsl_analyze::analyze::document::SettledRun> {
     use fsl_analyze::analyze::document::{PackageRun, SubjectSelection};
@@ -2372,6 +2373,7 @@ fn settle_value_call(
     let identity_bytes = identities
         .to_bytes(bare.package(), bounds, storage)
         .map_err(|refusal| match refusal {
+            fsl_package::IdentityFileRefusal::Stopped(stop) => route_stop(context, stop),
             fsl_package::IdentityFileRefusal::Rows(rows) => rows
                 .stop()
                 .cloned()
@@ -2400,7 +2402,7 @@ fn settle_value_call(
         },
         function,
         &items,
-        settle.negotiate,
+        &mut *settle.negotiator(),
         settle.cancel,
         &|index| settle.checkpoint(index),
     )

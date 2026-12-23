@@ -106,6 +106,7 @@ impl ModelSystem<'_> {
         clause: &ClauseInfo,
         ctx: &mut EvalContext<'_>,
     ) -> Result<ConstraintValue, ExpansionStop> {
+        self.check_package_context_population_bound(state, clause, ctx)?;
         let walk = walk_of(self, state, None, ctx)?;
         let mut order: Vec<usize> = (0..walk.rows.len()).collect();
         order.sort_by(|left, right| walk.rows[*left].reference.cmp(&walk.rows[*right].reference));
@@ -131,6 +132,7 @@ impl ModelSystem<'_> {
                     &clause.qualified,
                     &observations,
                     self.types,
+                    self.worker_request.input.session_limits,
                     &mut walk.ctx(),
                 )
                 .map_err(|_| stop(BROKEN))?;
@@ -181,6 +183,96 @@ impl ModelSystem<'_> {
         } else {
             ConstraintValue::Holds
         })
+    }
+
+    /// A constraint's context population is present in the checked census,
+    /// even when the condition never reads that population. Its authored
+    /// maximum therefore has to be enforced by the package route before the
+    /// condition is evaluated. The separate clause population-bound table is
+    /// intentionally limited to populations the condition reads.
+    fn check_package_context_population_bound(
+        &self,
+        state: &ModelSimState,
+        clause: &ClauseInfo,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(), ExpansionStop> {
+        let Some(owner) = self.original_package_owner else {
+            return Ok(());
+        };
+        let package = owner.package();
+        let Some(checked) = package.package().checked_term_data() else {
+            return Ok(());
+        };
+        let Some(entry) = self
+            .input
+            .state_clauses
+            .iter()
+            .find(|entry| entry.identity == clause.identity)
+        else {
+            return Err(stop(BROKEN));
+        };
+        let mut census = None;
+        for row in &checked.clause_population_domains {
+            if row.occurrence.role != filament_contract_model::CheckedOccurrenceRole::Claim
+                || row.occurrence.ordinal != entry.claim.ordinal()
+            {
+                continue;
+            }
+            let key = package
+                .node_key(&row.clause, ctx.bounds(), ctx.builder())
+                .map_err(stopped)?;
+            if key.as_ref() == Some(&clause.identity) {
+                census = Some(row);
+                break;
+            }
+        }
+        let Some(census) = census else {
+            return Ok(());
+        };
+
+        for population in &self.populations {
+            let mut covers_context = false;
+            for member in &population.member_types {
+                let Some(member) = self.model.type_identity(member) else {
+                    continue;
+                };
+                if member == clause.context
+                    || self
+                        .types
+                        .conforms(&clause.context, &member, ctx.bounds(), ctx.builder())?
+                {
+                    covers_context = true;
+                    break;
+                }
+            }
+            if !covers_context {
+                continue;
+            }
+            let Some(domain) = census.domains.iter().find(|domain| {
+                domain.model.as_ref() == population.key.package
+                    && domain.population.as_ref() == population.key.node
+            }) else {
+                continue;
+            };
+            let Some(maximum) = domain.maximum.as_deref() else {
+                continue;
+            };
+            let Some(maximum) = maximum.parse::<u64>().ok() else {
+                return Err(stop(BROKEN));
+            };
+            let count = state
+                .state()
+                .populations
+                .get(&population.key)
+                .map_or(0, |objects| objects.len());
+            if u64::try_from(count).unwrap_or(u64::MAX) > maximum {
+                return Err(stop(filament_semantic_value::catalog::CatalogCode::new(
+                    "cardinality_out_of_bound",
+                    "above-maximum",
+                )));
+            }
+        }
+        Ok(())
     }
 }
 

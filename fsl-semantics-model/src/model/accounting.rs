@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! `ModelNormalizationLimitsV1`: exact `u64` limits, named ordered charge
-//! points and the exact incomplete record for FR-150 normalization.
-//!
-//! Mirrors `crate::value::accounting`'s `Meter`/`ChargePoint`/`NormalizationIncomplete`
-//! shape (same atomic-first-denial semantics), over this rung's own,
-//! independent counter set — `ScalarLimitsV1` is A03's complete-value meter
-//! and is not reused here, per `value-accounting.md`: "These counters are
-//! independent of `ScalarLimitsV1`."
+//! `ModelNormalizationLimitsV1`: size and discrete visit limits, and the
+//! incomplete record for FR-150 normalization. These bounds belong to model
+//! normalization and are independent of the kernel's value limits.
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, Stop};
 
 /// `ModelNormalizationLimitsV1`. Every member is required; zero is a real
 /// limit and never means unlimited.
@@ -23,7 +18,7 @@ pub struct ModelNormalizationLimits {
     /// High-water count of dispatch candidates.
     pub dispatch_candidates: u64,
     /// Cumulative work units.
-    pub work_units: u64,
+    pub steps: u64,
     /// Ceiling on the `supertypes` edges one walk follows, charged before
     /// each edge is followed: one conformance walk (FR-082), or
     /// normalization's one pass over the direct supertype edges, each counted
@@ -33,7 +28,7 @@ pub struct ModelNormalizationLimits {
     /// each walk starts a fresh count. A target or ancestor `n` edges up a
     /// chain is reached at `ancestor_steps == n`. Applies to normalization
     /// and to every conformance, dispatch-applicability, dominance and
-    /// systems-flow check that owns a `NormalizationMeter`. Reaching it refuses
+    /// systems-flow check that owns a `NormalizationSteps`. Reaching it refuses
     /// `ModelRefusalCause::AncestorSteps` naming this bound.
     pub ancestor_steps: u64,
     /// Ceiling on the `redefines` edges one dispatch-family link follows,
@@ -62,7 +57,7 @@ impl Default for ModelNormalizationLimits {
             derivation_facts: 1_600_000,
             effective_declarations: 1_600_000,
             dispatch_candidates: 1_600_000,
-            work_units: 16_777_216,
+            steps: 16_777_216,
             ancestor_steps: filament_semantic_value::declaration::DEFAULT_ANCESTOR_STEPS,
             family_steps: 16_777_216,
             intake: fsl_foundation::IntakeLimits::default(),
@@ -79,7 +74,7 @@ impl ModelNormalizationLimits {
         derivation_facts: u64::MAX,
         effective_declarations: u64::MAX,
         dispatch_candidates: u64::MAX,
-        work_units: u64::MAX,
+        steps: u64::MAX,
         ancestor_steps: u64::MAX,
         family_steps: u64::MAX,
         intake: fsl_foundation::IntakeLimits {
@@ -120,10 +115,10 @@ impl ModelNormalizationLimits {
         self
     }
 
-    /// These limits with `work_units` set (`model.work_units`).
+    /// These limits with `steps` set (`model.steps`).
     #[must_use]
-    pub const fn with_work_units(mut self, bound: u64) -> Self {
-        self.work_units = bound;
+    pub const fn with_steps(mut self, bound: u64) -> Self {
+        self.steps = bound;
         self
     }
 
@@ -151,7 +146,7 @@ impl NormalizationLimitKind {
             Self::DerivationFacts => Setting::ModelDerivationFacts,
             Self::EffectiveDeclarations => Setting::ModelEffectiveDeclarations,
             Self::DispatchCandidates => Setting::ModelDispatchCandidates,
-            Self::WorkUnits => Setting::ModelWorkUnits,
+            Self::Steps => Setting::ModelSteps,
             Self::AncestorSteps => Setting::ModelAncestorSteps,
             Self::FamilySteps => Setting::ModelFamilySteps,
         }
@@ -170,7 +165,7 @@ impl fsl_foundation::SettingLimits for ModelNormalizationLimits {
                 self.effective_declarations,
             ),
             (Setting::ModelDispatchCandidates, self.dispatch_candidates),
-            (Setting::ModelWorkUnits, self.work_units),
+            (Setting::ModelSteps, self.steps),
             (Setting::ModelAncestorSteps, self.ancestor_steps),
             (Setting::ModelFamilySteps, self.family_steps),
             (Setting::IntakeInputBytes, self.intake.input_bytes),
@@ -188,7 +183,7 @@ impl fsl_foundation::SettingLimits for ModelNormalizationLimits {
             Setting::ModelDerivationFacts => self.derivation_facts = bound,
             Setting::ModelEffectiveDeclarations => self.effective_declarations = bound,
             Setting::ModelDispatchCandidates => self.dispatch_candidates = bound,
-            Setting::ModelWorkUnits => self.work_units = bound,
+            Setting::ModelSteps => self.steps = bound,
             Setting::ModelAncestorSteps => self.ancestor_steps = bound,
             Setting::ModelFamilySteps => self.family_steps = bound,
             Setting::IntakeInputBytes | Setting::ModelSequenceMaximum => {
@@ -211,8 +206,8 @@ pub enum NormalizationLimitKind {
     EffectiveDeclarations,
     /// `dispatch_candidates`.
     DispatchCandidates,
-    /// `work_units`.
-    WorkUnits,
+    /// `steps`.
+    Steps,
     /// Per-walk `ancestor_steps`; this is not a retained meter counter.
     AncestorSteps,
     /// Per-link `family_steps`; this is not a retained meter counter.
@@ -226,7 +221,7 @@ impl NormalizationLimitKind {
         Self::DerivationFacts,
         Self::EffectiveDeclarations,
         Self::DispatchCandidates,
-        Self::WorkUnits,
+        Self::Steps,
     ];
 
     /// Normative member name.
@@ -236,7 +231,7 @@ impl NormalizationLimitKind {
             Self::DerivationFacts => "derivation_facts",
             Self::EffectiveDeclarations => "effective_declarations",
             Self::DispatchCandidates => "dispatch_candidates",
-            Self::WorkUnits => "work_units",
+            Self::Steps => "steps",
             Self::AncestorSteps => "ancestor_steps",
             Self::FamilySteps => "family_steps",
         }
@@ -254,7 +249,7 @@ impl NormalizationLimitKind {
             Self::DerivationFacts => Some(1),
             Self::EffectiveDeclarations => Some(2),
             Self::DispatchCandidates => Some(3),
-            Self::WorkUnits => Some(4),
+            Self::Steps => Some(4),
             Self::AncestorSteps => None,
             Self::FamilySteps => None,
         }
@@ -266,7 +261,7 @@ impl NormalizationLimitKind {
             Self::DerivationFacts => limits.derivation_facts,
             Self::EffectiveDeclarations => limits.effective_declarations,
             Self::DispatchCandidates => limits.dispatch_candidates,
-            Self::WorkUnits => limits.work_units,
+            Self::Steps => limits.steps,
             Self::AncestorSteps => limits.ancestor_steps,
             Self::FamilySteps => limits.family_steps,
         }
@@ -291,9 +286,9 @@ impl NormalizationLimitKind {
 /// (runtime navigation), which needs an object population this crate does
 /// not build. FR-013 adds `frame.write` and
 /// `frame.redefines-link` (`crate::model::population::decide_frame`), one
-/// `work_units` unit each.
+/// `steps` unit each.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub enum NormalizationChargePoint {
+pub enum NormalizationStage {
     /// Reference catalog row inspection and identity joins.
     ReferenceCatalog,
     /// Canonical reference result construction and encoding.
@@ -336,7 +331,7 @@ pub enum NormalizationChargePoint {
     FrameRedefinesLink,
 }
 
-impl NormalizationChargePoint {
+impl NormalizationStage {
     /// Every named point this rung charges, in first-use order.
     pub const ALL: [Self; 20] = [
         Self::ReferenceCatalog,
@@ -388,108 +383,78 @@ impl NormalizationChargePoint {
     }
 }
 
-/// The exact incomplete record: `incomplete { limit_kind, limit, consumed,
-/// next_charge, charge_point }`.
+/// A named model limit and the count needed to continue.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct NormalizationIncomplete {
+pub struct NormalizationStepLimit {
     /// First unavailable counter in `ModelNormalizationLimitsV1` field order.
     pub limit_kind: NormalizationLimitKind,
     /// That counter's configured limit.
     pub limit: u64,
-    /// That counter's consumed value before the denied charge.
-    pub consumed: u64,
-    /// The denied amount.
-    pub next_charge: u64,
-    /// The named point whose charge was denied.
-    pub charge_point: NormalizationChargePoint,
+    /// The size or visit count needed to continue.
+    pub actual: u128,
 }
 
-impl NormalizationIncomplete {
-    /// This stop as the caller-budget denial FR-255 Behavior 1 describes
-    /// (`resource_exhausted`/`insufficient-next-charge`): the counter's
-    /// setting, effective limit, prior usage, the denied amount and the
-    /// charge point.
+impl NormalizationStepLimit {
+    /// The named bound and the size or visit count that did not fit.
     pub fn denial(&self) -> fsl_foundation::diagnostic::BudgetDenial {
-        fsl_foundation::diagnostic::BudgetDenial::charge(
+        fsl_foundation::diagnostic::BudgetDenial::size(
             self.limit_kind.setting(),
             self.limit,
-            fsl_foundation::diagnostic::DeniedCharge {
-                owner: MODEL_NORMALIZATION_OWNER,
-                limit_kind: self.limit_kind.as_str(),
-                charge_point: self.charge_point.as_str(),
-                consumed: self.consumed,
-                next_charge: self.next_charge,
-            },
+            self.actual,
         )
     }
 }
 
-/// The owner of a `ModelNormalizationLimitsV1` charge: model normalization,
-/// and the conformance and dispatch walks that share its meter.
-pub const MODEL_NORMALIZATION_OWNER: fsl_foundation::diagnostic::BudgetOwner =
-    fsl_foundation::diagnostic::BudgetOwner {
-        stage: "model-normalization",
-        accounting_contract: "ModelNormalizationLimitsV1",
-    };
-
-/// One exact `{ counter: amount }` charge vector: `work_units` plus at most
-/// one sized counter, since no model charge point sizes more than one.
-/// Fixed-size, so building and admitting a charge allocates nothing.
-pub(super) struct Charge {
-    point: NormalizationChargePoint,
-    size: Option<(NormalizationLimitKind, u64)>,
-    work_units: u64,
+/// The reason a model visit could not proceed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NormalizationVisitFailure {
+    /// A named model bound was reached.
+    Limit(NormalizationStepLimit),
+    /// The caller's cancellation was observed at this visit.
+    Stopped(Stop),
 }
 
-impl Charge {
-    pub(super) fn new(point: NormalizationChargePoint) -> Self {
+/// One discrete model visit, optionally sizing one model-owned bound.
+pub(super) struct StepVisit {
+    stage: NormalizationStage,
+    size: Option<(NormalizationLimitKind, u64)>,
+    steps: u64,
+}
+
+impl StepVisit {
+    pub(super) fn new(stage: NormalizationStage) -> Self {
         Self {
-            point,
+            stage,
             size: None,
-            work_units: 1,
+            steps: 1,
         }
     }
 
-    /// The one counter this charge sizes, and the amount.
+    /// The one model-owned bound this visit sizes, and the amount.
     pub(super) fn size(mut self, kind: NormalizationLimitKind, amount: u64) -> Self {
         self.size = Some((kind, amount));
         self
     }
 
-    /// A `work_units` addition other than the default one.
-    pub(super) fn work(mut self, amount: u64) -> Self {
-        self.work_units = amount;
+    /// A discrete visit count other than one.
+    pub(super) fn steps(mut self, amount: u64) -> Self {
+        self.steps = amount;
         self
     }
 }
 
-/// A per-normalization-run scalar meter.
-///
-/// **A count, not a log, as for the kernel meter.** A
-/// production meter holds only fixed-size counters: the limits, the six
-/// consumed values and the number of admitted charges. The counters own no
-/// heap memory, so the meter that bounds normalization's work does not
-/// itself grow with that work; the const assertion below holds that in every
-/// production build. The meter also shares the caller's
-/// [`Cancel`] handle, which is a reference count and not per-charge state.
-/// The ordered charge log (`NormalizationMeter::admitted_charges`) exists only under
-/// the `test-support` feature, which only a dev-dependency may enable.
+/// Per-run discrete step limits and counters for model normalization.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NormalizationMeter {
+pub struct NormalizationSteps {
     counters: Counters,
     cancel: Option<Cancel>,
-    /// The cause a charge was denied with, when the polled handle denied it.
-    cancelled: Option<CancelCause>,
-    #[cfg(feature = "test-support")]
-    admitted: Vec<NormalizationChargePoint>,
 }
 
-/// The fixed-size state a [`NormalizationMeter`] charges against.
+/// The fixed-size state a [`NormalizationSteps`] enforces.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Counters {
     limits: ModelNormalizationLimits,
     consumed: [u64; 5],
-    admissions: u64,
 }
 
 // The counters own no heap memory. A type with no drop glue holds no
@@ -497,25 +462,19 @@ struct Counters {
 // build rather than a test.
 const _: () = assert!(!std::mem::needs_drop::<Counters>());
 
-impl NormalizationMeter {
-    /// A fresh meter with nothing consumed.
+impl NormalizationSteps {
+    /// A fresh counter set with nothing consumed.
     pub fn new(limits: ModelNormalizationLimits) -> Self {
         Self {
             counters: Counters {
                 limits,
                 consumed: [0; 5],
-                admissions: 0,
             },
             cancel: None,
-            cancelled: None,
-            #[cfg(feature = "test-support")]
-            admitted: Vec::new(),
         }
     }
 
-    /// This meter, polling `cancel` at every charge (FR-276): a cancelled
-    /// handle denies the charge, and the denial is no limit: the caller reads
-    /// the observed cause from [`Self::cancelled`] and reports it as the stop.
+    /// Poll this counter's cancel handle at each discrete visit.
     #[must_use]
     pub fn with_cancel(mut self, cancel: Cancel) -> Self {
         self.cancel = Some(cancel);
@@ -527,64 +486,49 @@ impl NormalizationMeter {
         &self.counters.limits
     }
 
-    /// The cause a charge was denied with, when the polled handle denied it:
-    /// that denial is the cancellation, not an exhausted work bound, and the
-    /// owner reports this cause as the stop (R8). `None` while every denial so
-    /// far was a bound.
-    #[must_use]
-    pub fn cancelled(&self) -> Option<CancelCause> {
-        self.cancelled
-    }
-
     /// Consumed value of one retained counter. `AncestorSteps` belongs to
-    /// a walk, so the operation meter retains no consumption for it.
+    /// a walk, so the operation counter retains no consumption for it.
     pub fn consumed(&self, kind: NormalizationLimitKind) -> u64 {
         kind.index()
             .map_or(0, |index| self.counters.consumed[index])
     }
 
-    /// How many charges this meter has admitted.
-    pub fn admission_count(&self) -> u64 {
-        self.counters.admissions
+    /// Number of discrete model steps visited so far.
+    pub fn step_count(&self) -> u64 {
+        self.consumed(NormalizationLimitKind::Steps)
     }
 
-    /// Every admitted charge point in admission order. Test-only: a
-    /// production meter keeps [`Self::admission_count`], not a log.
-    #[cfg(feature = "test-support")]
-    pub fn admitted_charges(&self) -> &[NormalizationChargePoint] {
-        &self.admitted
-    }
-
-    fn incomplete(
+    fn limit_stop(
         &self,
         kind: NormalizationLimitKind,
         next: u64,
-        point: NormalizationChargePoint,
-    ) -> NormalizationIncomplete {
-        NormalizationIncomplete {
+        _point: NormalizationStage,
+    ) -> NormalizationStepLimit {
+        NormalizationStepLimit {
             limit_kind: kind,
             limit: kind.limit(&self.counters.limits),
-            consumed: self.consumed(kind),
-            next_charge: next,
-            charge_point: point,
+            actual: if kind.is_cumulative() {
+                u128::from(self.consumed(kind)) + u128::from(next)
+            } else {
+                u128::from(next)
+            },
         }
     }
 
-    /// Atomically admit `charge` or return the first unavailable counter in
+    /// Record a discrete visit or return the first unavailable counter in
     /// `ModelNormalizationLimitsV1` field order. Every counter's resulting
     /// value is computed before any counter is mutated, so a denial leaves
     /// every counter exactly as it was.
-    pub(super) fn charge(&mut self, charge: Charge) -> Result<(), NormalizationIncomplete> {
-        let point = charge.point;
-        if self.cancel.as_ref().is_some_and(Cancel::poll) {
-            self.cancelled = self.cancel.as_ref().and_then(Cancel::tripped);
-            return Err(self.incomplete(
-                NormalizationLimitKind::WorkUnits,
-                charge.work_units,
-                point,
-            ));
+    pub(super) fn visit(&mut self, visit: StepVisit) -> Result<(), NormalizationVisitFailure> {
+        let stage = visit.stage;
+        if let Some(cancel) = &self.cancel {
+            if cancel.poll() {
+                if let Some(cause) = cancel.cause() {
+                    return Err(NormalizationVisitFailure::Stopped(Stop::Cancelled { cause }));
+                }
+            }
         }
-        let sized = match charge.size {
+        let sized = match visit.size {
             None => None,
             Some((kind, amount)) => {
                 let candidate = if kind.is_cumulative() {
@@ -596,21 +540,25 @@ impl NormalizationMeter {
                     Some(value) if value <= kind.limit(&self.counters.limits) => {
                         Some((kind, value))
                     }
-                    _ => return Err(self.incomplete(kind, amount, point)),
+                    _ => {
+                        return Err(NormalizationVisitFailure::Limit(self.limit_stop(
+                            kind, amount, stage,
+                        )))
+                    }
                 }
             }
         };
         let work_total = match self
-            .consumed(NormalizationLimitKind::WorkUnits)
-            .checked_add(charge.work_units)
+            .consumed(NormalizationLimitKind::Steps)
+            .checked_add(visit.steps)
         {
-            Some(total) if total <= self.counters.limits.work_units => total,
+            Some(total) if total <= self.counters.limits.steps => total,
             _ => {
-                return Err(self.incomplete(
-                    NormalizationLimitKind::WorkUnits,
-                    charge.work_units,
-                    point,
-                ))
+                return Err(NormalizationVisitFailure::Limit(self.limit_stop(
+                    NormalizationLimitKind::Steps,
+                    visit.steps,
+                    stage,
+                )))
             }
         };
         if let Some((kind, value)) = sized {
@@ -619,112 +567,78 @@ impl NormalizationMeter {
             }
         }
         self.counters.consumed[4] = work_total;
-        self.counters.admissions = self.counters.admissions.saturating_add(1);
-        #[cfg(feature = "test-support")]
-        self.admitted.push(point);
         Ok(())
     }
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
+    use filament_exact::CancelCause;
     use ix_trace_rs::trace;
 
     use super::*;
 
-    /// A production `NormalizationMeter` and `Charge` have no drop glue, so
-    /// they own no `Vec`, `Box` or `String`: the meter holds no per-charge
-    /// state however many charges it admits, and its admission count still
-    /// counts every one. Built only without `test-support` (`cargo test -p
-    /// fsl-semantics`, which `make ci` runs): with it, the meter keeps its
-    /// ordered charge log, which allocates.
-    #[cfg(not(feature = "test-support"))]
+    /// A denied visit leaves the named size bounds as they were.
     #[trace("TC-434")]
     #[test]
-    fn a_production_meter_owns_no_heap_memory_and_counts_every_charge() {
-        assert!(!std::mem::needs_drop::<Counters>());
-        assert!(!std::mem::needs_drop::<Charge>());
-        let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
-        let mut admitted = 0_u64;
-        for target in [1_u64, 1_000, 100_000] {
-            while admitted < target {
-                admitted += 1;
-                meter
-                    .charge(
-                        Charge::new(NormalizationChargePoint::NormalizeFact)
-                            .size(NormalizationLimitKind::DerivationFacts, admitted),
-                    )
-                    .expect("an unlimited meter admits every charge");
-            }
-            assert_eq!(meter.admission_count(), target);
-            assert_eq!(
-                meter.consumed(NormalizationLimitKind::DerivationFacts),
-                target
-            );
-        }
-    }
-
-    /// A denied charge leaves every counter and the admission count as they
-    /// were.
-    #[trace("TC-434")]
-    #[test]
-    fn a_denied_charge_changes_nothing() {
-        let mut meter = NormalizationMeter::new(ModelNormalizationLimits {
+    fn a_denied_visit_changes_nothing() {
+        let mut meter = NormalizationSteps::new(ModelNormalizationLimits {
             effective_declarations: 10,
             ..ModelNormalizationLimits::UNLIMITED
         });
         meter
-            .charge(
-                Charge::new(NormalizationChargePoint::NormalizeDeclaration)
+            .visit(
+                StepVisit::new(NormalizationStage::NormalizeDeclaration)
                     .size(NormalizationLimitKind::EffectiveDeclarations, 6),
             )
             .expect("6 of 10 declarations is admitted");
         let denied = meter
-            .charge(
-                Charge::new(NormalizationChargePoint::NormalizeDeclaration)
+            .visit(
+                StepVisit::new(NormalizationStage::NormalizeDeclaration)
                     .size(NormalizationLimitKind::EffectiveDeclarations, 11),
             )
             .expect_err("11 of 10 declarations is denied");
         assert_eq!(
             denied,
-            NormalizationIncomplete {
+            NormalizationVisitFailure::Limit(NormalizationStepLimit {
                 limit_kind: NormalizationLimitKind::EffectiveDeclarations,
                 limit: 10,
-                consumed: 6,
-                next_charge: 11,
-                charge_point: NormalizationChargePoint::NormalizeDeclaration,
-            }
+                actual: 11,
+            })
         );
         assert_eq!(
             meter.consumed(NormalizationLimitKind::EffectiveDeclarations),
             6
         );
-        assert_eq!(meter.consumed(NormalizationLimitKind::WorkUnits), 1);
-        assert_eq!(meter.admission_count(), 1);
     }
 
-    /// A charge denied by the polled handle records the handle's cause, and a
-    /// denial by a bound records none (R8).
+    /// Cancellation preserves the observed cause, distinct from a bound (R8).
     #[test]
-    fn a_cancelled_charge_names_the_cancel_cause_and_a_bound_denial_none() {
+    fn a_cancelled_visit_returns_the_observed_cause() {
         let cancel = Cancel::new();
-        let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED)
+        let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED)
             .with_cancel(cancel.clone());
         meter
-            .charge(Charge::new(NormalizationChargePoint::ConformanceAxis))
+            .visit(StepVisit::new(NormalizationStage::ConformanceAxis))
             .expect("a live handle admits the charge");
-        assert_eq!(meter.cancelled(), None);
         cancel.cancel(CancelCause::Deadline);
-        meter
-            .charge(Charge::new(NormalizationChargePoint::ConformanceAxis))
-            .expect_err("a cancelled handle denies the charge");
-        assert_eq!(meter.cancelled(), Some(CancelCause::Deadline));
+        assert_eq!(
+            meter.visit(StepVisit::new(NormalizationStage::ConformanceAxis)),
+            Err(NormalizationVisitFailure::Stopped(Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            }))
+        );
+        assert_eq!(meter.step_count(), 1);
 
         let mut bounded =
-            NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED.with_work_units(0));
-        bounded
-            .charge(Charge::new(NormalizationChargePoint::ConformanceAxis))
-            .expect_err("a spent bound denies the charge");
-        assert_eq!(bounded.cancelled(), None);
+            NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED.with_steps(0));
+        assert_eq!(
+            bounded.visit(StepVisit::new(NormalizationStage::ConformanceAxis)),
+            Err(NormalizationVisitFailure::Limit(NormalizationStepLimit {
+                limit_kind: NormalizationLimitKind::Steps,
+                limit: 0,
+                actual: 1,
+            }))
+        );
     }
 }

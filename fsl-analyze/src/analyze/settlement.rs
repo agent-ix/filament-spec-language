@@ -47,7 +47,7 @@ pub(crate) fn settle_product_refusal(
             return Ok(settle_exact_prob_build_issue(
                 ExactProbBuildIssue::NotMarkov(cause),
                 subject,
-                item.ctx().route(),
+                item.route(),
             )
             .map_err(|issue| ProductRefusal::BuildIssue(Box::new(issue)))?
             .with_backend_transition(*output));
@@ -163,7 +163,7 @@ pub(crate) fn settle_product_refusal(
         }
         request @ ProductRefusal::Stopped(ProductStop::Record(_)) => return Err(request),
     };
-    settle_exact_prob_build_issue(issue, subject, item.ctx().route())
+    settle_exact_prob_build_issue(issue, subject, item.route())
         .map_err(|issue| ProductRefusal::BuildIssue(Box::new(issue)))
 }
 

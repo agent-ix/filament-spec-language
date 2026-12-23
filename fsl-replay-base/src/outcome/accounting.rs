@@ -1191,7 +1191,7 @@ mod tests {
     #[trace("FR-621-AC-37", "FR-621-AC-38")]
     #[test]
     fn strict_accounting_rejects_wrong_identity_and_disposition_metadata() {
-        let record = Record::read_native(json!({"request_index":3,"settled_by":"result","limits":{"max_task_product_work":7},"reached":["max_task_product_work"]})).expect("actual limit vocabulary");
+        let record = Record::read_native(json!({"request_index":3,"settled_by":"result","limits":{},"reached":[]})).expect("actual limit vocabulary");
         assert!(record
             .validate_identity(RequestIndex::new(3), AccountingSettlement::Result)
             .is_ok());

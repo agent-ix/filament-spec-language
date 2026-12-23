@@ -23,7 +23,7 @@ impl BarePackage<'_> {
     ) -> Result<Option<&CheckedNodeId>, ImportedClauseFailure> {
         self.witness()?;
         for node in &self.package().resolved_graph().nodes {
-            preparation.work(1)?;
+            preparation.poll()?;
             if !matches!(node.body, CheckedTerm::OperationAnchorBody(_)) {
                 continue;
             }
@@ -35,16 +35,12 @@ impl BarePackage<'_> {
             let Some((context, name)) = anchor else {
                 continue;
             };
-            preparation.work((operation.len().min(name.len()) as u128) + 1)?;
+            preparation.poll()?;
             if name != operation {
                 continue;
             }
             if let Some((package, original)) = self.model_context_owner(context, preparation)? {
-                preparation.work(
-                    (package.len().min(declaring.package.len()) as u128)
-                        + (original.len().min(declaring.node.len()) as u128)
-                        + 1,
-                )?;
+                preparation.poll()?;
                 if package == declaring.package && original == declaring.node {
                     if !matches!(
                         self.package().node_kind(context),
@@ -70,7 +66,7 @@ impl BarePackage<'_> {
         preparation: &mut InputPreparation<'_>,
     ) -> Result<Option<(&str, &str)>, ImportedClauseFailure> {
         for node in &self.package().resolved_graph().nodes {
-            preparation.work(1)?;
+            preparation.poll()?;
             if compare_node_ids_native(&node.node_id, context, preparation)
                 .map_err(InputPreparationFailure::from)?
                 .is_eq()

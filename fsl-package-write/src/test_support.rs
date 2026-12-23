@@ -39,16 +39,6 @@ pub fn selected_ir_model_enum_shape_rows(
     crate::read::selected_rows::selected_ir_model_enum_shape_rows(emission, &mut ledger)
 }
 
-/// Convert one selected collection row for an integration-test assertion.
-pub fn selected_source_collection_row_to_ir(
-    row: &fsl_package_base::SelectedSourceCollectionRow,
-    bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
-    locus: filament_contract_model::NativeJoinLocus,
-) -> Result<filament_contract_model::SelectedSourceCollectionRow, crate::NativeRowError> {
-    fsl_package_base::selected_source_collection_row_to_ir(row, bounds, storage, locus)
-}
-
 /// One explicit observer supplied for one emission. Production entrypoints
 /// use a no-op observer; test-support callers own accumulated state.
 #[allow(missing_docs)]
@@ -87,9 +77,9 @@ pub enum S4Phase {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct WriteIndexDiagnostics {
     /// Linear mapping build, one-pass slot visits/lookups and sidecars.
-    pub linear_work_units: usize,
+    pub linear_steps: usize,
     /// Slot visits and path allowances for repeated replacement scans.
-    pub repeated_scan_work_units: usize,
+    pub repeated_scan_steps: usize,
     /// ID slots visited by one pass over document nodes.
     pub one_pass_id_slots: usize,
     /// Number of structural ID rewrites collected.
@@ -102,9 +92,9 @@ pub struct WriteIndexDiagnostics {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DocumentNodeDiagnostics {
     /// Linear slot visits, path inspections, and operand-row lookups.
-    pub linear_work_units: usize,
+    pub linear_steps: usize,
     /// Slot visits and path allowances for repeated replacement scans.
-    pub repeated_scan_work_units: usize,
+    pub repeated_scan_steps: usize,
     /// ID slots visited by one pass over document nodes.
     pub one_pass_id_slots: usize,
     /// Number of structural ID replacements collected.

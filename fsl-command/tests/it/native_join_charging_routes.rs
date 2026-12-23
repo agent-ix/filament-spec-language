@@ -95,7 +95,7 @@ fn admit(request: &Path, bound: u64) -> Result<usize, Box<command::RunError>> {
         request,
         command::RunLimits::default(),
         &caller,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         Vec::new(),
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),

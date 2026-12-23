@@ -189,8 +189,7 @@ pub fn with_model_output_context<T>(
         }
     };
     let codec = super::ReferenceCodec::new(&catalog, system)?;
-    let resources = crate::reference_budget::ReferenceResources::new(bounds, storage)
-        .charging(crate::reference_budget::NormalizationReferenceBudget::snapshot(&catalog));
+    let resources = crate::reference_budget::ReferenceResources::new(bounds, storage);
     let mut scope = codec.scope(
         resources,
         usize::MAX,

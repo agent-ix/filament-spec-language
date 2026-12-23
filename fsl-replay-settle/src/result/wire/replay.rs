@@ -164,7 +164,7 @@ enum SuppliedCauseWire {
         limit_kind: &'static str,
         field: &'static str,
         limit: String,
-        next_charge: String,
+        next_steps: String,
         counter: CounterWire,
         #[serde(skip_serializing_if = "Option::is_none")]
         operand: Option<&'static str>,
@@ -235,7 +235,7 @@ impl From<&SuppliedStop> for SuppliedWire {
                 limit_kind: limit.field(),
                 field: limit.field(),
                 limit: limit.limit.to_string(),
-                next_charge: limit.next_charge.to_string(),
+                next_steps: limit.next_charge.to_string(),
                 counter: match limit.counter {
                     AttemptedCount::Count(count) => CounterWire::Count(count.to_string()),
                     AttemptedCount::Overflow => CounterWire::Overflow { overflow: true },
@@ -525,7 +525,7 @@ mod tests {
             if kind == "limit" {
                 assert_eq!(supplied["cause"]["counter"], json!({"overflow":true}));
                 assert_eq!(supplied["cause"]["limit"], "17");
-                assert_eq!(supplied["cause"]["next_charge"], "1");
+                assert_eq!(supplied["cause"]["next_steps"], "1");
             } else {
                 assert_eq!(supplied["cause"]["native"]["stage"], "conversion");
                 assert_eq!(

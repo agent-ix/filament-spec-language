@@ -268,10 +268,6 @@ pub enum EmitRefusal {
         limit: fsl_foundation::diagnostic::LimitExceeded,
         /// The exact nonowning producer position of the first unpaid operation.
         locus: fsl_semantics::check::SourceUseLocus,
-        /// Original first unpaid amount; its resource is named by `limit`.
-        native_amount: u128,
-        /// Original native AuthorityRow operation, including a retained denial.
-        native_form: &'static str,
     },
     /// A paid producer reservation could not allocate its requested bytes.
     #[error("use-location allocation of {requested} bytes failed at {locus:?}")]
@@ -1152,40 +1148,6 @@ pub struct IdentityRowSelection {
 }
 
 impl EmitRefusal {
-    /// The original consuming-use owner charge and native nonowning locus.
-    #[implements("FR-531-AC-68")]
-    pub fn native_use_charge(
-        &self,
-    ) -> Option<(
-        crate::NativeDeniedCharge,
-        filament_contract_model::NativeJoinLocus,
-    )> {
-        let Self::UseLocationLimit {
-            limit,
-            native_amount,
-            native_form,
-            ..
-        } = self
-        else {
-            return None;
-        };
-        let kind = match limit.setting() {
-            fsl_foundation::Setting::EmitUseLocationWorkUnits => crate::NativeChargeKind::Work,
-            fsl_foundation::Setting::EmitUseLocationStorage => crate::NativeChargeKind::Storage,
-            _ => return None,
-        };
-        Some((
-            crate::NativeDeniedCharge {
-                kind,
-                amount: *native_amount,
-            },
-            filament_contract_model::NativeJoinLocus {
-                source: filament_contract_model::NativeJoinLocusSource::AuthorityRow,
-                form: native_form,
-            },
-        ))
-    }
-
     /// The original caller ceiling reached by this emission operation.
     pub fn limit(&self) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
         match self {
@@ -1938,20 +1900,27 @@ impl Emission {
         &self.equality_fact_witness_rows
     }
 
-    /// Validates the operation-member rows against this emission's admitted IR
-    /// package, returning a typed refusal for any absent or mismatched row.
+    /// Validates this emission's operation-member rows against its admitted IR
+    /// package under the caller's bounds and storage owner.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed refusal for an absent or mismatched row, or propagates
+    /// the caller's original kernel stop.
     pub fn selected_operation_members<'a>(
         &'a self,
         package: &'a filament_contract_model::CheckedPackageV2,
-        work_limit: u64,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
-        filament_contract_model::SelectedOperationMembers<'a>,
-        filament_contract_model::SelectedOperationMemberError,
+        filament_contract_model::SelectedOperationMembersBounded<'a>,
+        filament_contract_model::SelectedOperationMemberBoundedError,
     > {
-        filament_contract_model::SelectedOperationMembers::from_stage_rows(
+        filament_contract_model::SelectedOperationMembers::from_stage_rows_bounded(
             package,
-            self.selected_operation_member_rows.clone(),
-            work_limit,
+            self.selected_operation_member_rows.iter().cloned(),
+            bounds,
+            storage,
         )
     }
 

@@ -524,6 +524,7 @@ fn padding_edges_are_charged_against_the_edge_limit() {
 
 /// The independent checker stops at its finite edge ceiling on a genuine
 /// liveness product and preserves an expired caller deadline.
+#[trace("FR-245-AC-8")]
 #[test]
 fn the_liveness_checker_enforces_its_own_edge_limit_and_deadline() {
     use filament_exact::CancelCause;
@@ -572,12 +573,15 @@ fn the_liveness_checker_enforces_its_own_edge_limit_and_deadline() {
 
     let fixture = FixtureContext::new().with_deadline();
     let deadline = fixture.bounds().cancel();
-    assert!(matches!(
-        check(enough, deadline),
-        ZoneCertificateVerdict::Stopped(IncompleteCause::Cancelled {
-            source: CancelCause::Deadline
-        })
-    ));
+    let expired = check(enough, deadline);
+    assert!(
+        matches!(
+            &expired,
+            ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
+        ),
+        "{expired:?}"
+    );
     assert_eq!(deadline.cause(), Some(CancelCause::Deadline));
 }
 

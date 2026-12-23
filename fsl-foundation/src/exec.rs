@@ -150,6 +150,18 @@ impl<'bounds> Exec<'bounds> {
         self.finish(record)
     }
 
+    /// Build a common record for a configured route limit, preserving this
+    /// context's current position.
+    pub fn limit_exceeded(
+        &self,
+        cause: StopCause,
+        setting: &'static str,
+        bound: u64,
+        needed: StopNeeded,
+    ) -> Box<StopRecord> {
+        self.finish(StopRecord::limit(cause, setting, bound, needed))
+    }
+
     /// The common record for a kernel stop, filled with this context's
     /// position.
     ///
@@ -159,6 +171,16 @@ impl<'bounds> Exec<'bounds> {
     /// capacity failure, which have their own outcomes.
     pub fn stop_record(&self, stop: Stop) -> Result<Box<StopRecord>, NotAStop> {
         StopRecord::from_kernel(stop, self.storage.setting).map(|record| self.finish(record))
+    }
+
+    /// Record a storage stop from an independently bounded owner while
+    /// preserving this route's position.
+    pub fn stop_record_with_storage_setting(
+        &self,
+        stop: Stop,
+        setting: &'static str,
+    ) -> Result<Box<StopRecord>, NotAStop> {
+        StopRecord::from_kernel(stop, setting).map(|record| self.finish(record))
     }
 
     fn finish(&self, mut record: StopRecord) -> Box<StopRecord> {

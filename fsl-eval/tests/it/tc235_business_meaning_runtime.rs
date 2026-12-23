@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-235 runtime components and M15 context admission/evaluation vectors.
 //!
-//! The semantic binder owns K2 admission and charge assertions. These rows
-//! exercise the evaluator boundary with the same record, event and lifecycle
-//! meanings, keeping the runtime oracle independent of the binder's JSON walk.
+//! The semantic binder owns K2 admission. These rows exercise the evaluator
+//! boundary with the same record, event and lifecycle meanings, keeping the
+//! runtime oracle independent of the binder's JSON walk.
 
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
@@ -33,7 +33,7 @@ use fsl_foundation::IntakeLimits;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckCause, PackageDeclarations};
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationChargePoint};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackage;
 use fsl_semantics::model::normalize::{EffectiveView, NormalizeOutcome};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -162,55 +162,25 @@ type LifecycleFixture = (
     fsl_semantics::model::intake::ModelPackageInput,
 );
 
-/// A K2 lifecycle document with two contract clauses on `place`; each clause
-/// is a declaration and takes one `normalize.record` charge (FR-056).
+/// A K2 lifecycle document with two contract clauses on `place`.
 fn lifecycle_package(
     document: &serde_json::Value,
     body: &str,
 ) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    model_package(document, body, 25)
+    model_package(document, body)
 }
 
-/// The K2-derived `document` normalized after exactly `charges`
-/// `normalize.record` charges and checked with `body` as its unit.
+/// Normalize the K2-derived `document` and check `body` as its unit.
 pub(crate) fn model_package(
     document: &serde_json::Value,
     body: &str,
-    charges: usize,
-) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    model_package_with(document, body, Some(charges))
-}
-
-/// [`model_package`] without a pinned `normalize.record` charge count.
-pub(crate) fn model_package_unpinned(
-    document: &serde_json::Value,
-    body: &str,
-) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    model_package_with(document, body, None)
-}
-
-fn model_package_with(
-    document: &serde_json::Value,
-    body: &str,
-    charges: Option<usize>,
 ) -> Result<LifecycleFixture, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let (domain, packages) = read_k2(document);
-    let (outcome, meter) =
-        kernel::normalize_with_meter(&domain, ModelNormalizationLimits::default());
+    let (outcome, _steps) =
+        kernel::normalize_with_steps(&domain, ModelNormalizationLimits::default());
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("M15 K2 normalization must admit: {outcome:?}");
     };
-    if let Some(charges) = charges {
-        assert_eq!(
-            meter
-                .admitted_charges()
-                .iter()
-                .filter(|charge| **charge == NormalizationChargePoint::NormalizeRecord)
-                .count(),
-            charges,
-            "TC-235 normalize.record charge count"
-        );
-    }
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel M = \"test/orders\";\n{}\n",
         body,
@@ -637,7 +607,6 @@ fn tc235_m02_record_values_compare_every_field_at_runtime() {
     let (package, view, _) = model_package(
         &fixture,
         "invariant QuotedIsTotal using v on M::Order at current { self.quoted = self.total }",
-        23,
     )
     .expect("M02 checks");
 
@@ -1297,7 +1266,7 @@ fn operation_clause_refusals_are_located_by_kind_and_position() {
     );
     // Three contract clauses are declared here, one more than the two of
     // `lifecycle_document`.
-    let refusals = model_package(&document, LIFECYCLE_UNIT_CLAUSES, 26)
+    let refusals = model_package(&document, LIFECYCLE_UNIT_CLAUSES)
         .map(|_| ())
         .expect_err("the second requires reads pre");
     assert_eq!(refusals.len(), 1, "{refusals:?}");
@@ -1644,7 +1613,6 @@ fn tc235_m16_process_invariant_and_operation_clauses_evaluate_per_run() {
         "invariant NonNegativeAttempts using v on M::Fulfilment at current { self.attempts >= 0 }\n\
          pre RestartRequires using v on M::Fulfilment::restart { self.attempts < 3 }\n\
          post RestartEnsures using v on M::Fulfilment::restart { self.attempts = pre(self.attempts) + 1 }",
-        27,
     )
     .expect("M16 checks");
 
@@ -1750,7 +1718,6 @@ fn tc235_m16_run3_a_clause_set_reports_one_result_for_a_false_precondition() {
         "invariant NonNegativeAttempts using v on M::Fulfilment at current { self.attempts >= 0 }\n\
          pre RestartRequires using v on M::Fulfilment::restart { self.attempts < 3 }\n\
          post RestartEnsures using v on M::Fulfilment::restart { self.attempts = pre(self.attempts) + 1 }",
-        27,
     )
     .expect("M16 checks");
     let set = |from: i64, to: i64| {
@@ -1835,7 +1802,7 @@ fn ieee_negation_of_quiet_nan_completes_true_in_a_state_clause_set() {
         -float64(bits: 0x7ff8000000000000) != -float64(bits: 0x7ff8000000000000) \
     }";
     let (package, view, _) =
-        model_package_unpinned(&process_document(), body).expect("the IEEE state clause checks");
+        model_package(&process_document(), body).expect("the IEEE state clause checks");
     let (current, runs) = process_observation(&package, &view, "ieee-negation", &[("r1", 0)]);
     let admitted = process_observations(
         &package,
@@ -1909,7 +1876,6 @@ fn orders_fixture() -> OrdersFixture {
         "invariant Consistent using v on M::OrderLifecycle at current { not (self.placed and self.cancelled) }\n\
          pre PlaceRequires using v on M::OrderLifecycle::place { not self.placed }\n\
          post FlagsPlaced using v on M::OrderLifecycle::place { flags.placed }",
-        27,
     )
     .expect("M22 checks");
     let (pre_ref, pre_bytes) = lifecycle_observation("p1", "pre", &[(false, false)]);
@@ -2220,7 +2186,6 @@ fn items_fixture() -> OrdersFixture {
     let (package, _, packages) = model_package(
         &document,
         "pre ItemsPlaced using v on M::OrderLifecycle::place { forall(x in self.items: x.placed) }",
-        28,
     )
     .expect("the items package checks");
     let with_items = |label: &str, observation: &str, contexts: &[(bool, bool)]| {

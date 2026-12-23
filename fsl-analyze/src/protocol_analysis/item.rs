@@ -143,25 +143,6 @@ fn finite_replay_report_fault(
 fn required_preparation_refusal(error: &fsl_replay::NativeProtocolPrefixRefusal) -> Refusal {
     use super::recording::RecordingRefusal;
     use fsl_replay::NativeProtocolPrefixRefusal as Stop;
-    if let Some((setting, amount, locus)) = RecordingRefusal::native_prefix_limit(error) {
-        let mut detail = serde_json::Map::from_iter([
-            (
-                "kind".to_owned(),
-                serde_json::json!(setting.kind().catalog_cause()),
-            ),
-            ("setting".to_owned(), serde_json::json!(setting.name())),
-            ("actual".to_owned(), serde_json::json!(amount)),
-        ]);
-        if let Some(locus) = locus {
-            detail.insert("native_form".to_owned(), serde_json::json!(locus.form));
-        }
-        return Refusal::declined_with_detail(
-            fsl_replay::ProofRefusalCause::Refused,
-            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::StageLimitExceeded),
-            RecordingRefusal::native_prefix_code(error),
-            detail,
-        );
-    }
     match error {
         Stop::Stopped { stop, .. } => kernel_stop_refusal_borrowed(stop),
         Stop::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(

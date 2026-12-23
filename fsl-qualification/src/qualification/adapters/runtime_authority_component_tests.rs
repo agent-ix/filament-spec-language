@@ -26,7 +26,7 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
     let maximum = filament_observation::authority::Limits::owner_max();
     let descriptor = json!({"fixture":"plan-authority",
         "authority_limits":[maximum.max_input_bytes,maximum.max_output_bytes,maximum.max_depth,maximum.max_string_bytes,maximum.max_population_entries,maximum.max_positions,maximum.max_capture_bindings,maximum.max_required_sources,maximum.max_bundle_components,maximum.max_replacements,maximum.max_conflicts,maximum.max_lineage_children,maximum.max_visited_fields],
-        "read_limits":[67108864,1000000,10000000,10000000,10000,1000000000],
+        "read_limits":[67108864,1000000,10000000,10000000,10000],
         "order_bytes":1048576,"storage_bytes":100000000,
         "program":"monitor.native","models":["model.json"],"progress":"progress.json","events":null,
         "source":["agent-ix","monitor-root"],"checked_source":["agent-ix","monitor-root"],
@@ -78,7 +78,6 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
             edges: 10000000,
             occurrences: 10000000,
             diagnostics: 10000,
-            work: 1000000000,
         },
         order: filament_canonical::Limits::new(1048576),
     };

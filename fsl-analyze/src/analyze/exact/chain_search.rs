@@ -87,31 +87,34 @@ enum Stop {
 
 /// The step counter of the whole search, bounded by the run's `max_iterations`
 /// (`exact_prob.max_iterations`) and shared by every refinement, with the
-/// cancellation polled at every charge. Exploration charges one unit per delay
-/// tried and, for each state the grid gains, the width of the equation row that
-/// state adds to a solve; an elimination charges one unit per row a step
-/// rewrites.
+/// cancellation polled before each admission. Exploration counts the states
+/// and delays visited and the width of the equation row each new state adds.
+/// Elimination counts the rows visited in each rewrite sweep.
 ///
-/// The exploration charge is what ends a grid with no end: a loop that never
+/// The iteration limit bounds growth of the grid: a loop that never
 /// resets some clock reaches a new exact valuation on every pass, so such a
 /// grid is infinite and the state and transition ceilings alone are far past
 /// any system the elimination could solve.
-struct SearchWork<'c> {
-    spent: u64,
+struct IterationBudget<'c> {
+    visited: u64,
     limit: u64,
     cancel: &'c Cancel,
 }
 
-impl SearchWork<'_> {
-    fn charge(&mut self, units: usize) -> Result<(), Stop> {
-        // A poll is a charge the handle sees, so a cancellation is read here.
+impl IterationBudget<'_> {
+    fn poll(&self) -> Result<(), Stop> {
         if let Some(cause) = self.cancel.poll().then(|| self.cancel.cause()).flatten() {
             return Err(Stop::Cancelled(cause));
         }
-        self.spent = self
-            .spent
-            .saturating_add(u64::try_from(units).unwrap_or(u64::MAX));
-        if self.spent > self.limit {
+        Ok(())
+    }
+
+    fn visit(&mut self, count: usize) -> Result<(), Stop> {
+        self.poll()?;
+        self.visited = self
+            .visited
+            .saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
+        if self.visited > self.limit {
             return Err(Stop::Limit(
                 ModelCheckLimit::ExactProbMaxIterations,
                 self.limit,
@@ -270,13 +273,13 @@ impl Query<'_, '_, '_> {
     }
 
     /// The delays one exploration offers each state, ascending. The list's
-    /// length is charged to `work` before anything is allocated, so a horizon
+    /// length is admitted against `iterations` before anything is allocated, so a horizon
     /// too large for `exact_prob.max_iterations` (or for `i64`) stops at the
     /// limit and never builds the list.
     fn delays(
         &self,
         set: Delays,
-        work: &mut SearchWork<'_>,
+        iterations: &mut IterationBudget<'_>,
         exec: &ItemExec<'_>,
     ) -> Result<Vec<Q>, Stop> {
         let horizon = u64::try_from(self.horizon(exec)?).unwrap_or(u64::MAX);
@@ -286,9 +289,9 @@ impl Query<'_, '_, '_> {
                 .saturating_add(1),
             Delays::Boundary(_) => horizon.saturating_mul(4).saturating_add(1),
         };
-        work.charge(usize::try_from(count).unwrap_or(usize::MAX))?;
+        iterations.visit(usize::try_from(count).unwrap_or(usize::MAX))?;
         let horizon = self.horizon(exec)?;
-        let overflow = Stop::Limit(ModelCheckLimit::ExactProbMaxIterations, work.limit);
+        let overflow = Stop::Limit(ModelCheckLimit::ExactProbMaxIterations, iterations.limit);
         let mut delays = Vec::new();
         match set {
             Delays::Grid(refinement) => {
@@ -313,12 +316,12 @@ impl Query<'_, '_, '_> {
     }
 
     /// Explore the concrete timed states from the initial one with every
-    /// delay in `delays`, charging `work`.
+    /// delay in `delays`, subject to the iteration bound.
     #[implements("FR-922-AC-6")]
     fn explore(
         &self,
         delays: &[Q],
-        work: &mut SearchWork<'_>,
+        iterations: &mut IterationBudget<'_>,
         exec: &ItemExec<'_>,
     ) -> Result<Grid, Stop> {
         let mut starts = self
@@ -342,14 +345,14 @@ impl Query<'_, '_, '_> {
         let mut transitions: u64 = 0;
         let mut at = 0;
         while at < grid.states.len() {
-            work.charge(1)?;
+            iterations.visit(1)?;
             let state = grid.states[at].clone();
             let goal = self.is_goal(&state, &mut exec.ctx_mut())?;
             grid.goal.push(goal);
             let mut moves = Vec::new();
             if !goal {
                 for delay in delays {
-                    work.charge(1)?;
+                    iterations.visit(1)?;
                     let Some(delayed) = self
                         .timed
                         .delay(&state, delay, &mut exec.ctx_mut())
@@ -385,7 +388,7 @@ impl Query<'_, '_, '_> {
                                             u64::try_from(max_states).unwrap_or(u64::MAX),
                                         ));
                                     }
-                                    work.charge(grid.states.len())?;
+                                    iterations.visit(grid.states.len())?;
                                     grid.states.push(post);
                                     grid.keys.push(key.clone());
                                     index.insert(key, grid.states.len() - 1);
@@ -434,7 +437,7 @@ fn insert_delay(exec: &ItemExec<'_>, delays: &mut Vec<Q>, delay: Q) -> Result<()
 /// The states from which some policy reaches the goal with probability 1: the
 /// greatest set in which every kept state has a move that stays in the set and
 /// can leave toward the goal.
-fn almost_sure(grid: &Grid, work: &mut SearchWork<'_>) -> Result<Vec<bool>, Stop> {
+fn almost_sure(grid: &Grid, iterations: &mut IterationBudget<'_>) -> Result<Vec<bool>, Stop> {
     let count = grid.goal.len();
     let mut inside = vec![true; count];
     loop {
@@ -442,7 +445,7 @@ fn almost_sure(grid: &Grid, work: &mut SearchWork<'_>) -> Result<Vec<bool>, Stop
         loop {
             // Both loops are monotone over the grid's states, which the
             // exploration counted; each sweep only reads the cancellation.
-            work.charge(0)?;
+            iterations.poll()?;
             let mut changed = false;
             for state in 0..count {
                 if reach[state] || !inside[state] {
@@ -474,13 +477,13 @@ fn almost_sure(grid: &Grid, work: &mut SearchWork<'_>) -> Result<Vec<bool>, Stop
 fn proper_policy(
     grid: &Grid,
     inside: &[bool],
-    work: &mut SearchWork<'_>,
+    iterations: &mut IterationBudget<'_>,
 ) -> Result<Vec<Option<usize>>, Stop> {
     let count = grid.goal.len();
     let mut policy: Vec<Option<usize>> = vec![None; count];
     let mut done: Vec<bool> = grid.goal.clone();
     loop {
-        work.charge(0)?;
+        iterations.poll()?;
         let mut changed = false;
         for state in 0..count {
             if done[state] || !inside[state] {
@@ -504,24 +507,24 @@ fn proper_policy(
 
 /// The expected elapsed time of `policy` from every state of `inside`, by
 /// exact elimination; `None` when the policy is improper, and the stop of
-/// `work` when the elimination exceeds its iteration limit or is cancelled.
+/// `iterations` when the elimination exceeds its iteration limit or is cancelled.
 fn evaluate(
     grid: &Grid,
     inside: &[bool],
     policy: &[Option<usize>],
-    work: &mut SearchWork<'_>,
+    iterations: &mut IterationBudget<'_>,
     exec: &ItemExec<'_>,
 ) -> Result<Option<Vec<Option<Q>>>, Stop> {
     let unknowns: Vec<usize> = (0..grid.goal.len())
         .filter(|state| inside[*state] && !grid.goal[*state])
         .collect();
-    work.charge(unknowns.len())?;
+    iterations.visit(unknowns.len())?;
     let width = unknowns.len() + 1;
     let Some(mut rows) = equations(grid, policy, &unknowns, exec)? else {
         return Ok(None);
     };
     for at in 0..unknowns.len() {
-        work.charge(rows.len())?;
+        iterations.visit(rows.len())?;
         let Some(pivot) = (at..rows.len()).find(|row| !rows[*row][at].is_zero()) else {
             return Ok(None);
         };
@@ -616,17 +619,17 @@ fn climb(
     grid: &Grid,
     bound: &Bound,
     max_iterations: u64,
-    work: &mut SearchWork<'_>,
+    iterations: &mut IterationBudget<'_>,
     exec: &ItemExec<'_>,
 ) -> Result<Option<Vec<Option<usize>>>, Stop> {
-    let inside = almost_sure(grid, work)?;
+    let inside = almost_sure(grid, iterations)?;
     if !inside[0] {
         return Ok(None);
     }
     let maximise = matches!(bound, Bound::AtMost(_));
-    let mut policy = proper_policy(grid, &inside, work)?;
+    let mut policy = proper_policy(grid, &inside, iterations)?;
     for _ in 0..=max_iterations {
-        let Some(values) = evaluate(grid, &inside, &policy, work, exec)? else {
+        let Some(values) = evaluate(grid, &inside, &policy, iterations, exec)? else {
             return Ok(None);
         };
         if let Some(value) = values[0].as_ref() {
@@ -762,7 +765,7 @@ fn chain_of(
 fn value_of(
     grid: &Grid,
     policy: &[Option<usize>],
-    work: &mut SearchWork<'_>,
+    iterations: &mut IterationBudget<'_>,
     exec: &ItemExec<'_>,
 ) -> Result<Option<Q>, Stop> {
     let mut restricted: Vec<Option<usize>> = policy.to_vec();
@@ -787,7 +790,7 @@ fn value_of(
             restricted[state] = None;
         }
     }
-    Ok(evaluate(grid, &seen, &restricted, work, exec)?.and_then(|values| values[0].clone()))
+    Ok(evaluate(grid, &seen, &restricted, iterations, exec)?.and_then(|values| values[0].clone()))
 }
 
 /// The search's result for a stopped exploration or solve.
@@ -803,8 +806,8 @@ fn stopped(stop: Stop) -> Search {
 
 /// Search for a chain refuting the claim's bound.
 pub(super) fn search(query: &Query<'_, '_, '_>, exec: &ItemExec<'_>) -> Search {
-    let mut work = SearchWork {
-        spent: 0,
+    let mut iterations = IterationBudget {
+        visited: 0,
         limit: query.limits.max_iterations,
         cancel: query.cancel,
     };
@@ -817,11 +820,11 @@ pub(super) fn search(query: &Query<'_, '_, '_>, exec: &ItemExec<'_>) -> Search {
                 .map(|offset| Delays::Boundary(*offset)),
         );
     for set in sets {
-        let delays = match query.delays(set, &mut work, exec) {
+        let delays = match query.delays(set, &mut iterations, exec) {
             Ok(delays) => delays,
             Err(stop) => return stopped(stop),
         };
-        let grid = match query.explore(&delays, &mut work, exec) {
+        let grid = match query.explore(&delays, &mut iterations, exec) {
             Ok(grid) => grid,
             Err(stop) => return stopped(stop),
         };
@@ -829,14 +832,14 @@ pub(super) fn search(query: &Query<'_, '_, '_>, exec: &ItemExec<'_>) -> Search {
             &grid,
             query.bound,
             query.limits.max_policy_iterations,
-            &mut work,
+            &mut iterations,
             exec,
         ) {
             Ok(Some(policy)) => policy,
             Ok(None) => continue,
             Err(stop) => return stopped(stop),
         };
-        let value = match value_of(&grid, &policy, &mut work, exec) {
+        let value = match value_of(&grid, &policy, &mut iterations, exec) {
             Ok(Some(value)) => value,
             Ok(None) => continue,
             Err(stop) => return stopped(stop),
@@ -1112,12 +1115,12 @@ mod tests {
         let inside = vec![true, true];
         let policy = vec![Some(0), None];
         let cancel = Cancel::new();
-        let mut work = SearchWork {
-            spent: 0,
+        let mut iterations = IterationBudget {
+            visited: 0,
             limit: 100,
             cancel: &cancel,
         };
-        let values = match evaluate(&grid, &inside, &policy, &mut work, &exec) {
+        let values = match evaluate(&grid, &inside, &policy, &mut iterations, &exec) {
             Ok(Some(values)) => values,
             Ok(None) => panic!("the policy is proper"),
             Err(stop) => std::panic::panic_any(stop),
@@ -1129,8 +1132,8 @@ mod tests {
         assert_eq!(values[0], Some(expected));
     }
 
-    /// The same loop under an iteration limit of one unit: the elimination needs two
-    /// unknown-row charges, so the solve stops naming `max_iterations`.
+    /// The same loop under an iteration limit of one visit: the elimination needs two
+    /// row visits, so the solve stops naming `max_iterations`.
     #[trace("FR-922-AC-6")]
     #[test]
     fn an_elimination_over_its_iteration_limit_stops_naming_the_iteration_limit() {
@@ -1166,12 +1169,12 @@ mod tests {
             moves: vec![vec![loop_move], Vec::new()],
         };
         let cancel = Cancel::new();
-        let mut work = SearchWork {
-            spent: 0,
+        let mut iterations = IterationBudget {
+            visited: 0,
             limit: 1,
             cancel: &cancel,
         };
-        let stop = match evaluate(&grid, &[true, true], &[Some(0), None], &mut work, &exec) {
+        let stop = match evaluate(&grid, &[true, true], &[Some(0), None], &mut iterations, &exec) {
             Err(stop) => stop,
             Ok(_) => panic!("over the iteration limit"),
         };
@@ -1211,12 +1214,12 @@ mod tests {
         };
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
-        let mut work = SearchWork {
-            spent: 0,
+        let mut iterations = IterationBudget {
+            visited: 0,
             limit: 100,
             cancel: &cancel,
         };
-        let stop = match evaluate(&grid, &[true, true], &[Some(0), None], &mut work, &exec) {
+        let stop = match evaluate(&grid, &[true, true], &[Some(0), None], &mut iterations, &exec) {
             Err(stop) => stop,
             Ok(_) => panic!("cancelled"),
         };

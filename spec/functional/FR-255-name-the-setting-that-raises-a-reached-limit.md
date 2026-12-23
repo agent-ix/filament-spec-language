@@ -430,7 +430,7 @@ its row (FR-315 "Size limits").
 | `zone_check.max_automaton_states` | `max_automaton_states` | EN-6 zone search | `ZoneCheckLimits` max_automaton_states | 1048576 states | FR-239 |
 | `zone_check.max_zone_bytes` | `max_zone_bytes` | EN-6 zone search | `ZoneCheckLimits` max_zone_bytes | 1073741824 bytes | FR-239 |
 | `zone_check.max_check_work` | `max_check_work` | EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker | `ZoneCheckLimits` and `CertificateCheckLimits` discrete visit count | 100000 visits for task-product search and certificate checking | FR-239 |
-| `task_product.max_work` | `max_work` | EN-6 timed task-product search | `TaskProductSearchLimits` max_work | 100000 expansions | FR-249 |
+| `task_product.max_steps` | `max_steps` | EN-6 timed task-product search | the concrete search's expansion count on the route, read from `AnalyzeLimits.engines` | 100000 expansions | FR-249 |
 | `analysis.retained_bytes` | `retained_bytes` | analysis item retained exploration state | the item's retained-byte allowance, carried in `AnalyzeLimits.engines` | 4294967296 bytes | FR-255 |
 | `storage.checker_bytes` | `checker_bytes` | certificate checker retained and working bytes, including an analysis item's counterexample readmission replay | the checker's storage owner, built at the item from `AnalyzeLimits.engines` | 1073741824 bytes | FR-255 |
 | `certificate_check.max_certificate_edges` | `max_certificate_edges` | certificate checkers | `CertificateCheckLimits` max_certificate_edges | 16777216 edges | FR-245 |
@@ -460,9 +460,7 @@ its row (FR-315 "Size limits").
 | `smt.max_solver_steps` | `max_solver_steps` | SMT backend (EN-2, EN-3) | `SmtRunLimits` max_solver_steps | 100000000 steps | FR-315 |
 | `smt.max_solver_time` | `max_solver_time` | SMT backend (EN-2, EN-3) | `SmtRunLimits` max_solver_time | 60 seconds | FR-315 |
 | `plan_search.max_states` | `max_states` | plan search | `PlanSearchLimits` max_states | 10000000 search nodes | FR-1011 |
-| `plan_search.max_work` | `max_work` | plan search | `PlanSearchLimits` discrete search visit count | 100000000 visits | FR-1011 |
 | `plan_search.max_certificate_entries` | `max_certificate_entries` | plan search | `PlanSearchLimits` max_certificate_entries | 16777216 entries | FR-1011 |
-| `plan_search.max_check_work` | `max_check_work` | plan certificate checker | `PlanSearchLimits` discrete checker visit count | 100000000 visits | FR-1011 |
 | `plan_search.max_state_key_bytes` | `max_state_key_bytes` | plan search | `PlanSearchLimits` max_state_key_bytes | 1048576 bytes | FR-1011 |
 
 ## Lifecycle caller-limit coverage
@@ -512,6 +510,7 @@ items: `emit.output_bytes`, `expansion.max_candidates`,
 `simulation.max_steps`, all eleven `model_check.*` settings, all thirteen
 `exact_prob.*` settings, all four
 `statistical.*` settings, all five `zone_check.*` settings,
+`task_product.max_steps`,
 `analysis.retained_bytes`, `schedule.max_demand_points`, `hybrid.max_solver_steps`,
 `hybrid.max_solver_time`, `hybrid.max_boxes`, `hybrid.max_constraints`,
 `hybrid.max_witnesses`, `hybrid.max_coefficient_bits`,
@@ -573,47 +572,37 @@ that path emits the checked dependency package. Without routed items, these
 engine and emit settings are operation-unavailable. Monitor does not execute
 `plan_search.*`.
 
-`replay` SHALL accept the source, package, admission and evidence settings its
-request can execute: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`, `s1.diagnostics`,
-`s3.nodes`, `s3.input_bytes`, `s3.work_units`, `s3.rational_bits`,
-`s3.decimal_scale`, `s3.decimal_literal_scale`,
-`s3.decimal_literal_scale_total`, `environment.ancestor_steps`,
-`environment.work_units`, `model.declaration_records`,
-`model.sequence_maximum`, `model.derivation_facts`,
-`model.effective_declarations`, `model.dispatch_candidates`,
-`model.work_units`, `model.ancestor_steps`, `model.family_steps`,
-`admission.population_members`, `admission.work_units`,
-`admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
-`observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
-`i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
-`i2.native_join_storage`, `i2.read_storage_bytes`, all `value.*` and
-`storage.*` settings, `evaluation.live_occurrences`,
-`dependency.libraries`,
-`dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
-`library.dependency_edges`, `library.artifact_bytes`,
-`library.single_artifact_bytes`, `intake.input_bytes`, `replay.input_bytes`,
-`model_check.max_states`,
-`model_check.max_transitions`, and `model_check.max_automaton_states`, all
-thirteen `exact_prob.*` checking settings, the four certificate-check settings
-`certificate_check.max_certificate_edges`,
-`certificate_check.max_certificate_bytes`,
-`certificate_check.max_working_bytes` and `certificate_check.max_rank`, and
-`hybrid.max_boxes`, `hybrid.max_constraints`, `hybrid.max_witnesses` and
-`hybrid.max_coefficient_bits` when replay checks those certificates. It SHALL
-also accept `emit.output_bytes`, because replay's recompile emits the checked
-package (FR-263, FR-264). Replay does not execute
-`statistical.*`, `zone_check.*`, `schedule.max_demand_points`,
-`hybrid.max_solver_steps`, `hybrid.max_solver_time`, `smt_encoding.*`, `smt.*`
-or `plan_search.*`; it also does not consume
-`model_check.witness_samples`, `model_check.max_walk_steps`,
-`model_check.max_witness_set`, `model_check.max_relation_tuples`,
-`model_check.max_live_instances`, `model_check.max_store_buffer`,
-`model_check.max_messages`, `prepare.*`, `simulation.max_steps`,
-`expansion.max_candidates`, `expansion.max_trials`,
-`expansion.max_clause_invocations`,
-`temporal_evidence.*`, `progress.covered_positions`,
-or `monitor.*`. It does not render output or explore a state graph. These
-settings SHALL be refused as operation-unavailable.
+A replay request's `stage_limits` carries the source, package, admission and
+recompile settings its request can execute. It takes the names FSpec FR-323
+lists (FR-323-AC-8): the `s1.*`, `s3.*`, `environment.*`, `model.*`,
+`admission.*`, `observation.*`, `identity.input_bytes`, `i2.*`, `dependency.*`,
+`library.*` and `intake.input_bytes` settings, `model_check.max_states`,
+`model_check.max_transitions`, `model_check.max_automaton_states` and
+`emit.output_bytes`, and, only in a request whose `ModelGraph` evidence carries
+a zone certificate, `certificate_check.max_certificate_edges`,
+`certificate_check.max_certificate_bytes` and `zone_check.max_check_work`. This
+specification adds to that list `i2.read_storage_bytes`, the step counters of
+the work-budget interface (`s1.steps`, `s3.steps`, `environment.steps`,
+`model.steps`, `admission.steps`, `i2.steps`), `evaluation.deadline_ms`, `emit.use_location_steps`,
+`emit.use_location_storage` and the `value.*` settings; a
+`value.*` entry replaces the request's value limit of that name (Behavior 10).
+The `storage.*` owner settings and `output.projected_nodes` are compile-request
+settings: a replay request refuses them as
+`invalid_runtime_input/unknown-member`; the replay command refuses them as
+operation-unavailable (FR-255-AC-24). Every setting the replay does not
+execute is refused the same way on each surface, including `exact_prob.*`,
+`statistical.*`, `zone_check.*` other than the certificate case above, the
+other `certificate_check.*` settings, `schedule.max_demand_points`, `hybrid.*`,
+`smt_encoding.*`, `smt.*`, `plan_search.*`, `task_product.max_steps`,
+`analysis.retained_bytes`, `model_check.witness_samples`,
+`model_check.max_walk_steps`, `model_check.max_witness_set`,
+`model_check.max_relation_tuples`, `model_check.max_live_instances`,
+`model_check.max_store_buffer`, `model_check.max_messages`,
+`model_check.spill_memory_ceiling_bytes`, `prepare.*`, `simulation.max_steps`,
+`expansion.max_candidates`, `temporal_evidence.*`, `progress.covered_positions`
+and `monitor.*`. `replay.input_bytes` is the reader bound and no `stage_limits`
+entry. Replay does not render output or explore a state graph. The `replay`
+command's own settings listing is the narrower set of FR-255 AC-24.
 
 A limit an analysis item states in its own `limits` or engine member and the
 same setting the caller passes through the caller-limit interface are one

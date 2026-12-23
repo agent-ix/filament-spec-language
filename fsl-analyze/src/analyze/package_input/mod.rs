@@ -7,7 +7,7 @@ mod simulation;
 pub(crate) use fact::OperationContractFact;
 use simulation::{simulation_facts, SimulationFacts};
 
-use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedOccurrenceRole};
+use filament_contract_model::{CheckedNodeId, CheckedOccurrenceRole};
 use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::model_check::refinement_kernel::read::step_mappings;
@@ -67,14 +67,6 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
             .node_key(declaration, bounds, storage)?
             .ok_or(OperationContractFact::GeneratedRefinementOccurrenceIdentity)?;
         if &family != occurrence.node() {
-            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
-        }
-        if !package.package().requirement_items().iter().any(|row| {
-            row.kind == CapabilityKind::OperationContract
-                && row.claim == *declaration
-                && row.occurrence.role == CheckedOccurrenceRole::Generated
-                && row.occurrence.ordinal == occurrence.origin().ordinal()
-        }) {
             return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
         if !std::ptr::eq(input.package(), package) {

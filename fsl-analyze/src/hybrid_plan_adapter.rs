@@ -165,37 +165,35 @@ pub enum HybridCandidateSearch<T> {
         value: T,
         /// The scheduled transitions that produced it.
         schedule: Vec<crate::hybrid_plan_rendering::ScheduledTransition>,
-        /// Work charged by search.
+        /// Candidate search visits.
         counts: HybridCandidateCounts,
     },
     /// The complete candidate space was searched without a proof.
     Exhausted {
-        /// Work charged by search.
+        /// Candidate search visits.
         counts: HybridCandidateCounts,
     },
     /// Search stopped at a finite bound.
     Stopped {
-        /// Work charged by search before it stopped.
+        /// Candidate search visits before it stopped.
         counts: HybridCandidateCounts,
         /// The bound that stopped the search.
         cause: HybridCandidateStop,
     },
 }
 
-struct CandidateMeter {
+struct CandidateSteps {
     counts: HybridCandidateCounts,
     max_states: u64,
-    max_work: u64,
     deadline_ms: Option<u64>,
     started: std::time::Instant,
 }
 
-impl CandidateMeter {
+impl CandidateSteps {
     fn new(limits: &PlanSearchLimits, deadline_ms: Option<u64>) -> Self {
         Self {
             counts: HybridCandidateCounts::default(),
             max_states: limits.get(PlanLimit::MaxStates),
-            max_work: limits.get(PlanLimit::MaxWork),
             deadline_ms,
             started: std::time::Instant::now(),
         }
@@ -213,14 +211,8 @@ impl CandidateMeter {
     }
 
     #[implements("FR-1011-AC-1")]
-    fn charge_work(&mut self) -> Result<(), HybridCandidateStop> {
+    fn record_visit(&mut self) -> Result<(), HybridCandidateStop> {
         self.check_deadline()?;
-        if self.counts.work >= self.max_work {
-            return Err(HybridCandidateStop::Limit {
-                limit: "max_work",
-                value: self.max_work,
-            });
-        }
         self.counts.work += 1;
         Ok(())
     }
@@ -297,24 +289,18 @@ pub fn search_candidates<T, E>(
         deadline_ms,
         exec,
     } = request;
-    let mut meter = CandidateMeter::new(limits, deadline_ms);
+    let mut visits = CandidateSteps::new(limits, deadline_ms);
     let Some(initial) = initial_entries(source, model).and_then(|entries| {
         let [(mode, _)] = entries.as_slice() else {
             return None;
         };
         Some(*mode)
     }) else {
-        return Ok(HybridCandidateSearch::Stopped {
-            counts: meter.counts,
-            cause: HybridCandidateStop::Limit {
-                limit: "max_work",
-                value: limits.get(PlanLimit::MaxWork),
-            },
-        });
+        return Ok(HybridCandidateSearch::Exhausted { counts: visits.counts });
     };
-    if let Err(cause) = meter.admit_state() {
+    if let Err(cause) = visits.admit_state() {
         return Ok(HybridCandidateSearch::Stopped {
-            counts: meter.counts,
+            counts: visits.counts,
             cause,
         });
     }
@@ -328,9 +314,9 @@ pub fn search_candidates<T, E>(
         }
         if length >= minimum {
             for state in &paths {
-                if let Err(cause) = meter.check_deadline() {
+                if let Err(cause) = visits.check_deadline() {
                     return Ok(HybridCandidateSearch::Stopped {
-                        counts: meter.counts,
+                        counts: visits.counts,
                         cause,
                     });
                 }
@@ -339,16 +325,16 @@ pub fn search_candidates<T, E>(
                     Ok(horizon) => horizon,
                     Err(stop) => {
                         return Ok(HybridCandidateSearch::Stopped {
-                            counts: meter.counts,
+                            counts: visits.counts,
                             cause: stop.into(),
                         })
                     }
                 };
                 let mut total = 0_u64;
                 loop {
-                    if let Err(cause) = meter.check_deadline() {
+                    if let Err(cause) = visits.check_deadline() {
                         return Ok(HybridCandidateSearch::Stopped {
-                            counts: meter.counts,
+                            counts: visits.counts,
                             cause,
                         });
                     }
@@ -356,7 +342,7 @@ pub fn search_candidates<T, E>(
                         Ok(dwell) => dwell,
                         Err(stop) => {
                             return Ok(HybridCandidateSearch::Stopped {
-                                counts: meter.counts,
+                                counts: visits.counts,
                                 cause: stop.into(),
                             })
                         }
@@ -369,7 +355,7 @@ pub fn search_candidates<T, E>(
                             Ok(beyond) => beyond,
                             Err(stop) => {
                                 return Ok(HybridCandidateSearch::Stopped {
-                                    counts: meter.counts,
+                                    counts: visits.counts,
                                     cause: stop.into(),
                                 })
                             }
@@ -380,9 +366,9 @@ pub fn search_candidates<T, E>(
                     }
                     let mut dwell_vectors = DwellVectors::new(path.len(), total);
                     while dwell_vectors.has_next() {
-                        if let Err(cause) = meter.charge_work() {
+                        if let Err(cause) = visits.record_visit() {
                             return Ok(HybridCandidateSearch::Stopped {
-                                counts: meter.counts,
+                                counts: visits.counts,
                                 cause,
                             });
                         }
@@ -394,7 +380,7 @@ pub fn search_candidates<T, E>(
                                 Ok(scheduled) => scheduled,
                                 Err(stop) => {
                                     return Ok(HybridCandidateSearch::Stopped {
-                                        counts: meter.counts,
+                                        counts: visits.counts,
                                         cause: stop.into(),
                                     })
                                 }
@@ -416,16 +402,16 @@ pub fn search_candidates<T, E>(
                             Ok(None) => continue,
                             Err(stop) => {
                                 return Ok(HybridCandidateSearch::Stopped {
-                                    counts: meter.counts,
+                                    counts: visits.counts,
                                     cause: stop.into(),
                                 })
                             }
                         };
                         let claim = fresh_claim_name(source, synthesis.name());
                         let value = settle(&candidate, &claim, &schedule)?;
-                        if let Err(cause) = meter.check_deadline() {
+                        if let Err(cause) = visits.check_deadline() {
                             return Ok(HybridCandidateSearch::Stopped {
-                                counts: meter.counts,
+                                counts: visits.counts,
                                 cause,
                             });
                         }
@@ -433,7 +419,7 @@ pub fn search_candidates<T, E>(
                             return Ok(HybridCandidateSearch::Feasible {
                                 value,
                                 schedule,
-                                counts: meter.counts,
+                                counts: visits.counts,
                             });
                         }
                     }
@@ -445,11 +431,11 @@ pub fn search_candidates<T, E>(
             }
         }
         if length < maximum {
-            match expand_candidate_paths(model, &paths, &mut meter) {
+            match expand_candidate_paths(model, &paths, &mut visits) {
                 Ok(next) => paths = next,
                 Err(cause) => {
                     return Ok(HybridCandidateSearch::Stopped {
-                        counts: meter.counts,
+                        counts: visits.counts,
                         cause,
                     })
                 }
@@ -458,12 +444,12 @@ pub fn search_candidates<T, E>(
     }
     if let Err(stop) = exec.bounds().poll() {
         return Ok(HybridCandidateSearch::Stopped {
-            counts: meter.counts,
+            counts: visits.counts,
             cause: stop.into(),
         });
     }
     Ok(HybridCandidateSearch::Exhausted {
-        counts: meter.counts,
+        counts: visits.counts,
     })
 }
 
@@ -503,20 +489,20 @@ fn scheduled_dwells(
 fn expand_candidate_paths(
     model: &HybridForm,
     paths: &[CandidatePathState],
-    meter: &mut CandidateMeter,
+    visits: &mut CandidateSteps,
 ) -> Result<Vec<CandidatePathState>, HybridCandidateStop> {
-    meter.check_deadline()?;
+    visits.check_deadline()?;
     let mut output = Vec::new();
     for state in paths {
         let Some(current) = model.modes.get(state.mode) else {
             continue;
         };
         for (index, transition) in current.transitions.iter().enumerate() {
-            meter.charge_work()?;
+            visits.record_visit()?;
             let Some(target) = mode_index(model, &transition.target.name) else {
                 continue;
             };
-            meter.admit_state()?;
+            visits.admit_state()?;
             let mut next = state.path.clone();
             next.push((state.mode, index));
             output.push(CandidatePathState {
@@ -1103,7 +1089,6 @@ pub fn execute_hybrid_plan(
         certified: true,
         explored: PlanExplored {
             states: 1,
-            work: 1,
             nan_objectives: 0,
             undefined_objectives: 0,
         },
@@ -1214,10 +1199,10 @@ fn path_dwell_horizon(
             return Ok(None);
         };
         let Some(start) = form::equality_value(&initial.condition, variable, limits())? else {
-            return Ok(None);
+            continue;
         };
         let Some(rate) = form::exact_literal(&equation.rate, limits())? else {
-            return Ok(None);
+            continue;
         };
         if rate.is_zero() {
             continue;
@@ -1225,7 +1210,7 @@ fn path_dwell_horizon(
         let increasing = !rate.numerator().is_negative();
         let Some(bound) = form::invariant_bound(&mode.invariant, variable, increasing, limits())?
         else {
-            return Ok(None);
+            continue;
         };
         let duration = if increasing {
             let gap = exact(RationalArithmetic::Subtract(&bound, &start), exec)?;

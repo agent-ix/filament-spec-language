@@ -17,7 +17,7 @@ use filament_semantic_value::loss::LocatedLoss;
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::{
     CallLimits, EntryKind, EntrySelection, ExecutionBackend, PrepareFailure, PrepareLimits,
-    PrepareMeter, PreparedCall, PreparedEntries,
+    PrepareSteps, PreparedCall, PreparedEntries,
 };
 use fsl_eval::value::admit_arguments;
 use fsl_foundation::QualifiedName;
@@ -179,7 +179,7 @@ impl Jit {
         if !executable_memory_permitted() {
             return Ok(refused_prepared(package, entries));
         }
-        let mut meter = PrepareMeter::new(limits, cancel);
+        let mut meter = PrepareSteps::new(limits, cancel);
         // Executable-memory refusal applies to every selected entry: the JIT
         // has no callable code for any of them, but this is an environment
         // refusal rather than an invariant fault.
@@ -460,6 +460,7 @@ impl PreparedEntries for PreparedJit<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &CallLimits,
         exec: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -501,9 +502,19 @@ impl PreparedEntries for PreparedJit<'_> {
             };
             clause_arguments.push(value);
         }
-        let peak_live_occurrences = match frame_occurrences(&clause_arguments, exec) {
+        let initial_live_occurrences = match frame_occurrences(&clause_arguments, exec) {
             Ok(count) => count.unwrap_or(u64::MAX),
             Err(stop) => return stopped_before_entry(stop, &compiled.site, exec, 0),
+        };
+        let live = match crate::kernel::admit_live_frame(
+            limits.session.held,
+            Some(initial_live_occurrences),
+            limits.session.live_occurrences,
+        ) {
+            Ok(live) => live,
+            Err(stop) => {
+                return stopped_before_entry(stop, &compiled.site, exec, limits.session.held)
+            }
         };
         let environment = input
             .current
@@ -513,10 +524,7 @@ impl PreparedEntries for PreparedJit<'_> {
             compiled,
             &clause_arguments,
             environment,
-            (
-                peak_live_occurrences,
-                SessionLimits::default().live_occurrences,
-            ),
+            (live, limits.session.live_occurrences),
             exec,
         )
     }

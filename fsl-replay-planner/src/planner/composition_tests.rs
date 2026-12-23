@@ -513,7 +513,7 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
         &declaration,
         &bytes,
         &ReadLimits::default(),
-        Budget { max_work: 16 },
+        Budget { max_steps: 16 },
     )
     .expect("four expected keys each compare the four-entry pool");
     assert_eq!(admitted.fixed_point_comparisons, 16);
@@ -525,8 +525,8 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
     assert_eq!(limited.to_wire().expect("wire")["cause"]["value"], 16);
 
     let mut explicit = request;
-    explicit["limits"] = json!({"max_work": 100_000});
-    let zero_fallback = Budget { max_work: 0 };
+    explicit["limits"] = json!({"max_steps": 100_000});
+    let zero_fallback = Budget { max_steps: 0 };
     let admitted = read_declared_with_budget(
         &declaration,
         &serde_json::to_vec(&explicit).expect("request bytes"),
@@ -540,7 +540,7 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
 }
 
 /// Pool-key admission stops at the caller's fallback budget when the request
-/// omits `limits.max_work`, and settlement reports that work as incomplete.
+/// omits `limits.max_steps`, and settlement reports the reached step bound.
 #[trace("TC-1330", "FR-530-AC-13")]
 #[test]
 fn a_selected_cycle_stops_pool_key_admission_at_caller_budget() {
@@ -562,7 +562,7 @@ fn a_selected_cycle_stops_pool_key_admission_at_caller_budget() {
             cycle_candidate(&expected, 901, "proved"),
         ],
     );
-    let budget = Budget { max_work: 1 };
+    let budget = Budget { max_steps: 1 };
     let admitted = read_declared_with_budget(
         &declaration,
         &serde_json::to_vec(&request).expect("bytes"),
@@ -586,9 +586,9 @@ fn a_selected_cycle_stops_pool_key_admission_at_caller_budget() {
             result.to_wire().expect("wire")["cause"],
             json!({
                 "type": "limit-reached",
-                "limit": "max_work",
+                "limit": "max_steps",
                 "value": 1,
-                "setting": "planner.max_work",
+                "setting": "planner.max_steps",
             })
         );
     }
@@ -1164,12 +1164,12 @@ fn mismatch(premise: usize, reason: MismatchReason) -> InterfaceMismatch {
 /// conclusion, the complete slot list, and the mismatch member.
 #[trace("TC-1330", "FR-530-AC-9")]
 #[test]
-fn a_mismatch_settles_refuted_with_every_slot_when_the_work_limit_suffices() {
+fn a_mismatch_settles_refuted_with_every_slot_when_the_step_bound_suffices() {
     let mut declaration = declaration();
     declaration.mismatch = Some(mismatch(LIVENESS, MismatchReason::Weaker));
     // Every premise is supplied and proved: the declaration alone decides.
     let mut tight = request(&declaration, &positive_pool());
-    tight["limits"] = json!({"max_work": 1000});
+    tight["limits"] = json!({"max_steps": 1000});
     let result = settled(&declaration, &tight);
     assert_eq!(result.value, PlannerValue::Refuted);
     assert!(result.cause.is_none() && result.certification.is_none());
@@ -1190,22 +1190,22 @@ fn a_mismatch_settles_refuted_with_every_slot_when_the_work_limit_suffices() {
 }
 
 /// FSpec FR-492 "Interface mismatch" relaxes none of the limits: the same
-/// declaration under a work limit below its slot count settles `incomplete`
-/// naming `max_work`, with the slots read so far, no mismatch and no
+/// declaration under a step bound below its slot count settles `incomplete`
+/// naming `max_steps`, with the slots read so far, no mismatch and no
 /// refutation.
 #[trace("TC-1330", "FR-530-AC-9")]
 #[test]
-fn a_declaration_with_a_mismatch_honours_an_exhausted_work_limit() {
+fn a_declaration_with_a_mismatch_honours_an_exhausted_step_bound() {
     let mut declaration = declaration();
     declaration.mismatch = Some(mismatch(LIVENESS, MismatchReason::Weaker));
     let mut tight = request(&declaration, &positive_pool());
-    tight["limits"] = json!({"max_work": 1});
+    tight["limits"] = json!({"max_steps": 1});
     let result = settled(&declaration, &tight);
     assert_eq!(result.value, PlannerValue::Incomplete);
     assert!(result.mismatch.is_none());
     assert!(result.slots.len() < declaration.slots.len());
     let wire = result.to_wire().expect("wire");
-    assert_eq!(wire["cause"]["limit"], "max_work");
+    assert_eq!(wire["cause"]["limit"], "max_steps");
     assert!(wire.get("mismatch").is_none());
 }
 
@@ -1297,24 +1297,24 @@ fn trusted_assumption_only_failed_check_and_exhausted_budget_keep_distinct_outco
         ))
     );
 
-    // An exhausted budget is `incomplete` naming `max_work`; the slots read
+    // An exhausted budget is `incomplete` naming `max_steps`; the slots read
     // so far and their discharges are kept.
     let mut exhausted = request(&declaration, &positive_pool());
-    exhausted["limits"] = json!({"max_work": 3});
+    exhausted["limits"] = json!({"max_steps": 3});
     let result = settled(&declaration, &exhausted);
     assert_eq!(result.value, PlannerValue::Incomplete);
     let wire = result.to_wire().expect("wire");
     assert_eq!(wire["basis"], "unavailable");
-    assert_eq!(wire["cause"]["limit"], "max_work");
+    assert_eq!(wire["cause"]["limit"], "max_steps");
     assert_eq!(wire["cause"]["value"], 3);
     assert_eq!(result.slots.len(), 2);
     // The budget counts the slot reads and the pool entries compared.
-    exhausted["limits"] = json!({"max_work": 6});
+    exhausted["limits"] = json!({"max_steps": 6});
     assert_eq!(
         settled(&declaration, &exhausted).value,
         PlannerValue::Incomplete
     );
-    exhausted["limits"] = json!({"max_work": 9});
+    exhausted["limits"] = json!({"max_steps": 9});
     assert_eq!(
         settled(&declaration, &exhausted).value,
         PlannerValue::Proved

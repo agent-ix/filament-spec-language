@@ -47,9 +47,9 @@ fn run(
     path: &std::path::Path,
     overrides: &RequestOverrides<'_>,
 ) -> Result<RunResult, Box<RunError>> {
-    command::run(&fsl_command::command::RunRequest {
+    command::run(&mut fsl_command::command::RunRequest {
         overrides: *overrides,
-        ..fsl_command::command::RunRequest::new(path, &Fr290)
+        ..fsl_command::command::RunRequest::new(path, &mut Fr290)
     })
 }
 

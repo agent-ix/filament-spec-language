@@ -75,15 +75,21 @@ pub(super) mod outcome_read_tests {
 
     impl fsl_analyze::analyze::document::Negotiate for NativeOnly {
         fn negotiate(
-            &self,
+            &mut self,
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             if item.kind != filament_checked::model::capability::Capability::TemporalSatisfaction {
-                return (fsl_route::routing::RouteDisposition::InvalidRequest, None);
+                return Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None));
             }
             let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
                 panic!("the native temporal claim has a candidate");
@@ -91,10 +97,10 @@ pub(super) mod outcome_read_tests {
             let [candidate] = set.candidates() else {
                 panic!("the native temporal claim has one candidate");
             };
-            (
+            Ok((
                 fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                 None,
-            )
+            ))
         }
     }
 
@@ -161,7 +167,7 @@ pub(super) mod outcome_read_tests {
             &path,
             crate::command::RunLimits::default(),
             &crate::command::CommandLimits::prove(),
-            &NativeOnly,
+            &mut NativeOnly,
             Vec::new(),
             &ProviderOptions::default(),
             &filament_exact::Cancel::new(),

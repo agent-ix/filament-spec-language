@@ -21,8 +21,8 @@ use fsl_foundation::{Code, Span};
 
 use super::{admit_located, read_domain_package, ModelPackageInput};
 use crate::model::accounting::{
-    Charge, ModelNormalizationLimits, NormalizationChargePoint, NormalizationIncomplete,
-    NormalizationMeter,
+    StepVisit, ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
+    NormalizationSteps, NormalizationVisitFailure,
 };
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, ParsedOperationClause, ParsedTypeInvariant,
@@ -74,7 +74,7 @@ pub struct SelectedModelsParts {
     /// Package identities and their retained version strings.
     pub versions: BTreeMap<String, String>,
     /// The original normalization meter carried out of admission.
-    pub meter: NormalizationMeter,
+    pub meter: NormalizationSteps,
     /// Exact identity rows retained with the selected models.
     pub rows: SelectedExactRows,
 }
@@ -84,7 +84,7 @@ impl Default for SelectedModels {
         Self {
             entries: Vec::new(),
             versions: BTreeMap::new(),
-            meter: NormalizationOwner::new(NormalizationMeter::new(
+            meter: NormalizationOwner::new(NormalizationSteps::new(
                 ModelNormalizationLimits::default(),
             )),
             rows: SelectedExactRows::default(),
@@ -96,10 +96,10 @@ impl Default for SelectedModels {
 /// retained meter. A mutable owner borrow cannot coexist with that catalog.
 /// The lock guards only fixed owner operations, never a caller callback.
 #[derive(Debug)]
-struct NormalizationOwner(std::sync::Mutex<NormalizationMeter>);
+struct NormalizationOwner(std::sync::Mutex<NormalizationSteps>);
 
 impl NormalizationOwner {
-    fn new(meter: NormalizationMeter) -> Self {
+    fn new(meter: NormalizationSteps) -> Self {
         Self(std::sync::Mutex::new(meter))
     }
 
@@ -110,7 +110,7 @@ impl NormalizationOwner {
             .consumed(kind)
     }
 
-    fn into_meter(self) -> NormalizationMeter {
+    fn into_meter(self) -> NormalizationSteps {
         self.0
             .into_inner()
             .expect("normalization owner operations do not unwind")
@@ -205,19 +205,18 @@ impl NormalizedModel {
         self.provenance.meter.consumed(kind)
     }
 
-    /// Charge reference inspection before its work or storage against this
-    /// model's original ceiling, counter and cancellation handle.
-    pub fn charge_reference_work(
+    /// Record discrete visits performed by a later model-normalization pass.
+    pub fn visit_normalization(
         &self,
-        point: NormalizationChargePoint,
-        units: u64,
-    ) -> Result<(), NormalizationIncomplete> {
+        stage: NormalizationStage,
+        visits: u64,
+    ) -> Result<(), NormalizationVisitFailure> {
         self.provenance
             .meter
             .0
             .lock()
             .expect("normalization owner operations do not unwind")
-            .charge(Charge::new(point).work(units))
+            .visit(StepVisit::new(stage).steps(visits))
     }
 }
 
@@ -399,20 +398,6 @@ impl SelectedModels {
         self.meter.consumed(kind)
     }
 
-    /// Charge catalog or result identity work to this admission's original
-    /// normalization meter, retaining its ceiling, counter and cancellation.
-    pub fn charge_reference_work(
-        &self,
-        point: NormalizationChargePoint,
-        units: u64,
-    ) -> Result<(), NormalizationIncomplete> {
-        self.meter
-            .0
-            .lock()
-            .expect("normalization owner operations do not unwind")
-            .charge(Charge::new(point).work(units))
-    }
-
     /// The source package version of a selected package identity, when it
     /// was admitted from a package document. Synthetic fixture models have
     /// none. Identity is the lookup key because unit-local aliases can repeat
@@ -427,7 +412,7 @@ impl SelectedModels {
         Self {
             entries,
             versions: BTreeMap::new(),
-            meter: NormalizationOwner::new(NormalizationMeter::new(
+            meter: NormalizationOwner::new(NormalizationSteps::new(
                 ModelNormalizationLimits::UNLIMITED,
             )),
             rows: SelectedExactRows::default(),
@@ -445,7 +430,7 @@ impl SelectedModels {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, UnitIntakeRefusal> {
-        let mut meter = NormalizationMeter::new(limits).with_cancel(bounds.cancel().clone());
+        let mut meter = NormalizationSteps::new(limits).with_cancel(bounds.cancel().clone());
         let refuse = |cause| UnitIntakeRefusal {
             alias: alias.to_owned(),
             identity: String::new(),
@@ -458,7 +443,7 @@ impl SelectedModels {
                 return Err(refuse(UnitIntakeCause::Refused(refusals)))
             }
             NormalizeOutcome::Incomplete(incomplete) => {
-                return Err(refuse(normalization_denial(incomplete, &meter)))
+                return Err(refuse(UnitIntakeCause::Limit(incomplete)))
             }
             NormalizeOutcome::Stopped(stop) => return Err(refuse(UnitIntakeCause::Stopped(stop))),
         };
@@ -613,7 +598,7 @@ pub enum UnitIntakeCause {
     /// every refusal the refusing step reports.
     Refused(Refusals),
     /// Normalization reached a `ModelNormalizationLimitsV1` ceiling.
-    Limit(NormalizationIncomplete),
+    Limit(NormalizationStepLimit),
     /// The caller's bounds or storage owner stopped intake: cancellation,
     /// a value limit or the storage bound. Never a property of the package.
     Stopped(Stop),
@@ -624,17 +609,12 @@ pub enum UnitIntakeCause {
 
 impl UnitIntakeCause {
     /// This cause's catalog code and cause, from one source: the first model
-    /// refusal's own catalog code (ADR-013 R-09), and
-    /// `resource_exhausted`/`insufficient-next-charge` for a denied
-    /// normalization charge, which is the caller's budget wherever it is read
-    /// (ADR-014 section 1). `None` for a cause with no catalog cause.
+    /// refusal's own catalog code (ADR-013 R-09), or the reached named stage
+    /// limit. `None` for a cause with no catalog cause.
     pub fn catalog_code(&self) -> Option<CatalogCode> {
         match self {
             Self::Refused(refusals) => Some(refusals[0].catalog_code()),
-            Self::Limit(_) => Some(CatalogCode::new(
-                "resource_exhausted",
-                "insufficient-next-charge",
-            )),
+            Self::Limit(incomplete) => Some(incomplete.denial().catalog_code()),
             Self::Invariant | Self::Stopped(_) => None,
         }
     }
@@ -738,7 +718,7 @@ impl SelectedExactRows {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum SelectedExactRowsError {
-    Limit(NormalizationIncomplete),
+    Limit(NormalizationStepLimit),
     Stopped(Stop),
     Invariant,
 }
@@ -749,14 +729,21 @@ impl From<Stop> for SelectedExactRowsError {
     }
 }
 
-/// Keep the observed cancellation of a normalization charge as a kernel stop.
-fn normalization_denial(
-    incomplete: NormalizationIncomplete,
-    meter: &NormalizationMeter,
-) -> UnitIntakeCause {
-    match meter.cancelled() {
-        Some(cause) => UnitIntakeCause::Stopped(Stop::Cancelled { cause }),
-        None => UnitIntakeCause::Limit(incomplete),
+impl From<NormalizationVisitFailure> for UnitIntakeCause {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Limit(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+impl From<NormalizationVisitFailure> for SelectedExactRowsError {
+    fn from(failure: NormalizationVisitFailure) -> Self {
+        match failure {
+            NormalizationVisitFailure::Limit(limit) => Self::Limit(limit),
+            NormalizationVisitFailure::Stopped(stop) => Self::Stopped(stop),
+        }
     }
 }
 
@@ -764,7 +751,7 @@ fn normalization_denial(
 #[implements("FR-086-AC-6")]
 fn normalize_with_exact_rows(
     package: &DomainPackage,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(EffectiveView, SelectedExactRows), UnitIntakeCause> {
@@ -772,17 +759,17 @@ fn normalize_with_exact_rows(
         NormalizeOutcome::Completed(view) => view,
         NormalizeOutcome::Refused(refusals) => return Err(UnitIntakeCause::Refused(refusals)),
         NormalizeOutcome::Incomplete(incomplete) => {
-            return Err(normalization_denial(incomplete, meter));
+            return Err(UnitIntakeCause::Limit(incomplete));
         }
         NormalizeOutcome::Stopped(stop) => return Err(UnitIntakeCause::Stopped(stop)),
     };
     let systems = crate::model::systems::classify(package, meter)
-        .map_err(|incomplete| normalization_denial(incomplete, meter))?;
+        .map_err(UnitIntakeCause::from)?;
     if let Ok(refusals) = Refusals::try_from(systems.refusals) {
         return Err(UnitIntakeCause::Refused(refusals));
     }
     let rows = selected_exact_rows(package, &view, meter, bounds, storage).map_err(|error| match error {
-        SelectedExactRowsError::Limit(incomplete) => normalization_denial(incomplete, meter),
+        SelectedExactRowsError::Limit(incomplete) => UnitIntakeCause::Limit(incomplete),
         SelectedExactRowsError::Stopped(stop) => UnitIntakeCause::Stopped(stop),
         SelectedExactRowsError::Invariant => UnitIntakeCause::Invariant,
     })?;
@@ -796,7 +783,7 @@ pub(crate) fn normalize_model_with_provenance(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<(EffectiveView, NormalizedModelProvenance), UnitIntakeCause> {
-    let mut meter = NormalizationMeter::new(limits).with_cancel(bounds.cancel().clone());
+    let mut meter = NormalizationSteps::new(limits).with_cancel(bounds.cancel().clone());
     let (view, rows) = normalize_with_exact_rows(package, &mut meter, bounds, storage)?;
     Ok((
         view,
@@ -808,17 +795,17 @@ pub(crate) fn normalize_model_with_provenance(
 }
 
 fn charge_selected_row_inspection(
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
 ) -> Result<(), SelectedExactRowsError> {
     meter
-        .charge(Charge::new(NormalizationChargePoint::NormalizeDeclaration))
-        .map_err(SelectedExactRowsError::Limit)
+        .visit(StepVisit::new(NormalizationStage::NormalizeDeclaration))
+        .map_err(SelectedExactRowsError::from)
 }
 
 fn selected_exact_rows(
     package: &DomainPackage,
     view: &EffectiveView,
-    meter: &mut NormalizationMeter,
+    meter: &mut NormalizationSteps,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<SelectedExactRows, SelectedExactRowsError> {
@@ -1061,7 +1048,7 @@ pub fn admit_unit(
             UnitIntakeCause::Refused(Refusals::new(refusal, Vec::new())),
         )
     })?;
-    let mut meter = NormalizationMeter::new(limits).with_cancel(bounds.cancel().clone());
+    let mut meter = NormalizationSteps::new(limits).with_cancel(bounds.cancel().clone());
     let mut normalized = BTreeMap::new();
     let mut versions = BTreeMap::new();
     let mut rows = SelectedExactRows::default();
@@ -1301,6 +1288,38 @@ mod selected_exact_identity_tests {
         }
     }
 
+    #[trace("FR-086-AC-6", "FR-276-AC-7")]
+    #[test]
+    fn cancelled_model_visits_stop_conformance_and_projection_directly() {
+        use crate::model::conformance::{check_field_redefinition, ConformanceCheckOutcome};
+        use filament_exact::CancelCause;
+
+        let package = flat_record_package(1);
+        let (bounds, storage) = context();
+        let mut steps = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED)
+            .with_cancel(bounds.cancel().clone());
+        let NormalizeOutcome::Completed(view) =
+            normalize_on(&package, &mut steps, &bounds, &storage)
+        else {
+            panic!("the field fixture must normalize");
+        };
+        let field = key("ix://acme/orders/R00000/f");
+        let before = steps.step_count();
+        let cause = CancelCause::Requested;
+        bounds.cancel().cancel(cause);
+        assert_eq!(
+            check_field_redefinition(
+                view.model_index(), &field, &field, &mut steps, &bounds, &storage,
+            ),
+            ConformanceCheckOutcome::Stopped(Stop::Cancelled { cause })
+        );
+        assert!(matches!(
+            selected_exact_rows(&package, &view, &mut steps, &bounds, &storage),
+            Err(SelectedExactRowsError::Stopped(Stop::Cancelled { cause: actual })) if actual == cause
+        ));
+        assert_eq!(steps.step_count(), before);
+    }
+
     #[trace("FR-086-AC-6")]
     #[test]
     fn retained_model_systems_admission_keeps_refusals_and_the_original_meter() {
@@ -1328,38 +1347,36 @@ mod selected_exact_identity_tests {
         );
         assert!(refusal.detail.contains("required kind Interface"));
 
-        let mut normalizing = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+        let mut normalizing = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
         assert!(matches!(
             normalize_on(&valid, &mut normalizing, &bounds, &storage),
             NormalizeOutcome::Completed(_)
         ));
-        let normalization_work = normalizing.consumed(NormalizationLimitKind::WorkUnits);
+        let normalization_work = normalizing.consumed(NormalizationLimitKind::Steps);
         let prefix = 7;
         let bound = prefix + normalization_work + 1;
         let mut short =
-            NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED.with_work_units(bound));
+            NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED.with_steps(bound));
         short
-            .charge(Charge::new(NormalizationChargePoint::NormalizeDeclaration).work(prefix))
+            .visit(StepVisit::new(NormalizationStage::NormalizeDeclaration).steps(prefix))
             .expect("original caller prefix");
         let Err(UnitIntakeCause::Limit(denial)) = normalize_with_exact_rows(&valid, &mut short, &bounds, &storage)
         else {
-            panic!("the second systems classification charge must use the same allowance");
+            panic!("the second systems classification visit must use the same bound");
         };
-        assert_eq!(denial.charge_point, NormalizationChargePoint::SystemsKind);
-        assert_eq!(denial.limit_kind, NormalizationLimitKind::WorkUnits);
-        assert_eq!(denial.limit, bound);
-        assert_eq!(denial.consumed, bound);
-        assert_eq!(denial.next_charge, 1);
-        assert_eq!(short.consumed(NormalizationLimitKind::WorkUnits), bound);
+        let denial = denial.denial();
+        assert_eq!(denial.setting(), fsl_foundation::Setting::ModelSteps);
+        assert_eq!(denial.limit(), bound);
+        assert_eq!(denial.actual(), u128::from(bound) + 1);
     }
 
     #[test]
     fn flat_selected_rows_scale_for_declarations_followed_by_fields() {
         let (bounds, storage) = context();
-        let mut work_units = Vec::new();
+        let mut steps = Vec::new();
         for count in [1_000, 4_000, 16_000] {
             let package = flat_record_package(count);
-            let mut meter = NormalizationMeter::new(ModelNormalizationLimits::default());
+            let mut meter = NormalizationSteps::new(ModelNormalizationLimits::default());
             let view = match normalize_on(&package, &mut meter, &bounds, &storage) {
                 NormalizeOutcome::Completed(view) => view,
                 other => panic!("{count} flat declarations and fields normalize: {other:?}"),
@@ -1369,12 +1386,12 @@ mod selected_exact_identity_tests {
             assert_eq!(rows.declarations.len(), count);
             assert_eq!(rows.fields.len(), count);
             let consumed =
-                meter.consumed(crate::model::accounting::NormalizationLimitKind::WorkUnits);
-            eprintln!("flat-projection-scale N={count} WorkUnits={consumed}");
-            work_units.push(consumed);
+                meter.consumed(crate::model::accounting::NormalizationLimitKind::Steps);
+            eprintln!("flat-projection-scale N={count} Steps={consumed}");
+            steps.push(consumed);
         }
-        assert!(work_units[1] <= 5 * work_units[0]);
-        assert!(work_units[2] <= 5 * work_units[1]);
+        assert!(steps[1] <= 5 * steps[0]);
+        assert!(steps[2] <= 5 * steps[1]);
     }
 
     #[test]
@@ -1469,7 +1486,7 @@ mod selected_exact_identity_tests {
                 member_name: Some("number".into()),
             },
         );
-        let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+        let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
         let view = match normalize_on(&package, &mut meter, &bounds, &storage) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("the fixture model normalizes: {other:?}"),
@@ -1564,7 +1581,7 @@ mod selected_exact_identity_tests {
                 }),
             ],
         );
-        let mut meter = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+        let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
         let NormalizeOutcome::Completed(view) = normalize_on(&package, &mut meter, &bounds, &storage) else {
             panic!("the tuple model normalizes")
         };

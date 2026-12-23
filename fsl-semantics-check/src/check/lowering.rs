@@ -1309,6 +1309,10 @@ pub(crate) struct Lowering<'a> {
     draft_index: HashMap<NodeContent, PlaceholderId>,
     /// Occurrences of drafts, recorded once the drafts are keyed.
     draft_occurrences: Vec<(NodeRef, OccurrenceRole, Location, Option<usize>)>,
+    /// The least model-selection site of each retained external member type
+    /// node: the generated site of that node and of the nodes only it reaches
+    /// when no source region, body, measure, state clause or attempt does.
+    selected_model_type_sites: HashMap<NodeKey, Location>,
     /// Each binder's parameter node, by its [`BinderSite`].
     binders: BTreeMap<BinderSite, NodeKey>,
     /// Binders whose parameter node is a draft, recorded once it is keyed.
@@ -2522,6 +2526,7 @@ impl<'a> Lowering<'a> {
             settled_placeholders: BTreeMap::new(),
             draft_index: HashMap::new(),
             draft_occurrences: Vec::new(),
+            selected_model_type_sites: HashMap::new(),
             binders: BTreeMap::new(),
             draft_binders: Vec::new(),
             peeked_declarations: BTreeMap::new(),
@@ -2594,7 +2599,11 @@ impl<'a> Lowering<'a> {
         self.graph
             .rank(self.exec.bounds(), self.exec.storage())
             .map_err(|stop| super::stage_exec::stop_refusal(root, &stop))?;
-        let enclosing = enclosing_declarations(&self.graph, self.occurrences);
+        let enclosing = enclosing_declarations(
+            &self.graph,
+            self.occurrences,
+            &self.selected_model_type_sites,
+        );
         let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
         for key in self.graph.nodes.keys() {
             if !self.occurrences.has(key.clone()) {
@@ -3965,6 +3974,7 @@ impl<'a> Lowering<'a> {
     /// Start the declared record or tuple `declaration`: its node
     /// if it is built, its placeholder if it is being built (it reached
     /// itself), or its open frame.
+    #[implements("FR-093-AC-80")]
     #[ix_trace_rs::string_edge]
     fn open_composite<'v>(
         &mut self,
@@ -4009,6 +4019,7 @@ impl<'a> Lowering<'a> {
                 if let CompositeShape::Record(fields) = composite.shape() {
                     for field in fields {
                         let value_node = self.type_node(field.value_type(), location)?;
+                        self.record_selected_model_type(&value_node, &type_declaration(&alias));
                         self.source_value_member_nodes.insert(
                             (model_node_key.clone(), field.name().to_owned()),
                             value_node,
@@ -4765,7 +4776,7 @@ impl<'a> Lowering<'a> {
         // every draft outside a component before the component.
         let unresolved = |location: &Location| fault(location, KeyFault::UnresolvedDraft);
         let components =
-            strongly_connected_metered(&edges, |node| poll(self.exec, &drafts[node].location))?;
+            strongly_connected_with_poll(&edges, |node| poll(self.exec, &drafts[node].location))?;
         for component in components {
             let members: Vec<PlaceholderId> = component.iter().map(|at| handles[*at]).collect();
             let member_set: HashSet<PlaceholderId> = members.iter().copied().collect();
@@ -9249,47 +9260,39 @@ pub(crate) fn dependency_order(
 /// algorithm, with an explicit stack), each component after every
 /// component it has an edge to.
 pub(super) fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let mut meter = super::scc::Unmetered;
-    super::scc::components(edges, &mut meter)
-        .expect("unmetered SCC discovery has no failure source")
+    super::scc::components(edges, &mut super::scc::Unbounded)
+        .expect("SCC discovery over checked adjacency succeeds")
 }
 
-/// The strongly-connected components of `edges`, charging one unit for
-/// each discovered vertex and each examined edge. `charge` receives the
-/// source vertex whose work is about to be performed.
-fn strongly_connected_metered(
+/// The strongly connected components of `edges`, polling at each root and
+/// examined edge with the corresponding source vertex.
+fn strongly_connected_with_poll(
     edges: &[Vec<usize>],
-    mut charge: impl FnMut(usize) -> Result<(), SemanticCheckRefusal>,
+    mut poll: impl FnMut(usize) -> Result<(), SemanticCheckRefusal>,
 ) -> Result<Vec<Vec<usize>>, SemanticCheckRefusal> {
-    struct LoweringMeter<F>(F);
+    struct LoweringStepBound<F>(F);
 
-    impl<F> super::scc::Meter for LoweringMeter<F>
+    impl<F> super::scc::VisitBound for LoweringStepBound<F>
     where
         F: FnMut(usize) -> Result<(), SemanticCheckRefusal>,
     {
         type Error = SemanticCheckRefusal;
 
-        fn charge(
-            &mut self,
-            kind: super::scc::ChargeKind,
-            amount: u128,
-            row: Option<usize>,
-        ) -> Result<(), Self::Error> {
-            if matches!(
-                kind,
-                super::scc::ChargeKind::WorkRootVisit | super::scc::ChargeKind::WorkEdge
-            ) {
-                let row = row.unwrap_or(0);
-                for _ in 0..amount {
-                    (self.0)(row)?;
-                }
-            }
+        fn poll(&mut self) -> Result<(), Self::Error> {
+            Ok(())
+        }
+
+        fn visit(&mut self, row: usize) -> Result<(), Self::Error> {
+            (self.0)(row)
+        }
+
+        fn reserve_entries(&mut self, _amount: u128) -> Result<(), Self::Error> {
             Ok(())
         }
     }
 
-    let mut meter = LoweringMeter(&mut charge);
-    super::scc::components(edges, &mut meter).map_err(lowering_scc_error)
+    let mut provision = LoweringStepBound(&mut poll);
+    super::scc::components(edges, &mut provision).map_err(lowering_scc_error)
 }
 
 include!("lowering/scc_error.rs");
@@ -10238,6 +10241,7 @@ fn walked_operands(
 /// An owned key equal to the one `view` borrows, admitted under `exact`'s
 /// bounds. Each nested key open on the way down is a frame on a heap stack,
 /// so the copy's call stack does not grow with the key's nesting depth.
+#[cfg(test)]
 fn owned_key(
     view: filament_exact::NodeKeyView<'_>,
     exact: super::exact_ops::Exact<'_>,
@@ -10425,6 +10429,7 @@ fn enum_members(graph: &SemanticGraph) -> HashMap<NodeKey, Vec<NodeKey>> {
 fn enclosing_declarations(
     graph: &SemanticGraph,
     occurrences: &DeclarationOccurrences<Location>,
+    selected_model_type_sites: &HashMap<NodeKey, Location>,
 ) -> HashMap<NodeKey, Location> {
     let members = enum_members(graph);
     // Only a function body or measure, a state clause body (FR-104), or a
@@ -10456,6 +10461,17 @@ fn enclosing_declarations(
     .collect();
     let declared = relax(graph, &members, declared, &anchors);
     anchors.extend(declared);
+    // FR-093: a node that no body, measure, state clause, protocol attempt or
+    // declared type name reaches, and that only a selected model's member
+    // types reach, is placed at the least selection site (the model alias
+    // span) of the member types that reach it.
+    let selected: HashMap<NodeKey, Location> = selected_model_type_sites
+        .iter()
+        .filter(|(key, _)| !anchors.contains_key(*key))
+        .map(|(key, at)| (key.clone(), at.clone()))
+        .collect();
+    let reached = relax(graph, &members, selected, &anchors);
+    anchors.extend(reached);
     anchors
 }
 

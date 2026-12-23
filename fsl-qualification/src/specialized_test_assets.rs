@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Immutable independently authored native Runtime packet assets.
 
-/// The exact tracked packet bytes from the publication recorded in ORIGIN.json.
+/// The exact tracked packet bytes.
 /// Schemas and production dependency selection remain with their official owners.
 pub fn file(name: &str) -> Option<&'static [u8]> {
     match name {

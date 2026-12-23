@@ -59,7 +59,7 @@ pub enum CheckCause {
         origin: Option<Box<PlanParameterOrigin>>,
     },
     ModelConformance(Box<crate::check::model_conformance::ModelConformanceFailure>),
-    ModelIncomplete(crate::model::accounting::NormalizationIncomplete),
+    ModelIncomplete(crate::model::accounting::NormalizationStepLimit),
     TypeAdmission {
         code: Code,
         cause: &'static str,

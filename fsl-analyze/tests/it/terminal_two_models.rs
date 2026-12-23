@@ -469,8 +469,7 @@ fn source_state_graph_run(
         seed: None,
         retained: None,
     };
-    check_state_graph(request, &mut TestRoot::new().exec())
-        .expect("the source state graph runs")
+    check_state_graph(request, &mut TestRoot::new().exec()).expect("the source state graph runs")
 }
 
 /// The one unknown terminal is discovered by the fixture's one transition;
@@ -966,20 +965,10 @@ fn bare_terminal_keys(
     .expect("the strict reader admits the package");
     let bounds = fixture_bounds();
     let storage = fixture_storage();
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        &bounds,
-        &storage,
-    )
-    .expect("the identity rows");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        &bounds,
-        &storage,
-    )
-    .expect("the equality rows");
+    let identities = fsl_package::identity_rows(&emission, &admitted, &bounds, &storage)
+        .expect("the identity rows");
+    let equality = fsl_package::equality_witness(&emission, &admitted, &bounds, &storage)
+        .expect("the equality rows");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -1627,17 +1616,17 @@ fn the_deadlock_item_is_written_for_the_subjects_own_identities() {
     let other = two_models(&format!("{UNDEFINED_WHEN}{OTHER_ANY}"));
     let reading = fsl_route::deadlock::SubjectReading::read(other.package.checker_record(), vault);
     assert!(!reading.opted_out(), "Halt any on N still writes the item");
-    assert!(
-        reading
-            .anchor(fixture_bounds(), fixture_storage())
-            .expect("the selected identity anchor is bounded")
-            .is_ok()
-    );
+    assert!(reading
+        .anchor(fixture_bounds(), fixture_storage())
+        .expect("the selected identity anchor is bounded")
+        .is_ok());
     let both = fsl_route::deadlock::SubjectReading::read(other.package.checker_record(), |_| true);
     assert!(
         matches!(
             both.anchor(fixture_bounds(), fixture_storage()),
-            Ok(Err(fsl_route::deadlock::NoAnchor::SeveralSelections { rows: 2 }))
+            Ok(Err(fsl_route::deadlock::NoAnchor::SeveralSelections {
+                rows: 2
+            }))
         ),
         "a subject reading both identities has no item"
     );
@@ -1894,7 +1883,7 @@ fn settled_items(
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &mut TestRoot::new().exec(),
     );
-    settle_run(
+    crate::analyze_cli_support::settle_run_for_test(
         AnalyzeRun {
             source_observation: None,
             selections: &[],
@@ -1910,7 +1899,7 @@ fn settled_items(
             certification: Default::default(),
             invocation: None,
         },
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &Cancel::new(),
     )
     .map(|settled| settled.items)

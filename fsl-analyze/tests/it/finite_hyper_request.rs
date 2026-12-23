@@ -377,8 +377,9 @@ fn bytes_only(path: &std::path::Path) -> Value {
     let model = crate::counter::document(false);
     let source = input.source.source().text();
     let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
-    let packages = fsl_model_intake::package_input([model.as_slice()], fixture.bounds(), fixture.storage())
-        .expect("counter");
+    let packages =
+        fsl_model_intake::package_input([model.as_slice()], fixture.bounds(), fixture.storage())
+            .expect("counter");
     let graph = crate::shared_world::declarations(
         source,
         &crate::shared_world::UnitSource {
@@ -417,7 +418,7 @@ fn bytes_only(path: &std::path::Path) -> Value {
         &input.limits,
         &mut crate::route::TestRoot::new().exec(),
     );
-    analyze_document(
+    crate::analyze_cli_support::analyze_document_for_test(
         AnalyzeRun {
             package: &package,
             binding,
@@ -430,7 +431,7 @@ fn bytes_only(path: &std::path::Path) -> Value {
             source_observation: None,
             selections: &selections,
         },
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &filament_exact::Cancel::new(),
     )
     .expect("native result")

@@ -631,7 +631,6 @@ fn search_plan<'a>(
         system,
         policies,
         exec,
-        search_limits.get(plan_search::PlanLimit::MaxCheckWork),
     )?;
     let result = search_with_reader(
         system,
@@ -1020,9 +1019,8 @@ pub fn execute_package_plan_with<'a, T, E>(
                 parameter: Some(parameter),
             }),
     );
-    let check_work = request.limits.get(plan_search::PlanLimit::MaxCheckWork);
     let mut rules = CheckedPlanReader::in_package(
-        owner, projected, name, plan, &system, policies, time, exec, check_work,
+        owner, projected, name, plan, &system, policies, time, exec,
     )
     .map_err(|original| PlanRenderFailure::analysis(PlanAdapterError::Source(original)))?;
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(

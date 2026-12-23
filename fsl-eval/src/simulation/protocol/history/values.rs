@@ -310,7 +310,7 @@ impl<'owner> NativeValues<'owner> {
     }
 
     /// Lend the SAME live value/origin owners for native metadata only.
-    /// No invocation meter, result copy, output adoption or heap holder is made.
+    /// The method creates no result copy, output adoption or heap holder.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(super) fn with_metadata_admission<T>(
         &mut self,

@@ -109,15 +109,15 @@ pub enum ModelCheckLimit {
     /// FSpec FR-418's checker work limit `max_check_work`; setting
     /// `zone_check.max_check_work`.
     ZoneMaxCheckWork,
+    /// FR-249: EN-6's expansion bound on the concrete task-product search;
+    /// setting `task_product.max_steps`.
+    TaskProductMaxSteps,
     /// The retained-byte allowance of one analysis item; setting
     /// `analysis.retained_bytes`.
     AnalysisRetainedBytes,
     /// FR-255-AC-74: the certificate checker's retained and working bytes;
     /// setting `storage.checker_bytes`.
     StorageCheckerBytes,
-    /// FSpec FR-415's `max_task_product_work`: product nodes a bounded
-    /// task-product search expands; setting `temporal.limits.max_task_product_work`.
-    TaskProductWork,
     /// FSpec FR-415's bound on the live clocks of a timed state; setting
     /// `model_check.max_clocks`.
     MaxClocks,
@@ -156,8 +156,8 @@ pub enum ModelCheckLimit {
     /// `i2.diagnostics`.
     I2Diagnostics,
     /// FR-255: the I2 reader's work ceiling reached by a read-back of the checked package; setting
-    /// `i2.work_units`.
-    I2WorkUnits,
+    /// `i2.steps`.
+    I2Steps,
 }
 
 /// A limit a run reached and the value it was set to.

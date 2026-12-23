@@ -381,14 +381,20 @@ mod tests {
 
     impl Negotiate for RefuseItems {
         fn negotiate(
-            &self,
+            &mut self,
             _item: &fsl_analyze::analyze::ClaimItem,
             _candidates: &fsl_route::CandidateOutcome,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
-            (fsl_route::routing::RouteDisposition::InvalidRequest, None)
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
+            Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None))
         }
     }
 
@@ -421,13 +427,14 @@ mod tests {
             cancel: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
             self.0.set(self.0.get() + 1);
-            fsl_command::command::run(&fsl_command::command::RunRequest {
+            let mut negotiate = RefuseItems;
+            fsl_command::command::run(&mut fsl_command::command::RunRequest {
                 limits,
                 overrides: *overrides,
                 providers: Vec::new(),
                 options: fsl_analyze::provider::ProviderOptions::default(),
                 cancel: Some(cancel),
-                ..fsl_command::command::RunRequest::new(path, &RefuseItems)
+                ..fsl_command::command::RunRequest::new(path, &mut negotiate)
             })
         }
     }

@@ -200,7 +200,10 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
         .expect("the frame witness fixture parses");
     wire.source = Arc::new(ReplaySource::Witness(witness.clone()));
     let caller = CallerLimits::default();
-    let prepared = prepare_frame_replay_selection(&wire, &caller, &Cancel::new())
+    let cancel = Cancel::new();
+    let bounds = filament_exact::Bounds::new(caller.value, cancel.clone());
+    let storage = fixture_storage();
+    let prepared = prepare_frame_replay_selection(&wire, &caller, &cancel)
         .unwrap_or_else(|error| panic!("producer-shaped preparation: {error:?}"));
     let site = prepared.site();
     let payload = FrameCounterexample {
@@ -241,7 +244,15 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
     )
     .expect("the matching frame envelope reconstructs");
     let models = prepared.into_model_inputs();
-    let result = replay_frame(wire, &models, &envelope, caller.replay, &Cancel::new());
+    let result = replay_frame(
+        wire,
+        &models,
+        &envelope,
+        caller.replay,
+        &bounds,
+        &storage,
+        &cancel,
+    );
     let result = result
         .unwrap_or_else(|error| panic!("the producer-shaped frame request replays: {error:?}"));
     let ReplayResult::Witness(arm) = result.result() else {

@@ -62,9 +62,9 @@ mod operation_contract;
 mod recording_activation;
 use recording_activation::recording_activation;
 mod resolution_helpers;
+pub(crate) use operation_contract::PackageSimulationInput;
 #[cfg(feature = "test-support")]
 pub use operation_contract::{simulation_extents, SimulationExtentsError};
-pub(crate) use operation_contract::PackageSimulationInput;
 pub use resolution_helpers::PendingPackageItem;
 use resolution_helpers::{declaration_pending_family, pending_refinement, protocol_parallel_name};
 mod claim_resolution;
@@ -509,7 +509,7 @@ struct ClauseRoute<'a> {
 #[implements("FR-335-AC-2")]
 pub fn settle_package_run(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
     settle_package_run_inner(
@@ -527,7 +527,7 @@ pub fn settle_package_run(
 #[implements("FSpec-FR-833-AC-2")]
 pub fn settle_prove_package_run(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
     settle_package_run_inner(
@@ -546,7 +546,7 @@ pub fn settle_package_call(
     run: PackageRun<'_>,
     function: &str,
     call_items: &[super::CallItem],
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
     settle_package_call_with_checkpoint(run, function, call_items, negotiate, cancel, &|_| None)
@@ -557,7 +557,7 @@ pub fn settle_package_call_with_checkpoint(
     run: PackageRun<'_>,
     function: &str,
     call_items: &[super::CallItem],
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     checkpoint: super::super::ItemCheckpoint<'_>,
 ) -> Result<SettledRun, PackageRunError> {
@@ -585,7 +585,7 @@ pub fn settle_package_call_with_checkpoint(
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     operation: fsl_replay::Operation,
     checkpoint: super::super::ItemCheckpoint<'_>,
@@ -613,7 +613,7 @@ fn settle_package_run_inner(
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
 pub fn with_admitted_package_analyze<R>(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
 ) -> Result<R, PackageRunError> {
@@ -631,7 +631,7 @@ pub fn with_admitted_package_analyze<R>(
 /// frontend cancellation checkpoint.
 pub fn with_admitted_package_and_checkpoint<R>(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     operation: fsl_replay::Operation,
     checkpoint: super::super::ItemCheckpoint<'_>,
@@ -724,7 +724,7 @@ pub fn admitted_analysis_read<'p>(
 #[implements("FR-644-AC-28", "FR-644-AC-35")]
 pub fn with_admitted_package_protocol_monitor<R>(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     visit: impl FnOnce(AdmittedProtocolMonitor<'_>) -> R,
 ) -> Result<R, PackageRunError> {
@@ -754,7 +754,7 @@ pub fn with_admitted_package_protocol_monitor<R>(
 #[implements("FSpec-FR-833-AC-2")]
 pub fn with_admitted_package_prove<R>(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
 ) -> Result<R, PackageRunError> {
@@ -784,7 +784,7 @@ pub fn with_admitted_package_prove<R>(
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     operation: fsl_replay::Operation,
     streamed: Option<&std::cell::OnceCell<Vec<u8>>>,
@@ -894,7 +894,7 @@ fn with_package_settlement<R>(
             },
         );
         for item in &named {
-            context.work(1).map_err(|stop| {
+            context.poll().map_err(|stop| {
                 input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
             })?;
             if let Named::Schedule {
@@ -903,7 +903,7 @@ fn with_package_settlement<R>(
                 ..
             } = item
             {
-                context.storage(1, 0).map_err(|stop| {
+                context.reserve_bytes(0).map_err(|stop| {
                     input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
                 })?;
                 selected_tasks.push((declaration, *ordinal));
@@ -931,9 +931,9 @@ fn with_package_settlement<R>(
     // Component packages below are the already joined views authenticated by
     // the request's own dependency closure; none is joined again.
     drop(selected_tasks);
-    let reference_budget = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-        exec.bounds(), exec.builder(),
-    ));
+    let reference_budget = std::sync::Arc::new(
+        fsl_eval::simulation::model::ReferenceExecution::new(exec.bounds(), exec.builder()),
+    );
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
         .map(|input| input.with_reference_budget(reference_budget.clone(), reference_identity));
@@ -1372,7 +1372,7 @@ fn with_package_settlement<R>(
                 })?
             {
                 preparation
-                    .storage(1, (model.identity.len() + alias.len()) as u128)
+                    .reserve_bytes((model.identity.len() + alias.len()) as u128)
                     .map_err(|stop| {
                         input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
                     })?;
@@ -1384,6 +1384,38 @@ fn with_package_settlement<R>(
         BTreeMap::new()
     };
     let execute = Box::new(|| {
+        // The identity graphs are read before any item runs: an item's
+        // cancellation settles that item incomplete and must not stop the
+        // write of the document that reports it.
+        let read_graph = |bytes: &[u8]| {
+            use fsl_package_base::wire_id::BoundedWireGraphError;
+            match super::super::DocumentGraphs::of_bytes(
+                bytes,
+                super::super::reference_output::identity_limits(&limits),
+                exec.bounds(),
+                exec.builder(),
+            ) {
+                Ok(graph) => Ok(Ok(graph)),
+                Err(BoundedWireGraphError::Graph(error)) => Ok(Err(
+                    super::super::GraphUnavailable::Unreadable(error.to_string()),
+                )),
+                Err(BoundedWireGraphError::Stop(stop)) => Err(super::stopped(&exec, stop)),
+            }
+        };
+        let own = match hybrid_reader.wire() {
+            Some(wire) => Ok(std::borrow::Cow::Borrowed(wire)),
+            None => read_graph(package_bytes)?.map(std::borrow::Cow::Owned),
+        };
+        // Only composition items write ids from retained component packages.
+        let dependencies = if facts.is_empty() {
+            BTreeMap::new()
+        } else {
+            supply
+                .dependencies
+                .iter()
+                .map(|artifact| Ok((artifact.identity.clone(), read_graph(&artifact.bytes)?)))
+                .collect::<Result<_, AnalyzeDocumentError>>()?
+        };
         let mut analyzed = Vec::with_capacity(negotiated.len());
         let work = if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
             // A provider's request over the package carries the admitted bytes
@@ -1562,35 +1594,6 @@ fn with_package_settlement<R>(
                 }
             }
         }
-        let read_graph = |bytes: &[u8]| {
-            use fsl_package_base::wire_id::BoundedWireGraphError;
-            match super::super::DocumentGraphs::of_bytes(
-                bytes,
-                super::super::reference_output::identity_limits(&limits),
-                exec.bounds(),
-                exec.builder(),
-            ) {
-                Ok(graph) => Ok(Ok(graph)),
-                Err(BoundedWireGraphError::Graph(error)) => Ok(Err(
-                    super::super::GraphUnavailable::Unreadable(error.to_string()),
-                )),
-                Err(BoundedWireGraphError::Stop(stop)) => Err(super::stopped(&exec, stop)),
-            }
-        };
-        let own = match hybrid_reader.wire() {
-            Some(wire) => Ok(std::borrow::Cow::Borrowed(wire)),
-            None => read_graph(package_bytes)?.map(std::borrow::Cow::Owned),
-        };
-        // Only composition items write ids from retained component packages.
-        let dependencies = if facts.is_empty() {
-            BTreeMap::new()
-        } else {
-            supply
-                .dependencies
-                .iter()
-                .map(|artifact| Ok((artifact.identity.clone(), read_graph(&artifact.bytes)?)))
-                .collect::<Result<_, AnalyzeDocumentError>>()?
-        };
         Ok(write_run(
             SettledParts {
                 output_admission,
@@ -2377,7 +2380,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
     /// route's stop when the route has stopped, else a fault.
     fn refused(&self) -> PackageRunError {
         match self.exec.poll() {
-            Err(record) => AnalyzeDocumentError::Stopped(record).into(),
+            Err(record) => super::stopped_record(record).into(),
             Ok(()) => AnalyzeDocumentError::Fault.into(),
         }
     }
@@ -4182,7 +4185,6 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             options: ItemOptions {
                 required: selection.required.unwrap_or(true),
                 max_cases: None,
-                max_task_product_work: None,
                 max_check_work: None,
                 max_states: None,
                 max_transitions: None,
@@ -4226,11 +4228,6 @@ fn options(selection: &ItemSelection, backend_options: BTreeMap<String, String>)
     ItemOptions {
         required: selection.required.unwrap_or(true),
         max_cases: selection.check.map(|check| check.limits.max_cases),
-        max_task_product_work: selection
-            .temporal
-            .as_ref()
-            .and_then(|temporal| temporal.limits)
-            .and_then(|limits| limits.max_task_product_work),
         max_check_work: selection
             .temporal
             .as_ref()

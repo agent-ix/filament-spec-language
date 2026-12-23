@@ -26,9 +26,10 @@ fn bodies(emission: &Emission) -> Vec<Value> {
                 .structural_value_in_row(
                     holder,
                     &node["body"],
-                    &filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                    &fsl_package_base::NativeLedger::new(&bounds, &storage)
+                        .expect("an empty reservation is admitted"),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &filament_exact::Cancel::new(),
+                    bounds.cancel(),
                 )
                 .unwrap()
         })

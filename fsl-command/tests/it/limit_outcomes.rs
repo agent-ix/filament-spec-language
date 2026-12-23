@@ -109,7 +109,7 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
     // Evaluation work is bounded by the route context rather than setting operands.
     for name in names
         .into_iter()
-        .filter(|setting| !setting.name().ends_with("work_units"))
+        .filter(|setting| !setting.name().ends_with("steps"))
     {
         // The same parser a caller goes through decides which counts must be positive.
         let bound = u64::from(name.is_positive_count());
@@ -204,15 +204,21 @@ struct CancelAtNegotiation<'a>(&'a Cancel);
 
 impl fsl_analyze::analyze::document::Negotiate for CancelAtNegotiation<'_> {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         self.0.cancel(CancelCause::Requested);
-        Fr290.negotiate(item, candidates)
+        Fr290.negotiate(item, candidates, _bounds, _storage, _cancel)
     }
 }
 
@@ -225,14 +231,14 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
     guard(route, expected_exit, |phase| {
         let cancel = phase.cancel();
         phase.with_overrides(|overrides| {
-            let trigger = CancelAtNegotiation(&cancel);
-            let negotiation: &dyn fsl_analyze::analyze::document::Negotiate =
+            let mut trigger = CancelAtNegotiation(&cancel);
+            let negotiation: &mut dyn fsl_analyze::analyze::document::Negotiate =
                 if phase == Phase::During {
-                    &trigger
+                    &mut trigger
                 } else {
-                    &Fr290
+                    &mut Fr290
                 };
-            let request = command::RunRequest {
+            let mut request = command::RunRequest {
                 overrides,
                 export,
                 cancel: Some(&cancel),
@@ -247,12 +253,12 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                     &cancel,
                 )
                 .unwrap();
-                command::run(&command::RunRequest {
+                command::run(&mut command::RunRequest {
                     execution: Some(selected.execution()),
                     ..request
                 })
             } else {
-                command::run(&request)
+                command::run(&mut request)
             };
             if phase == Phase::During {
                 assert_eq!(
@@ -330,13 +336,13 @@ fn assert_injected_deadline_route_stop(path: &Path) {
             _ => false,
         }
     }
-    let control = command::run(&command::RunRequest::new(path, &Fr290)).unwrap();
+    let control = command::run(&mut command::RunRequest::new(path, &mut Fr290)).unwrap();
     assert_eq!(control.exit_code, 0, "{}", control.value);
     let fixture = FixtureContext::new().with_deadline();
     let cancel = fixture.bounds().cancel().clone();
-    let result = command::run(&command::RunRequest {
+    let result = command::run(&mut command::RunRequest {
         cancel: Some(&cancel),
-        ..command::RunRequest::new(path, &Fr290)
+        ..command::RunRequest::new(path, &mut Fr290)
     });
     assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
     let document = match result {
@@ -653,7 +659,7 @@ fn analyze_count_outside_exact_json_range() {
             &path,
             command::RunLimits::default(),
             caller,
-            &CancelAtNegotiation(&control_negotiated),
+            &mut CancelAtNegotiation(&control_negotiated),
             &Cancel::new(),
         ))
     };
@@ -686,7 +692,7 @@ fn analyze_count_outside_exact_json_range() {
             &path,
             command::RunLimits::default(),
             &caller,
-            &CancelAtNegotiation(&negotiated),
+            &mut CancelAtNegotiation(&negotiated),
             &Cancel::new(),
         )
         .expect_err("an out-of-domain count must refuse before execution");
@@ -720,7 +726,7 @@ fn malformed_analyze_bytes_refuse_before_encoding() {
     let dir = tempfile::tempdir().unwrap();
     let body = json!({"format":"native-analyze/1","request":{"models":[],"program":unit(dir.path()),"documents":[],"items":[]}});
     let path = write(dir.path(), "analysis.json", body);
-    let control = command::analyze(&path, &Fr290, &Cancel::new()).unwrap();
+    let control = command::analyze(&path, &mut Fr290, &Cancel::new()).unwrap();
     assert_eq!(control.exit_code, 0);
     let limits = command::AnalyzeReadLimits {
         bytes: 1 << 20,
@@ -731,7 +737,7 @@ fn malformed_analyze_bytes_refuse_before_encoding() {
         &path,
         command::RunLimits::default(),
         &CommandLimits::analyze(),
-        &Fr290,
+        &mut Fr290,
         Vec::new(),
         &fsl_analyze::provider::ProviderOptions::default(),
         &Cancel::new(),
@@ -753,7 +759,7 @@ fn malformed_analyze_bytes_refuse_before_encoding() {
         let target = dir.path().join(file);
         let original = std::fs::read(&target).unwrap();
         std::fs::write(&target, [0xff]).unwrap();
-        let error = command::analyze(&path, &Fr290, &Cancel::new()).unwrap_err();
+        let error = command::analyze(&path, &mut Fr290, &Cancel::new()).unwrap_err();
         std::fs::write(target, original).unwrap();
         let outcome = Outcome::error(&error);
         eprintln!(
@@ -807,7 +813,7 @@ fn analyze_out_of_range_seed_and_deadline() {
         let path = write(dir.path(), "analyze.json", body);
         Outcome::run(command::analyze(
             &path,
-            &CancelAtNegotiation(negotiated),
+            &mut CancelAtNegotiation(negotiated),
             &Cancel::new(),
         ))
     };

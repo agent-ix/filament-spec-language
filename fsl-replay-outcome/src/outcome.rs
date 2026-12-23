@@ -5101,7 +5101,7 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
     let mut item = ItemCause::kind(cause.as_str());
     match cause {
         IncompleteCause::Cancelled { source } => item.source = Some(*source),
-        IncompleteCause::Stopped { stop } => fill_stop(&mut item, stop),
+        IncompleteCause::Stopped { stop } => item = stop_cause(stop, "limit-reached", None),
         IncompleteCause::LimitReached {
             limit,
             value,

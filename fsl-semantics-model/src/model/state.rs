@@ -1180,7 +1180,7 @@ pub enum RetainedModelFailure {
         /// Index of the original owner whose meter denied the inspection.
         owner: usize,
         /// The original normalization refusal, unchanged.
-        incomplete: crate::model::accounting::NormalizationIncomplete,
+        incomplete: crate::model::accounting::NormalizationStepLimit,
     },
     /// The invocation's bounds stopped wrapper work or refused its storage.
     #[error("retained model wrapper charge was stopped")]
@@ -1444,30 +1444,7 @@ impl StateModel {
             for (index, owner) in owners.iter().enumerate() {
                 poll()?;
                 let actual = owner.view().model_selection();
-                let mut work = |units| {
-                    owner.charge_reference_work(
-                        crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
-                        units,
-                    )
-                };
-                owner
-                    .charge_reference_work(
-                        crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
-                        1,
-                    )
-                    .map_err(|incomplete| RetainedModelFailure::Normalization {
-                        owner: index,
-                        incomplete,
-                    })?;
-                if crate::model::key::text_equal_with_work(
-                    &actual.identity,
-                    &requested.identity,
-                    &mut work,
-                )
-                .map_err(|incomplete| RetainedModelFailure::Normalization {
-                    owner: index,
-                    incomplete,
-                })? {
+                if actual.identity == requested.identity {
                     if selected.is_some() {
                         return Err(RetainedModelFailure::Selection { selection });
                     }
@@ -1527,18 +1504,6 @@ impl StateModel {
         let models = crate::model::observation::normalized_model_owners(
             selections, packages, limits, bounds, storage,
         )?;
-        for owner in &models {
-            owner
-                .charge_reference_work(
-                    crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
-                    1,
-                )
-                .map_err(|incomplete| {
-                    AdmissionFailure::Refused(Box::new(
-                        crate::model::observation::normalization_limit_record(&incomplete),
-                    ))
-                })?;
-        }
         Ok(Arc::new(models))
     }
 
@@ -1603,21 +1568,7 @@ impl StateModel {
             let actual = owner.view().model_selection();
             let mut included = false;
             for selection in &selected {
-                if crate::model::key::text_equal_with_work(
-                    &selection.identity,
-                    &actual.identity,
-                    &mut |units| {
-                        owner.charge_reference_work(
-                            crate::model::accounting::NormalizationChargePoint::ReferenceCatalog,
-                            units,
-                        )
-                    },
-                )
-                .map_err(|incomplete| {
-                    AdmissionFailure::Refused(Box::new(
-                        crate::model::observation::normalization_limit_record(&incomplete),
-                    ))
-                })? {
+                if selection.identity == actual.identity {
                     included = true;
                     break;
                 }

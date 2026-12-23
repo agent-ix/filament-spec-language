@@ -65,7 +65,6 @@ pub fn checked_package_limit_text(limit: CheckedPackageLimit) -> &'static str {
         Limit::Edges => "edges",
         Limit::Occurrences => "occurrences",
         Limit::Diagnostics => "diagnostics",
-        Limit::Work => "work",
     }
 }
 

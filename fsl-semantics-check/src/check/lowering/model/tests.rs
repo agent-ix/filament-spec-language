@@ -244,6 +244,192 @@ fn external_object_mutual_references_terminate_on_the_normal_stack() {
     lower_external_object_references(false, true);
 }
 
+/// Lower the selected external object `CycleA` under alias `M`, whose `self`
+/// member has type `member` (`member_ref` in the package). When `denoted`, a
+/// source region (a `type` occurrence) already denotes the member's type node.
+/// Returns that node, the graph and the occurrences.
+fn lower_selected_member(
+    member_ref: ValueTypeRef,
+    member: ValueType,
+    denoted: bool,
+) -> (NodeKey, SemanticGraph, DeclarationOccurrences<Location>) {
+    let a = key("CycleA");
+    let package = DomainPackage::new(
+        DomainPackageRef {
+            identity: PACKAGE.to_owned(),
+        },
+        vec![
+            object("CycleA", &[]),
+            DomainPackageRecord::FieldMember(FieldMemberRecord {
+                key: key("CycleA/self"),
+                owner: a.clone(),
+                value_type: member_ref,
+                multiplicity: one(),
+                presence: Presence::Required,
+                subsets: Vec::new(),
+                redefines: None,
+                position: 0,
+            }),
+        ],
+    );
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        bounds(),
+        storage(),
+    ) else {
+        panic!("the object fixture normalizes");
+    };
+    let model = AdmittedModel::new(&package, &view, bounds(), storage())
+        .expect("the normalized object fixture is admitted")
+        .with_alias("M");
+    let a_id = view.type_identities()[&a].clone();
+    let types = type_environment(
+        [],
+        [ObjectTypeDeclaration::new(
+            a_id,
+            "M::CycleA",
+            vec![FieldDeclaration::new("self", member, Presence::Required)],
+        )],
+    );
+    let scope = crate::check::family::fixtures::scope_with(types, Vec::new());
+    let region = type_declaration("Region");
+    let (member_type, graph, occurrences) = lower_in_scope(
+        &scope,
+        std::slice::from_ref(&model),
+        Default::default(),
+        |lowering| {
+            let object = lowering
+                .model_node(&a, &generated_location())
+                .expect("the selected object keys");
+            let member_type =
+                lowering.source_value_member_nodes[&(object, "self".to_owned())].clone();
+            if denoted {
+                lowering
+                    .record(member_type.clone(), OccurrenceRole::Type, region.clone())
+                    .expect("the region records");
+            }
+            member_type
+        },
+    );
+    (member_type, graph, occurrences)
+}
+
+/// The `generated` occurrences of `node`, as their locations.
+fn generated_sites(
+    occurrences: &DeclarationOccurrences<Location>,
+    node: &NodeKey,
+) -> Vec<Location> {
+    occurrences
+        .iter_role(OccurrenceRole::Generated, exact())
+        .expect("within the fixture limits")
+        .filter(|(key, _, _)| key == node)
+        .map(|(_, _, at)| at.clone())
+        .collect()
+}
+
+/// FR-093-AC-80: a selected external member type that a source region denotes
+/// carries no `generated` occurrence.
+#[trace("FR-093-AC-80")]
+#[test]
+fn a_region_denoted_selected_member_type_has_no_generated_occurrence() {
+    let (member_type, _, occurrences) = lower_selected_member(
+        ValueTypeRef::Native(NativeValueType::Boolean),
+        ValueType::Boolean,
+        true,
+    );
+    assert_eq!(generated_sites(&occurrences, &member_type), Vec::new());
+}
+
+/// FR-093-AC-80: a selected external member type that nothing else reaches
+/// keeps one `generated` occurrence at its model-selection site.
+#[trace("FR-093-AC-80")]
+#[test]
+fn an_unreached_selected_member_type_keeps_its_selection_site() {
+    let (member_type, _, occurrences) = lower_selected_member(
+        ValueTypeRef::Native(NativeValueType::Boolean),
+        ValueType::Boolean,
+        false,
+    );
+    assert_eq!(
+        generated_sites(&occurrences, &member_type),
+        vec![type_declaration("M")]
+    );
+}
+
+/// FR-093-AC-80: every node that only a selected member's type reaches, the
+/// bound leaves under `Int[0, 10]` and under a many-valued `Text[0, 8; nfc]`
+/// among them, takes the selection site, never the root that resolves to no
+/// region.
+#[trace("FR-093-AC-80")]
+#[test]
+fn nodes_reached_only_through_a_selected_member_type_take_its_selection_site() {
+    let text = filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc)
+        .expect("bounded text type");
+    let text_set = crate::check::test_exact::collection_of(filament_exact::CollectionType::new(
+        filament_exact::CollectionKind::Set,
+        ValueType::Text(text),
+        None,
+    ));
+    for (member_ref, member) in [
+        (ValueTypeRef::Native(NativeValueType::Integer), int(0, 10)),
+        (ValueTypeRef::Native(NativeValueType::Text), text_set),
+    ] {
+        let (_, graph, occurrences) = lower_selected_member(member_ref, member, false);
+        assert!(
+            graph
+                .nodes()
+                .any(|node| node.node_tag() == NodeTag::BoundedDomain),
+            "the member type carries a bound leaf"
+        );
+        for node in graph.nodes() {
+            if matches!(node.node_tag(), NodeTag::Model | NodeTag::Relation) {
+                continue;
+            }
+            assert_eq!(
+                generated_sites(&occurrences, &node.key()),
+                vec![type_declaration("M")],
+                "{:?} {}",
+                node.node_tag(),
+                node.semantic_form()
+            );
+        }
+    }
+}
+
+/// FR-093-AC-80: a node shared by two selections takes the lesser selection
+/// site, whichever selection is lowered first.
+#[trace("FR-093-AC-80")]
+#[test]
+fn a_node_shared_by_two_selections_takes_the_lesser_site() {
+    for order in [["M", "N"], ["N", "M"]] {
+        let (key, occurrences) = {
+            let scope = empty_scope();
+            let (key, _, occurrences) = lower_in_scope(
+                &scope,
+                &[],
+                Default::default(),
+                |lowering| {
+                    let mut shared = None;
+                    for alias in order {
+                        let site = type_declaration(alias);
+                        let node = lowering.type_node(&int(0, 10), &site).expect("keys");
+                        lowering.record_selected_model_type(&node, &site);
+                        shared = Some(node);
+                    }
+                    shared.unwrap()
+                },
+            );
+            (key, occurrences)
+        };
+        assert_eq!(
+            generated_sites(&occurrences, &key),
+            vec![type_declaration("M")],
+            "order {order:?}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------
 // The `acme/orders` fixture of FR-094's Golden vectors section.
 // ---------------------------------------------------------------------
@@ -650,7 +836,7 @@ fn dispatch_with(acme: &Acme, root: &str, clauses: &OperationClauses) -> Package
         clauses,
         fixture_source(),
         "fixture".to_owned(),
-        &mut crate::model::accounting::NormalizationMeter::new(ModelNormalizationLimits::default()),
+        &mut crate::model::accounting::NormalizationSteps::new(ModelNormalizationLimits::default()),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         bounds(),
         storage(),

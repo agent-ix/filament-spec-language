@@ -511,9 +511,12 @@ fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() -> Resul
     let (code, output) = run(&storage_limited);
     assert_eq!(code, 2, "the graph also consumes storage: {output}");
     assert_eq!(output["status"], "stopped", "{output}");
-    assert_eq!(
-        output["limit"]["setting"], "certificate_check.max_working_bytes",
-        "{output}"
+    assert!(
+        output["reason"]
+            .as_str()
+            .expect("the stop reason is text")
+            .contains("WorkspaceLimit { class: Pending, bound: 1"),
+        "the one-byte storage budget stops pending graph storage: {output}"
     );
 
     // Lowered below the threshold, the settlement refuses the proof too.
@@ -1797,7 +1800,8 @@ fn a_fraction_or_fair_lower_over_a_stopped_graph_stays_stopped() {
 /// level `1/3`, where the maximum is exactly 0.
 fn tight_zero(proof: Value) -> Result<Value, Stop> {
     let mut shifted_values = Vec::new();
-    for row in proof["values"].as_array().unwrap() {
+    let proof_document = document(&proof);
+    for row in proof_document["values"].as_array().unwrap() {
         let part = |name: &str| row["value"][name].as_str().unwrap().parse::<i64>().unwrap();
         let numerator = part("numerator");
         let denominator = part("denominator");

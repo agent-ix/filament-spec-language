@@ -268,13 +268,13 @@ fn model_intake_boundary_does_not_resolve_forbidden_namespace_supertypes() {
 fn read_package_records(document: &Value) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::intake::{admit, read_domain_package};
-    use fsl_semantics::model::normalize::{normalize_with_meter, NormalizeOutcome};
+    use fsl_semantics::model::normalize::{normalize_with_steps, NormalizeOutcome};
     let bytes = document.to_string();
     let input = package_input([bytes.as_bytes()]).map_err(|r| vec![r])?;
     let (selection, admitted) =
         admit("acme/orders", &input, IntakeLimits::default()).map_err(|r| vec![r])?;
     let package = read_domain_package(selection, &admitted)?;
-    match normalize_with_meter(&package, ModelNormalizationLimits::default()).0 {
+    match normalize_with_steps(&package, ModelNormalizationLimits::default()).0 {
         NormalizeOutcome::Completed(_) => Ok(package.records),
         NormalizeOutcome::Refused(refusals) => Err(refusals.iter().cloned().collect()),
         NormalizeOutcome::Incomplete(incomplete) => {

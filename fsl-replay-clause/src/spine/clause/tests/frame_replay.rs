@@ -39,7 +39,16 @@ fn replay_frame(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    crate::replay_frame(wire, &packages, envelope, limits, &Cancel::new())
+    let fixture = FixtureContext::new();
+    crate::replay_frame(
+        wire,
+        &packages,
+        envelope,
+        limits,
+        fixture.bounds(),
+        fixture.storage(),
+        fixture.bounds().cancel(),
+    )
 }
 
 
@@ -561,6 +570,24 @@ fn a_frame_counterexample_reproduces_and_keeps_its_identities() {
     let found = result.found().unwrap();
     assert_eq!(found.code.as_str(), "frame_violation");
     assert_eq!(found.cause, "unauthorized-change");
+}
+
+/// FR-116-AC-1: a frame envelope yields its owned FR-072 result when consumed.
+#[trace("TC-515", "FR-116-AC-1")]
+#[test]
+fn a_frame_result_can_be_consumed_for_its_owned_replay_result() {
+    let result = replay(case(forbidden_parent_change(), child_change("parent")))
+        .expect("the replay settles");
+    assert!(matches!(result.result(), ReplayResult::Witness(_)));
+
+    let ReplayResult::Witness(arm) = result.into_result() else {
+        panic!("expected the consumed witness result");
+    };
+    assert_eq!(
+        arm.settlement(),
+        WitnessSettlement::ReproducedWithEvaluatedWitness
+    );
+    assert_eq!(arm.category(), Category::Violation);
 }
 
 /// TC-515 step 2 (FR-116-AC-2): changed-version stays inside the frame, so

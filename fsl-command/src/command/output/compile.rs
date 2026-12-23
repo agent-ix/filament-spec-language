@@ -175,8 +175,6 @@ mod tests {
         EmitRefusal::UseLocationLimit {
             limit: limit(),
             locus: fsl_semantics::check::SourceUseLocus::Root(0),
-            native_amount: 2,
-            native_form: "use_locations.root",
         }
     }
 

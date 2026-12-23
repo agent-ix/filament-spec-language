@@ -113,7 +113,8 @@ fn assurance_profile_native_run(
     if package_route {
         let compile = json!({"format": "native-compile/1", "request": {
             "models": [], "program": {"source": source},
-            "handoff": {"directory": "handoff", "package_name": "test:assurance-profile-run"}
+            "handoff": {"directory": "handoff", "package_name": "test:assurance-profile-run",
+                "native_join": {"storage": 1_u64 << 24}}
         }});
         let compile_path = ws.write("compile.json", compile.to_string().as_bytes());
         fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
@@ -132,14 +133,14 @@ fn assurance_profile_native_run(
             .to_string()
             .as_bytes(),
     );
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         providers: vec![process_provider(
             PROCESS_PROVIDER,
             fsl_analyze::provider::ProviderVerdict::Proved,
         )],
         options: fsl_analyze::provider::ProviderOptions::default(),
         cancel: Some(&filament_exact::Cancel::new()),
-        ..fsl_command::command::RunRequest::new(&path, &crate::analyze_cli_support::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::analyze_cli_support::Fr290)
     })
     .expect("the function run completes");
     serde_json::from_str(&result.value.to_string()).expect("the run result is JSON")
@@ -198,7 +199,7 @@ fn assurance_profile_monitor(
         .into_iter(),
         &mut sink,
         fsl_command::command::MonitorProviders {
-            negotiate: &crate::analyze_cli_support::Fr290,
+            negotiate: &mut crate::analyze_cli_support::Fr290,
             providers: Vec::new(),
             options: &options,
         },
@@ -265,14 +266,14 @@ fn assurance_profile_plan(
         request["request"]["require_certified"] = json!(required);
     }
     let path = ws.write("plan-run.json", request.to_string().as_bytes());
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         providers: vec![crate::hybrid_requests::hybrid_fixture(
             "hybrid-fixture",
             &entry,
         )],
         options: fsl_analyze::provider::ProviderOptions::default(),
         cancel: Some(&filament_exact::Cancel::new()),
-        ..fsl_command::command::RunRequest::new(&path, &crate::analyze_cli_support::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::analyze_cli_support::Fr290)
     })
     .expect("the verification plan run completes");
     serde_json::from_str(&result.value.to_string()).expect("the plan result is JSON")
@@ -381,9 +382,9 @@ fn assurance_profile_transfer(
             .to_string()
             .as_bytes(),
     );
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &transfer_path,
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
     ))
     .expect("the refinement transfer runs");
     serde_json::from_str(&result.value.to_string()).expect("the transfer result is JSON")

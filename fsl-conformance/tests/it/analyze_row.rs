@@ -98,16 +98,22 @@ struct OneCandidate;
 
 impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
         use fsl_route::routing::RouteDisposition;
-        match candidates {
+        Ok(match candidates {
             fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
                 RouteDisposition::Supported(set.candidates()[0].clone()),
                 None,
@@ -119,7 +125,7 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
                     payload: Payload::Kind(item.kind),
                 }),
             ),
-        }
+        })
     }
 }
 
@@ -224,7 +230,7 @@ fn analyze_source_wire_with_model(
         serde_json::json!({"format": "native-analyze/1", "request": request}).to_string(),
     )
     .expect("the request");
-    match fsl_command::command::analyze(&path, &OneCandidate, cancel) {
+    match fsl_command::command::analyze(&path, &mut OneCandidate, cancel) {
         Ok(result) => Ok((result.value.as_value().clone(), result.exit_code)),
         Err(error) => Err(serde_json::from_slice(
             &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())

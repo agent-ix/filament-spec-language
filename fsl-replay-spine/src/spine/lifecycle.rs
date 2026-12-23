@@ -10,8 +10,8 @@
 //! Each operation takes its predecessor's own type, so a program that passes
 //! another stage's value, raw bytes or an unchecked value does not compile.
 //! Each takes a caller-owned [`Cancel`] handle: a handle already cancelled
-//! returns before any charge, and a handle cancelled during the operation
-//! stops it at its next meter charge, with no output (FR-276). The library
+//! returns before the operation starts, and a handle cancelled during the operation
+//! stops it at its next cancellation poll, with no output (FR-276). The library
 //! reads no clock.
 //!
 //! [`CheckedUnit`] and [`EmittedUnit`] hold the stage outputs
@@ -23,8 +23,7 @@
 //! reached stage limit is [`StageFailure::Limit`] naming its setting
 //! (FR-255), a reached ceiling of the caller's budget (model normalization,
 //! intake) is that stage's `resource_exhausted` refusal (FR-255 Behavior 1),
-//! and a broken invariant is [`StageFailure::Fault`] (FR-275). Each
-//! output carries the work each stage did ([`Staged::work`], FR-275-AC-5). The
+//! and a broken invariant is [`StageFailure::Fault`] (FR-275). The
 //! composition `parse`, `select`, `check`, `package` over a source returns
 //! the same bytes, stage and cause code the CLI's `compile` writes for it.
 
@@ -46,7 +45,7 @@ use filament_semantic_value::semantic_node::IdentityRefusal;
 use fsl_cst::SyntaxLimits as SourceLimits;
 use fsl_eval::value::S6aRewardEvaluator;
 use fsl_forms::{parse_clause_text, FormsRefusal, ParsedUnit};
-use fsl_foundation::diagnostic::{LimitExceeded, Locus, StageFailure, StageWork, Staged};
+use fsl_foundation::diagnostic::{LimitExceeded, Locus, StageFailure, Staged};
 use fsl_foundation::selection::ImportSelection;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::source::Source;
@@ -194,27 +193,9 @@ impl StageError {
     }
 }
 
-/// Run one stage's `run`, counting its work into `counter` (FR-275-AC-5).
-/// The bounded kernel keeps no count of a stage's charges: its `Cancel`
-/// handle and `Bounds` poll without counting, so a stage adds no work here.
-fn charged<T>(_cancel: &Cancel, _counter: &mut u64, run: impl FnOnce() -> T) -> T {
-    run()
-}
-
-/// [`charged`] for the check stage, whose authoring polls an output owner
-/// also observes.
-fn charged_check<T>(
-    cancel: &Cancel,
-    counter: &mut u64,
-    _authoring: Option<&AuthoringObservation>,
-    run: impl FnOnce() -> T,
-) -> T {
-    charged(cancel, counter, run)
-}
-
 /// The one place an operation's outcome is decided. A handle already
-/// cancelled returns before `run` makes any charge. Otherwise a charge that
-/// saw the cancellation makes `run` stop early, and its result, whatever
+/// cancelled returns before `run` starts. Otherwise a poll that
+/// sees cancellation makes `run` stop early, and its result, whatever
 /// the denial became on its way up, is replaced by the cancellation: an
 /// operation that was cancelled returns no output. A refusal that is a
 /// reached limit is returned as the limit, naming its setting
@@ -222,7 +203,7 @@ fn charged_check<T>(
 fn stage<T, E>(
     cancel: &Cancel,
     source_len: &dyn Fn(&SourceIdentity) -> Option<usize>,
-    run: impl FnOnce(&mut StageWork) -> Result<T, E>,
+    run: impl FnOnce() -> Result<T, E>,
 ) -> Result<Staged<T>, FrontEndFailure>
 where
     E: Into<StageError>,
@@ -230,13 +211,12 @@ where
     if let Some(cause) = cancel.cause() {
         return Err(StageFailure::Cancelled(cause));
     }
-    let mut work = StageWork::default();
-    let result = run(&mut work);
+    let result = run();
     if let Some(cause) = cancel.tripped() {
         return Err(StageFailure::Cancelled(cause));
     }
     match result {
-        Ok(value) => Ok(Staged::new(value).with_work(work)),
+        Ok(value) => Ok(Staged::new(value)),
         Err(refusal) => Err(failure_of(refusal.into(), source_len)),
     }
 }
@@ -313,8 +293,8 @@ fn limit_of_leaf(
                 SyntaxLimit::Tokens { bound } => (Setting::S1Tokens, bound, bound + 1),
                 SyntaxLimit::Nodes { bound } => (Setting::S1Nodes, bound, bound + 1),
                 // Bound and counter are both in parser steps: the unit's total
-                // step budget, which `s1.work_units` sets per token.
-                SyntaxLimit::Work { bound } => (Setting::S1WorkUnits, bound, bound + 1),
+                // step budget, which `s1.steps` sets per token.
+                SyntaxLimit::Steps { bound } => (Setting::S1Steps, bound, bound + 1),
             };
             let limit = LimitExceeded::new(
                 setting,
@@ -1589,8 +1569,8 @@ pub fn parse_selecting_extensions_context(
 ) -> Result<Staged<ParsedUnitSource>, FrontEndFailure> {
     let source_len =
         |identity: &SourceIdentity| (identity == request.source).then_some(request.bytes.len());
-    let held = stage(cancel, &source_len, |work| {
-        select_extensions(request, catalog, limits, cancel, context, &mut work.s1)
+    let held = stage(cancel, &source_len, || {
+        select_extensions(request, catalog, limits, cancel, context)
     })?;
     parse_with_extensions_context(request, &held.into_value(), limits, cancel, context)
 }
@@ -1598,8 +1578,7 @@ pub fn parse_selecting_extensions_context(
 /// FR-354 "Compile path" steps 1 and 2 for one source: read its header
 /// without any extension production, resolve each header profile the
 /// catalog holds as an `Extension` definition (the E3 classification), and
-/// hold the selected definitions against the core vocabulary. The header
-/// parse is charged to `s1`.
+/// hold the selected definitions against the core vocabulary.
 #[implements("NFR-141-AC-10")]
 fn select_extensions(
     request: &ParseRequest<'_>,
@@ -1607,18 +1586,15 @@ fn select_extensions(
     limits: SourceLimits,
     cancel: &Cancel,
     context: &fsl_cst::ParserContext,
-    s1: &mut u64,
 ) -> Result<HeldExtensions, Box<CompileRefusal>> {
-    let header = charged(cancel, s1, || {
-        fsl_cst::parse_with_cancel(
-            context,
-            request.source.clone(),
-            request.path,
-            request.bytes,
-            limits,
-            cancel,
-        )
-    })
+    let header = fsl_cst::parse_with_cancel(
+        context,
+        request.source.clone(),
+        request.path,
+        request.bytes,
+        limits,
+        cancel,
+    )
     .map_err(|diagnostic| Box::new(CompileRefusal::Source(diagnostic)))?;
     let held_by_catalog = |identity: &str| held_extension_of(catalog, identity);
     let mut selections: Vec<filament_semantic_value::selection::DefinitionRef> = Vec::new();
@@ -1703,18 +1679,16 @@ fn parse_operation(
 ) -> Result<Staged<ParsedUnitSource>, FrontEndFailure> {
     let source_len =
         |identity: &SourceIdentity| (identity == request.source).then_some(request.bytes.len());
-    stage(cancel, &source_len, |work| {
-        let parsed = charged(cancel, &mut work.s1, || {
-            parse_unit(
-                request.source.clone(),
-                request.path,
-                request.bytes,
-                held,
-                limits,
-                cancel,
-                context,
-            )
-        });
+    stage(cancel, &source_len, || {
+        let parsed = parse_unit(
+            request.source.clone(),
+            request.path,
+            request.bytes,
+            held,
+            limits,
+            cancel,
+            context,
+        );
         settle_parsed_unit(parsed?, continue_protocol_refusals)
     })
 }
@@ -1768,10 +1742,8 @@ pub fn select(
     storage: &StorageBudget,
 ) -> Result<Staged<AdmittedModels>, FrontEndFailure> {
     let cancel = bounds.cancel();
-    stage(cancel, &|_| None, |work| {
-        let models = charged(cancel, &mut work.i1, || {
-            select_models(parsed, packages, limits, bounds, storage)
-        })?;
+    stage(cancel, &|_| None, || {
+        let models = select_models(parsed, packages, limits, bounds, storage)?;
         Ok::<_, Box<CompileRefusal>>(AdmittedModels {
             limits,
             models,
@@ -1790,10 +1762,8 @@ pub(super) fn parse_inventory_clause(
     cancel: &Cancel,
 ) -> Result<Staged<Result<fsl_forms::StateClauseForm, fsl_forms::ClauseTextRefusal>>, FrontEndFailure> {
     let input_bytes = fsl_forms::CLAUSE_TEXT_OFFSET.saturating_add(body.len()).saturating_add(3);
-    stage(cancel, &|_| Some(input_bytes), |work| {
-        let parsed = charged(cancel, &mut work.s1, || {
-            fsl_forms::parse_clause_form(context, body, limits, cancel)
-        });
+    stage(cancel, &|_| Some(input_bytes), || {
+        let parsed = fsl_forms::parse_clause_form(context, body, limits, cancel);
         match parsed {
             Err(fsl_forms::ClauseTextRefusal::Source(diagnostic)) if diagnostic.limit().is_some() => {
                 Err(Box::new(CompileRefusal::Source(diagnostic)))
@@ -1818,10 +1788,8 @@ pub(super) fn select_inventory_clause(
 ) -> Result<Staged<Option<AdmittedModels>>, FrontEndFailure> {
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
     let cancel = bounds.cancel();
-    stage(cancel, &|_| None, |work| {
-        let models = charged(cancel, &mut work.i1, || {
-            admit_models(parsed, packages, limits, bounds, storage)
-        })?;
+    stage(cancel, &|_| None, || {
+        let models = admit_models(parsed, packages, limits, bounds, storage)?;
         Ok::<_, Box<CompileRefusal>>(
             models
                 .with_inventory_clause(owner, clause_id, expression)
@@ -1855,14 +1823,14 @@ pub fn select_units(
             .find(|unit| unit.source().identity() == identity)
             .map(|unit| unit.source().text().len())
     };
-    stage(cancel, &source_len, |work| {
+    stage(cancel, &source_len, || {
         let selections: Vec<_> = admitted
             .units()
             .iter()
             .map(|unit| unit.unit().selections().models.as_slice())
             .collect();
-        let models = charged(cancel, &mut work.i1, || {
-            admit_units(&selections, packages, limits, bounds, storage).map_err(|refusal| {
+        let models = admit_units(&selections, packages, limits, bounds, storage)
+            .map_err(|refusal| {
                 let source = admitted
                     .units()
                     .iter()
@@ -1872,14 +1840,13 @@ pub fn select_units(
                                 && selection.identity == refusal.identity
                                 && selection.span == refusal.span
                         })
-                    })
+                })
                     .map(|unit| unit.source().reference());
                 Box::new(CompileRefusal::Intake {
                     region: source.and_then(|source| region(source, refusal.span)),
                     refusal,
                 })
-            })
-        })?;
+            })?;
         let models = parse_type_invariants(
             parse_operation_clauses(models, source_limits, cancel)?,
             source_limits,
@@ -2034,10 +2001,9 @@ pub fn check_with_profile_catalog<'a, W: SourceWriter>(
     };
     match check_controlled::<W>(subject, options, controls) {
         Ok(staged) => {
-            let work = staged.work();
             let mut checked = staged.into_value();
             checked.profile_uses = profile_uses;
-            Ok(Staged::new(checked).with_work(work))
+            Ok(Staged::new(checked))
         }
         Err(failure) => Err(ProfileCheckFailure::Check {
             failure: Box::new(failure),
@@ -2157,7 +2123,7 @@ pub fn check_units_controlled<W: SourceWriter>(
                     .map(|library| library.bytes.len())
             })
     };
-    stage(cancel, &source_len, |work| {
+    stage(cancel, &source_len, || {
         for unit in admitted.units() {
             dependencies
                 .check_unit_owner(unit.source().identity())
@@ -2189,7 +2155,6 @@ pub fn check_units_controlled<W: SourceWriter>(
             import_edges: 0,
             source_bytes: 0,
             admitted: AdmittedPackages::default(),
-            work: StageWork::default(),
         };
         let package = resolution.check_unit_list(
             admitted,
@@ -2260,10 +2225,7 @@ pub fn check_units_controlled<W: SourceWriter>(
                         graph: package.checker_record(),
                     })
                 };
-            let build_provenance = BuildProvenance {
-                limits,
-                usage: resolution.work,
-            };
+            let build_provenance = BuildProvenance { limits };
             let type_report = type_report(package.checker_record(), source.reference(), bounds, storage)?;
             let protocol_check_sites =
                 protocol_check_sites(parsed, package.checker_record(), &type_report);
@@ -2284,7 +2246,6 @@ pub fn check_units_controlled<W: SourceWriter>(
                 build_provenance,
             });
         }
-        *work = resolution.work;
         Ok(checked_units)
     })
 }
@@ -2380,7 +2341,7 @@ fn check_observed<W: SourceWriter>(
             .find(|library| &library.source == identity)
             .map(|library| library.bytes.len())
     };
-    stage(cancel, &source_len, |work| {
+    stage(cancel, &source_len, || {
         dependencies
             .check_unit_owner(parsed.source().identity())
             .map_err(|refusal| Box::new(CompileRefusal::DependencyInput(refusal)))?;
@@ -2406,7 +2367,6 @@ fn check_observed<W: SourceWriter>(
             import_edges: 0,
             source_bytes: 0,
             admitted: AdmittedPackages::default(),
-            work: StageWork::default(),
         };
         let package = match resolution.check_unit(
             parsed,
@@ -2423,7 +2383,6 @@ fn check_observed<W: SourceWriter>(
         if let Err(refusal) = resolution.check_unimported_refinement_values() {
             return Err(attach_protocol_results(parsed, refusal, &source_len));
         }
-        *work = resolution.work;
         let mut library_packages = BTreeMap::new();
         let mut library_names = Vec::with_capacity(resolution.compiled.len());
         let mut libraries = Vec::new();
@@ -2478,10 +2437,7 @@ fn check_observed<W: SourceWriter>(
                     graph: package.checker_record(),
                 })
             };
-        let build_provenance = BuildProvenance {
-            limits,
-            usage: *work,
-        };
+        let build_provenance = BuildProvenance { limits };
         let protocol_check_sites =
             protocol_check_sites(parsed, package.checker_record(), &type_report);
         let checked = CheckedUnit {
@@ -2586,7 +2542,7 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
     stage(
         cancel,
         &|_| None,
-        |work| -> Result<EmittedUnit, StageError> {
+        || -> Result<EmittedUnit, StageError> {
             for selection in selections {
                 let (_, _, selection_source, selection_span, _) =
                     fsl_package_base::internal::temporal_clock_selection_fields(selection);
@@ -2625,16 +2581,14 @@ fn package_with_temporal_selections_impl<W: SourceWriter>(
             // check and linked package.
             let mut owner = W::begin_for_e4(limits.emit(), cancel);
             let output = std::sync::OnceLock::new();
-            let mut protocol_emission = charged(cancel, &mut work.e4, || {
-                produce(
-                    owner.as_mut(),
-                    &checked.package,
-                    &own,
-                    limits.emit(),
-                    cancel,
-                    &output,
-                )
-            })
+            let mut protocol_emission = produce(
+                owner.as_mut(),
+                &checked.package,
+                &own,
+                limits.emit(),
+                cancel,
+                &output,
+            )
             .map_err(emit_refusal)?;
             let results = merge_emission_results(
                 &checked.protocol_results,
@@ -3778,9 +3732,6 @@ struct Resolution<'a, W> {
     /// IR's admitted package of each library read so far, which a later
     /// library's view read takes for its closure instead of reading again.
     admitted: AdmittedPackages,
-    /// The charges each stage made, over the unit and every library it
-    /// compiled.
-    work: StageWork,
 }
 
 fn authoring_member_tokens(cst: &fsl_cst::LosslessCst, observation: &AuthoringObservation) {
@@ -4122,21 +4073,17 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             };
             let (limits, cancel, packages) = (self.limits, self.cancel, self.packages);
             let held = self.library_extensions(supplied)?;
-            let parsed = charged(cancel, &mut self.work.s1, || {
-                parse_unit(
-                    supplied.source.clone(),
-                    &supplied.path,
-                    &supplied.bytes,
-                    &held,
-                    limits.source,
-                    cancel,
-                    None,
-                )
-            })
+            let parsed = parse_unit(
+                supplied.source.clone(),
+                &supplied.path,
+                &supplied.bytes,
+                &held,
+                limits.source,
+                cancel,
+                None,
+            )
             .map_err(|error| error.refusal)?;
-            let models = charged(cancel, &mut self.work.i1, || {
-                select_models(&parsed, packages, limits.model, self.bounds, self.storage)
-            })?;
+            let models = select_models(&parsed, packages, limits.model, self.bounds, self.storage)?;
             let refinement_internals = self.dependencies.refinement_internals(&identity).cloned();
             self.check_unit(
                 &parsed,
@@ -4170,7 +4117,6 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             self.limits.source,
             self.cancel,
             &parser_context,
-            &mut self.work.s1,
         )
     }
 
@@ -4191,17 +4137,15 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         let mut parsed = Vec::with_capacity(supplied.len());
         for source in supplied {
             let held = self.library_extensions(source)?;
-            let unit = charged(cancel, &mut self.work.s1, || {
-                parse_unit(
-                    source.source.clone(),
-                    &source.path,
-                    &source.bytes,
-                    &held,
-                    limits.source,
-                    cancel,
-                    None,
-                )
-            })
+            let unit = parse_unit(
+                source.source.clone(),
+                &source.path,
+                &source.bytes,
+                &held,
+                limits.source,
+                cancel,
+                None,
+            )
             .map_err(|error| error.refusal)?;
             parsed.push(unit);
         }
@@ -4212,8 +4156,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             .iter()
             .map(|unit| unit.unit().selections().models.as_slice())
             .collect();
-        let models = charged(cancel, &mut self.work.i1, || {
-            let models = admit_units(&selections, packages, limits.model, self.bounds, self.storage)
+        let models = admit_units(&selections, packages, limits.model, self.bounds, self.storage)
                 .map_err(|refusal| {
                     let source = admitted
                         .units()
@@ -4231,12 +4174,10 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                         refusal,
                     })
                 })?;
-            let models = parse_type_invariants(
-                parse_operation_clauses(models, limits.source, cancel)?,
-                limits.source,
-            )?;
-            Ok::<_, Box<CompileRefusal>>(models)
-        })?;
+        let models = parse_type_invariants(
+            parse_operation_clauses(models, limits.source, cancel)?,
+            limits.source,
+        )?;
         let sources = admitted
             .units()
             .iter()
@@ -4288,7 +4229,6 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                 refusals,
             })
         })?;
-        let cancel = self.cancel;
         let execution_points = frame
             .execution_points
             .iter()
@@ -4299,7 +4239,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                 )
             })
             .collect();
-        let mut declarations = charged_check(cancel, &mut self.work.s3, self.authoring, || {
+        let mut declarations = {
             if source_units.len() > 1 {
                 PackageDeclarations::assemble_units(
                     package_name,
@@ -4346,7 +4286,7 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                     },
                 )
             }
-        })
+        }
         .map_err(|refusal| {
             // A type-environment stage limit names no declaration (FR-082, FR-096).
             let located = super::LocatedAssemblyRefusal::new(refusal, |error| {
@@ -4406,17 +4346,16 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         // limits, before `check` types the calls against them. A family
         // that did not link is reported if the check cannot resolve a call
         // for want of it.
-        let pending = charged_check(cancel, &mut self.work.s3, self.authoring, || {
-            declarations.link_dispatch(limits.model, self.bounds, self.storage)
-        })
-        .map_err(|refusals| {
-            let regions = declarations.regions();
-            let refusal_regions: Vec<_> = refusals
-                .iter()
-                .map(|refusal| regions.refusal_region(refusal))
-                .collect();
-            Box::new(check_failure(refusals.into_iter().zip(refusal_regions)))
-        })?;
+        let pending = declarations
+            .link_dispatch(limits.model, self.bounds, self.storage)
+            .map_err(|refusals| {
+                let regions = declarations.regions();
+                let refusal_regions: Vec<_> = refusals
+                    .iter()
+                    .map(|refusal| regions.refusal_region(refusal))
+                    .collect();
+                Box::new(check_failure(refusals.into_iter().zip(refusal_regions)))
+            })?;
         let regions = declarations.regions();
         // FR-640, FR-933: a role clock's `timed` configuration the request's
         // `clocks` member does not supply, or supplies with a unit that is no
@@ -4428,8 +4367,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
         let mut source_use = W::begin(limits.package.emit(), self.bounds, self.storage);
         let expected_owner = source_use.source_use_owner();
         let mut checked = None;
-        let graph = match charged_check(cancel, &mut self.work.s3, self.authoring, || {
-            source_use.prepare(fsl_semantics::check::SourcePreparation::new_with_execution(
+        let graph = match source_use.prepare(
+            fsl_semantics::check::SourcePreparation::new_with_execution(
                 declarations,
                 self.check_mode,
                 limits.checking,
@@ -4438,8 +4377,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                 self.storage,
                 frame.raw == self.continuation_source,
                 &mut checked,
-            ))
-        }) {
+            ),
+        ) {
             Ok(()) => {
                 checked.ok_or_else(|| emit_refusal(pkg::EmitRefusal::SourceUseOwnerRequired))?
             }
@@ -4520,16 +4459,17 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
             authoring_function_tokens(&frame.source_units, observation, Some(&graph));
         }
         let original = graph.source_use_identity();
-        charged(cancel, &mut self.work.s4, || {
-            let package = source_use.link(graph, links, self.limits.package.emit())?;
-            if !original.matches(package.checker_record())
-                || !retains_source_owner(&package, &expected_owner)
-            {
-                return Err(Box::new(pkg::LinkRefusal::SourceUseOwnerRequired));
-            }
-            Ok(package)
-        })
-        .map_err(|refusal| Box::new(CompileRefusal::Link(*refusal)))
+        let package = source_use
+            .link(graph, links, self.limits.package.emit())
+            .map_err(|refusal| Box::new(CompileRefusal::Link(refusal)))?;
+        if !original.matches(package.checker_record())
+            || !retains_source_owner(&package, &expected_owner)
+        {
+            return Err(Box::new(CompileRefusal::Link(
+                pkg::LinkRefusal::SourceUseOwnerRequired,
+            )));
+        }
+        Ok(package)
     }
 
     /// One parsed unit through S3 and S4, resolving its imports depth first
@@ -4615,10 +4555,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                     .map_err(|refusal| unwind(&libraries, refusal))?,
                 None => self.temporal_selections_for(&source),
             };
-            let emission = charged(cancel, &mut self.work.e4, || {
-                emit_unit::<W>(&package, &selections, cancel, self.limits.package)
-            })
-            .map_err(|refusal| unwind(&libraries, refusal))?;
+            let emission = emit_unit::<W>(&package, &selections, cancel, self.limits.package)
+                .map_err(|refusal| unwind(&libraries, refusal))?;
             let Some(done) = libraries.pop() else {
                 return Ok(package);
             };

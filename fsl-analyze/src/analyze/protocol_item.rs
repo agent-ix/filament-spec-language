@@ -148,7 +148,7 @@ fn simulation<'a>(
     max_candidates: u64,
 ) -> ModelSimulationRequest<'a> {
     ModelSimulationRequest {
-        input: input.clone(),
+        input: input.clone().with_session_limits(limits.evaluation),
         packages: binding.packages,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),

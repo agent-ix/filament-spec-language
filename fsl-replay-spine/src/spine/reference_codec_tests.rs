@@ -42,7 +42,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         declared_type_universe_for, DocumentRef, ObservationLimits,
     };
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
     };
     use serde_json::{json, Value};
     use std::collections::BTreeMap;
@@ -546,7 +546,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
             &storage,
         )
         .expect("population facts come from the admitted snapshot");
-        let mut admission = AdmissionMeter::new(PopulationAdmissionLimits::default());
+        let mut admission = AdmissionSteps::new(PopulationAdmissionLimits::default());
         match admit_binding(
             view,
             &document,

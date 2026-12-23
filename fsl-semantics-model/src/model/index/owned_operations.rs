@@ -17,7 +17,6 @@ impl PartialEq for ModelIndex {
             // Diagnostic spellings have never participated in index equality.
             if left.package != right.package
                 || left.records != right.records
-                || left.type_fact_counts != right.type_fact_counts
                 || left.reference_models.len() != right.reference_models.len()
             {
                 return false;
@@ -44,10 +43,6 @@ impl fmt::Debug for ModelIndex {
                 [
                     ("package", DebugField::Value(&index.package)),
                     ("records", DebugField::Value(&index.records)),
-                    (
-                        "type_fact_counts",
-                        DebugField::Value(&index.type_fact_counts),
-                    ),
                     (
                         "reference_models",
                         DebugField::Nodes(

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Negative corpus data and the original positive; positive counters are owner-pinned (QSL-4221).
+//! Negative corpus data and the original positive.
 
 use std::ffi::OsString;
 use std::fs;
@@ -125,17 +125,6 @@ fn independent_empty_progress_corpus_negative_compares_all_expected_fields() {
     {
         changes.push((format!("/payload/cause/payload/usage/{field}"), json!(1)));
     }
-    for field in expected["budget"].as_object().unwrap().keys() {
-        if field == "consumed" {
-            changes.push(("/budget/consumed/work".to_owned(), json!(1)));
-            changes.push(("/budget/consumed/storage".to_owned(), json!(1)));
-        } else {
-            changes.push((
-                format!("/budget/{field}"),
-                json!("different independent ledger field"),
-            ));
-        }
-    }
     for (pointer, replacement) in changes {
         let mut changed = expected.clone();
         *changed.pointer_mut(&pointer).unwrap() = replacement;
@@ -163,42 +152,26 @@ fn positive_vector(report: &Value) -> &Value {
 /// native owner reproduces the whole expected observation. The expected value
 /// is an oracle value byte-compared with the owner's package (its derivation
 /// read owner-dumped doc-held nodes, see the fixture's r15-provenance). The
-/// four budget counters are owner-observed regression pins, not independently
-/// derived (QSL-4221). The package and the work and read-storage pins carry the
-/// authored temporal interval retention of FR-322-AC-662 (QSL-4284); the
-/// Contract IR #1337 validates FSL #6235's retained clause-population census;
-/// the resulting owner observation is 328,871 work and 85,115,630 read-storage
-/// bytes. The fixture README residuals are for the R6 package.
+/// package carries the authored temporal interval retention of FR-322-AC-662
+/// (QSL-4284); the Contract IR #1337 validates FSL #6235's retained
+/// clause-population census. The fixture README residuals are for the R6
+/// package.
 #[test]
-#[trace("FR-1060-AC-1")]
+#[trace("FR-1060-AC-1", "FR-093-AC-80")]
 fn independent_original_positive_corpus_matches_whole_expected_value() {
     let fixture = positive_packet();
     let report = execute(&fixture);
     let row = positive_vector(&report);
     let expected: Value = serde_json::from_slice(POSITIVE_EXPECTED).unwrap();
-    let budget = &row["actual"]["budget"];
-    let pinned = &expected["budget"];
-    assert_eq!(
-        budget["read_storage_consumed"], pinned["read_storage_consumed"],
-        "{budget}"
+    assert!(
+        row["actual"] == expected,
+        "whole expected observation differs at {:?}",
+        first_difference("", &row["actual"], &expected)
     );
-    assert_eq!(
-        budget["consumed"]["work"], pinned["consumed"]["work"],
-        "{budget}"
-    );
-    assert_eq!(
-        budget["consumed"]["storage"], pinned["consumed"]["storage"],
-        "{budget}"
-    );
-    assert_eq!(
-        budget["last_success_delta"], pinned["last_success_delta"],
-        "{budget}"
-    );
-    assert_eq!(&row["actual"], &expected, "whole expected observation");
     assert_eq!(row["outcome"], "passed");
 }
 
-/// Bounded expected-field controls: each changed expected field (counters pin+1,
+/// Bounded expected-field controls: each changed expected field (tick period,
 /// one package_bytes byte, owner, variant) must fail the comparison and cannot
 /// alter the native observation.
 #[test]
@@ -207,7 +180,6 @@ fn independent_original_positive_expected_fields_are_compared() {
     let mut fixture = positive_packet();
     let expected: Value = serde_json::from_slice(POSITIVE_EXPECTED).unwrap();
     let actual = positive_vector(&execute(&fixture))["actual"].clone();
-    let plus_one = |pointer: &str| json!(expected.pointer(pointer).unwrap().as_u64().unwrap() + 1);
     let mut package = expected["payload"]["package_bytes"]
         .as_str()
         .unwrap()
@@ -219,19 +191,6 @@ fn independent_original_positive_expected_fields_are_compared() {
     };
     package.push(flipped);
     for (pointer, replacement) in [
-        ("/budget/consumed/work", plus_one("/budget/consumed/work")),
-        (
-            "/budget/consumed/storage",
-            plus_one("/budget/consumed/storage"),
-        ),
-        (
-            "/budget/read_storage_consumed",
-            plus_one("/budget/read_storage_consumed"),
-        ),
-        (
-            "/budget/last_success_delta/work",
-            plus_one("/budget/last_success_delta/work"),
-        ),
         ("/payload/checked_tick_period/numerator", json!("3")),
         ("/payload/package_bytes", json!(package)),
         ("/owner", json!("not-the-owner")),
@@ -257,11 +216,11 @@ fn owner_fixtures_are_not_selected_beside_a_genuine_function_parity_call() {
     fs::write(fixture.corpus.join("function.native"),"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction inc using v(x: Int[0,9]): Int[0,10] pure { x + 1 }\n").unwrap();
     fs::write(
         fixture.corpus.join("call.json"),
-        br#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#,
+        br#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"value_limits":{}}"#,
     )
     .unwrap();
     let mut corpus = fixture.value.clone();
-    corpus["vectors"].as_array_mut().unwrap().push(json!({"id":"real-function-neighbor","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"source","path":"function.native"},{"kind":"call","path":"call.json"}]}}));
+    corpus["vectors"].as_array_mut().unwrap().push(json!({"id":"real-function-neighbor","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"source","path":"function.native"},{"kind":"call","path":"call.json"}]},"expected":{"disposition":"value","value":null}}));
     fs::write(
         fixture.corpus.join("query-owner.json"),
         br#"{"fixture":"closed-population-query"}"#,
@@ -269,7 +228,7 @@ fn owner_fixtures_are_not_selected_beside_a_genuine_function_parity_call() {
     .unwrap();
     // Intake selection is deliberately not admission: the genuine corpus
     // adapter owns this query descriptor's missing-coordinate refusal.
-    corpus["vectors"].as_array_mut().unwrap().push(json!({"id":"query-owner-domain","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"input","path":"query-owner.json"}]}}));
+    corpus["vectors"].as_array_mut().unwrap().push(json!({"id":"query-owner-domain","subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":[{"kind":"input","path":"query-owner.json"}]},"expected":{"disposition":"value","value":null}}));
     fs::write(
         fixture.corpus.join("complete-v1.json"),
         serde_json::to_vec(&corpus).unwrap(),
@@ -294,4 +253,51 @@ fn owner_fixtures_are_not_selected_beside_a_genuine_function_parity_call() {
     assert_eq!(report.backends[0].total_findings, 0);
     assert!(report.unbuildable.is_empty());
     assert_eq!(report.exit_code(), 0);
+}
+
+/// The first pointer where two JSON values differ, with both sides abbreviated.
+fn first_difference(pointer: &str, actual: &Value, expected: &Value) -> Option<String> {
+    match (actual, expected) {
+        (Value::Object(left), Value::Object(right)) => {
+            for key in left.keys().chain(right.keys()) {
+                let found = first_difference(
+                    &format!("{pointer}/{key}"),
+                    left.get(key).unwrap_or(&Value::Null),
+                    right.get(key).unwrap_or(&Value::Null),
+                );
+                if found.is_some() {
+                    return found;
+                }
+            }
+            None
+        }
+        (left, right) if left == right => None,
+        (Value::String(left), Value::String(right)) => {
+            match (
+                serde_json::from_str::<Value>(left),
+                serde_json::from_str::<Value>(right),
+            ) {
+                (Ok(left), Ok(right)) => {
+                    first_difference(&format!("{pointer}(json)"), &left, &right)
+                }
+                _ => Some(format!("{pointer}: text differs")),
+            }
+        }
+        (Value::Array(left), Value::Array(right)) if left.len() == right.len() => left
+            .iter()
+            .zip(right)
+            .enumerate()
+            .find_map(|(index, (left, right))| {
+                first_difference(&format!("{pointer}/{index}"), left, right)
+            }),
+        (left, right) => {
+            let abbreviate =
+                |value: &Value| value.to_string().chars().take(300).collect::<String>();
+            Some(format!(
+                "{pointer}: actual {} expected {}",
+                abbreviate(left),
+                abbreviate(right)
+            ))
+        }
+    }
 }

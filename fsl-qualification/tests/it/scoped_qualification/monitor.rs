@@ -18,14 +18,20 @@ mod stream;
 struct RefuseItems;
 impl Negotiate for RefuseItems {
     fn negotiate(
-        &self,
+        &mut self,
         _item: &fsl_analyze::analyze::ClaimItem,
         _candidates: &fsl_route::CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
-        (fsl_route::routing::RouteDisposition::InvalidRequest, None)
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
+        Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None))
     }
 }
 
@@ -56,11 +62,12 @@ impl NativeAnalysis for Host {
         if let Some(cause) = self.1 {
             cancel.cancel(cause);
         }
-        fsl_command::command::run(&fsl_command::command::RunRequest {
+        let mut negotiate = RefuseItems;
+        fsl_command::command::run(&mut fsl_command::command::RunRequest {
             limits,
             overrides: *overrides,
             cancel: Some(cancel),
-            ..fsl_command::command::RunRequest::new(path, &RefuseItems)
+            ..fsl_command::command::RunRequest::new(path, &mut negotiate)
         })
     }
 }

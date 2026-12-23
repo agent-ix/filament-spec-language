@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
 use filament_exact::{Cancel, Integer, Outcome, SemanticStop, Stop, Undefined, Value};
 use fsl_eval::execution::{
-    BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType,
-    EntrySelection, ExecutionBackend, Interpreter, InterpreterPrepared, PrepareFailure,
-    PrepareLimits, PreparedCall, PreparedEntries,
+    BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType, EntrySelection,
+    ExecutionBackend, Interpreter, InterpreterPrepared, PrepareFailure, PrepareLimits,
+    PreparedCall, PreparedEntries,
 };
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -49,7 +49,7 @@ fn inc_corpus_with_count(count: usize) -> tempfile::TempDir {
     .expect("source input");
     fs::write(
         directory.path().join("call.json"),
-        r#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#,
+        r#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"value_limits":{}}"#,
     )
     .expect("call input");
     let vector = |id: &str, operation: &str| {
@@ -92,7 +92,7 @@ fn let_corpus() -> tempfile::TempDir {
         fs::write(
             directory.path().join(format!("{name}.json")),
             format!(
-                r#"{{"function":"{name}","arguments":[{{"kind":"integer","decimal":"4"}}],"accounting":{{}}}}"#
+                r#"{{"function":"{name}","arguments":[{{"kind":"integer","decimal":"4"}}],"value_limits":{{}}}}"#
             ),
         )
         .expect("call input");
@@ -134,7 +134,7 @@ fn two_source_corpus() -> tempfile::TempDir {
     .expect("consumer source");
     fs::write(
         directory.path().join("call.json"),
-        r#"{"function":"twice","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#,
+        r#"{"function":"twice","arguments":[{"kind":"integer","decimal":"4"}],"value_limits":{}}"#,
     )
     .expect("call input");
     let corpus = serde_json::json!({"vectors":[{
@@ -160,7 +160,7 @@ fn invalid_argument_corpus() -> tempfile::TempDir {
     let directory = inc_corpus();
     fs::write(
         directory.path().join("call.json"),
-        r#"{"function":"inc","arguments":[{"kind":"boolean","value":true}],"accounting":{}}"#,
+        r#"{"function":"inc","arguments":[{"kind":"boolean","value":true}],"value_limits":{}}"#,
     )
     .expect("invalid argument input");
     directory
@@ -236,10 +236,11 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.0.evaluate(clause, input, ctx, cancel)
+        self.0.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -322,10 +323,11 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, ctx, cancel)
+        self.inner.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -348,7 +350,7 @@ impl ExecutionBackend for PrepareLimitBackend {
     ) -> Result<Self::Prepared<'p>, PrepareFailure> {
         Err(PrepareFailure::Limit(
             fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::PrepareCompileWorkUnits,
+                fsl_foundation::Setting::PrepareCompileSteps,
                 0,
                 1,
             ),
@@ -472,10 +474,11 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, ctx, cancel)
+        self.inner.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -629,10 +632,11 @@ impl PreparedEntries for MutationPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, ctx, cancel)
+        self.inner.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -704,10 +708,11 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, ctx, cancel)
+        self.inner.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -1000,7 +1005,7 @@ fn run_vector_is_selected_with_its_single_decoded_tuple() {
     );
     assert_eq!(finding.unit, "run-inc-0");
     assert_eq!(finding.entry, "inc");
-    assert_eq!(format!("{:?}", finding.arguments), "[Integer(Integer(4))]");
+    assert!(single_integer_argument(&finding.arguments, 4));
 }
 
 #[test]
@@ -1155,7 +1160,7 @@ fn prepare_failure_and_all_unsupported_are_reported() {
     assert!(matches!(
         prepare_finding.prepare_failure,
         Some(PrepareFailure::Limit(ref limit))
-            if limit.setting() == fsl_foundation::Setting::PrepareCompileWorkUnits
+            if limit.setting() == fsl_foundation::Setting::PrepareCompileSteps
     ));
     assert!(!prepare_finding.source.is_empty());
     assert!(!prepare_finding.entry.is_empty());
@@ -1346,7 +1351,7 @@ impl ExecutionBackend for FirstPrepareFails {
             ))
         } else {
             PrepareFailure::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::PrepareCompileWorkUnits,
+                fsl_foundation::Setting::PrepareCompileSteps,
                 0,
                 1,
             ))
@@ -1383,7 +1388,7 @@ fn reference_preparation_failures_are_findings() {
                 (finding.unit.as_str(), finding.entry.as_str()),
                 ("run-inc-0", "inc")
             );
-            assert_eq!(format!("{:?}", finding.arguments), "[Integer(Integer(4))]");
+            assert!(single_integer_argument(&finding.arguments, 4));
             assert!(finding.result.is_none());
             match &finding.kind {
                 FindingKind::ReferenceFault => assert!(fault),
@@ -1392,7 +1397,7 @@ fn reference_preparation_failures_are_findings() {
                     assert!(finding.reference.is_none());
                     assert_eq!(
                         limit.setting(),
-                        fsl_foundation::Setting::PrepareCompileWorkUnits
+                        fsl_foundation::Setting::PrepareCompileSteps
                     );
                 }
                 other => panic!("unexpected finding {other:?}"),
@@ -1485,7 +1490,7 @@ const SEEN_SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile 
 
 /// A call file naming `function` with the `arguments` list.
 fn call_file(function: &str, arguments: &str) -> String {
-    format!(r#"{{"function":"{function}","arguments":[{arguments}],"accounting":{{}}}}"#)
+    format!(r#"{{"function":"{function}","arguments":[{arguments}],"value_limits":{{}}}}"#)
 }
 
 /// The domain package `acme/orders` with a population `Fleet` of `extent`.
@@ -1536,7 +1541,7 @@ fn defective_corpus() -> DefectiveCorpus {
         ("bad-call.json", "not JSON".to_owned()),
         (
             "extra-member.json",
-            r#"{"function":"inc","arguments":[],"accounting":{},"extra":1}"#.to_owned(),
+            r#"{"function":"inc","arguments":[],"value_limits":{},"extra":1}"#.to_owned(),
         ),
         (
             "broken.native",
@@ -2034,10 +2039,11 @@ impl PreparedEntries for CompletingPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &fsl_eval::execution::CallLimits,
         ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.0.evaluate(clause, input, ctx, cancel)
+        self.0.evaluate(clause, input, limits, ctx, cancel)
     }
 }
 
@@ -2073,7 +2079,7 @@ fn a_prefix_call_is_compared() {
         finding.kind,
         FindingKind::Difference(ParityMember::OkAgainstErr)
     );
-    assert_eq!(format!("{:?}", finding.arguments), "[Integer(Integer(4))]");
+    assert!(single_integer_argument(&finding.arguments, 4));
     let reference = format!("{:?}", finding.reference);
     assert!(
         reference.contains("Arity { declared: 2, supplied: 1 }"),
@@ -2298,4 +2304,9 @@ fn finding_retention_is_bounded_without_stopping_the_run() {
     assert_eq!(report.backends[0].compared, 150);
     assert_eq!(report.backends[0].findings.len(), 100);
     assert_eq!(report.backends[0].total_findings, 150);
+}
+
+/// Whether a finding's argument tuple is exactly the one integer `expected`.
+fn single_integer_argument(arguments: &[Value], expected: i64) -> bool {
+    matches!(arguments, [Value::Integer(value)] if *value == Integer::from(expected))
 }

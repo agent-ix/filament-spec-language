@@ -83,7 +83,7 @@ impl Fixture {
         fixture.file("bad.native", BAD_SOURCE.as_bytes());
         fixture.file(
             "call.json",
-            br#"{"function":"Keep","arguments":[],"accounting":{}}"#,
+            br#"{"function":"Keep","arguments":[],"value_limits":{}}"#,
         );
         fixture.write();
         fixture

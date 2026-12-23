@@ -260,12 +260,12 @@ pub(crate) const PENDING: &[Pending] = &[
         runner: "state-core",
         case: "typing/zero-expression-budget",
         ticket: "QSL-3041",
-        pin: r#"zero-expression-budget: proposed expressionSteps=0 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=0"#,
+        pin: r#"zero-expression-budget: proposed expressionSteps=0 expects resource_exhausted; accepted FSL accounting exposes steps, not expressionSteps, and this source case completed true under steps=0"#,
     },
     Pending {
         runner: "state-core",
         case: "typing/let-exhausted-before-second-read",
         ticket: "QSL-3041",
-        pin: r#"let-exhausted-before-second-read: proposed expressionSteps=4 expects resource_exhausted; accepted FSL accounting exposes work_units, not expressionSteps, and this source case completed true under work_units=4"#,
+        pin: r#"let-exhausted-before-second-read: proposed expressionSteps=4 expects resource_exhausted; accepted FSL accounting exposes steps, not expressionSteps, and this source case completed true under steps=4"#,
     },
 ];

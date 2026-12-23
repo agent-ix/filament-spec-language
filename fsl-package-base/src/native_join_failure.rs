@@ -34,7 +34,7 @@ pub enum NativeJoinFailure {
     /// "Observation admission").
     #[error("the population catalog exhausted the native join budget")]
     PopulationCatalog {
-        /// `i2.work_units` for the work allowance, `i2.native_join_storage`
+        /// `i2.steps` for the work allowance, `i2.native_join_storage`
         /// for the entries allowance.
         setting: fsl_foundation::Setting,
         /// The stage limit diagnostic: bound the catalog error's `limit`,
@@ -183,12 +183,7 @@ impl NativeJoinFailure {
                 error.stop().and_then(stop_setting)
             }
             Self::SourceEnum(_) => None,
-            Self::Equality(error) => match error.code {
-                filament_contract_model::AdmittedEqualityReadErrorCode::WorkLimit => {
-                    Some(fsl_foundation::Setting::I2WorkUnits)
-                }
-                _ => error.stop.as_ref().and_then(stop_setting),
-            },
+            Self::Equality(error) => error.stop.as_ref().and_then(stop_setting),
         }
     }
 }

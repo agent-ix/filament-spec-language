@@ -633,7 +633,6 @@ mod refinement_cas;
 use fsl_replay_base::reference_budget;
 use fsl_replay_base::reference_codec;
 use fsl_replay_spine::admitted;
-pub use reference_budget::NormalizationReferenceBudget;
 #[cfg(test)]
 #[path = "../../examples/config-version/spine_unit_data.rs"]
 mod reference_fixture;
@@ -657,6 +656,9 @@ use fsl_replay_base::exact_probabilistic;
 #[cfg(test)]
 use fsl_replay_spine::route;
 use fsl_replay_certificate_check::certificate;
+
+/// Construct the independently bounded storage owner used by certificate checks.
+pub use fsl_replay_certificate_check::certificate::resources::checker_storage;
 pub use fsl_replay_certificate_check::contract_check;
 use fsl_replay_certificate_check::hybrid;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
@@ -820,6 +822,7 @@ pub mod spine {
         admission_evidence, bind_scalar_operands, check, check_units, check_with_profile_catalog,
         package, package_with_temporal_selections, request_available_package_selections,
         request_check_selections, request_model_selections, request_package_selections, run,
+        run_with_stop_at_step,
     };
     #[cfg(feature = "filament-extraction")]
     pub use fsl_replay_engine::spine::{check_fences, check_native_fences};
@@ -1670,7 +1673,7 @@ pub use object_environment::{
 pub use object_reference_witness::{object_reference_witness, ObjectReferenceError};
 pub use request::decoder::{
     decode as decode_replay_request, decode_package_route as decode_replay_request_package_route,
-    to_wire as replay_request_to_wire, ReplayRequestWire,
+    decode_with_owner, to_wire as replay_request_to_wire, ReplayRequestWire,
 };
 pub use request::{
     ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,

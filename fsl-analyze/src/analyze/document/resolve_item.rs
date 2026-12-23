@@ -902,9 +902,6 @@ impl FinishState<'_, '_> {
             options: ItemOptions {
                 required: selection.required.unwrap_or(true),
                 max_cases: selection.check.map(|check| check.limits.max_cases),
-                max_task_product_work: temporal
-                    .limits
-                    .and_then(|limits| limits.max_task_product_work),
                 max_check_work: temporal.limits.and_then(|limits| limits.max_check_work),
                 max_states: temporal.limits.and_then(|limits| limits.max_states),
                 max_transitions: temporal.limits.and_then(|limits| limits.max_transitions),

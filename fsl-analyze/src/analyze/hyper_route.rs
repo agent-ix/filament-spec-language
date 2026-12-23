@@ -88,7 +88,7 @@ pub(super) fn hyper_item<'a>(
                 let report = (|| {
                     let evaluator_clause = clause;
                     let simulation = ModelSimulationRequest {
-                        input: input.clone(),
+                        input: input.clone().with_session_limits(limits.evaluation),
                         packages: binding.packages,
                         snapshots: binding.snapshots,
                         initial: binding.initial.clone(),
@@ -436,6 +436,11 @@ fn single(
         Ok(run) => run,
         Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
     };
+    match preflight_run_end(run.run_end) {
+        Ok(Some(cause)) => return Ok(EngineReport::Refused(Refusal::Incomplete(cause))),
+        Ok(None) => {}
+        Err(()) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+    }
     let proof_bounds = match form
         .proof_bounds
         .iter()
@@ -650,6 +655,24 @@ fn single(
     ))
 }
 
+/// Convert a run-level preflight stop without inventing an instance binding.
+pub(super) fn preflight_run_end(
+    end: Option<fsl_replay::RunEnd>,
+) -> Result<Option<IncompleteCause>, ()> {
+    match end {
+        None => Ok(None),
+        Some(fsl_replay::RunEnd::StoppedShared { cause, limit: None }) => {
+            match cause.as_ref().as_ref() {
+                IncompleteCause::Cancelled { source } => {
+                    Ok(Some(IncompleteCause::Cancelled { source: *source }))
+                }
+                _ => Err(()),
+            }
+        }
+        Some(_) => Err(()),
+    }
+}
+
 /// The item-level binding of `instance`: the clause's object parameter bound
 /// to the reference its evidence writes. `Some(None)` for a clause with no
 /// object parameter, `None` when the key names no instance of `system`.
@@ -833,7 +856,7 @@ fn run_relation<'a>(
         output_owner: output_admission,
     } = control;
     let simulation = ModelSimulationRequest {
-        input: input.clone(),
+        input: input.clone().with_session_limits(limits.evaluation),
         packages: binding.packages,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),

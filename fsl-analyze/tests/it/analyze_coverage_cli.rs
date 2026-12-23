@@ -385,7 +385,7 @@ fn function_target_without_source_observation_is_refused_before_items() {
     std::fs::write(&path, request.to_string()).expect("request is rewritten");
     let result = command::analyze_with_providers(
         &path,
-        &Fr290,
+        &mut Fr290,
         Vec::new(),
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),

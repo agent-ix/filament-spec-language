@@ -139,7 +139,7 @@ pub(super) fn execute(
     let directory = stage(inputs, file, bytes)?;
     check_records(stream)?;
     let caller = caller_limits(operands)?;
-    let negotiation = NoAnalysis(Cell::new(false));
+    let mut negotiation = NoAnalysis(Cell::new(false));
     let mut output = Vec::new();
     let mut encoding = Ok(());
     let result = command::monitor(
@@ -154,7 +154,7 @@ pub(super) fn execute(
             }
         },
         MonitorProviders {
-            negotiate: &negotiation,
+            negotiate: &mut negotiation,
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },

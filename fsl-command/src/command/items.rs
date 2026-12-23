@@ -62,7 +62,7 @@ pub(super) fn run_bytes(
     bytes: &[u8],
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
-    settle: &super::settle::Settle<'_>,
+    settle: &super::settle::Settle<'_, '_>,
     execution_backend: Option<filament_eval::ExecutionBackendChoice>,
     admitted_sources: &mut crate::Sources,
 ) -> Result<Option<RunResult>> {
@@ -1864,7 +1864,7 @@ mod tests {
             if cancelled {
                 cancel.cancel(filament_exact::CancelCause::Deadline);
             }
-            let stop = input.storage(2, 2).unwrap_err();
+            let stop = input.reserve_bytes(2).unwrap_err();
             let failure = InputPreparationFailure::Stop(stop);
             let (expected_code, expected_cause) = failure.catalog();
             let error = value_invariant_items(

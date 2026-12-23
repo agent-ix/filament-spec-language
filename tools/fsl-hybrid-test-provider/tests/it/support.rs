@@ -51,17 +51,23 @@ struct Fr290;
 
 impl fsl_analyze::analyze::document::Negotiate for Fr290 {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
         use fsl_route::routing::RouteDisposition;
         use fsl_semantics::check::NegotiationOutcome;
-        match candidates {
+        Ok(match candidates {
             fsl_route::CandidateOutcome::UnknownBackend(backend) => (
                 RouteDisposition::InvalidRequest,
                 Some(DispositionDiagnostic {
@@ -85,7 +91,7 @@ impl fsl_analyze::analyze::document::Negotiate for Fr290 {
                     )),
                 ),
             },
-        }
+        })
     }
 }
 
@@ -318,7 +324,7 @@ fn settle_with(
     let request = ws.write("analyze.json", document.to_string().as_bytes());
     let bytes = match fsl_command::command::analyze_with_providers(
         &request,
-        &Fr290,
+        &mut Fr290,
         engines,
         &ProviderOptions {
             provider_limits: limits,

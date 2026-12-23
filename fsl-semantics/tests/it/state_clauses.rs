@@ -448,7 +448,7 @@ fn an_absent_field_after_deref_refuses_missing_name_at_the_field_read() {
 }
 
 /// TC-044 / FR-015-AC-5: an operation parameter is scoped to its operation.
-/// `target` resolves in a clause on `probe`, and refuses in a state invariant
+/// `subject` resolves in a clause on `probe`, and refuses in a state invariant
 /// and in a clause on another operation.
 #[trace("TC-044", "FR-015-AC-5")]
 #[test]
@@ -459,14 +459,14 @@ fn an_operation_parameter_is_not_visible_outside_its_operation() {
     ]);
     check(
         &document,
-        "pre In using v on Config::ConfigVersion::probe { deref(target).versionNumber = 1 }\n",
+        "pre In using v on Config::ConfigVersion::probe { deref(subject).versionNumber = 1 }\n",
     )
     .expect("the parameter resolves inside its operation");
     for body in [
         "invariant Out using v on Config::ConfigVersion at current { \
-         deref(target).versionNumber = 1 }\n",
+         deref(subject).versionNumber = 1 }\n",
         "post Other using v on Config::ConfigVersion::attemptUpdate { \
-         deref(target).versionNumber = 1 }\n",
+         deref(subject).versionNumber = 1 }\n",
     ] {
         let refusals = check(&document, body).expect_err(body);
         assert_eq!(
@@ -484,7 +484,7 @@ fn an_operation_parameter_is_not_visible_outside_its_operation() {
 fn subtype_reachability_accepts_an_inherited_supertype_edge() {
     let document = subtype_document(probe_operation());
     let body = "pre SubCycle using v on Config::Sub::probe { \
-        reaches(self, target, parent) }\n";
+        reaches(self, subject, parent) }\n";
     let graph = check(&document, body).expect("Sub conforms to the inherited parent edge owner");
     let clause = graph
         .checked()
@@ -516,7 +516,7 @@ fn subtype_reachability_refuses_an_unrelated_target_type() {
     probe["params"][0]["typeRef"] = json!("ix://example/config-version/Other");
     let document = with_unrelated_population(subtype_document(probe));
     let body = "pre SubCycle using v on Config::Sub::probe { \
-        reaches(self, target, parent) }\n";
+        reaches(self, subject, parent) }\n";
     assert_eq!(
         check(&document, body).expect_err("Other does not conform to ConfigVersion"),
         vec![(Code::IllTyped, Some("operator-ineligible"))]
@@ -740,15 +740,15 @@ fn postconditions_of_an_operation_that_modifies_parent() {
 }
 
 /// TC-459 step 5 / FR-104-AC-8, over a package variant that adds
-/// `probe(target: ConfigVersion)` with no result and an empty frame.
+/// `probe(subject: ConfigVersion)` with no result and an empty frame.
 #[trace("TC-459", "FR-104-AC-8")]
 #[test]
 fn clauses_of_an_operation_with_a_reference_typed_parameter() {
     let document = config_version_document(probe_operation(), Vec::new(), Vec::new(), json!([]));
 
-    // (a) the postcondition `deref(target).versionNumber = 1` reads `post`.
+    // (a) the postcondition `deref(subject).versionNumber = 1` reads `post`.
     let a = "post A using v on Config::ConfigVersion::probe { \
-        deref(target).versionNumber = 1 }\n";
+        deref(subject).versionNumber = 1 }\n";
     let graph = check(&document, a).expect("(a) checks");
     assert!(graph
         .checked()
@@ -759,7 +759,7 @@ fn clauses_of_an_operation_with_a_reference_typed_parameter() {
 
     // (b) the precondition, same body, reads `pre`.
     let b = "pre B using v on Config::ConfigVersion::probe { \
-        deref(target).versionNumber = 1 }\n";
+        deref(subject).versionNumber = 1 }\n";
     let graph = check(&document, b).expect("(b) checks");
     assert!(graph
         .checked()
@@ -768,10 +768,10 @@ fn clauses_of_an_operation_with_a_reference_typed_parameter() {
         .reads()
         .all(|(_, observation)| observation == Observation::Pre));
 
-    // (c) the postcondition `pre(deref(target).versionNumber) = 1` reads
+    // (c) the postcondition `pre(deref(subject).versionNumber) = 1` reads
     // `pre`.
     let c = "post C using v on Config::ConfigVersion::probe { \
-        pre(deref(target).versionNumber) = 1 }\n";
+        pre(deref(subject).versionNumber) = 1 }\n";
     let graph = check(&document, c).expect("(c) checks");
     assert!(graph
         .checked()
@@ -780,9 +780,9 @@ fn clauses_of_an_operation_with_a_reference_typed_parameter() {
         .reads()
         .all(|(_, observation)| observation == Observation::Pre));
 
-    // (d) the postcondition `pre(target) = target` refuses
+    // (d) the postcondition `pre(subject) = subject` refuses
     // `forbidden-pre-read`: a bare parameter alone is never eligible.
-    let d = "post D using v on Config::ConfigVersion::probe { pre(target) = target }\n";
+    let d = "post D using v on Config::ConfigVersion::probe { pre(subject) = subject }\n";
     let refusals = check(&document, d).expect_err("(d) refuses forbidden-pre-read");
     assert_eq!(refusals.len(), 1);
     assert_eq!(
@@ -2518,7 +2518,7 @@ fn tc464_step5_a_pre_call_admits_one_pre_observation() {
         &document,
         "ReachesTarget",
         tc464_chain("pre", true),
-        vec![("target", tc464_reference(TC464_CONFIG_HISTORY, "a"))],
+        vec![("subject", tc464_reference(TC464_CONFIG_HISTORY, "a"))],
     )
     .expect("the pre-call observation admits");
     let pre = observations.pre.expect("one pre observation");
@@ -2531,7 +2531,7 @@ fn tc464_step5_a_pre_call_admits_one_pre_observation() {
     let [(name, filament_exact::Value::Reference(target))] = &observations.parameters[..] else {
         panic!("one reference parameter: {:?}", observations.parameters);
     };
-    assert_eq!(name, "target");
+    assert_eq!(name, "subject");
     assert_eq!(target.object().as_str(), "a");
     assert_eq!(target, &observations.self_object);
 }
@@ -2546,7 +2546,7 @@ fn tc464_step5_a_pre_call_for_a_postcondition_refuses_wrong_observation() {
         &document,
         "VersionUnchanged",
         tc464_chain("pre", true),
-        vec![("target", tc464_reference(TC464_CONFIG_HISTORY, "a"))],
+        vec![("subject", tc464_reference(TC464_CONFIG_HISTORY, "a"))],
     );
     assert_tc465_refused(result, "wrong_snapshot", "wrong-observation");
 }
@@ -2561,7 +2561,7 @@ fn tc464_step5_a_pre_call_snapshot_saying_post_refuses_wrong_observation() {
         &document,
         "ReachesTarget",
         tc464_chain("post", true),
-        vec![("target", tc464_reference(TC464_CONFIG_HISTORY, "a"))],
+        vec![("subject", tc464_reference(TC464_CONFIG_HISTORY, "a"))],
     );
     assert_tc465_refused(result, "wrong_snapshot", "wrong-observation");
 }
@@ -2581,7 +2581,7 @@ fn tc464_step5_a_pre_call_without_target_refuses_missing_member() {
     let record = assert_tc465_refused(result, "invalid_runtime_input", "missing-member");
     assert_eq!(
         record.fields.get("field").map(String::as_str),
-        Some("target")
+        Some("subject")
     );
 }
 
@@ -2597,7 +2597,7 @@ fn tc464_step5_a_pre_call_target_naming_ghost_refuses_dangling_reference() {
         &document,
         "ReachesTarget",
         tc464_chain("pre", true),
-        vec![("target", tc464_reference(TC464_CONFIG_HISTORY, "ghost"))],
+        vec![("subject", tc464_reference(TC464_CONFIG_HISTORY, "ghost"))],
     );
     let record = assert_tc465_refused(
         result,
@@ -2635,7 +2635,7 @@ fn tc464_step5_a_pre_call_target_in_an_incomplete_archive_is_incomplete() {
         &document,
         "ReachesTarget",
         snapshot,
-        vec![("target", tc464_reference(archive, "a1"))],
+        vec![("subject", tc464_reference(archive, "a1"))],
     );
     let record = assert_tc465_incomplete(result, "incomplete_population", "incomplete-scope");
     assert_eq!(
@@ -2663,7 +2663,7 @@ fn tc464_step5_an_undeclared_parameter_requires_no_population() {
         "ReachesTarget",
         snapshot,
         vec![
-            ("target", tc464_reference(TC464_CONFIG_HISTORY, "a")),
+            ("subject", tc464_reference(TC464_CONFIG_HISTORY, "a")),
             ("zextra", tc464_reference(archive, "a1")),
         ],
     );
@@ -2734,7 +2734,7 @@ fn archive_with_sub_object() -> serde_json::Value {
     })
 }
 
-/// `probe(target: ConfigVersion)` bound to `k`, a `Sub` object of the
+/// `probe(subject: ConfigVersion)` bound to `k`, a `Sub` object of the
 /// complete `archive` (`Sub` specializes `ConfigVersion`), admits, and the
 /// admitted `target` is `k` typed by its own most-specific type `Sub`.
 #[trace("TC-464", "FR-106-AC-8")]
@@ -2752,7 +2752,7 @@ fn a_subtype_object_binds_a_supertype_parameter() {
         "ReachesTarget",
         snapshot,
         vec![(
-            "target",
+            "subject",
             tc464_reference("ix://example/config-version/archive", "k"),
         )],
     )
@@ -2760,7 +2760,7 @@ fn a_subtype_object_binds_a_supertype_parameter() {
     let [(name, filament_exact::Value::Reference(target))] = &observations.parameters[..] else {
         panic!("one reference parameter: {:?}", observations.parameters);
     };
-    assert_eq!(name, "target");
+    assert_eq!(name, "subject");
     assert_eq!(target.object().as_str(), "k");
     let pre = observations.pre.as_ref().expect("one pre observation");
     assert_eq!(
@@ -2777,7 +2777,7 @@ fn a_subtype_object_binds_a_supertype_parameter() {
     );
 }
 
-/// `probe(target: ConfigVersion)` bound to `o`, an object of `Other`, a type
+/// `probe(subject: ConfigVersion)` bound to `o`, an object of `Other`, a type
 /// with no declared-supertype chain to `ConfigVersion`, refuses check 10
 /// `invalid_runtime_input`/`wrong-value-kind` at `target`.
 #[trace("TC-464", "FR-106-AC-8")]
@@ -2799,12 +2799,12 @@ fn an_unrelated_type_object_refuses_a_parameter_with_wrong_value_kind() {
         &document,
         "ReachesTarget",
         snapshot,
-        vec![("target", tc464_reference(others, "o"))],
+        vec![("subject", tc464_reference(others, "o"))],
     );
     let record = assert_tc465_refused(result, "invalid_runtime_input", "wrong-value-kind");
     assert_eq!(
         record.fields.get("field").map(String::as_str),
-        Some("target")
+        Some("subject")
     );
 }
 
@@ -2830,7 +2830,7 @@ fn a_supertype_object_refuses_a_subtype_parameter_with_wrong_value_kind() {
                 key: "a".to_owned(),
             }),
             parameters: BTreeMap::from([(
-                crate::kernel::identifier("target").unwrap(),
+                crate::kernel::identifier("subject").unwrap(),
                 tc464_reference(TC464_CONFIG_HISTORY, "a"),
             )]),
         },
@@ -2841,7 +2841,7 @@ fn a_supertype_object_refuses_a_subtype_parameter_with_wrong_value_kind() {
     let record = assert_tc465_refused(result, "invalid_runtime_input", "wrong-value-kind");
     assert_eq!(
         record.fields.get("field").map(String::as_str),
-        Some("target")
+        Some("subject")
     );
 }
 
@@ -2866,7 +2866,7 @@ fn tc464_step5_an_invocation_target_in_an_incomplete_archive_is_incomplete() {
                 .push(json!({"population": archive, "complete": false, "objects": []}));
         },
         |invocation| {
-            invocation["parameters"]["target"] =
+            invocation["parameters"]["subject"] =
                 json!({"reference": {"population": archive, "key": "a1"}});
         },
     );
@@ -2887,7 +2887,7 @@ fn tc464_step5_an_incomplete_pre_call_snapshot_is_incomplete() {
         &document,
         "ReachesTarget",
         tc464_chain("pre", false),
-        vec![("target", tc464_reference(TC464_CONFIG_HISTORY, "a"))],
+        vec![("subject", tc464_reference(TC464_CONFIG_HISTORY, "a"))],
     );
     let record = assert_tc465_incomplete(result, "incomplete_population", "incomplete-scope");
     assert_eq!(
@@ -2901,7 +2901,7 @@ fn tc464_step5_an_incomplete_pre_call_snapshot_is_incomplete() {
 // each input defect. Shared package: `ConfigVersion` (`versionNumber`,
 // `parent`), `attemptUpdate` (modifies `[versionNumber, parent]` unless a
 // row's own package variant says otherwise) and
-// `probe(target: ConfigVersion)` (no result, empty frame), one closed
+// `probe(subject: ConfigVersion)` (no result, empty frame), one closed
 // population `config_history`; `ParentOrder` (invariant) and
 // `VersionUnchanged` (`attemptUpdate`'s postcondition) are its two clauses.
 // ---------------------------------------------------------------------------
@@ -3532,7 +3532,7 @@ fn tc465_probe_invocation(
         "post": {
             "identity": frame_identity_json(post_ref),
         },
-        "parameters": {"target": {"reference": {"population": population, "key": "root"}}},
+        "parameters": {"subject": {"reference": {"population": population, "key": "root"}}},
         "result": null,
         "created": [],
         "deleted": [],
@@ -3773,7 +3773,7 @@ fn an_invocation_parameter_past_the_values_bound_refuses_stage_limit_exceeded() 
         &document,
         "ReachesTarget",
         |_| {},
-        |value| value["parameters"]["target"] = tc465_long_sequence(30),
+        |value| value["parameters"]["subject"] = tc465_long_sequence(30),
         limits,
     );
     let record = assert_tc465_refused(result, "stage_limit_exceeded", "node-count-exceeded");
@@ -5004,13 +5004,12 @@ fn tc465_row32_an_object_of_an_undeclared_member_type_refuses_wrong_role_mapping
 /// of their own. An object whose type sits 70 edges below its population's
 /// member type is admitted under the default `model.ancestor_steps` (a fixed
 /// 64 refused it as `wrong-role-mapping`), and under `ancestor_steps` 60 the
-/// same document stops with `resource_exhausted`/`insufficient-next-charge`
-/// (the walk is a one-edge charge past the limit, FSpec FR-150-AC-11) naming
-/// `model.ancestor_steps` and its limit, never `wrong-role-mapping`: a
-/// `ModelNormalizationLimitsV1` ceiling is a caller budget wherever it is
-/// read (ADR-014 section 1), so admission re-emits the compile path's code.
+/// same document stops naming `model.ancestor_steps` and its actual count,
+/// never `wrong-role-mapping`. FR-255 AC-1/9 define named-bound payloads;
+/// QSL-4936 §7 R6 makes charge metadata diagnostic, while R4 retains the
+/// stage-owned `model.steps` bound.
 #[trace("TC-465", "FR-106-AC-3")]
-#[trace("TC-720", "FR-255-AC-1")]
+#[trace("TC-720", "FR-255-AC-1", "FR-255-AC-9")]
 #[test]
 fn a_deep_hierarchy_is_judged_by_the_callers_ancestor_steps_not_a_fixed_ceiling() {
     const DEPTH: usize = 70;
@@ -5055,46 +5054,21 @@ fn a_deep_hierarchy_is_judged_by_the_callers_ancestor_steps_not_a_fixed_ceiling(
         ancestor_steps: 60,
         ..fsl_semantics::model::accounting::ModelNormalizationLimits::default()
     };
-    let record = assert_tc465_refused(run(tight), "resource_exhausted", "insufficient-next-charge");
+    let record = assert_tc465_refused(run(tight), "stage_limit_exceeded", "node-count-exceeded");
     let field = |name: &str| record.fields.get(name).map(String::as_str);
     assert_eq!(field("setting"), Some("model.ancestor_steps"));
     assert_eq!(field("limit"), Some("60"));
     assert_eq!(field("actual"), Some("61"));
-    assert_eq!(field("stage"), Some("model-normalization"));
-    assert_eq!(
-        field("accounting_contract"),
-        Some("ModelNormalizationLimitsV1")
-    );
-    assert_eq!(field("limit_kind"), Some("ancestor_steps"));
-    assert_eq!(field("consumed"), Some("60"));
-    assert_eq!(field("next_charge"), Some("1"));
-    assert_eq!(field("charge_point"), Some("model.ancestor-edge"));
-    assert!(!record.fields.contains_key("kind"));
-    assert!(!record.fields.contains_key("bound"));
-    // A tight work budget is a denied charge: `insufficient-next-charge`.
+    // The model's named stage visit bound remains an execution bound (R4);
+    // only its per-build charge evidence is diagnostic (R6).
     let starved = fsl_semantics::model::accounting::ModelNormalizationLimits {
-        work_units: 1,
+        steps: 1,
         ..fsl_semantics::model::accounting::ModelNormalizationLimits::default()
     };
-    let record = assert_tc465_refused(
-        run(starved),
-        "resource_exhausted",
-        "insufficient-next-charge",
-    );
-    assert_eq!(
-        record.fields.get("setting").map(String::as_str),
-        Some("model.work_units")
-    );
+    let record = assert_tc465_refused(run(starved), "stage_limit_exceeded", "node-count-exceeded");
+    assert_eq!(record.fields.get("setting").map(String::as_str), Some("model.steps"));
     assert_eq!(record.fields.get("limit").map(String::as_str), Some("1"));
-    let field = |name: &str| record.fields.get(name).map(String::as_str);
-    assert_eq!(field("stage"), Some("model-normalization"));
-    assert_eq!(
-        field("accounting_contract"),
-        Some("ModelNormalizationLimitsV1")
-    );
-    assert_eq!(field("consumed"), Some("1"));
-    assert!(field("next_charge").is_some_and(|charge| charge != "0"));
-    assert!(field("charge_point").is_some_and(|point| point.starts_with("normalize.")));
+    assert_eq!(record.fields.get("actual").map(String::as_str), Some("2"));
 }
 
 /// Row 39 (check 11.1 over 11.2): `Sub` specializes `ConfigVersion` and is
@@ -5398,11 +5372,11 @@ fn tc465_row35_missing_parameter_refuses_missing_member() {
     let record = assert_tc465_refused(result, "invalid_runtime_input", "missing-member");
     assert_eq!(
         record.fields.get("field").map(String::as_str),
-        Some("target")
+        Some("subject")
     );
     assert_eq!(
         record.fields.get("member").map(String::as_str),
-        Some("target")
+        Some("subject")
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
@@ -5441,12 +5415,12 @@ fn tc465_row36_unknown_parameter_refuses_unknown_member() {
 fn tc465_row37_wrong_parameter_kind_refuses_wrong_value_kind() {
     let document = tc465_document();
     let result = run_tc465_probe(&document, |value| {
-        value["parameters"]["target"] = json!({"integer": "1"});
+        value["parameters"]["subject"] = json!({"integer": "1"});
     });
     let record = assert_tc465_refused(result, "invalid_runtime_input", "wrong-value-kind");
     assert_eq!(
         record.fields.get("field").map(String::as_str),
-        Some("target")
+        Some("subject")
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
@@ -5494,7 +5468,7 @@ fn tc465_row43_dangling_reference_parameter_refuses_dangling_reference() {
     let document = tc465_document();
     let population = "ix://example/config-version/config_history";
     let result = run_tc465_probe(&document, |value| {
-        value["parameters"]["target"] =
+        value["parameters"]["subject"] =
             json!({"reference": {"population": population, "key": "missing"}});
     });
     let record = assert_tc465_refused(
@@ -5512,7 +5486,7 @@ fn tc465_row43_dangling_reference_parameter_refuses_dangling_reference() {
     );
     assert_eq!(
         record.fields.get("field").map(String::as_str),
-        Some("target")
+        Some("subject")
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
@@ -6064,7 +6038,7 @@ fn the_frame_check_scopes_a_receiver_entry_to_the_invocations_self() {
 
 /// FSpec FR-013-AC-9 over the FR-115 frame check: `deletes self` permits
 /// deleting the receiver `child` and `frame_violation`s deleting `other`;
-/// `deletes p` for `probe(target)` bound to `other` permits deleting `other`
+/// `deletes p` for `probe(subject)` bound to `other` permits deleting `other`
 /// and `frame_violation`s deleting `child`.
 #[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-9")]
 #[test]
@@ -6083,7 +6057,7 @@ fn the_frame_check_scopes_a_deletion_to_the_receiver_or_the_argument() {
     };
     let pre = || tc465_push_objects(vec![tc465_object("other", 1)]);
     let check = |operation: &str, effect: &OperationEffect, gone: &'static str| {
-        let target = json!({"target": {"reference": {"population": population, "key": "other"}}});
+        let target = json!({"subject": {"reference": {"population": population, "key": "other"}}});
         tc465_check_frame(
             &document,
             operation,
@@ -6127,7 +6101,7 @@ fn the_frame_check_scopes_a_deletion_to_the_receiver_or_the_argument() {
     assert_deleted(check("attemptUpdate", &receiver, "other"), "other");
 
     let argument = OperationEffect {
-        deletes_arguments: vec!["target".to_owned()],
+        deletes_arguments: vec!["subject".to_owned()],
         ..Default::default()
     };
     assert_eq!(check("probe", &argument, "other"), FrameVerdict::Holds);
@@ -6136,17 +6110,17 @@ fn the_frame_check_scopes_a_deletion_to_the_receiver_or_the_argument() {
 
 /// FSpec FR-013-AC-7 over FR-106 check 11: each changed field charges one
 /// `frame.write` and one `frame.redefines-link` per `redefines` link, against
-/// the model `work_units` limit, and the first denied charge ends the check
+/// the model `steps` limit, and the first denied charge ends the check
 /// with the caller-budget record and no frame verdict.
 ///
 /// `child.versionNumber` (granted outright) costs 1; each `Sub` object's
 /// `version` (one link to the granted `versionNumber`) costs 2. With
-/// `work_units = 60`, `child` and 29 `Sub` objects consume 59 and the 30th
-/// `Sub` write takes the 60th unit, so its link is the denied charge; at 59
-/// its `frame.write` is.
-#[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-7")]
+/// `steps = 60`, `child` and 29 `Sub` objects consume 59 and the 30th
+/// FR-4936 §7 R4: the `model.steps` bound stops at the next actual frame visit;
+/// R6 keeps the emitted charge metadata diagnostic-only.
+#[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-7", "FR-255-AC-1", "FR-255-AC-9")]
 #[test]
-fn a_denied_frame_charge_ends_check_eleven_with_the_budget_record() {
+fn a_model_steps_bound_stops_check_eleven_without_charge_payload() {
     let document = tc465_document_with_sub_redefining_version_number();
     let sub = "ix://example/config-version/Sub";
     let sub_objects = |version: &str| -> Vec<serde_json::Value> {
@@ -6159,7 +6133,7 @@ fn a_denied_frame_charge_ends_check_eleven_with_the_budget_record() {
             })
             .collect()
     };
-    let run = |work_units: u64| {
+    let run = |steps: u64| {
         run_tc465_invocation_under(
             &document,
             tc465_push_objects(sub_objects("1")),
@@ -6167,28 +6141,18 @@ fn a_denied_frame_charge_ends_check_eleven_with_the_budget_record() {
             |_| {},
             fsl_semantics::model::observation::ObservationLimits::default(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default()
-                .with_work_units(work_units),
+                .with_steps(steps),
         )
     };
-    for (work_units, charge_point) in [(60, "frame.redefines-link"), (59, "frame.write")] {
-        let record = assert_tc465_refused(
-            run(work_units),
-            "resource_exhausted",
-            "insufficient-next-charge",
-        );
-        let field = |name: &str| record.fields.get(name).map(String::as_str);
-        assert_eq!(field("limit_kind"), Some("work_units"), "{work_units}");
-        assert_eq!(field("charge_point"), Some(charge_point), "{work_units}");
-        assert_eq!(field("limit"), Some(work_units.to_string().as_str()));
-        assert_eq!(field("consumed"), Some(work_units.to_string().as_str()));
-        assert_eq!(field("next_charge"), Some("1"), "{work_units}");
-        assert_eq!(field("stage"), Some("model-normalization"), "{work_units}");
+    for steps in [60, 59] {
+        let record = assert_tc465_refused(run(steps), "stage_limit_exceeded", "node-count-exceeded");
+        assert_eq!(record.fields.get("setting").map(String::as_str), Some("model.steps"));
+        assert_eq!(record.fields.get("limit").map(String::as_str), Some(steps.to_string().as_str()));
+        assert!(record.fields.get("actual").is_some());
+        assert!(!record.fields.contains_key("consumed"));
+        assert!(!record.fields.contains_key("next_steps"));
+        assert!(!record.fields.contains_key("step_stage"));
     }
-    // Control: the default limit admits the same invocation, so the denial
-    // above is the frame's charge and not a defect of the documents.
-    let admitted =
-        run(fsl_semantics::model::accounting::ModelNormalizationLimits::default().work_units);
-    assert!(admitted.is_ok(), "expected admission, got {admitted:?}");
 }
 
 /// The function-body `deref(r).f` range fact (QSL-907). No requirement owns

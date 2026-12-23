@@ -152,11 +152,7 @@ fn materialize_equality_rows(
         locus,
         emission.equality_producer_identity_rows().len(),
     )?;
-    charge::work(
-        budget,
-        locus,
-        (emission.equality_producer_identity_rows().len() as u128).saturating_mul(2),
-    )?;
+    charge::poll(budget, locus)?;
     for (index, row) in emission
         .equality_producer_identity_rows()
         .iter()
@@ -170,11 +166,7 @@ fn materialize_equality_rows(
         charge::source_map(budget, locus, row.source_map_entry())?;
         charge::text(budget, locus, row.location().occurrence().role().as_str())?;
     }
-    charge::work(
-        budget,
-        locus,
-        (emission.equality_fact_witness_rows().len() as u128).saturating_mul(3),
-    )?;
+    charge::poll(budget, locus)?;
     let fact_count = emission
         .equality_fact_witness_rows()
         .iter()

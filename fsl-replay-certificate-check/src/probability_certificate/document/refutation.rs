@@ -649,7 +649,7 @@ fn rooted_members(
             admission
                 .work(1)
                 .map_err(|filament_canonical::ReservationDenied| admission.denied())?;
-            if !positive(&edge.probability) {
+            if positive(&edge.probability) {
                 retain_root_member(&edge.target, &mut seen, &mut pending, admission)?;
             }
         }

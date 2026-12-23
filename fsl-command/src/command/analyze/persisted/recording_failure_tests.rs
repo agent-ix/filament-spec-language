@@ -12,23 +12,29 @@ pub(super) struct NativeOnly;
 
 impl Negotiate for NativeOnly {
     fn negotiate(
-        &self,
+        &mut self,
         _: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
             panic!("the actual native recording route must be registered");
         };
         let [candidate] = set.candidates() else {
             panic!("the actual native recording route has exactly one candidate");
         };
-        (
+        Ok((
             fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
             None,
-        )
+        ))
     }
 }
 
@@ -112,7 +118,7 @@ fn genuine_source_and_package_acquisition_failure_retains_original_rows_in_both_
             &directory.path().join("analyze.json"),
             RunLimits::default(),
             &caller_limits(),
-            &NativeOnly,
+            &mut NativeOnly,
             Vec::new(),
             &ProviderOptions::default(),
             &cancel,

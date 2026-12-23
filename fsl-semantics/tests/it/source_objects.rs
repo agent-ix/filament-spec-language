@@ -2696,7 +2696,7 @@ fn resolved_source_member_spellings_keep_aliases_without_changing_identity() {
         source.view.model_index(),
         child,
         base,
-        &mut fsl_semantics::model::accounting::NormalizationMeter::new(
+        &mut fsl_semantics::model::accounting::NormalizationSteps::new(
             ModelNormalizationLimits::UNLIMITED,
         ),
         &crate::kernel::bounds(),

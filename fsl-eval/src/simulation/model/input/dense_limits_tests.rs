@@ -2,12 +2,11 @@
 //! Observe the actual second admission, after funded dense tables succeed.
 
 use super::{PackageModelInput, PendingPackageForm, TraceInputRequest};
-use filament_contract_model::NativeJoinBudget;
-use filament_exact::{Bounds, Cancel, CancelCause, StorageBudget};
+use filament_exact::{Bounds, CancelCause, StorageBudget};
 use fsl_package_read::BarePackage;
-use fsl_semantics::source::ModelTimeSource;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::state::StateModel;
+use fsl_semantics::source::ModelTimeSource;
 use ix_trace_rs::trace;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -22,15 +21,8 @@ fn kernel() -> (Bounds, StorageBudget) {
     crate::test_support::context()
 }
 
-fn native_budget(
-    limits: fsl_package::V2ReadLimits,
-    cancel: &Cancel,
-) -> NativeJoinBudget {
-    let (bounds, storage) = limits.execution_resources(cancel);
-    NativeJoinBudget::new(limits.work, limits.storage).with_execution(&bounds, &storage)
-}
 pub(super) type Observer<'a> =
-    dyn FnMut(Stage, &StateModel, &[ModelTimeSource], &NativeJoinBudget) + 'a;
+    dyn FnMut(Stage, &StateModel, &[ModelTimeSource], &Bounds, &StorageBudget) + 'a;
 
 fn fixture(run: impl FnOnce(&BarePackage<'_>, &fsl_semantics::model::intake::ModelPackageInput)) {
     fixture_models(false, false, |bare, packages, _checked| run(bare, packages));
@@ -159,11 +151,13 @@ fn with_dense_package(
     let limits = fsl_package::V2ReadLimits::fixture();
     let admitted =
         fsl_package::admit_checked_package(emission.package().bytes(), packages, limits).unwrap();
-    let (supply_bounds, supply_storage) = limits
-        .execution_resources(&filament_exact::Cancel::new());
-    let identities = fsl_package::identity_rows(&emission, &admitted, &supply_bounds, &supply_storage).unwrap();
+    let (supply_bounds, supply_storage) =
+        limits.execution_resources(&filament_exact::Cancel::new());
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, &supply_bounds, &supply_storage).unwrap();
     let equality =
-        fsl_package::equality_witness(&emission, &admitted, &supply_bounds, &supply_storage).unwrap();
+        fsl_package::equality_witness(&emission, &admitted, &supply_bounds, &supply_storage)
+            .unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -180,7 +174,8 @@ fn with_dense_package(
 fn prepare<'p>(
     bare: &'p BarePackage<'p>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     normalization: ModelNormalizationLimits,
     observer: &mut Observer<'_>,
 ) -> Result<PackageModelInput<'p>, PendingPackageForm> {
@@ -192,7 +187,7 @@ fn prepare<'p>(
         timed_trace: false,
         source_objects: false,
         retain_unavailable_sources: false,
-        owner: super::InputBudget::Native(budget),
+        owner: super::InputBudget::Bounded(bounds, storage),
         refinements: None,
         selected_tasks: None,
         held_keys: None,
@@ -206,12 +201,7 @@ struct Snapshot {
     objects: Vec<filament_semantic_value::declaration::ObjectTypeDeclaration>,
 }
 
-fn snapshot(
-    stage: Stage,
-    model: &StateModel,
-    sources: &[ModelTimeSource],
-    _budget: &NativeJoinBudget,
-) -> Snapshot {
+fn snapshot(stage: Stage, model: &StateModel, sources: &[ModelTimeSource]) -> Snapshot {
     assert_eq!(
         sources.len(),
         1,
@@ -228,18 +218,20 @@ fn generous(
     bare: &BarePackage<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Vec<Snapshot> {
-    let mut budget = native_budget(fsl_package::V2ReadLimits::fixture(), &Cancel::new());
+    let (bounds, storage) = kernel();
     let mut seen = Vec::new();
     let mut observe = |stage,
                        model: &StateModel,
                        sources: &[ModelTimeSource],
-                       budget: &NativeJoinBudget| {
-        seen.push(snapshot(stage, model, sources, budget));
+                       _bounds: &Bounds,
+                       _storage: &StorageBudget| {
+        seen.push(snapshot(stage, model, sources));
     };
     let input = prepare(
         bare,
         packages,
-        &mut budget,
+        &bounds,
+        &storage,
         ModelNormalizationLimits::default(),
         &mut observe,
     )
@@ -268,23 +260,24 @@ fn cancellation(cause: CancelCause) {
     fixture(|bare, packages| {
         let generous = generous(bare, packages);
         eprintln!("generous second-admission snapshots: {generous:?}");
-        let cancellation = Cancel::new();
-        let mut budget = native_budget(fsl_package::V2ReadLimits::fixture(), &cancellation);
-        let cancel = budget.bounds().cancel().clone();
+        let (bounds, storage) = kernel();
+        let cancel = bounds.cancel().clone();
         let mut stages = Vec::new();
         let mut observe = |stage,
                            model: &StateModel,
                            sources: &[ModelTimeSource],
-                           budget: &NativeJoinBudget| {
-            stages.push(snapshot(stage, model, sources, budget));
+                           callback_bounds: &Bounds,
+                           _storage: &StorageBudget| {
+            stages.push(snapshot(stage, model, sources));
             if stage == Stage::Before {
-                budget.bounds().cancel().cancel(cause);
+                callback_bounds.cancel().cancel(cause);
             }
         };
         let result = prepare(
             bare,
             packages,
-            &mut budget,
+            &bounds,
+            &storage,
             ModelNormalizationLimits::default(),
             &mut observe,
         );
@@ -331,23 +324,28 @@ fn dense_sources(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
 ) -> Vec<ModelTimeSource> {
     let mut sources = Vec::new();
+    let (bounds, storage) = kernel();
     let mut observe = |stage,
                        _model: &StateModel,
                        selected: &[ModelTimeSource],
-                       _budget: &NativeJoinBudget| {
+                       _bounds: &Bounds,
+                       _storage: &StorageBudget| {
         if stage == Stage::Before {
-            let (bounds, storage) = kernel();
             sources = selected
                 .iter()
-                .map(|source| source.checked_copy(&bounds, &storage).expect("a small source"))
+                .map(|source| {
+                    source
+                        .checked_copy(&bounds, &storage)
+                        .expect("a small source")
+                })
                 .collect();
         }
     };
-    let mut budget = native_budget(fsl_package::V2ReadLimits::fixture(), &Cancel::new());
     prepare(
         bare,
         packages,
-        &mut budget,
+        &bounds,
+        &storage,
         ModelNormalizationLimits::default(),
         &mut observe,
     )
@@ -444,7 +442,9 @@ fn dense_two_original_owners_keep_distinct_sources_and_atomic_publication() {
         assert!(matches!(
             result,
             Err(fsl_package_read::BareStateObjectFailure::Stopped(
-                filament_exact::Stop::Cancelled { cause: CancelCause::Requested }
+                filament_exact::Stop::Cancelled {
+                    cause: CancelCause::Requested
+                }
             ))
         ));
         assert!(std::sync::Arc::ptr_eq(
@@ -466,7 +466,11 @@ fn type_rows(
     let (bounds, storage) = kernel();
     types
         .object_types()
-        .map(|object| object.checked_copy(&bounds, &storage).expect("a small declaration"))
+        .map(|object| {
+            object
+                .checked_copy(&bounds, &storage)
+                .expect("a small declaration")
+        })
         .collect()
 }
 
@@ -505,7 +509,10 @@ fn dense_repeated_sources_pay_each_pass_and_ownerless_and_empty_stay_typed() {
         let selected = selections(&sources);
         let mut ownerless = StateModel::new(
             ModelSelections::new(&selected, &[]),
-            world.types().checked_copy(&kernel().0, &kernel().1).unwrap(),
+            world
+                .types()
+                .checked_copy(&kernel().0, &kernel().1)
+                .unwrap(),
             packages,
             ModelNormalizationLimits::default(),
             &kernel().0,
@@ -570,15 +577,17 @@ fn dense_count_and_source_package_parity_preserve_payload_union_and_clock_identi
             )
             .unwrap();
         let source = super::ModelCheckInput::source(checked);
-        let mut budget = native_budget(fsl_package::V2ReadLimits::fixture(), &Cancel::new());
+        let (bounds, storage) = kernel();
         let mut observe = |_stage,
                            _model: &StateModel,
                            _sources: &[ModelTimeSource],
-                           _budget: &NativeJoinBudget| {};
+                           _bounds: &Bounds,
+                           _storage: &StorageBudget| {};
         let package = prepare(
             bare,
             packages,
-            &mut budget,
+            &bounds,
+            &storage,
             ModelNormalizationLimits::default(),
             &mut observe,
         )

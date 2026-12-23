@@ -30,7 +30,6 @@ pub(crate) const LIMITS: CheckedPackageReadLimits = CheckedPackageReadLimits {
     edges: 10_000_000,
     occurrences: 10_000_000,
     diagnostics: 10_000,
-    work: 1_000_000_000,
 };
 
 pub(crate) fn target() -> MonitorTarget {
@@ -1776,7 +1775,7 @@ fn reach_model_type(reached: ReachedModelType) {
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            fsl_package::test_support::selected_source_collection_row_to_ir(
+            fsl_package::selected_source_collection_row_to_ir(
                 row,
                 bounds,
                 &storage,

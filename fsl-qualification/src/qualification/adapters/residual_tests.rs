@@ -26,16 +26,22 @@ struct Host {
 
 impl Negotiate for Host {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         use filament_checked::model::capability::Capability;
         if item.kind != Capability::TemporalSatisfaction {
-            return (fsl_route::routing::RouteDisposition::InvalidRequest, None);
+            return Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None));
         }
         let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
             panic!("native residual temporal item has a public candidate: {candidates:?}");
@@ -47,10 +53,10 @@ impl Negotiate for Host {
             candidate.id().as_str(),
             fsl_analyze::model_check::manifest::BACKEND_ID
         );
-        (
+        Ok((
             fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
             None,
-        )
+        ))
     }
 }
 
@@ -71,7 +77,7 @@ impl NativeAnalysis for Host {
             path,
             limits,
             caller,
-            self,
+            &mut Host::default(),
             Vec::new(),
             &ProviderOptions::default(),
             cancel,
@@ -97,7 +103,7 @@ impl NativeAnalysis for Host {
             path,
             limits,
             caller,
-            self,
+            &mut Host::default(),
             Vec::new(),
             &ProviderOptions::default(),
             cancel,
@@ -112,13 +118,14 @@ impl NativeAnalysis for Host {
         overrides: &command::RequestOverrides<'_>,
         cancel: &fsl_replay::Cancel,
     ) -> Result<command::RunResult, Box<command::RunError>> {
-        command::run(&fsl_command::command::RunRequest {
+        let mut negotiate = Host::default();
+        command::run(&mut fsl_command::command::RunRequest {
             limits,
             overrides: *overrides,
             providers: Vec::new(),
             options: ProviderOptions::default(),
             cancel: Some(cancel),
-            ..fsl_command::command::RunRequest::new(path, self)
+            ..fsl_command::command::RunRequest::new(path, &mut negotiate)
         })
     }
 }

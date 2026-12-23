@@ -13,15 +13,21 @@ struct NativeOnly;
 
 impl Negotiate for NativeOnly {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         if item.kind != filament_checked::model::capability::Capability::TemporalSatisfaction {
-            return (fsl_route::routing::RouteDisposition::InvalidRequest, None);
+            return Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None));
         }
         let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
             panic!("native component has a candidate");
@@ -33,10 +39,10 @@ impl Negotiate for NativeOnly {
             candidate.id().as_str(),
             fsl_analyze::model_check::manifest::BACKEND_ID
         );
-        (
+        Ok((
             fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
             None,
-        )
+        ))
     }
 }
 fn composition_paths(
@@ -233,7 +239,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         &path,
         RunLimits::default(),
         &CommandLimits::analyze(),
-        &NativeOnly,
+        &mut NativeOnly,
         Vec::new(),
         &ProviderOptions::default(),
         &fsl_replay::Cancel::new(),
@@ -245,7 +251,7 @@ fn original_composition_context_authors_structural_keys_without_settlement() {
         &path,
         RunLimits::default(),
         &CommandLimits::analyze(),
-        &NativeOnly,
+        &mut NativeOnly,
         Vec::new(),
         &ProviderOptions::default(),
         &fsl_replay::Cancel::new(),
@@ -278,7 +284,7 @@ fn composition_source_and_package_settle_with_the_original_effective_policy() {
                 &path,
                 RunLimits::default(),
                 &caller,
-                &NativeOnly,
+                &mut NativeOnly,
                 Vec::new(),
                 &ProviderOptions::default(),
                 &fsl_replay::Cancel::new(),
@@ -345,7 +351,7 @@ fn composition_preserves_original_requested_and_deadline_stops() {
         ] {
             for after_admission in [false, true] {
                 let caller = CommandLimits::analyze();
-                command::with_analyze_execution(&path, RunLimits::default(), &caller, &NativeOnly, Vec::new(), &ProviderOptions::default(), &fsl_replay::Cancel::new(), |execution| {
+                command::with_analyze_execution(&path, RunLimits::default(), &caller, &mut NativeOnly, Vec::new(), &ProviderOptions::default(), &fsl_replay::Cancel::new(), |execution| {
                     let request = if after_admission {
                         let graphs = execution.composition_dependency_graphs(0).unwrap();
                         Some(admitted_request(&execution, &graphs, bytes).unwrap())

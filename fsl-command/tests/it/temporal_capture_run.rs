@@ -653,9 +653,9 @@ fn false_guard_deliveries_create_no_capture_obligation_on_both_routes() {
 fn the_canonical_false_guard_capture_example_is_inactive() {
     let root = crate::examples::examples_root();
     let request = root.join("examples/docs-captures/requests/false-guard-inactive.json");
-    let source_run = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let source_run = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &request,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap();
     assert_eq!(source_run.exit_code, 0);

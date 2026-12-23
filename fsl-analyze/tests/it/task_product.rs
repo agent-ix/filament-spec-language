@@ -3,7 +3,7 @@
 
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::zone_check::{
-    check_task_product, TaskProductSearchLimits, TaskProductSearchOutcome, TaskProductSearchStop,
+    check_task_product, TaskProductSearchOutcome, TaskProductSearchStop,
 };
 use fsl_eval::simulation::model::{
     TaskProductSystem, TaskProductTrace, TaskProductTraceStep, TimedSystem,
@@ -215,7 +215,7 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
         .expect("checked task product");
     let searched = check_task_product(
         &product,
-        TaskProductSearchLimits { max_work: 4096 },
+        fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
         &mut TestRoot::new().exec(),
     )
     .expect("bounded task-product exploration is admitted");
@@ -345,7 +345,7 @@ fn task_product_search_preserves_cancellation() {
 
     let outcome = check_task_product(
         &product,
-        TaskProductSearchLimits { max_work: 4096 },
+        fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
         &mut root.exec(),
     )
     .expect("cancellation is a search outcome");
@@ -621,7 +621,7 @@ fn one_source_step_can_activate_multiple_bound_tasks() {
 
     let outcome = check_task_product(
         &product,
-        TaskProductSearchLimits { max_work: 16 },
+        fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
         &mut TestRoot::new().exec(),
     )
     .expect("the task-product search is admitted");
@@ -656,7 +656,7 @@ fn periodic_overload_keeps_queue_overflow_as_an_open_frontier() {
             .expect("checked task product");
         let outcome = check_task_product(
             &product,
-            TaskProductSearchLimits { max_work: 10_000 },
+            fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
             &mut TestRoot::new().exec(),
         )
         .expect("bounded task search is admitted");
@@ -723,7 +723,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         .expect("checked task product");
     let outcome = check_task_product(
         &product,
-        TaskProductSearchLimits { max_work: 4096 },
+        fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
         &mut TestRoot::new().exec(),
     )
     .expect("task-product search is admitted");
@@ -807,6 +807,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
         identity: world.system().identity_limits(),
+        storage: fsl_replay::checker_storage(1_073_741_824),
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
     fsl_replay::replay_task_product_trace(
@@ -1587,7 +1588,7 @@ fn interval_work_is_replayed_as_a_concrete_choice_and_stays_incomplete() {
 
     let outcome = check_task_product(
         &product,
-        TaskProductSearchLimits { max_work: 64 },
+        fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
         &mut TestRoot::new().exec(),
     )
     .expect("interval demand remains admitted");
@@ -1648,7 +1649,7 @@ fn refutation_of(
     let mut ctx = root.exec();
     let TaskProductSearchOutcome::Refuted(refutation) = check_task_product(
         product,
-        TaskProductSearchLimits { max_work: 4096 },
+        fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
         &mut ctx,
     )
     .expect("task-product search is admitted") else {
@@ -1720,6 +1721,7 @@ fn a_coincident_miss_refutation_replays_independently() {
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
         identity: world.system().identity_limits(),
+        storage: fsl_replay::checker_storage(1_073_741_824),
     };
     let replayed = fsl_replay::replay_task_product_trace(
         &subject,
@@ -1741,6 +1743,7 @@ fn refusal_pointer(
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
         identity: world.system().identity_limits(),
+        storage: fsl_replay::checker_storage(1_073_741_824),
     };
     match fsl_replay::replay_task_product_trace(
         &subject,
@@ -1852,6 +1855,7 @@ fn tampered_task_steps_refuse_at_their_member() {
     let mut replay_resources = fsl_replay::TaskReplayResources {
         exec: &mut replay_exec,
         identity: world.system().identity_limits(),
+        storage: fsl_replay::checker_storage(1_073_741_824),
     };
     fsl_replay::replay_task_product_trace(
         &subject,

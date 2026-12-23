@@ -21,8 +21,8 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::source::Source;
 use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::spine::{
-    read_cover, read_lower_boundary, read_progress_assertion, read_sample_text,
-    OverObject, ProgressLowerBoundary, TimestampedMissingValuation, TimestampedOrderKey,
+    read_cover, read_lower_boundary, read_progress_assertion, read_sample_text, OverObject,
+    ProgressLowerBoundary, TimestampedMissingValuation, TimestampedOrderKey,
 };
 use fsl_replay_spine::spine::{read_ledger, read_trace_binding, write_ledger};
 use ix_trace_rs::implements;
@@ -221,10 +221,7 @@ fn report_value(
     output: &mut fsl_foundation::budget::OutputAdmission,
     context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(Value, Value, Value)> {
-    let wire = fsl_foundation::identity_text::WireLimits::new(
-        context.bounds(),
-        context.builder(),
-    );
+    let wire = fsl_foundation::identity_text::WireLimits::new(context.bounds(), context.builder());
     let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
         status.record().report(),
         None,
@@ -933,7 +930,7 @@ fn drive(
     request_input: DriveRequest<'_>,
     source: Records<'_>,
     sink: &mut dyn FnMut(&MonitorEvent),
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     cancel: &Cancel,
     mut target_preparer: Option<&mut TargetPreparer<'_>>,
 ) -> Result<MonitorSummary> {
@@ -1175,10 +1172,8 @@ fn stream(
     // rendered. Give serialization a fresh bounded context so writing that
     // prefix does not turn the recorded cancellation back into a route error.
     let render_cancel = Cancel::new();
-    let render_bounds = fsl_replay_spine::route::route_bounds(
-        *context.bounds().limits(),
-        &render_cancel,
-    );
+    let render_bounds =
+        fsl_replay_spine::route::route_bounds(*context.bounds().limits(), &render_cancel);
     let render_context =
         fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
     let mut observed = session.observations_seen();
@@ -1445,7 +1440,7 @@ fn file_lines(intake: &mut super::Intake<'_>, path: Option<&str>) -> Result<Vec<
 pub struct MonitorProviders<'a> {
     /// The caller's negotiator, the one `analyze_with_providers` and
     /// `command::run` take (FR-961).
-    pub negotiate: &'a dyn Negotiate,
+    pub negotiate: &'a mut dyn Negotiate,
     /// The driver's started process providers, each its `Process`
     /// descriptor and transport.
     pub providers: Vec<Engine>,
@@ -1521,14 +1516,14 @@ impl<'a> MonitorPreparation<'a> {
 /// cause for a request-file defect, a compile refusal, a whole-request item
 /// refusal (FR-624), an `open` or `resume` refusal, before any record is
 /// read.
-pub fn monitor(
-    path: &Path,
+pub fn monitor<'a>(
+    path: &'a Path,
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
-    sink: &mut dyn FnMut(&MonitorEvent),
-    routing: MonitorProviders<'_>,
+    sink: &'a mut dyn FnMut(&MonitorEvent),
+    routing: MonitorProviders<'a>,
     limits: RunLimits,
-    caller: &CommandLimits,
-    cancel: &Cancel,
+    caller: &'a CommandLimits,
+    cancel: &'a Cancel,
 ) -> std::result::Result<MonitorSummary, Box<RunError>> {
     monitor_inner(MonitorExecution {
         path,
@@ -1547,14 +1542,14 @@ pub fn monitor(
 /// limits before any trace records are read; the driver owns deriving and
 /// preparing its timed plan under those limits.
 #[implements("FR-255-AC-24")]
-pub fn monitor_with_target_preparer(
-    path: &Path,
+pub fn monitor_with_target_preparer<'a>(
+    path: &'a Path,
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
-    sink: &mut dyn FnMut(&MonitorEvent),
-    routing: MonitorProviders<'_>,
+    sink: &'a mut dyn FnMut(&MonitorEvent),
+    routing: MonitorProviders<'a>,
     limits: RunLimits,
-    preparation: MonitorPreparation<'_>,
-    cancel: &Cancel,
+    preparation: MonitorPreparation<'a>,
+    cancel: &'a Cancel,
 ) -> std::result::Result<MonitorSummary, Box<RunError>> {
     let MonitorPreparation {
         caller,
@@ -1640,7 +1635,7 @@ where
         ))
     })?;
     let settle = Settle {
-        negotiate,
+        negotiator: std::cell::RefCell::new(negotiate),
         engines: &engines,
         cancel,
         deadline: Some(opening),
@@ -1687,7 +1682,7 @@ pub(super) fn run_bytes(
     bytes: &[u8],
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     deadline: &RouteDeadline<'_>,
 ) -> Result<RunResult> {
     deadline.poll();
@@ -1758,13 +1753,19 @@ mod tests {
         struct NoNegotiation;
         impl Negotiate for NoNegotiation {
             fn negotiate(
-                &self,
+                &mut self,
                 _: &fsl_analyze::analyze::ClaimItem,
                 _: &fsl_route::CandidateOutcome,
-            ) -> (
-                fsl_route::routing::RouteDisposition,
-                Option<fsl_analyze::analyze::DispositionDiagnostic>,
-            ) {
+                _bounds: &filament_exact::Bounds,
+                _storage: &filament_exact::StorageBudget,
+                _cancel: &filament_exact::Cancel,
+            ) -> std::result::Result<
+                (
+                    fsl_route::routing::RouteDisposition,
+                    Option<fsl_analyze::analyze::DispositionDiagnostic>,
+                ),
+                filament_exact::Stop,
+            > {
                 panic!("monitor has no routed items")
             }
         }
@@ -1800,8 +1801,9 @@ mod tests {
         let cancel = Cancel::new();
         let engines =
             super::super::analyze::engines_with(Vec::new(), &ProviderOptions::default()).unwrap();
+        let mut negotiator = NoNegotiation;
         let settle = Settle {
-            negotiate: &NoNegotiation,
+            negotiator: std::cell::RefCell::new(&mut negotiator),
             engines: &engines,
             cancel: &cancel,
             deadline: None,

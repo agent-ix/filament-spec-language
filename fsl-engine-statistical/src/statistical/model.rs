@@ -37,7 +37,7 @@ use filament_checked::model::temporal::TemporalProfile;
 use filament_eval::StorageLimits;
 use filament_exact::{
     Bounds, Cancel, CancelCause, Identifier, ObjectReference, Rational, Stop, StorageBox,
-    StorageBudget, StorageClass, StorageLease, Value, ValueType,
+    StorageBudget, Value, ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::selection::DefinitionRef;
@@ -55,6 +55,7 @@ use fsl_eval::simulation::{
     TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
+use fsl_foundation::cache::BoundedCache;
 use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_package::CheckedPackage;
@@ -339,10 +340,6 @@ const STORAGE_SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",
     pending: "storage.pending_bytes",
 };
-
-/// The live byte bound of one cache of predicate readings (R1: an optional
-/// cache has a byte cap and skips what it cannot hold).
-const TRUTH_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The storage limits of `ctx`: the run's sampler and each of its workers
 /// sample under a context of their own with these limits.
@@ -655,8 +652,10 @@ fn open<'s, 'a, 'c>(
         timed_sampling,
         initial,
         bindings,
-        truths: TruthCache::new(),
-        sample_truths: Arc::new(Mutex::new(TruthCache::new())),
+        truths: TruthCache::new(system.input().cache_owner().clone()),
+        sample_truths: Arc::new(Mutex::new(TruthCache::new(
+            system.input().cache_owner().clone(),
+        ))),
         builder,
         ctx,
     };
@@ -718,7 +717,7 @@ fn open_worker<'s, 'a, 'c>(
         timed_sampling,
         initial,
         bindings,
-        truths: TruthCache::new(),
+        truths: TruthCache::new(system.input().cache_owner().clone()),
         sample_truths,
         builder,
         ctx,
@@ -850,48 +849,49 @@ fn key_refusal(error: fsl_eval::simulation::StateKeyError, invariant: &'static s
 }
 
 /// An optional cache of predicate readings keyed by binding index and
-/// canonical state bytes. Its entries hold [`StorageLease`]s of a
-/// [`StorageClass::Cache`] budget: a reading the budget cannot hold is not
-/// cached and is read again where it is next needed, so a full cache costs
-/// time and never a stop (R1). Only truths are kept: they are the readings
-/// whose size is known.
+/// canonical state bytes. Its entries use the request's shared optional cache
+/// budget: a reading the budget cannot hold is not cached and is read again
+/// where it is next needed, so a full cache costs time and never a stop (R1).
+/// Only truths are kept: they are the readings whose size is known.
 struct TruthCache {
-    entries: BTreeMap<(usize, Vec<u8>), (Vec<PredicateReading>, StorageLease)>,
-    budget: StorageBudget,
+    entries: BoundedCache<(usize, Vec<u8>), Vec<PredicateReading>>,
 }
 
 impl TruthCache {
-    fn new() -> Self {
+    fn new(owner: StorageBudget) -> Self {
         Self {
-            entries: BTreeMap::new(),
-            budget: StorageBudget::new(StorageClass::Cache, TRUTH_CACHE_BYTES),
+            entries: BoundedCache::new(owner),
         }
     }
 
-    fn get(&self, key: &(usize, Vec<u8>)) -> Option<Vec<PredicateReading>> {
-        self.entries.get(key).map(|(readings, _)| readings.clone())
+    fn get(
+        &self,
+        key: &(usize, Vec<u8>),
+        cancel: &Cancel,
+    ) -> Result<Option<Vec<PredicateReading>>, CancelCause> {
+        self.entries
+            .get(key, Some(cancel))
+            .map(|readings| readings.cloned())
     }
 
     fn put(&mut self, key: (usize, Vec<u8>), readings: &[PredicateReading]) {
         let truths = readings
             .iter()
             .all(|reading| matches!(reading, PredicateReading::True | PredicateReading::False));
-        if !truths || self.entries.contains_key(&key) {
+        if !truths || self.entries.contains(&key) {
             return;
         }
         let bytes = key
             .1
             .len()
+            .saturating_mul(2)
             .saturating_add(readings.len().saturating_mul(std::mem::size_of::<PredicateReading>()))
-            .saturating_add(std::mem::size_of::<(usize, Vec<u8>)>())
-            .saturating_add(64);
-        let Ok(lease) = self
-            .budget
-            .reserve(u64::try_from(bytes).unwrap_or(u64::MAX))
-        else {
-            return;
-        };
-        self.entries.insert(key, (readings.to_vec(), lease));
+            .saturating_add(std::mem::size_of::<Vec<PredicateReading>>());
+        self.entries.insert_with(
+            key,
+            u64::try_from(bytes).unwrap_or(u64::MAX),
+            || readings.to_vec(),
+        );
     }
 }
 
@@ -906,16 +906,11 @@ fn cached_predicate_readings(
     key: &(usize, Vec<u8>),
     cancel: &Cancel,
 ) -> Result<Option<Vec<PredicateReading>>, SampleHalt> {
-    let cached = cache
+    cache
         .lock()
         .expect("sample truth cache lock is not poisoned")
-        .get(key);
-    if cached.is_some() {
-        if let Some(cause) = super::cancelled(cancel) {
-            return Err(SampleHalt::Cancelled(cause));
-        }
-    }
-    Ok(cached)
+        .get(key, cancel)
+        .map_err(SampleHalt::Cancelled)
 }
 
 /// A test's `over` binding, and the reference its predicates read.
@@ -2509,7 +2504,10 @@ impl ModelWalk<'_, '_, '_> {
             )
             .map_err(state_key_halt)?;
         let key = (walk.binding, discrete.0.to_vec());
-        let mut readings = match truths.get(&key) {
+        let mut readings = match truths
+            .get(&key, ctx.bounds().cancel())
+            .map_err(SampleHalt::Cancelled)?
+        {
             Some(known) => known,
             None => {
                 let over = bindings
@@ -2991,7 +2989,8 @@ mod cache_tests {
     #[test]
     fn cached_predicate_read_observes_an_unpolled_cancellation() {
         let key = (0, vec![1]);
-        let mut truths = TruthCache::new();
+        let mut truths =
+            TruthCache::new(fsl_foundation::cache::cache_owner(64 * 1024 * 1024));
         truths.put(key.clone(), &[PredicateReading::True]);
         let cache = Arc::new(Mutex::new(truths));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
@@ -3004,5 +3003,22 @@ mod cache_tests {
             ));
             assert_eq!(cancel.tripped(), Some(cause));
         }
+    }
+
+    /// A zero-byte request cache skips this optional reading and leaves
+    /// storage available to the request's other cache owners.
+    #[trace("FR-191-AC-7", "FR-255-AC-75")]
+    #[test]
+    fn a_zero_request_cache_budget_skips_truth_retention() {
+        let owner = fsl_foundation::cache::cache_owner(0);
+        let mut truths = TruthCache::new(owner.clone());
+        let key = (0, vec![1]);
+        truths.put(key.clone(), &[PredicateReading::True]);
+        assert_eq!(truths.entries.len(), 0);
+        assert_eq!(owner.live(), 0);
+        assert!(truths
+            .get(&key, &Cancel::new())
+            .expect("uncancelled lookup")
+            .is_none());
     }
 }

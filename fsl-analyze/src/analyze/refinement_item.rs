@@ -82,7 +82,7 @@ pub(super) fn refinement_item<'a>(
         return None;
     }
     let concrete = ModelSimulationRequest {
-        input: input.clone(),
+        input: input.clone().with_session_limits(limits.evaluation),
         packages: binding.packages,
         snapshots: binding.snapshots,
         initial: binding.initial.clone(),
@@ -624,7 +624,7 @@ impl<'a> PackageRefinementSubject<'a> {
             en1::BACKEND_ID,
             move |cancel, _engine, _claim, _diagnostic, output_owner| {
                 let concrete = ModelSimulationRequest {
-                    input: self.input.input(),
+                    input: self.input.input().with_session_limits(self.limits.evaluation),
                     packages: self.binding.packages,
                     snapshots: self.binding.snapshots,
                     initial: self.binding.initial.clone(),

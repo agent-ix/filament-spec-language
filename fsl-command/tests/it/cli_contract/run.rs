@@ -45,13 +45,13 @@ fn plain(path: &std::path::Path) -> Outcome {
 fn with_provider_context(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> Outcome {
     let cancel = filament_exact::Cancel::new();
     let options = fsl_analyze::provider::ProviderOptions::default();
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         limits: RunLimits::default(),
         overrides: *overrides,
         providers: Vec::new(),
         options,
         cancel: Some(&cancel),
-        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => match &result.outcome {
             Some(document) => Outcome::from_document(document, result.exit_code),
@@ -510,10 +510,10 @@ fn canonical_run_package_reference_roundtrip_uses_retained_snapshot_owners() {
 #[test]
 fn review_fix_deep_completed_values_use_actual_depth_policy() {
     fn deep_result(path: &std::path::Path) -> Value {
-        let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+        let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
             limits: RunLimits::default(),
             overrides: RequestOverrides::default(),
-            ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
         })
         .expect("deep call completes");
         assert_eq!(result.exit_code, 0);

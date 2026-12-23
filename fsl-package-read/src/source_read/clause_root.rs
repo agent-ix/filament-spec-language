@@ -444,14 +444,18 @@ pub fn resolve_clause_root(
         Ok(root) => root,
         Err(refused) => return Ok(Err(refused)),
     };
-    let Ok(graph) = unless_stopped(super::wire_graph(package, bounds, storage), unresolved)? else {
-        return Ok(Err(unresolved()));
+    // The graph is released before the capture lookup rebuilds its own.
+    let node = {
+        let Ok(graph) = unless_stopped(super::wire_graph(package, bounds, storage), unresolved)?
+        else {
+            return Ok(Err(unresolved()));
+        };
+        graph
+            .index_of(triple.node())
+            .and_then(|slot| usize::try_from(slot).ok())
+            .and_then(|slot| package.resolved_graph().nodes.get(slot))
     };
-    let Some(node) = graph
-        .index_of(triple.node())
-        .and_then(|slot| usize::try_from(slot).ok())
-        .and_then(|slot| package.resolved_graph().nodes.get(slot))
-    else {
+    let Some(node) = node else {
         return Ok(Err(unresolved()));
     };
     let Ok(captures) = capture_parameters(package, &node.node_id, bounds, storage)? else {

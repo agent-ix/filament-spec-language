@@ -328,9 +328,9 @@ fn run_with(unit: &str, members: Value) -> (u8, Value) {
     }
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (
             result.exit_code,
@@ -376,9 +376,9 @@ fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) 
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).expect("request JSON"))
         .expect("request file");
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("the request is refused");
     let document = error.outcome_document();
@@ -443,9 +443,9 @@ fn v1_run_019_refusal_packet_matches_the_native_outcome() {
     ))
     .expect("the packet expected document is JSON");
     let request = directory.path().join("run-019-refusal-run.json");
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &request,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("V1-RUN-019 selects an undeclared synthesis declaration");
     let actual = error.outcome_document();
@@ -607,14 +607,14 @@ fn the_synthesis_member_writes_the_synthesis_outcome() {
     assert_eq!(maximum["synthesis"]["lineage"]["index"], 0, "{maximum}");
     let (exit, last_unit) = run(
         &pick("Pick >= 3", "minimize Pick"),
-        json!({"declaration": "Pick", "limits": {"max_work": 4}}),
+        json!({"declaration": "Pick", "limits": {"max_steps": 4}}),
     );
-    assert_eq!(exit, 0, "the check is not charged to max_work: {last_unit}");
+    assert_eq!(exit, 0, "the check is not charged to max_steps: {last_unit}");
     assert_eq!(last_unit["synthesis"]["check"], "validated", "{last_unit}");
     assert_eq!(last_unit["synthesis"]["explored"]["work"], 4, "{last_unit}");
     let (exit, limited_objective) = run(
         &pick("Pick >= 3", "minimize Pick"),
-        json!({"declaration": "Pick", "limits": {"max_work": 3}}),
+        json!({"declaration": "Pick", "limits": {"max_steps": 3}}),
     );
     assert_eq!(exit, 22, "{limited_objective}");
     assert_eq!(limited_objective["synthesis"]["status"], "incomplete");
@@ -622,7 +622,7 @@ fn the_synthesis_member_writes_the_synthesis_outcome() {
     assert_eq!(limited_objective["synthesis"]["explored"]["work"], 3);
     names(
         &limited_objective["synthesis"]["cause"],
-        "synthesis.max_work",
+        "synthesis.max_steps",
     );
     let (exit, limited) = run(
         &pick("Pick * Pick = 50", ""),
@@ -695,10 +695,10 @@ fn the_synthesis_member_selects_one_declaration_or_refuses() {
         ),
         (
             only.clone(),
-            json!({"declaration": "Pick", "limits": {"max_work": 0}}),
+            json!({"declaration": "Pick", "limits": {"max_steps": 0}}),
             "invalid_runtime_input",
             "invalid-value",
-            "/request/synthesis/limits/max_work",
+            "/request/synthesis/limits/max_steps",
         ),
         (
             only.clone(),
@@ -1011,9 +1011,9 @@ fn run_overridden(
     }
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         overrides: *overrides,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (
             result.exit_code,

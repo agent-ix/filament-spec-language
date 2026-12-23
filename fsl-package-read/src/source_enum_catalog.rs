@@ -10,7 +10,7 @@ use filament_contract_model::{
 use filament_exact::{EnumShape, NodeKey, NodeKeyView, NodePathIter, PathSegmentView, VariantId};
 use filament_semantic_value::enumeration::{EnumDeclaration, EnumMemberIndex};
 
-use crate::native_row::{self, NativeChargeKind, NativeLedger, NativeRowFunding};
+use crate::native_row::{self, NativeLedger, NativeRowFunding};
 use fsl_package_base::{SourceEnumCatalogData, SourceEnumCatalogError, SourceEnumUnsupportedScope};
 
 /// A declaration classification whose metadata borrows the paid catalog.
@@ -72,17 +72,16 @@ fn locus(index: usize, form: &'static str) -> NativeJoinLocus {
     }
 }
 
-fn charge(
+fn reserve(
     budget: &mut NativeLedger<'_>,
     at: NativeJoinLocus,
-    kind: NativeChargeKind,
-    amount: u128,
+    bytes: u128,
 ) -> Result<(), SourceEnumCatalogError> {
-    Ok(budget.row_charge(at, kind, amount)?)
+    Ok(budget.row_reserve(at, bytes)?)
 }
 
 fn work(budget: &mut NativeLedger<'_>, at: NativeJoinLocus) -> Result<(), SourceEnumCatalogError> {
-    charge(budget, at, NativeChargeKind::Work, 1)
+    Ok(budget.row_poll(at)?)
 }
 
 fn push<T>(
@@ -92,7 +91,7 @@ fn push<T>(
     at: NativeJoinLocus,
 ) -> Result<(), SourceEnumCatalogError> {
     if items.len() == items.capacity() {
-        charge(budget, at, NativeChargeKind::Storage, 2)?;
+        reserve(budget, at, 2)?;
         items
             .try_reserve_exact(1)
             .map_err(|_| fsl_package_base::SourceEnumCatalogError::Allocation)?;
@@ -118,7 +117,7 @@ impl SourceEnumCatalog {
         let has_enum_rows = joined.source_enum_rows().next().is_some() || !model_rows.is_empty();
         if has_enum_rows {
             work(budget, at)?;
-            charge(budget, at, NativeChargeKind::Storage, 1)?;
+            reserve(budget, at, 1)?;
         }
         let mut sources = Vec::new();
         for row in joined.source_enum_rows() {
@@ -146,7 +145,7 @@ impl SourceEnumCatalog {
             }
             // Reserve before cloning the row, including its owned member vector.
             if sources.len() == sources.capacity() {
-                charge(budget, at, NativeChargeKind::Storage, 2)?;
+                reserve(budget, at, 2)?;
                 sources
                     .try_reserve_exact(1)
                     .map_err(|_| fsl_package_base::SourceEnumCatalogError::Allocation)?;
@@ -179,7 +178,7 @@ impl SourceEnumCatalog {
         if has_enum_rows {
             let index_at = locus(0, "source_enum_catalog_index");
             work(budget, index_at)?;
-            charge(budget, index_at, NativeChargeKind::Storage, 1)?;
+            reserve(budget, index_at, 1)?;
         }
         let mut members = Self::model_runtime_members(&models, budget)?;
         for (index, row) in sources.iter().enumerate() {
@@ -358,7 +357,7 @@ impl SourceEnumCatalog {
                 index,
             };
         }
-        if let Err(error) = charge(budget, at, NativeChargeKind::Storage, 1) {
+        if let Err(error) = reserve(budget, at, 1) {
             return error;
         }
         fsl_package_base::SourceEnumCatalogError::UnsupportedSourceScope(

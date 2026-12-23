@@ -6,16 +6,14 @@ use fsl_analyze::plan::PackagePlanInput;
 use fsl_eval::simulation::model::PackageModelInput;
 use std::sync::Arc;
 
-fn with_package<T>(
-    world: &World,
-    run: impl FnOnce(PackagePlanInput<'_>) -> T,
-) -> T {
+fn with_package<T>(world: &World, run: impl FnOnce(PackagePlanInput<'_>) -> T) -> T {
     let emit = fsl_package::EmitLimits::fixture();
     let emission =
         fsl_package::emit(&world.package, &fsl_package::EmitRequest::original(emit)).unwrap();
     let fixture = FixtureContext::new();
-    let evidence = fsl_package::checked_package_evidence(&world.documents.packages, &BTreeMap::new())
-        .expect("the selected package evidence admits");
+    let evidence =
+        fsl_package::checked_package_evidence(&world.documents.packages, &BTreeMap::new())
+            .expect("the selected package evidence admits");
     let admitted = fsl_package::admit_checked_package_with_evidence_bounded(
         emission.package().bytes(),
         &evidence,
@@ -24,10 +22,18 @@ fn with_package<T>(
         fixture.storage(),
     )
     .unwrap();
-    let identities = fsl_package::identity_rows(&emission, &admitted, fixture.bounds(), fixture.storage()).unwrap();
-    let equality = fsl_package::equality_witness(&emission, &admitted, fixture.bounds(), fixture.storage()).unwrap();
-    let identity_bytes = identities.to_bytes(&admitted, fixture.bounds(), fixture.storage()).unwrap();
-    let equality_bytes = equality.to_bytes(&admitted, fixture.bounds(), fixture.storage()).unwrap();
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture.bounds(), fixture.storage())
+            .unwrap();
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture.bounds(), fixture.storage())
+            .unwrap();
+    let identity_bytes = identities
+        .to_bytes(&admitted, fixture.bounds(), fixture.storage())
+        .unwrap();
+    let equality_bytes = equality
+        .to_bytes(&admitted, fixture.bounds(), fixture.storage())
+        .unwrap();
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -48,24 +54,25 @@ fn with_package<T>(
         fixture.storage(),
     )
     .unwrap();
-    let original = Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(fixture.bounds(), fixture.storage()));
+    let original = Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+        fixture.bounds(),
+        fixture.storage(),
+    ));
     let model = model.with_reference_budget(
         original,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    run(
-        PackagePlanInput {
-            model: &model,
-            bytes: emission.package().bytes(),
-            supply: fsl_replay::HandoffSupply {
-                dependencies: &[],
-                identities: &identity_bytes,
-                equality: Some(&equality_bytes),
-                definition_catalog: &catalog,
-            },
+    run(PackagePlanInput {
+        model: &model,
+        bytes: emission.package().bytes(),
+        supply: fsl_replay::HandoffSupply {
+            dependencies: &[],
+            identities: &identity_bytes,
+            equality: Some(&equality_bytes),
+            definition_catalog: &catalog,
         },
-    )
+    })
 }
 
 fn selected_plan(
@@ -86,15 +93,21 @@ fn execute_owner(
     document: &VerificationPlan,
     inputs: &PlanInputs<'_>,
     engines: &Engines,
-    negotiate: &Recording,
+    negotiate: &mut Recording,
 ) -> PlanOutcome {
     let _ = world;
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let cancel = match &owner {
         PlanPackage::Source(_) => Cancel::new(),
-        PlanPackage::Package(package) => package.model.input().reference_budget()
-            .expect("the original package execution").0
-            .bounds().cancel().clone(),
+        PlanPackage::Package(package) => package
+            .model
+            .input()
+            .reference_budget()
+            .expect("the original package execution")
+            .0
+            .bounds()
+            .cancel()
+            .clone(),
     };
     let resolved = ResolvedPlan::admit(owner, document, &limits, &cancel).unwrap();
     execute_resolved_plan(&resolved, inputs, engines, negotiate, &limits, &cancel)
@@ -116,14 +129,14 @@ fn an_inapplicable_named_kind_never_negotiates_or_changes_the_selected_proof() {
         &[("dependent", "wrong")],
     );
     fn run(owner: PlanPackage<'_>, world: &World, document: &VerificationPlan) {
-        let recording = Recording::default();
+        let mut recording = Recording::default();
         let outcome = execute_owner(
             owner,
             &world,
             &document,
             &inputs(&world, &document),
             &Engines::fsl().unwrap(),
-            &recording,
+            &mut recording,
         );
         assert_eq!(*recording.calls.borrow(), [1]);
         assert_eq!(outcome.dispositions[0].1.status, PlanStatus::Unsupported);
@@ -224,9 +237,7 @@ fn certification_changes_both_plan_routes_and_blocks_only_the_dependent() {
                     record.value().inconclusive_cause().unwrap().as_str(),
                     "proof-not-certified"
                 );
-                use fsl_replay::{
-                    Certification, InconclusiveCause, ReportedInconclusiveCause,
-                };
+                use fsl_replay::{Certification, InconclusiveCause, ReportedInconclusiveCause};
                 match record.value().inconclusive_cause().unwrap() {
                     ReportedInconclusiveCause::Cause(InconclusiveCause::ProofNotCertified {
                         certification,
@@ -256,25 +267,25 @@ fn certification_changes_both_plan_routes_and_blocks_only_the_dependent() {
                 assert!(outcome.dispositions[0].1.evidence.is_none());
             }
         };
-        let recording = Recording::default();
+        let mut recording = Recording::default();
         let outcome = execute_owner(
             PlanPackage::Source(&world.package),
             &world,
             &document,
             &requested,
             &engines,
-            &recording,
+            &mut recording,
         );
         check(outcome, recording.calls.into_inner());
         with_package(&world, |owner| {
-            let recording = Recording::default();
+            let mut recording = Recording::default();
             let outcome = execute_owner(
                 PlanPackage::Package(owner),
                 &world,
                 &document,
                 &requested,
                 &engines,
-                &recording,
+                &mut recording,
             );
             check(outcome, recording.calls.into_inner());
         });

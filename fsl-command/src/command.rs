@@ -2158,22 +2158,10 @@ fn recording_native_prefix_encoding_limit(
 fn recording_native_prefix_details(
     error: &fsl_replay::NativeProtocolPrefixRefusal,
 ) -> serde_json::Map<String, serde_json::Value> {
-    use fsl_analyze::protocol_analysis::recording::RecordingRefusal;
     use fsl_eval::simulation::model::{ModelKeyError as Key, ModelKeyExpansionError as Expansion};
     use fsl_foundation::diagnostic::EncodingRefusal;
     use fsl_replay::NativeProtocolPrefixRefusal as Prefix;
     use serde_json::{json, Map, Value};
-    if let Some((setting, visits, locus)) = RecordingRefusal::native_prefix_limit(error) {
-        let mut fields = Map::from_iter([
-            ("kind".to_owned(), json!(setting.kind().catalog_cause())),
-            ("actual".to_owned(), json!(visits.to_string())),
-            ("setting".to_owned(), json!(setting.name())),
-        ]);
-        if let Some(locus) = locus {
-            fields.insert("native_form".to_owned(), json!(locus.form));
-        }
-        return fields;
-    }
     if let Some(limit) = recording_native_prefix_encoding_limit(error) {
         return package_read_limit_details(limit, None);
     }
@@ -3421,7 +3409,7 @@ pub struct RunRequest<'a> {
     pub overrides: RequestOverrides<'a>,
     /// Negotiates each requirement item before a provider is called. Read by a
     /// run only; [`prepare_run`] and an export require it and never consult it.
-    pub negotiate: &'a dyn Negotiate,
+    pub negotiate: &'a mut dyn Negotiate,
     /// Providers registered beside the starting registry. Read by a run only.
     pub providers: Vec<fsl_analyze::analyze::Engine>,
     /// The starting registry and the limits every provider request carries.
@@ -3438,6 +3426,12 @@ pub struct RunRequest<'a> {
     /// Require this export selection and execute the export in place of the
     /// run. Read by [`run`] only; [`prepare_run`] ignores it.
     pub export: Option<ExportSelection>,
+    /// Stop the function call before this evaluator dispatch, the local
+    /// `--stop-at-step N` diagnostic (FR-277-AC-17). Read by a function-call
+    /// run without `requirements` only; every other route ignores it. The
+    /// stop is an incomplete outcome; its build-specific step count is
+    /// diagnostic and never a portable comparison.
+    pub stop_at_step: Option<filament_eval::StopAtStep>,
     /// A test-only fault applied to a plan search's certificate or reported
     /// plan. The request and its wire format are unchanged. Read by a run only.
     #[cfg(feature = "test-support")]
@@ -3447,7 +3441,7 @@ pub struct RunRequest<'a> {
 impl<'a> RunRequest<'a> {
     /// The run of the request at `path` with the default byte ceilings and
     /// provider options, no override or provider, and no cancel handle.
-    pub fn new(path: &'a Path, negotiate: &'a dyn Negotiate) -> Self {
+    pub fn new(path: &'a Path, negotiate: &'a mut dyn Negotiate) -> Self {
         Self {
             path,
             limits: RunLimits::default(),
@@ -3458,6 +3452,7 @@ impl<'a> RunRequest<'a> {
             cancel: None,
             execution: None,
             export: None,
+            stop_at_step: None,
             #[cfg(feature = "test-support")]
             plan_fault: None,
         }
@@ -3491,7 +3486,7 @@ impl<'a> RunRequest<'a> {
 /// provider repeats a registered `BackendId`, before any stage runs.
 #[implements("FR-296-AC-4", "FR-296-AC-8", "FR-296-AC-9")]
 #[implements("FR-287-AC-15")]
-pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunError>> {
+pub fn run(request: &mut RunRequest<'_>) -> std::result::Result<RunResult, Box<RunError>> {
     run_with_caller_deadline(request, false)
 }
 
@@ -3503,7 +3498,7 @@ pub use analyze::deadline::DeadlineCheckpoint;
 #[cfg(feature = "test-support")]
 /// Execute one run with an explicitly supplied monotonic test clock.
 pub fn run_with_test_clock(
-    request: &RunRequest<'_>,
+    request: &mut RunRequest<'_>,
     now: std::sync::Arc<dyn Fn(DeadlineCheckpoint) -> std::time::Duration + Send + Sync>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let cancel = request.cancel.cloned().unwrap_or_default();
@@ -3538,7 +3533,7 @@ fn publish_run_result(
 /// finite deadline still applies. Replay, checked packages, independent
 /// checks, and provider-routed requests cannot opt out through this entry.
 pub fn run_trusted_local(
-    request: &RunRequest<'_>,
+    request: &mut RunRequest<'_>,
     deadline: fsl_analyze::analyze::DeadlineSupply,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     match deadline {
@@ -3554,7 +3549,7 @@ pub fn run_trusted_local(
 }
 
 fn run_with_caller_deadline(
-    request: &RunRequest<'_>,
+    request: &mut RunRequest<'_>,
     trusted_unbounded: bool,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let trusted_unbounded = trusted_unbounded
@@ -3570,7 +3565,7 @@ fn run_with_caller_deadline(
 }
 
 fn run_with_inherited_deadline(
-    request: &RunRequest<'_>,
+    request: &mut RunRequest<'_>,
     milliseconds: u64,
     trusted_unbounded: bool,
 ) -> std::result::Result<RunResult, Box<RunError>> {
@@ -3629,24 +3624,22 @@ fn trusted_local_source(bytes: &[u8]) -> Result<Option<u64>> {
 }
 
 fn run_with_deadline(
-    request: &RunRequest<'_>,
+    request: &mut RunRequest<'_>,
     cancel: &filament_exact::Cancel,
     deadline: &analyze::deadline::RouteDeadline<'_>,
     trusted_unbounded: bool,
 ) -> std::result::Result<RunResult, Box<RunError>> {
-    let RunRequest {
-        path,
-        limits,
-        ref overrides,
-        negotiate,
-        ref providers,
-        ref options,
-        cancel: _,
-        execution,
-        export,
-        #[cfg(feature = "test-support")]
-        plan_fault,
-    } = *request;
+    let path = request.path;
+    let limits = request.limits;
+    let overrides = &request.overrides;
+    let negotiate = &mut *request.negotiate;
+    let providers = &request.providers;
+    let options = &request.options;
+    let execution = request.execution;
+    let export = request.export;
+    let stop_at = request.stop_at_step;
+    #[cfg(feature = "test-support")]
+    let plan_fault = request.plan_fault;
     let entry = if export.is_some() {
         fsl_replay::Operation::Export
     } else {
@@ -3702,6 +3695,7 @@ fn run_with_deadline(
             execution,
             deadline,
             trusted_unbounded,
+            stop_at,
             #[cfg(feature = "test-support")]
             plan_fault,
         },
@@ -3710,13 +3704,14 @@ fn run_with_deadline(
 
 /// How a run settles its call's requirement items (FR-961).
 struct Settlement<'a> {
-    negotiate: &'a dyn Negotiate,
+    negotiate: &'a mut dyn Negotiate,
     providers: Vec<fsl_analyze::analyze::Engine>,
     options: &'a ProviderOptions,
     cancel: &'a filament_exact::Cancel,
     execution: Option<RunExecution<'a>>,
     deadline: &'a analyze::deadline::RouteDeadline<'a>,
     trusted_unbounded: bool,
+    stop_at: Option<filament_eval::StopAtStep>,
     #[cfg(feature = "test-support")]
     plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
@@ -3739,6 +3734,7 @@ fn run_configured(
         execution,
         deadline,
         trusted_unbounded,
+        stop_at,
         #[cfg(feature = "test-support")]
         plan_fault,
     } = settlement;
@@ -3769,7 +3765,7 @@ fn run_configured(
             }
             let engines = analyze::engines_with(providers, options)?;
             let settle = Settle {
-                negotiate,
+                negotiator: std::cell::RefCell::new(&mut *negotiate),
                 engines: &engines,
                 cancel,
                 deadline: Some(deadline),
@@ -3787,7 +3783,7 @@ fn run_configured(
                 )?;
                 item_sources = prepared.admitted_sources();
                 return publish_run_result(
-                    execute_prepared(prepared, &settle, execution),
+                    execute_prepared(prepared, &settle, execution, stop_at),
                     deadline,
                 );
             }
@@ -3886,7 +3882,10 @@ fn run_configured(
                     )?;
                     *operation = prepared.operation();
                     item_sources = prepared.admitted_sources();
-                    publish_run_result(execute_prepared(prepared, &settle, execution), deadline)
+                    publish_run_result(
+                        execute_prepared(prepared, &settle, execution, stop_at),
+                        deadline,
+                    )
                 }
             }
         },
@@ -7817,8 +7816,9 @@ fn require_interpreter(backend: Option<filament_eval::ExecutionBackendChoice>) -
 #[implements("FR-296-AC-7", "FR-296-AC-9", "FR-296-AC-10")]
 fn execute_prepared(
     prepared: PreparedRun,
-    settle: &settle::Settle<'_>,
+    settle: &settle::Settle<'_, '_>,
     execution: Option<RunExecution<'_>>,
+    stop_at: Option<filament_eval::StopAtStep>,
 ) -> Result<RunResult> {
     poll_cancel(settle.cancel)?;
     let execution_backend = execution.map(|selected| selected.backend);
@@ -7919,7 +7919,11 @@ fn execute_prepared(
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
         // is exactly FR-100's.
-        let outcome = fsl_replay::spine::run(request()).map_err(compile_failure)?;
+        let outcome = match stop_at {
+            Some(stop_at) => fsl_replay::spine::run_with_stop_at_step(request(), &exec, stop_at),
+            None => fsl_replay::spine::run(request()),
+        }
+        .map_err(compile_failure)?;
         let mut result = output::spine_run_result(
             &exec,
             source,

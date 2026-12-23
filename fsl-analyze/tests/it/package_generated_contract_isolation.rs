@@ -22,7 +22,7 @@ use crate::graph_world::{config_version, CONFIG_CONTRACT};
 use crate::provider_test_support::answers;
 
 const OPERATION_CONTRACT: &str = r#"abstraction A using v {
-  type Config::ConfigVersion to "store::Version" { versionNumber to "number"; };
+  type Config::ConfigVersion to "store::Version" { versionNumber to "number" means Int[0, 3]; };
   population Config::config_history to "store::history";
   operation Config::ConfigVersion::attemptUpdate to "store::update" receiver "self" ();
 }

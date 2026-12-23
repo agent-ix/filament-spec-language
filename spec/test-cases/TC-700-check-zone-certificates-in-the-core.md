@@ -38,6 +38,6 @@ Tag the tests `#[trace("TC-700", "FR-245-AC-n")]`.
 - Step 4: every harness passes.
 - Step 5: `Accepted`; `Rejected` naming the bad node; `Rejected` naming the reachable `ping` cycle.
 - Step 6: no core crate names `fsl-analyze`.
-- Step 7: `Accepted` for each refinement-form certificate; `Rejected` `StepFails` at the `ZoneEdge`; `Rejected` `InitialMismatch`; `Rejected` `PostDiffers`; `Stopped` with the common value-bound stop record at `check_step`; `Stopped(Cancelled{source: Deadline})` for deadline expiry; and `Rejected` `Malformed` at `CertificateMember("positions")`.
+- Step 7: `Accepted` for each refinement-form certificate; `Rejected` `StepFails` at the `ZoneEdge`; `Rejected` `InitialMismatch`; `Rejected` `PostDiffers`; `Stopped` with the common value-bound stop record at `check_step`; `Stopped` with the common stop record of cause `deadline` for deadline expiry; and `Rejected` `Malformed` at `CertificateMember("positions")`.
 - Step 8: `Accepted` for the `Init3` certificate; `Rejected` `InitialMismatch` at the initial `ZoneNode` for each of the two marks; `Rejected` `InitialMissing` for the non-covering node; `Accepted` for `Init3L` with `admitted` from `initials[1]` and `WitnessFails` from `initials[0]`; `Rejected` `BadState` at the forged `locked` initial node.
 - Step 9: `Accepted` unmodified; `Rejected` `PostDiffers` at the `ZoneEdge` of each wrong `taken`; `Rejected` `Malformed` at `CertificateMember("positions")` for each `candidate_blocks` defect.

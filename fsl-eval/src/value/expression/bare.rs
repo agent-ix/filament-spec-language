@@ -2015,7 +2015,26 @@ pub(crate) fn evaluate_state_clause_with_types(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseEvaluation, CallFailure> {
-    evaluate_state_clause_observed(package, name, observations, types, ctx, None)
+    evaluate_state_clause_with_types_and_session(
+        package,
+        name,
+        observations,
+        types,
+        SessionLimits::default(),
+        ctx,
+    )
+}
+
+/// Evaluate a package state clause under the request's session limits.
+pub(crate) fn evaluate_state_clause_with_types_and_session(
+    package: &BarePackage<'_>,
+    name: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    session: SessionLimits,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ClauseEvaluation, CallFailure> {
+    evaluate_state_clause_observed(package, name, observations, types, ctx, None, session)
 }
 
 #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
@@ -2027,9 +2046,10 @@ fn evaluate_state_clause_observed(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     ctx: &mut EvalContext<'_>,
     limits: Option<super::ConsequentObservationLimits>,
+    session: SessionLimits,
 ) -> Result<ClauseEvaluation, CallFailure> {
     let clause = state_clause(package, name, observations, types, ctx)?;
-    run_state_clause(package, &clause, observations, types, ctx, limits)
+    run_state_clause(package, &clause, observations, types, ctx, limits, session)
 }
 
 #[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23", "FR-380-AC-7")]
@@ -2040,6 +2060,7 @@ fn run_state_clause(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     ctx: &mut EvalContext<'_>,
     limits: Option<super::ConsequentObservationLimits>,
+    session: SessionLimits,
 ) -> Result<ClauseEvaluation, CallFailure> {
     use filament_checked::model::observation::Observation;
     let world = package
@@ -2109,6 +2130,7 @@ fn run_state_clause(
         ctx,
         &[],
     )
+    .with_session_limits(session)
     .with_clock_declarations(declarations)
     .with_checked_population_bounds(Some(bounds))
     .with_reference_origins(reference_origins)
@@ -3154,7 +3176,15 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         let world = self
             .world(ctx.bounds(), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
-        evaluate_state_clause_observed(self, clause, observations, world.types(), ctx, limits)
+        evaluate_state_clause_observed(
+            self,
+            clause,
+            observations,
+            world.types(),
+            ctx,
+            limits,
+            SessionLimits::default(),
+        )
     }
 
     fn evaluate_clause_set(
@@ -4232,17 +4262,11 @@ mod tests {
         .expect("source package emits and is admitted");
         let cancel = filament_exact::Cancel::new();
         let (bounds, storage) = limits.execution_resources(&cancel);
-        let native_budget = filament_contract_model::NativeJoinBudget::new(
-            limits.work,
-            limits.storage,
-        )
-        .with_execution(&bounds, &storage);
-        let mut wire = fsl_package_base::wire_id::resolved_package_value(
+        let mut wire: serde_json::Value = serde_json::from_slice(
             original.emission().package().bytes(),
-            &native_budget,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &cancel,
         )
+        .expect("emitted package is valid JSON");
+        fsl_package_base::wire_id::resolve_operand_slots_bounded(&mut wire, &bounds, &storage)
         .expect("emitted package resolves to its node ids");
         let nodes = wire["semantic_graph"]["nodes"]
             .as_array_mut()

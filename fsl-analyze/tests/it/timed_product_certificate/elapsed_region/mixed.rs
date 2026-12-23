@@ -415,8 +415,49 @@ fn mixed_elapsed_visit_limits_and_cancellation_cannot_accept_numeric_or_vacuous_
         ),
     ] {
         let actual = run(offered, &Cancel::new());
+        let (cause, unit, setting, bound, position) = match expected {
+            ProbabilityDocumentLimit::StorageBytes => (
+                fsl_foundation::stop_record::StopCause::StorageLimit,
+                fsl_foundation::stop_record::StopUnit::Bytes,
+                "certificate_check.max_working_bytes",
+                offered.storage_bytes,
+                None,
+            ),
+            ProbabilityDocumentLimit::States => (
+                fsl_foundation::stop_record::StopCause::SearchLimit,
+                fsl_foundation::stop_record::StopUnit::Count,
+                "exact_prob.max_states",
+                offered.states as u64,
+                Some(fsl_foundation::stop_record::RoutePosition {
+                    kind: "state",
+                    index: offered.states as u64,
+                }),
+            ),
+            ProbabilityDocumentLimit::RationalBits => (
+                fsl_foundation::stop_record::StopCause::ValueLimit,
+                fsl_foundation::stop_record::StopUnit::Bits,
+                "exact_prob.max_rational_bits",
+                offered.scalar_bits,
+                None,
+            ),
+            _ => unreachable!(),
+        };
         assert!(
-            matches!(actual, Err(ProbabilityDocumentError::Limit { limit, .. }) if limit == expected),
+            matches!(
+                actual,
+                Err(ProbabilityDocumentError::Stopped(ref stop))
+                    if stop.cause == cause
+                        && stop.setting == Some(setting)
+                        && stop.bound == Some(bound)
+                        && stop.position == position
+                        && stop.needed.as_ref().is_some_and(|needed|
+                            needed.unit == unit
+                                && matches!(
+                                    needed.amount,
+                                    filament_exact::Needed::Exact(n)
+                                        | filament_exact::Needed::AtLeast(n) if n > bound
+                                ))
+            ),
             "{expected:?}: {actual:?}"
         );
     }

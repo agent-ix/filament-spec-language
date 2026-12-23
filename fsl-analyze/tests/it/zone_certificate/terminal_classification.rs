@@ -576,38 +576,12 @@ fn an_undefined_terminal_retains_an_uncovered_entry_valuation() {
     let control = fixture("true");
     let certificate = proved(run(control.request()));
     with_routes(&world, |simulation| {
-        let package = simulation.source_package().is_none();
         let outcome = run(simulation.clone());
         let checked = check_over(&world, simulation, &certificate);
         let record = settled(&world, &outcome);
-        // QSL-4471 cause 12: the package evaluator leaves this reached
-        // terminal predicate undecided. Neither path may certify the control.
-        if package {
-            let ZoneCheckOutcome::Undecided {
-                cause: ZoneUndecided::UndecidedSuccessor(TimedStop::Undecided(reading)),
-                limit_reached: None,
-                ..
-            } = &outcome
-            else {
-                panic!("package terminal reading: {outcome:?}");
-            };
-            assert!(matches!(
-                &reading.site,
-                fsl_eval::simulation::model::TimedSite::Terminal { model } if model == "test/timed"
-            ));
-            assert!(matches!(
-                record.value(),
-                TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor)
-            ));
-            assert!(
-                matches!(checked, Err(ZoneCertificateRefusal::Undecided)),
-                "{checked:?}"
-            );
-            return;
-        }
         assert!(
             matches!(record.value(), TerminalValue::Refuted),
-            "source producer {outcome:?}, settlement {record:?}, checker {checked:?}"
+            "producer {outcome:?}, settlement {record:?}, checker {checked:?}"
         );
         let ZoneCheckOutcome::Violated { counterexample, .. } = outcome else {
             panic!("the uncovered entry refutes: {outcome:?}")
@@ -638,7 +612,7 @@ fn an_undefined_terminal_retains_an_uncovered_entry_valuation() {
                     ..
                 }))
             ),
-            "source checker {checked:?}"
+            "checker {checked:?}"
         );
     });
 }

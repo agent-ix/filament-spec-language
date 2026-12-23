@@ -76,6 +76,24 @@ impl Timeout {
             },
         }
     }
+
+    /// Clip an optional row against the route deadline. An absent row leaves
+    /// a finite root deadline as the sole bound, or leaves the run unbounded.
+    #[must_use]
+    pub fn clip_optional(
+        setting: Setting,
+        seconds: Option<u64>,
+        remaining: Option<Duration>,
+    ) -> Option<ClippedTimeout> {
+        match (seconds, remaining) {
+            (Some(seconds), remaining) => Some(Self::new(setting, seconds).clip(remaining)),
+            (None, Some(left)) => Some(ClippedTimeout {
+                limit: left,
+                bound: TimeoutBound::Deadline,
+            }),
+            (None, None) => None,
+        }
+    }
 }
 
 impl ClippedTimeout {
@@ -167,5 +185,25 @@ mod tests {
         let clipped = ROW.clip(None);
         assert_eq!(clipped.limit(), Duration::from_secs(60));
         assert_eq!(clipped.row_expiry(), Some(Setting::HybridMaxSolverTime));
+    }
+
+    #[test]
+    fn an_absent_row_uses_only_the_remaining_root_deadline() {
+        let clipped = Timeout::clip_optional(
+            Setting::HybridMaxSolverTime,
+            None,
+            Some(Duration::from_millis(250)),
+        )
+        .expect("the root deadline is finite");
+        assert_eq!(clipped.limit(), Duration::from_millis(250));
+        assert_eq!(clipped.bound(), TimeoutBound::Deadline);
+    }
+
+    #[test]
+    fn absent_row_and_deadline_leave_the_run_unbounded() {
+        assert_eq!(
+            Timeout::clip_optional(Setting::HybridMaxSolverTime, None, None),
+            None
+        );
     }
 }

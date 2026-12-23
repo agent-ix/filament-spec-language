@@ -24,7 +24,7 @@ use filament_checked::model::capability::Capability;
 use filament_exact::{Cancel, NodeKey, Stop};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::context::EvalContext;
+pub use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::CapacityBinding;
 use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
 use fsl_foundation::ident::PopulationName;
@@ -832,7 +832,6 @@ count_members! {
     read_max_relation_tuples => "temporal.limits.max_relation_tuples",
     read_max_candidates => "temporal.limits.max_candidates",
     read_max_clocks => "temporal.limits.max_clocks",
-    read_max_task_product_work => "temporal.limits.max_task_product_work",
     read_max_check_work => "temporal.limits.max_check_work",
     read_max_store_buffer => "temporal.limits.max_store_buffer",
     read_max_messages => "temporal.limits.max_messages",
@@ -986,9 +985,6 @@ pub struct TemporalLimitsSelection {
     /// `max_clocks` (FSpec FR-415).
     #[serde(default, deserialize_with = "read_max_clocks")]
     pub max_clocks: Option<NonZeroU64>,
-    /// `max_task_product_work` (FSpec FR-415).
-    #[serde(default, deserialize_with = "read_max_task_product_work")]
-    pub max_task_product_work: Option<NonZeroU64>,
     /// `max_check_work`, EN-6's search-pass and certificate checker work
     /// bound (setting `zone_check.max_check_work`, FR-239).
     #[serde(default, deserialize_with = "read_max_check_work")]
@@ -1409,18 +1405,13 @@ impl ItemSelection {
                                 != Some(capability_wire(Capability::GlobalConformance))
                                 || self.recording.is_none())
                     })
-                    // EN-6's task-product search reads `max_task_product_work`
-                    // for a schedulability item; no other item does.
                     || (self
                         .kind
                         .as_deref()
                         .is_some_and(|kind| kind != capability_wire(Capability::Schedulability))
                         && temporal
                             .limits
-                            .is_some_and(|limits| {
-                                limits.max_task_product_work.is_some()
-                                    || limits.max_check_work.is_some()
-                            }))
+                            .is_some_and(|limits| limits.max_check_work.is_some()))
             })
     }
 }
@@ -1857,12 +1848,19 @@ pub struct ResolvedClaim {
 /// candidates, and the caller settles each item from them, as CG's
 /// `negotiate_*` does in the driver.
 pub trait Negotiate {
-    /// The disposition and its diagnostic for `item` over `candidates`.
+    /// The disposition and its diagnostic for `item` over `candidates`, using
+    /// the request owner for any bounded negotiation work. A bounded-work stop
+    /// is returned unchanged for settlement to record against that owner. The
+    /// owner is the same context used to resolve and settle this item; callers
+    /// must not create a per-item root.
     fn negotiate(
-        &self,
+        &mut self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (RouteDisposition, Option<DispositionDiagnostic>);
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+        cancel: &Cancel,
+    ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>;
 }
 
 fn unknown_claim(index: RequestIndex, name: &str) -> ResolvedItem {
@@ -2440,12 +2438,9 @@ fn claim_occurrence(
     {
         return Ok(clause.occurrence().cloned());
     }
-    if let Some(clause) = induction::value_clause_occurrence(
-        package,
-        node,
-        exec.bounds(),
-        exec.builder(),
-    )? {
+    if let Some(clause) =
+        induction::value_clause_occurrence(package, node, exec.bounds(), exec.builder())?
+    {
         return Ok(Some(clause));
     }
     Ok(graph
@@ -2466,17 +2461,12 @@ fn value_clause_extent(
     claim: &OccurrenceKey,
     exec: &EvalContext<'_>,
 ) -> Result<ExtentClassification, filament_exact::Stop> {
-    Ok(value_clause_claim_extent(
-        package,
-        name,
-        node,
-        claim,
-        exec.bounds(),
-        exec.builder(),
-    )?
-        .map_or(ExtentClassification::Bounded, |extent| {
-            ExtentClassification::of(&extent)
-        }))
+    Ok(
+        value_clause_claim_extent(package, name, node, claim, exec.bounds(), exec.builder())?
+            .map_or(ExtentClassification::Bounded, |extent| {
+                ExtentClassification::of(&extent)
+            }),
+    )
 }
 
 /// The extent classification of a hyper item, read from the checked
@@ -2583,7 +2573,14 @@ pub(crate) fn boolean_value_clause_extent(
         let Some(function) = graph.checked().functions().callable(owner) else {
             return Ok(None);
         };
-        return value_clause_claim_extent(package, owner, function.identity(), claim, bounds, storage);
+        return value_clause_claim_extent(
+            package,
+            owner,
+            function.identity(),
+            claim,
+            bounds,
+            storage,
+        );
     }
     for (name, node) in declarations(package) {
         let body = graph
@@ -2867,8 +2864,8 @@ fn package_operation_contract_simulation_occurrences(
         .map(|occurrence| occurrence.ordinal)
         .collect();
     if generated.is_empty() {
-        let declared = occurrence_key(owner, "declaration", declaration_ordinal, exec)
-            .map_err(stop_of)?;
+        let declared =
+            occurrence_key(owner, "declaration", declaration_ordinal, exec).map_err(stop_of)?;
         return Ok(Some(vec![declared]));
     }
     let Some(filament_contract_model::CheckedTerm::Refinement { steps, .. }) =
@@ -2905,10 +2902,10 @@ mod composition_item;
 mod composition_native;
 mod held_identity;
 mod package_run;
-#[cfg(feature = "test-support")]
-pub use package_run::{simulation_extents, SimulationExtentsError};
 pub(crate) use package_run::PackageSimulationInput;
 pub(crate) use package_run::{settle_plan_step, PlanStep};
+#[cfg(feature = "test-support")]
+pub use package_run::{simulation_extents, SimulationExtentsError};
 mod quire_assignment;
 pub(crate) use quire_assignment::QuireAssignmentError;
 pub(crate) mod package_value;
@@ -3019,7 +3016,6 @@ fn resolve_call_item(
         options: ItemOptions {
             required: true,
             max_cases: None,
-            max_task_product_work: None,
             max_check_work: None,
             max_states: None,
             max_transitions: None,
@@ -3076,7 +3072,9 @@ fn resolve_one(
     binding: &SubjectBinding<'_>,
     exec: &EvalContext<'_>,
 ) -> ResolvedItem {
-    resolve_one_at_occurrence(package, subject, index, selection, registry, binding, None, exec)
+    resolve_one_at_occurrence(
+        package, subject, index, selection, registry, binding, None, exec,
+    )
 }
 
 /// The state-graph claim `name`, when its claim is a use of `node`.
@@ -3254,7 +3252,6 @@ fn resolve_derived(
     claim.item.options = ItemOptions {
         required: selection.required.unwrap_or(true),
         max_cases: None,
-        max_task_product_work: None,
         max_check_work: None,
         max_states: None,
         max_transitions: None,
@@ -3400,11 +3397,6 @@ fn resolve_schedule_claim(
             options: ItemOptions {
                 required: selection.required.unwrap_or(true),
                 max_cases: None,
-                max_task_product_work: selection
-                    .temporal
-                    .as_ref()
-                    .and_then(|temporal| temporal.limits)
-                    .and_then(|limits| limits.max_task_product_work),
                 max_check_work: selection
                     .temporal
                     .as_ref()
@@ -3814,7 +3806,6 @@ fn resolve_protocol_freedom(
             options: ItemOptions {
                 required: selection.required.unwrap_or(true),
                 max_cases: None,
-                max_task_product_work: None,
                 max_check_work: None,
                 max_states: None,
                 max_transitions: None,
@@ -4339,7 +4330,15 @@ fn derived_items(
     // FR-124-AC-12: the subject's items are over the models its universes
     // read, not over every model the unit selects.
     let selections = read_identities(package, binding);
-    derived_items_for_selections(package, subject, registry, authored, first, &selections, exec)
+    derived_items_for_selections(
+        package,
+        subject,
+        registry,
+        authored,
+        first,
+        &selections,
+        exec,
+    )
 }
 
 /// The model subjects named by hyper aliases, each of which contributes its
@@ -4401,15 +4400,8 @@ fn append_hyper_subject_items(
         }
         let selections = BTreeSet::from([identity]);
         let first = resolved.len();
-        let derived = derived_items_for_selections(
-            package,
-            subject,
-            registry,
-            &[],
-            first,
-            &selections,
-            exec,
-        );
+        let derived =
+            derived_items_for_selections(package, subject, registry, &[], first, &selections, exec);
         resolved.extend(derived);
     }
 }
@@ -4538,7 +4530,6 @@ fn derived_claim(
             options: ItemOptions {
                 required: true,
                 max_cases: None,
-                max_task_product_work: None,
                 max_check_work: None,
                 max_states: None,
                 max_transitions: None,
@@ -4623,11 +4614,12 @@ fn protocol_derived_items(
     if occurrences.is_empty() {
         return Vec::new();
     }
-    let non_atomic =
-        match super::protocol_item::has_non_atomic_access(package, admission, limits, &binding, exec) {
-            Ok(candidate) => candidate,
-            Err((stop, bound)) => return vec![ResolvedItem::SelectionStopped(stop, bound)],
-        };
+    let non_atomic = match super::protocol_item::has_non_atomic_access(
+        package, admission, limits, &binding, exec,
+    ) {
+        Ok(candidate) => candidate,
+        Err((stop, bound)) => return vec![ResolvedItem::SelectionStopped(stop, bound)],
+    };
     let requirements = fsl_semantics::family::Requirements::new(
         Capability::TemporalSatisfaction,
         fsl_semantics::family::ClaimExtent::Bounded,
@@ -4981,11 +4973,8 @@ impl ClaimItem {
             item.insert("temporal".to_owned(), Value::Object(member));
         } else if self.kind == Capability::Schedulability {
             let mut limits = Map::new();
-            if let Some(max_work) = self.options.max_task_product_work {
-                limits.insert("max_task_product_work".to_owned(), json!(max_work.get()));
-            }
-            if let Some(max_work) = self.options.max_check_work {
-                limits.insert("max_check_work".to_owned(), json!(max_work.get()));
+            if let Some(max_steps) = self.options.max_check_work {
+                limits.insert("max_check_work".to_owned(), json!(max_steps.get()));
             }
             if let Some(max_states) = self.options.max_states {
                 limits.insert("max_states".to_owned(), json!(max_states.get()));
@@ -5255,8 +5244,13 @@ pub enum AnalyzeDocumentError {
     TemporalSmtOutcome(#[from] TemporalSmtOutcomeRefusal),
     /// A value bound, the storage owner, a cancellation or the deadline
     /// stopped the run's own admission work: a stop, never a fault.
-    #[error("the analyze run stopped: {0:?}")]
-    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
+    #[error("the analyze run stopped: {stop:?} ({record:?})")]
+    Stopped {
+        /// The typed kernel stop that produced the portable record.
+        stop: filament_exact::Stop,
+        /// The request owner's portable record for the stop.
+        record: Box<fsl_foundation::stop_record::StopRecord>,
+    },
     /// A kernel operation of the run's own admission work refused for a
     /// reason that is not a bound stop: a semantic refusal or a physical
     /// allocation or capacity failure.
@@ -5268,9 +5262,22 @@ pub enum AnalyzeDocumentError {
 /// under `exec`: the portable stop record, or the kernel refusal itself when
 /// it is not a bound stop.
 pub(super) fn stopped(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> AnalyzeDocumentError {
-    match exec.route().stop_record(stop) {
-        Ok(record) => AnalyzeDocumentError::Stopped(record),
+    match exec.route().stop_record(stop.clone()) {
+        Ok(record) => AnalyzeDocumentError::Stopped { stop, record },
         Err(fsl_foundation::stop_record::NotAStop(stop)) => AnalyzeDocumentError::Kernel(stop),
+    }
+}
+
+/// Retain the typed interruption represented by an owner's portable poll.
+fn stopped_record(record: Box<fsl_foundation::stop_record::StopRecord>) -> AnalyzeDocumentError {
+    let cause = match record.cause {
+        fsl_foundation::stop_record::StopCause::Deadline => filament_exact::CancelCause::Deadline,
+        fsl_foundation::stop_record::StopCause::Cancelled => filament_exact::CancelCause::Requested,
+        _ => unreachable!("owner polling only returns cancellation or deadline records"),
+    };
+    AnalyzeDocumentError::Stopped {
+        stop: filament_exact::Stop::Cancelled { cause },
+        record,
     }
 }
 
@@ -5403,7 +5410,7 @@ pub enum TemporalSmtOutcomeRefusal {
     },
 }
 
-/// Negotiate `run`'s items with `negotiate`, analyze them under `cancel`
+/// Negotiate `run`'s items with `negotiate`, analyze them under `owner`
 /// and write FR-621's `filament-outcome/1` document with its FR-285 exit
 /// code.
 ///
@@ -5414,10 +5421,10 @@ pub enum TemporalSmtOutcomeRefusal {
 /// [`AnalyzeDocumentError::Fault`] for an internal fault.
 pub fn analyze_document(
     run: AnalyzeRun<'_>,
-    negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<(Value, u8), AnalyzeDocumentError> {
-    settle_run(run, negotiate, cancel).map(|settled| (settled.document, settled.exit_code))
+    settle_run(run, negotiate, owner).map(|settled| (settled.document, settled.exit_code))
 }
 
 /// Write an FR-621 document with cvc5 temporal SMT outcomes.
@@ -5435,11 +5442,11 @@ pub fn analyze_document(
 #[implements("FR-290-AC-16")]
 pub fn analyze_document_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
-    negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<(Value, u8), AnalyzeDocumentError> {
-    settle_run_with_temporal_smt_outcomes(run, negotiate, cancel, evidence)
+    settle_run_with_temporal_smt_outcomes(run, negotiate, owner, evidence)
         .map(|settled| (settled.document, settled.exit_code))
 }
 
@@ -5538,7 +5545,7 @@ impl SettledRun {
     }
 }
 
-/// Negotiate `run`'s items with `negotiate`, run them under `cancel`
+/// Negotiate `run`'s items with `negotiate`, run them under `owner`
 /// (sending each external provider its one request after every item is
 /// negotiated, FR-950) and settle each as one record: the one settlement
 /// path `analyze` and `run` share (FR-961, FR-963).
@@ -5548,13 +5555,13 @@ impl SettledRun {
 /// As [`analyze_document`].
 pub fn settle_run(
     run: AnalyzeRun<'_>,
-    negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
         run,
         negotiate,
-        cancel,
+        owner,
         Vec::new(),
         fsl_replay::Operation::Analyze,
         &|_| None,
@@ -5566,13 +5573,13 @@ pub fn settle_run(
 #[implements("FSpec-FR-833-AC-1")]
 pub fn settle_prove_run(
     run: AnalyzeRun<'_>,
-    negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
         run,
         negotiate,
-        cancel,
+        owner,
         Vec::new(),
         fsl_replay::Operation::Prove,
         &|_| None,
@@ -5593,14 +5600,14 @@ pub fn settle_prove_run(
 #[implements("FR-620-AC-17")]
 pub fn settle_run_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
-    negotiate: &dyn Negotiate,
-    cancel: &Cancel,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     settle_run_for_operation(
         run,
         negotiate,
-        cancel,
+        owner,
         evidence,
         fsl_replay::Operation::Analyze,
         &|_| None,
@@ -5608,22 +5615,22 @@ pub fn settle_run_with_temporal_smt_outcomes(
 }
 
 /// Settle an analyze or prove route with the frontend's original deadline
-/// sampled at each item decision. Other callers retain their Cancel-only API.
+/// sampled at each item decision, using the caller's request context.
 pub fn settle_run_with_checkpoint<'a>(
     run: AnalyzeRun<'a>,
-    negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    settle_run_for_operation(run, negotiate, cancel, Vec::new(), operation, checkpoint)
+    settle_run_for_operation(run, negotiate, owner, Vec::new(), operation, checkpoint)
 }
 
 #[implements("FR-620-AC-18")]
 fn settle_run_for_operation<'a>(
     run: AnalyzeRun<'a>,
-    negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
@@ -5631,7 +5638,7 @@ fn settle_run_for_operation<'a>(
     with_settlement(
         run,
         negotiate,
-        cancel,
+        owner,
         evidence,
         operation,
         checkpoint,
@@ -5654,11 +5661,11 @@ fn settle_run_for_operation<'a>(
 pub fn with_admitted_analyze<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
-    negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
-    with_admitted_analyze_and_checkpoint(run, registry, negotiate, cancel, &|_| None, visit)
+    with_admitted_analyze_and_checkpoint(run, registry, negotiate, owner, &|_| None, visit)
 }
 
 /// Admit an analyze operation and retain its frontend item checkpoint through
@@ -5666,17 +5673,18 @@ pub fn with_admitted_analyze<'a, R>(
 pub fn with_admitted_analyze_and_checkpoint<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
-    negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    negotiate: &mut dyn Negotiate,
+    owner: &mut fsl_eval::context::EvalContext<'_>,
     checkpoint: super::ItemCheckpoint<'a>,
     visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let source_owner = run.package;
     let certification = run.certification;
+    let cancel = owner.bounds().cancel().clone();
     with_settlement(
         run,
         negotiate,
-        cancel,
+        owner,
         Vec::new(),
         fsl_replay::Operation::Analyze,
         checkpoint,
@@ -5710,10 +5718,11 @@ pub fn with_admitted_analyze_and_checkpoint<'a, R>(
 #[implements("FR-507-AC-1", "FR-627-AC-4")]
 #[implements("FR-290-AC-16")]
 #[implements("FR-255-AC-71", "FSpec-FR-331-AC-75")]
+#[implements("FR-281-AC-28")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
-    negotiate: &dyn Negotiate,
-    cancel: &'a Cancel,
+    negotiate: &mut dyn Negotiate,
+    owner: &'a mut fsl_eval::context::EvalContext<'_>,
     evidence: Vec<TemporalSmtOutcomeEvidence>,
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
@@ -5728,6 +5737,8 @@ fn with_settlement<'a, R>(
         Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
+    let cancel = owner.bounds().cancel().clone();
+    owner.poll().map_err(stopped_record)?;
     let AnalyzeRun {
         package,
         binding,
@@ -5746,8 +5757,7 @@ fn with_settlement<'a, R>(
         .map_err(AnalyzeDocumentError::from)?;
     refuse_clock_claim_items(package, &items)?;
     // The source run's own route funds package read and later normalization.
-    let root = limits.route_root(cancel);
-    let mut exec = root.exec();
+    let mut exec = owner;
     let source_read = crate::provider::read_package_with_graph(
         package,
         binding.packages,
@@ -5773,7 +5783,8 @@ fn with_settlement<'a, R>(
     analysis.source_observation = source_observation.clone();
     let reference_budget = (
         std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-            exec.bounds(), exec.builder(),
+            exec.bounds(),
+            exec.builder(),
         )),
         super::reference_output::identity_limits(&limits),
     );
@@ -5789,7 +5800,12 @@ fn with_settlement<'a, R>(
             exec.bounds(),
             exec.builder(),
         )
-        .map_err(|failure| AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)))?;
+        .map_err(|failure| match failure {
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                stopped(exec, stop)
+            }
+            failure => AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)),
+        })?;
     let requires_function_invocation = items.iter().any(|item| match item {
         ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(
             &analysis.model,
@@ -5854,7 +5870,7 @@ fn with_settlement<'a, R>(
             registrations: engines,
             operation,
         },
-        &mut exec,
+        &mut *exec,
     )?;
     let echoes = composition_native::bind_policies(echoes, certification);
     let mut indexed_evidence = BTreeMap::new();
@@ -5941,13 +5957,14 @@ fn with_settlement<'a, R>(
         super::request::AnalyzeExecution {
             engines,
             limits: &limits,
-            cancel,
+            cancel: &cancel,
             certification,
             source_read: Some(source_read),
             checkpoint,
         },
         |emission, source_input, analyze| {
-            let mut execute_exec = &mut exec;
+            let mut execute_exec = &mut *exec;
+            let execution_cancel = cancel.clone();
             let execute = Box::new(move || {
                 let mut outcome = analyze()
                     .map_err(|failure| analysis_failure(&*execute_exec, failure))?
@@ -6264,7 +6281,7 @@ fn with_settlement<'a, R>(
                         binding,
                         &limits,
                         item,
-                        cancel,
+                        &execution_cancel,
                         &mut output_admission,
                     ) {
                         Ok(written) => simulated.push(written),
@@ -6662,7 +6679,10 @@ struct ItemReads<'r> {
     admit: &'r dyn Fn(
         &mut ClaimItem,
         &mut EvalContext<'_>,
-    ) -> Result<Result<(), super::reduction_item::ReductionIssue>, AnalyzeDocumentError>,
+    ) -> Result<
+        Result<(), super::reduction_item::ReductionIssue>,
+        AnalyzeDocumentError,
+    >,
     /// Extent facts from this item's original checked requirement owner,
     /// read under the route; a stop of the read is the run's stop.
     extent: &'r dyn Fn(&ClaimItem, &EvalContext<'_>) -> Result<Option<Value>, AnalyzeDocumentError>,
@@ -6728,7 +6748,7 @@ struct Negotiation {
 #[implements("FR-224-AC-9")]
 fn negotiate_items(
     items: Vec<ResolvedItem>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     reads: &ItemReads<'_>,
     exec: &mut EvalContext<'_>,
 ) -> Result<Negotiation, AnalyzeDocumentError> {
@@ -6910,7 +6930,10 @@ fn negotiate_items(
             settled.insert(item.request_index, SettledItem::echoed(record));
             continue;
         }
-        let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates);
+        let bounds = exec.bounds();
+        let (disposition, diagnostic) = negotiate
+            .negotiate(&item, &candidates, bounds, exec.builder(), bounds.cancel())
+            .map_err(|stop| stopped(exec, stop))?;
         // A member no route reads settles `unsupported`, except where
         // negotiation refused the item as invalid first: a kind its
         // claim's family does not admit (FR-507, FR-627-AC-4).
@@ -7403,13 +7426,12 @@ fn write_run(
                 return Err(error);
             };
             *record = unavailable_graph_record(index, &cause)?;
-            item =
-                unavailable_graph_item(
-                    record,
-                    item["claim_name"].clone(),
-                    exec,
-                    &mut output_admission,
-                )?;
+            item = unavailable_graph_item(
+                record,
+                item["claim_name"].clone(),
+                exec,
+                &mut output_admission,
+            )?;
             unavailable.insert(index);
         }
         if required
@@ -7799,11 +7821,12 @@ fn hold_item(
     }
     .map_err(|cause| held_identity::HeldIdentityError::NoGraph(cause.clone()))?;
     if let Some(unavailable) = graphs.unavailable_nodes.get(&dependency.map(str::to_owned)) {
-        held_identity::ensure_available(item, unavailable, exec.bounds(), exec.builder())
-            .map_err(|error| match error {
+        held_identity::ensure_available(item, unavailable, exec.bounds(), exec.builder()).map_err(
+            |error| match error {
                 held_identity::HeldIdentityError::Stopped(stop) => stopped(exec, stop),
                 error => AnalyzeDocumentError::Identity(error),
-            })?;
+            },
+        )?;
     }
     // FSpec FR-322 "Scope": a composition item over the request's own
     // package writes the ids of a component slot in the component's graph
@@ -8387,15 +8410,16 @@ fn item_document(
             let owner =
                 output_owner.ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
             let wire = wire.ok_or(fsl_replay::CauseCodecError::OutputAdmissionUnavailable)?;
-            let disposition =
-                match fsl_replay::temporal_disposition_json(evaluation, spelled.clone(), owner, wire)
-                {
-                    Ok(disposition) => Some(disposition),
-                    Err(fsl_replay::NativeRunResultError::Witness(error)) => {
-                        return Err(error.into())
-                    }
-                    Err(_) => None,
-                };
+            let disposition = match fsl_replay::temporal_disposition_json(
+                evaluation,
+                spelled.clone(),
+                owner,
+                wire,
+            ) {
+                Ok(disposition) => Some(disposition),
+                Err(fsl_replay::NativeRunResultError::Witness(error)) => return Err(error.into()),
+                Err(_) => None,
+            };
             if let Some(disposition) = disposition {
                 if let (Some(axes), Some(basis)) = (item.get_mut("axes"), disposition.get("basis"))
                 {
@@ -8497,7 +8521,10 @@ pub fn test_support_prove_item(
     let root = super::RouteRoot::new(fsl_replay_base::test_support::scalar_limits(), &cancel);
     let exec = root.exec();
     let accounting = fsl_replay::outcome::accounting::ItemAccounting::from_terminal_using(
-        record, output_owner, exec.bounds(), exec.builder(),
+        record,
+        output_owner,
+        exec.bounds(),
+        exec.builder(),
     )
     .map_err(|error| accounting_document_error(&exec, error))?;
     let entry = item_document(
@@ -8583,11 +8610,13 @@ mod funded_projection_error_tests {
             },
         );
         let unavailable = super::super::GraphUnavailable::EmitRefused(Box::new(
-            fsl_package_base::EmitRefusal::OutputLimit(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::EmitOutputBytes,
-                0,
-                1,
-            )),
+            fsl_package_base::EmitRefusal::OutputLimit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::EmitOutputBytes,
+                    0,
+                    1,
+                ),
+            ),
         ));
         let mut record = unavailable_graph_record(RequestIndex::new(3), &unavailable)
             .expect("bounded emission establishes an unavailable-graph disposition");
@@ -8667,14 +8696,16 @@ mod front_end_stop_adapter_tests {
     fn cancelled_front_end_failure_keeps_its_interruption_cause() {
         let root = crate::test_context::TestRoot::new();
         let exec = root.exec();
-        let error = analysis_failure(
-            &exec,
-            StageFailure::Cancelled(CancelCause::Deadline),
-        );
+        let error = analysis_failure(&exec, StageFailure::Cancelled(CancelCause::Deadline));
 
         assert!(matches!(
             error,
-            AnalyzeDocumentError::Stopped(record) if record.cause == StopCause::Deadline
+            AnalyzeDocumentError::Stopped { record, stop }
+                if record.cause == StopCause::Deadline
+                    && stop
+                        == (filament_exact::Stop::Cancelled {
+                            cause: filament_exact::CancelCause::Deadline,
+                        })
         ));
     }
 
@@ -8686,11 +8717,12 @@ mod front_end_stop_adapter_tests {
         let stop = Stop::Physical(PhysicalStop::Allocation {
             requested_bytes: 19,
         });
-        let error = analysis_failure(&exec, StageFailure::Stopped(Stop::Physical(
-            PhysicalStop::Allocation {
+        let error = analysis_failure(
+            &exec,
+            StageFailure::Stopped(Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes: 19,
-            },
-        )));
+            })),
+        );
 
         assert!(matches!(error, AnalyzeDocumentError::Kernel(actual) if actual == stop));
     }

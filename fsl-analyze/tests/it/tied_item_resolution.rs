@@ -50,13 +50,19 @@ struct Recording(Mutex<Vec<Vec<String>>>);
 
 impl fsl_analyze::analyze::document::Negotiate for Recording {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         let ids = match candidates {
             fsl_route::CandidateOutcome::Candidates(set) => set
                 .candidates()
@@ -68,7 +74,9 @@ impl fsl_analyze::analyze::document::Negotiate for Recording {
             }
         };
         self.0.lock().expect("the record lock").push(ids);
-        fsl_analyze::analyze::document::Negotiate::negotiate(&Fr290, item, candidates)
+        fsl_analyze::analyze::document::Negotiate::negotiate(
+            &mut Fr290, item, candidates, _bounds, _storage, _cancel,
+        )
     }
 }
 
@@ -76,10 +84,10 @@ fn analyze_recording(
     request: &std::path::Path,
     providers: Vec<fsl_analyze::analyze::Engine>,
 ) -> (Value, Vec<Vec<String>>) {
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let document = match fsl_command::command::analyze_with_providers(
         request,
-        &negotiate,
+        &mut negotiate,
         providers,
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),
@@ -559,7 +567,7 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         .expect("the operation form is selected");
     let system =
         fsl_eval::simulation::model::ModelSystem::new(subject.simulation.clone(), &mut exec)
-        .expect("the contract subject is admitted");
+            .expect("the contract subject is admitted");
     let request = ContractRequest {
         package: Some(&package),
         input: None,
@@ -572,14 +580,9 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         fsl_replay::contract_check::replay_contract_counterexample(request, candidate, ctx).map(
             |result| {
                 result.map(|reproduced| {
-                    let selected = select_contract(
-                        &package,
-                        &claim,
-                        ctx.bounds(),
-                        ctx.builder(),
-                    )
-                    .expect("the item claim fits the route")
-                    .expect("the item claim selects its operation contract");
+                    let selected = select_contract(&package, &claim, ctx.bounds(), ctx.builder())
+                        .expect("the item claim fits the route")
+                        .expect("the item claim selects its operation contract");
                     let target = fsl_replay::contract_check::contract_target_new(
                         selected,
                         Some(&package),

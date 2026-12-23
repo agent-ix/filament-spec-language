@@ -381,7 +381,7 @@ struct Evaluator<'a, 'c> {
 
 impl<'a> Evaluator<'a, '_> {
     /// One dispatch of the step counter.
-    fn charge(&mut self) -> Result<(), Stop> {
+    fn dispatch(&mut self) -> Result<(), Stop> {
         super::visit::visit(self.ctx)?;
         Ok(())
     }
@@ -470,7 +470,7 @@ impl<'a> Evaluator<'a, '_> {
         let mut acc = Tri::False;
         let mut held = Tri::True;
         for j in i..self.stamps.len() {
-            self.charge()?;
+            self.dispatch()?;
             let offset = self.difference(j, here, true)?;
             if !self.reaches(window, &offset)? {
                 // Every later position, represented or not, lies past the
@@ -535,7 +535,7 @@ impl<'a> Evaluator<'a, '_> {
         let mut copy = first;
         let mut in_window = 0_usize;
         loop {
-            self.charge()?;
+            self.dispatch()?;
             let base = self.stamp(copy)?;
             let stamp = self.number(|numbers| {
                 let count = numbers.count(repetition)?;
@@ -585,7 +585,7 @@ impl<'a> Evaluator<'a, '_> {
         let mut acc = Tri::False;
         let mut held = Tri::True;
         for j in (0..=i).rev() {
-            self.charge()?;
+            self.dispatch()?;
             let offset = self.difference(j, here, false)?;
             if !self.reaches(window, &offset)? {
                 break;
@@ -607,7 +607,7 @@ impl<'a> Evaluator<'a, '_> {
     /// The value of the non-atom `node` at position `i`, its operands
     /// valued at every position already.
     fn node(&mut self, node: &FormulaNode, i: usize) -> Result<Tri, Stop> {
-        self.charge()?;
+        self.dispatch()?;
         Ok(match node {
             FormulaNode::Constant(value) => Tri::of(*value),
             FormulaNode::Holds => return Err(broken("atom-read-from-letters")),
@@ -692,7 +692,7 @@ fn read_atoms<L: TemporalLetters>(
             Err(stop) => return Err(stop.into()),
         }
         for atom in atom_indices(formula) {
-            evaluator.charge()?;
+            evaluator.dispatch()?;
             let id = formula
                 .node_id(atom)
                 .ok_or_else(|| broken("atom-has-node-id"))?;

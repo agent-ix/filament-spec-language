@@ -11,9 +11,9 @@ mod tests {
 
     #[trace("FR-226-AC-6", "FR-226-AC-16")]
     #[test]
-    fn retained_model_record_charge_matches_current_layout() {
-        assert_eq!(model_record_charge::<ModelTransition>(), 752);
-        assert_eq!(model_record_charge::<ProtocolTransition>(), 752);
+    fn retained_model_record_storage_matches_current_layout() {
+        assert_eq!(model_record_storage_bytes::<ModelTransition>(), 752);
+        assert_eq!(model_record_storage_bytes::<ProtocolTransition>(), 752);
     }
 
     fn output_admission(_limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {
@@ -2523,7 +2523,7 @@ mod tests {
             "test-all",
             |cancel: &Cancel| {
                 cancel.cancel(CancelCause::Requested);
-                assert!(cancel.poll(), "the item's last charge sees the cancel");
+                assert!(cancel.poll(), "the item's last poll sees the cancel");
                 EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
                     "unsupported_construct",
                     "not-yet-implemented",
@@ -2705,11 +2705,11 @@ mod tests {
     }
 
     /// FR-276 Behavior: the operation reads the handle's `tripped()` cause. A
-    /// handle cancelled after an item's last charge is not tripped, so that
+    /// handle cancelled after an item's last poll is not tripped, so that
     /// item's verdict stands.
     #[trace("TC-757", "FR-276-AC-4")]
     #[test]
-    fn a_cancel_after_the_last_charge_leaves_the_verdict_standing() {
+    fn a_cancel_after_the_last_poll_leaves_the_verdict_standing() {
         let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = output_admission(output_limits);
         let failed = || {
@@ -2728,7 +2728,7 @@ mod tests {
             Mode::Bounded,
             "test-all",
             |cancel: &Cancel| {
-                assert!(!cancel.poll(), "the item's last charge sees no cancel");
+                assert!(!cancel.poll(), "the item's last poll sees no cancel");
                 cancel.cancel(CancelCause::Requested);
                 failed()
             },

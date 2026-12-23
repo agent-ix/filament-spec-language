@@ -209,6 +209,13 @@ fn check_refinement_with_time_source<'a, S>(
         ctx,
     )
     .map_err(TimedRefinementRefusal::Subject)?;
+    // The invocation's reference budget stays attached to each input for
+    // output conversion. It must not bound EN-6's internal model identities:
+    // those keys are part of the proof search, while the caller's policy is
+    // applied when a counterexample is converted for output.
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+    let concrete = concrete.with_identity_limits(identity);
+    let abstract_system = abstract_system.with_identity_limits(identity);
     let outcome = (|| {
         // Timed constructors classify data domains with their actual clock
         // profile bound. An untimed abstract subject keeps the generic preflight.
@@ -263,7 +270,7 @@ fn check_refinement_with_time_source<'a, S>(
         if let Some(auxiliary_timed) = &auxiliary_timed {
             if let Err(halt) = run.include_auxiliary_timed(auxiliary_timed) {
                 return Ok(TimedRefinementOutcome {
-                    safety: safety_of_halt(halt)?,
+                    safety: safety_of_halt(run.with_counts(halt))?,
                     liveness: None,
                 });
             }
@@ -310,7 +317,7 @@ fn check_refinement_with_time_source<'a, S>(
         });
         let safety = match ended {
             Ok(outcome) => outcome,
-            Err(halt) => safety_of_halt(halt)?,
+            Err(halt) => safety_of_halt(run.with_counts(halt))?,
         };
         let liveness = if refinement
             .facts()
@@ -550,10 +557,7 @@ impl Product<'_, '_> {
 
     fn search<S>(&mut self, run: &mut Run<'_, '_, '_, '_>) -> Result<Ended<S>, Halt> {
         let concrete = run.timed.system();
-        let initial = run
-            .timed
-            .initial(&run.ctx())
-            .map_err(|stop| Halt::from(ZoneCheckRefusal::NativeConstruction(stop)))?;
+        let initial = run.timed.initial(&run.ctx()).map_err(Halt::from)?;
         let scale = run.scale.clone();
         let mut queue = VecDeque::new();
         // The positioned initial nodes, and each initial state's node in
@@ -2036,7 +2040,7 @@ impl Product<'_, '_> {
                 })
             }
             StepVerdict::NativeConstruction(stop) => {
-                return Err(Halt::from(ZoneCheckRefusal::NativeConstruction(stop)))
+                return Err(Halt::from(stop))
             }
             StepVerdict::Stopped(reached) => Judgement::Ends(TimedSafetyOutcome::Stopped {
                 cause: TimedRefinementStop::Step(reached),

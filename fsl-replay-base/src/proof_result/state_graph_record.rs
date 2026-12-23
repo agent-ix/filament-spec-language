@@ -53,15 +53,25 @@ impl RunEnd {
         let Self::Stopped { cause, limit } = self else {
             return Ok(self);
         };
-        RetainedOutput::admit(cause, bounds, storage)
+        let retained = if matches!(
+            &cause,
+            IncompleteCause::Cancelled { source }
+                if bounds.cancel().cause() == Some(*source)
+        ) {
+            RetainedOutput::admit_observed_stop(cause, storage)
+        } else {
+            RetainedOutput::admit(cause, bounds, storage)
+        };
+        retained
             .map(|cause| Self::StoppedShared { cause, limit })
             .map_err(|(cause, stop)| (Self::Stopped { cause, limit }, stop))
     }
 
-    #[implements("FSpec-FR-331-AC-87")]
+    #[cfg(test)]
     pub(crate) fn shared_stop_bytes() -> usize {
         super::shared_storage_bytes::<RetainedOutput<IncompleteCause>>()
     }
+
 }
 
 /// FSpec FR-391's `where` and `cause` of an undefined evaluation of a claim

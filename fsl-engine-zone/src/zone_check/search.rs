@@ -534,7 +534,10 @@ pub(super) enum Badness {
 
 /// The refusal that carries a kernel stop.
 pub(super) fn refusal_of_stop(stop: Stop) -> ZoneCheckRefusal {
-    ExpansionStop::from(stop).into()
+    match stop {
+        Stop::Cancelled { .. } => ZoneCheckRefusal::Stopped(ZoneStop::Cancelled),
+        stop => ExpansionStop::from(stop).into(),
+    }
 }
 
 /// The refusal a halt of a run that has no outcome to carry is read as.
@@ -562,20 +565,38 @@ impl From<ZoneCheckRefusal> for Halt {
 }
 
 impl From<ExpansionStop> for Halt {
+    /// FR-239: a cancel observed while a state or value is being constructed
+    /// is the same cancelled stop as one observed between search steps. No
+    /// run is at hand here, so the stop carries no counts.
     fn from(stop: ExpansionStop) -> Self {
+        if matches!(stop.kernel.as_deref(), Some(Stop::Cancelled { .. })) {
+            return Self::Outcome(Box::new(Searched::Stopped {
+                cause: ZoneStop::Cancelled,
+                stats: ZoneStats::default(),
+            }));
+        }
         Self::Refusal(stop.into())
     }
 }
 
 impl From<Stop> for Halt {
     fn from(stop: Stop) -> Self {
-        Self::Refusal(ExpansionStop::from(stop).into())
+        ExpansionStop::from(stop).into()
     }
 }
 
 impl From<TimedClaimError> for Halt {
     fn from(error: TimedClaimError) -> Self {
-        Self::Refusal(timed_claim(error))
+        match error {
+            TimedClaimError::Stopped(stop) => stop.into(),
+            TimedClaimError::Automaton(AutomatonError::Cancelled(_)) => {
+                Self::Outcome(Box::new(Searched::Stopped {
+                    cause: ZoneStop::Cancelled,
+                    stats: ZoneStats::default(),
+                }))
+            }
+            error => Self::Refusal(timed_claim(error)),
+        }
     }
 }
 
@@ -583,8 +604,11 @@ impl From<TimedClaimError> for Halt {
 /// the kernel stop it ended on.
 pub(super) fn timed_claim(error: TimedClaimError) -> ZoneCheckRefusal {
     match error {
+        TimedClaimError::Automaton(AutomatonError::Cancelled(_)) => {
+            ZoneCheckRefusal::Stopped(ZoneStop::Cancelled)
+        }
         TimedClaimError::Automaton(error) => ZoneCheckRefusal::Automaton(error),
-        TimedClaimError::Stopped(stop) => ExpansionStop::from(stop).into(),
+        TimedClaimError::Stopped(stop) => refusal_of_stop(stop),
     }
 }
 
@@ -780,7 +804,10 @@ pub fn check_timed_model<S: Clone>(
             Ok(judged) => judged,
             // A cancel that fires while the claim's automaton is translated stops
             // the run, as one that fires in the search does.
-            Err(ZoneCheckRefusal::Automaton(AutomatonError::Cancelled(_))) => {
+            Err(
+                ZoneCheckRefusal::Automaton(AutomatonError::Cancelled(_))
+                | ZoneCheckRefusal::Stopped(ZoneStop::Cancelled),
+            ) => {
                 let _ = fold.push(InstanceVerdict::RunStop {
                     outcome: PlanEnd::Stopped(ZoneStop::Cancelled),
                     cancel: true,
@@ -789,21 +816,51 @@ pub fn check_timed_model<S: Clone>(
             }
             Err(refusal) => return Err(refusal),
         };
-        let automaton_constants = match live.as_ref() {
-            Some(live) => live
-                .all_constants(ctx.bounds(), ctx.builder())
-                .map_err(timed_claim)?,
-            None => Vec::new(),
+        let automaton_constants = match live.as_ref().map_or_else(
+            || Ok(Vec::new()),
+            |live| {
+                live.all_constants(ctx.bounds(), ctx.builder())
+                    .map_err(timed_claim)
+            },
+        ) {
+            Ok(constants) => constants,
+            Err(ZoneCheckRefusal::Stopped(ZoneStop::Cancelled)) => {
+                let _ = fold.push(InstanceVerdict::RunStop {
+                    outcome: PlanEnd::Stopped(ZoneStop::Cancelled),
+                    cancel: true,
+                });
+                break;
+            }
+            Err(refusal) => return Err(refusal),
         };
-        let mut run = Run::new(
+        let mut run = match Run::new(
             request.subject,
             judged,
             window,
             &automaton_constants,
             request.limits,
             ctx,
-        )
-        .map_err(refusal_of)?;
+        ) {
+            Ok(run) => run,
+            // A cancel observed while the run is built stops the run, as one
+            // that fires in the search does.
+            Err(Halt::Outcome(searched))
+                if matches!(
+                    *searched,
+                    Searched::Stopped {
+                        cause: ZoneStop::Cancelled,
+                        ..
+                    }
+                ) =>
+            {
+                let _ = fold.push(InstanceVerdict::RunStop {
+                    outcome: PlanEnd::Stopped(ZoneStop::Cancelled),
+                    cancel: true,
+                });
+                break;
+            }
+            Err(halt) => return Err(refusal_of(halt)),
+        };
         run.live = live;
         run.group = plan.group.clone();
         run.reduced = symmetric;
@@ -814,8 +871,10 @@ pub fn check_timed_model<S: Clone>(
             if states_non_zeno(claim.clause));
         let searched = match run.search() {
             Ok(searched) => searched,
-            Err(Halt::Outcome(searched)) => *searched,
-            Err(Halt::Refusal(refusal)) => return Err(refusal),
+            Err(halt) => match run.with_counts(halt) {
+                Halt::Outcome(searched) => *searched,
+                Halt::Refusal(refusal) => return Err(refusal),
+            },
         };
         spent = run.spent();
         let verdict = match searched {
@@ -1324,8 +1383,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         }
         let pieces = match (&window, timed.tick_period()) {
             (Some(window), None) => window
-                .pieces(timed.places().len(), ctx.bounds(), ctx.builder())
-                .map_err(timed_claim)?,
+                .pieces(timed.places().len(), ctx.bounds(), ctx.builder())?,
             _ => vec![(
                 Vec::new(),
                 Numbers::under(ctx.bounds(), ctx.builder()).zero()?,
@@ -1460,6 +1518,21 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         }
     }
 
+    /// `halt` with a stop's counts read from this run: a stop raised by a
+    /// conversion has no run at hand and carries none.
+    pub(super) fn with_counts(&self, halt: Halt) -> Halt {
+        match halt {
+            Halt::Outcome(searched) => Halt::Outcome(Box::new(match *searched {
+                Searched::Stopped { cause, .. } => Searched::Stopped {
+                    cause,
+                    stats: self.stats(),
+                },
+                other => other,
+            })),
+            refusal => refusal,
+        }
+    }
+
     pub(super) fn stop(&self, cause: ZoneStop) -> Halt {
         Halt::Outcome(Box::new(Searched::Stopped {
             cause,
@@ -1550,27 +1623,26 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
             fsl_eval::simulation::model::TimedState,
         ) -> Result<Option<T>, Halt>,
     ) -> Result<Option<T>, Halt> {
-        let mut starts = Vec::new();
-        let result = {
-            let ctx = self.ctx();
-            self.timed.visit_initials(
-                |state| {
-                    starts.push(state);
-                    Ok::<(), std::convert::Infallible>(())
-                },
-                &ctx,
-            )
-        };
-        match result {
-            Ok(Ok(())) => {
-                for (index, state) in starts.into_iter().enumerate() {
-                    if let Some(found) = visit(self, index, state)? {
-                        return Ok(Some(found));
-                    }
+        // The visitor takes the run mutably, so the enumeration reads through
+        // its own context over the same bounds and builder ledger.
+        let enumeration = EvalContext::route_root_with_owner(self.bounds, self.builder.clone());
+        let timed = self.timed;
+        let mut index = 0usize;
+        let result = timed.visit_initials(
+            |state| match visit(self, index, state) {
+                Ok(None) => {
+                    index = index
+                        .checked_add(1)
+                        .ok_or_else(|| Err(Halt::from(ZoneCheckRefusal::Fault("initial-index"))))?;
+                    Ok(())
                 }
-                Ok(None)
-            }
-            Ok(Err(never)) => match never {},
+                outcome => Err(outcome),
+            },
+            &enumeration,
+        );
+        match result {
+            Ok(Ok(())) => Ok(None),
+            Ok(Err(outcome)) => outcome,
             Err(TimedStop::Expansion(stop)) if stop.limit.is_none() => {
                 self.poll()?;
                 Err(stop.into())
@@ -3785,7 +3857,7 @@ fn flat_window(
     let period = period
         .map(|period| period.checked_copy(ctx.bounds(), ctx.builder()))
         .transpose()
-        .map_err(|stop| ZoneCheckRefusal::from(ExpansionStop::from(stop)))?;
+        .map_err(refusal_of_stop)?;
     match WindowClaim::new(
         formula,
         instances,

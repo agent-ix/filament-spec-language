@@ -26,7 +26,7 @@ pub struct V2ReadLimits {
     pub occurrences: u64,
     /// IR's diagnostic-entry ceiling (`i2.diagnostics`).
     pub diagnostics: u64,
-    /// IR's semantic-term validation-visit ceiling (`i2.work_units`). The
+    /// IR's semantic-term validation-visit ceiling (`i2.steps`). The
     /// native identity joins of one pass share this as their work ceiling.
     pub work: u64,
     /// The logical-storage ceiling the native identity joins of one pass
@@ -52,7 +52,7 @@ impl SettingLimits for V2ReadLimits {
             (Setting::I2Edges, self.edges),
             (Setting::I2Occurrences, self.occurrences),
             (Setting::I2Diagnostics, self.diagnostics),
-            (Setting::I2WorkUnits, self.work),
+            (Setting::I2Steps, self.work),
             (Setting::I2NativeJoinStorage, self.storage),
             (Setting::I2ReadStorageBytes, self.read_storage_bytes),
         ]
@@ -67,7 +67,7 @@ impl SettingLimits for V2ReadLimits {
             Setting::I2Edges => self.edges = bound,
             Setting::I2Occurrences => self.occurrences = bound,
             Setting::I2Diagnostics => self.diagnostics = bound,
-            Setting::I2WorkUnits => self.work = bound,
+            Setting::I2Steps => self.work = bound,
             Setting::I2NativeJoinStorage => self.storage = bound,
             Setting::I2ReadStorageBytes => self.read_storage_bytes = bound,
             _ => return false,
@@ -89,9 +89,9 @@ impl V2ReadLimits {
             edges: ir.edges,
             occurrences: ir.occurrences,
             diagnostics: ir.diagnostics,
-            work: Setting::I2WorkUnits
+            work: Setting::I2Steps
                 .default_bound()
-                .expect("i2.work_units has a published default"),
+                .expect("i2.steps has a published default"),
             storage,
             read_storage_bytes: DEFAULT_I2_READ_STORAGE_BYTES,
         }
@@ -193,7 +193,7 @@ impl V2ReadLimits {
         self
     }
 
-    /// These limits with `i2.work_units` set to `bound`.
+    /// These limits with `i2.steps` set to `bound`.
     #[must_use]
     pub const fn with_work(mut self, bound: u64) -> Self {
         self.work = bound;
@@ -211,7 +211,6 @@ impl V2ReadLimits {
             edges: self.edges,
             occurrences: self.occurrences,
             diagnostics: self.diagnostics,
-            work: self.work,
         }
     }
 }

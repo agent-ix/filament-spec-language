@@ -323,7 +323,15 @@ fn replay_state_clause(
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    crate::replay_state_clause(wire, &packages, envelope, limits, fixture.bounds().cancel())
+    crate::replay_state_clause(
+        wire,
+        &packages,
+        envelope,
+        limits,
+        fixture.bounds(),
+        fixture.storage(),
+        fixture.bounds().cancel(),
+    )
 }
 
 fn derive_state_clause_witness(
@@ -333,7 +341,15 @@ fn derive_state_clause_witness(
 ) -> Result<Option<SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let fixture = fsl_replay_base::test_support::FixtureContext::new();
-    crate::derive_state_clause_witness(wire, &packages, envelope, limits, fixture.bounds().cancel())
+    crate::derive_state_clause_witness(
+        &wire,
+        &packages,
+        envelope,
+        limits,
+        fixture.bounds(),
+        fixture.storage(),
+        fixture.bounds().cancel(),
+    )
 }
 
 fn witness_unit() -> Unit {

@@ -31,12 +31,12 @@ impl BarePackage<'_> {
         alias: &Identifier,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<Option<&str>, InputPreparationStop> {
-        preparation.work(1)?;
+        preparation.poll()?;
         let Ok((supply, _)) = self.witness() else {
             return Ok(None);
         };
         for row in &supply.identities.model_aliases {
-            preparation.work((row.alias.len().min(alias.as_str().len()) as u128) + 1)?;
+            preparation.poll()?;
             if row.alias == alias.as_str() {
                 return Ok(Some(&row.model));
             }
@@ -54,13 +54,13 @@ impl BarePackage<'_> {
         model: &str,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<Option<&str>, InputPreparationStop> {
-        preparation.work(1)?;
+        preparation.poll()?;
         let Ok((supply, _)) = self.witness() else {
             return Ok(None);
         };
         let mut selected: Option<&str> = None;
         for row in &supply.identities.model_aliases {
-            preparation.work((row.model.len().min(model.len()) as u128) + 1)?;
+            preparation.poll()?;
             if row.model == model && selected.is_none_or(|alias| row.alias.as_str() < alias) {
                 selected = Some(&row.alias);
             }
@@ -107,10 +107,11 @@ impl ReadIdentityRows {
                 source: NativeJoinLocusSource::AdapterRow(index),
                 form: "identity-model-aliases",
             };
-            charge::work(budget, locus, (row.alias.len() as u128) + 1)?;
+            charge::poll(budget, locus)?;
             charge::items(budget, locus, 1)?;
-            let identifier = filament_exact::is_identifier(&row.alias, budget.bounds(), budget.owner())
-                .map_err(super::identity_stopped("identity-model-aliases"))?;
+            let identifier =
+                filament_exact::is_identifier(&row.alias, budget.bounds(), budget.owner())
+                    .map_err(super::identity_stopped("identity-model-aliases"))?;
             if !identifier || !unique.insert(row.alias.as_str()) {
                 return Err(IdentityFileRefusal::Malformed {
                     member: IdentityMember::ModelAliases,
@@ -118,15 +119,11 @@ impl ReadIdentityRows {
             }
             let mut joined = false;
             for node in &package.resolved_graph().nodes {
-                charge::work(budget, locus, 1)?;
+                charge::poll(budget, locus)?;
                 let Some(CheckedNodeOwner::ModelRoot { identity }) = &node.owner else {
                     continue;
                 };
-                charge::work(
-                    budget,
-                    locus,
-                    (identity.len().min(row.model.len()) as u128) + 1,
-                )?;
+                charge::poll(budget, locus)?;
                 if identity.as_ref() == row.model
                     && package.node_kind(&node.node_id)
                         == Some(CheckedNodeKind::Model(ModelForm::ModelRoot))

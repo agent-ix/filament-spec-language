@@ -16,8 +16,8 @@ use fsl_eval::execution::{
 };
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_semantics::model::observation::{AdmittedObservations, ObservationLimits, Provisions};
 use fsl_replay_base::test_support::prelude::*;
+use fsl_semantics::model::observation::{AdmittedObservations, ObservationLimits, Provisions};
 use ix_trace_rs::trace;
 
 fn name(clause: &str) -> QualifiedName {
@@ -54,7 +54,10 @@ fn admitted(
         fsl_replay_clause::spine::clause::ObservationSources {
             packages: &packages,
             model_limits: SpineLimits::default().model,
-            provisions: &Provisions { snapshots: &snapshots, invocations: &snapshots },
+            provisions: &Provisions {
+                snapshots: &snapshots,
+                invocations: &snapshots,
+            },
             observation_limits: ObservationLimits::default(),
         },
         &config_version_current_selection(clause, label, "child"),
@@ -174,7 +177,15 @@ fn the_interpreter_evaluates_a_prepared_clause() {
         let input = admitted(&compiled, "ParentOrder", root, 2);
         let fixture = FixtureContext::new();
         let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
-        let evaluated = prepared.evaluate(&name("ParentOrder"), &input, &mut context, &Cancel::new());
+        let evaluated = prepared.evaluate(
+            &name("ParentOrder"),
+            &input,
+            &CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            &mut context,
+            &Cancel::new(),
+        );
         let expected = reference(&compiled, "ParentOrder", &input);
         assert_eq!(format!("{evaluated:?}"), format!("{expected:?}"));
     }
@@ -183,7 +194,15 @@ fn the_interpreter_evaluates_a_prepared_clause() {
     let fixture = FixtureContext::new();
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let mismatch = prepared
-        .evaluate(&name("ParentOrder"), &other, &mut context, &Cancel::new())
+        .evaluate(
+            &name("ParentOrder"),
+            &other,
+            &CallLimits {
+                session: filament_eval::SessionLimits::default(),
+            },
+            &mut context,
+            &Cancel::new(),
+        )
         .expect_err("observations admitted for another clause");
     assert!(
         matches!(
@@ -194,10 +213,7 @@ fn the_interpreter_evaluates_a_prepared_clause() {
     );
     assert_eq!(
         format!("{mismatch:?}"),
-        format!(
-            "{:?}",
-            expected.unwrap_err()
-        )
+        format!("{:?}", expected.unwrap_err())
     );
 }
 
@@ -223,7 +239,15 @@ fn a_cancelled_handle_stops_evaluate() {
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     assert_eq!(
         prepared
-            .evaluate(&name("ParentOrder"), &input, &mut context, &cancel)
+            .evaluate(
+                &name("ParentOrder"),
+                &input,
+                &CallLimits {
+                    session: filament_eval::SessionLimits::default(),
+                },
+                &mut context,
+                &cancel,
+            )
             .expect_err("cancelled"),
         CallFailure::Cancelled(CancelCause::Requested)
     );
@@ -251,15 +275,28 @@ fn copy_unsupported(entry: &UnsupportedEntry) -> UnsupportedEntry {
         backend: entry.backend,
         cause: match &entry.cause {
             UnsupportedCause::NotSupplied => UnsupportedCause::NotSupplied,
-            UnsupportedCause::EnvironmentRefused(refusal) => UnsupportedCause::EnvironmentRefused(*refusal),
-            UnsupportedCause::Untranslatable { construct, location } => UnsupportedCause::Untranslatable {
+            UnsupportedCause::EnvironmentRefused(refusal) => {
+                UnsupportedCause::EnvironmentRefused(*refusal)
+            }
+            UnsupportedCause::Untranslatable {
+                construct,
+                location,
+            } => UnsupportedCause::Untranslatable {
                 construct: match construct {
-                    UntranslatableConstruct::ExpressionForm(name) => UntranslatableConstruct::ExpressionForm(name.clone()),
-                    UntranslatableConstruct::Operation(operation) => UntranslatableConstruct::Operation(operation.clone()),
+                    UntranslatableConstruct::ExpressionForm(name) => {
+                        UntranslatableConstruct::ExpressionForm(name.clone())
+                    }
+                    UntranslatableConstruct::Operation(operation) => {
+                        UntranslatableConstruct::Operation(operation.clone())
+                    }
                     UntranslatableConstruct::ValueType(value_type) => {
                         let fixture = FixtureContext::new();
-                        UntranslatableConstruct::ValueType(Box::new(value_type.checked_copy(fixture.bounds(), fixture.storage()).expect("fixture value type copy")))
-                    },
+                        UntranslatableConstruct::ValueType(Box::new(
+                            value_type
+                                .checked_copy(fixture.bounds(), fixture.storage())
+                                .expect("fixture value type copy"),
+                        ))
+                    }
                 },
                 location: location.clone(),
             },
@@ -310,7 +347,10 @@ impl PreparedEntries for RefusesPrepared {
         &self.0
     }
 
-    fn call(&self, _request: PreparedCall<'_, '_>) -> Result<filament_eval::Evaluation, CallFailure> {
+    fn call(
+        &self,
+        _request: PreparedCall<'_, '_>,
+    ) -> Result<filament_eval::Evaluation, CallFailure> {
         unreachable!("only clauses are selected")
     }
 
@@ -318,6 +358,7 @@ impl PreparedEntries for RefusesPrepared {
         &self,
         clause: &QualifiedName,
         _input: &AdmittedObservations,
+        _limits: &CallLimits,
         _context: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<filament_eval::Evaluation, CallFailure> {

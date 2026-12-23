@@ -2134,9 +2134,19 @@ pub fn timed_refinement_item<'a>(
                 request,
                 certificate,
                 certificate_limits,
-                replay,
+                mut replay,
                 value,
             } = item;
+            // Replay checks the typed witness, not its reference encoding.
+            // Keep the invocation runtime but use the internal identity
+            // allowance; the original caller policy is applied below when
+            // the reproduced counterexample is converted for output.
+            if let Some((budget, _)) = replay.subject.concrete.reference_budget.take() {
+                replay.subject.concrete.reference_budget = Some((
+                    budget,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ));
+            }
             let root = super::RouteRoot::new(value, cancel);
             let mut exec = root.exec();
             let obligation = request.obligation.clone();
@@ -2222,6 +2232,13 @@ pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, Analyze
             },
             None => Refusal::Failed(stop.cause),
         },
+        // A cancel keeps its own catalog code; it is not an engine defect.
+        ZoneCheckRefusal::Stopped(crate::zone_check::ZoneStop::Cancelled) => Refusal::Failed(
+            fsl_eval::simulation::ExpansionStop::from(Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested,
+            })
+            .cause,
+        ),
         ZoneCheckRefusal::RequiresBound(_) => Refusal::RequiresBound,
         ZoneCheckRefusal::Symmetry(_) => symmetry(),
         // The forms EN-6 does not decide yet.

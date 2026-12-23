@@ -11,6 +11,7 @@ use fsl_semantics::check::capability_wire;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::provider_test_support::copy_verdict;
 use filament_checked::model::capability::Capability;
 use filament_checked::node::{IntegerDivisionOperator, NodeKind};
 use filament_exact::{Cancel, CancelCause, Value};
@@ -28,17 +29,18 @@ use fsl_analyze::provider::{
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
-use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_storage, FixtureContext};
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{
     Certification, CertificationPolicy, DeclineCode, IncompleteCause, InconclusiveCause,
     OutcomeDiagnostic, ProofBasis, ProofRefusalCause, TerminalValue, ToolFailure,
 };
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_integer_value, fixture_storage, FixtureContext,
+};
 use fsl_route::request::ExtentClassification;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, Mode, ProviderOrigin};
 use ix_trace_rs::trace;
-use crate::provider_test_support::copy_verdict;
 
 fn assert_same_terminal_records(
     left: &[fsl_replay::TerminalRecord],
@@ -304,8 +306,9 @@ impl ExternalProvider for SequenceProvider {
                 .iter()
                 .zip(request.items())
                 .map(|((verdict, plugin), item)| {
-                    let answer = ProviderAnswer::new(item.index(), item.kind(), copy_verdict(verdict))
-                        .expect("a test request index is an FR-331-safe count");
+                    let answer =
+                        ProviderAnswer::new(item.index(), item.kind(), copy_verdict(verdict))
+                            .expect("a test request index is an FR-331-safe count");
                     match plugin {
                         Some(plugin) => answer.with_plugin_input(plugin.build()),
                         None => answer,
@@ -348,7 +351,10 @@ impl ExternalProvider for RecordingProvider {
 }
 
 #[derive(Debug)]
-struct ScalarQueryProvider(Arc<Mutex<Option<(Vec<u8>, OccurrenceKey)>>>);
+struct ScalarQueryProvider {
+    query: Arc<Mutex<Option<(Vec<u8>, OccurrenceKey)>>>,
+    owners: Option<Arc<Mutex<Vec<u64>>>>,
+}
 
 #[derive(Debug)]
 struct ScalarQueryRefusalProvider(Arc<Mutex<Option<provider::ScalarQueryEncodingRefusal>>>);
@@ -388,6 +394,12 @@ impl ExternalProvider for ScalarQueryProvider {
         cancel: &Cancel,
         output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+        if let Some(owners) = &self.owners {
+            owners
+                .lock()
+                .expect("the owner observations")
+                .push(request.exec().bounds().limits().value_occurrences);
+        }
         if let Some(path) = std::env::var_os("FSL_SCALAR_CHECKED_PACKAGE_OUT") {
             std::fs::write(path, request.package().bytes())
                 .expect("emit the admitted checked-package bytes for IR's static reader fixture");
@@ -408,11 +420,10 @@ impl ExternalProvider for ScalarQueryProvider {
         .expect("the source-checked div target encodes");
         let reserved_bytes = exec.builder().live().saturating_sub(before);
         assert!(
-            reserved_bytes
-                >= u64::try_from(query.bytes().len()).expect("query bytes fit u64"),
+            reserved_bytes >= u64::try_from(query.bytes().len()).expect("query bytes fit u64"),
             "the bounded builder holds the emitted query bytes"
         );
-        *self.0.lock().expect("the query record lock") = Some((
+        *self.query.lock().expect("the query record lock") = Some((
             query.bytes().to_vec(),
             selection.item().occurrence().clone(),
         ));
@@ -432,25 +443,30 @@ impl ExternalProvider for ScalarQueryProvider {
 fn scalar_query_selection_is_request_bound_and_canonical() {
     let fixture = Fixture::new(UNBOUNDED);
     let observed = Arc::new(Mutex::new(None));
+    let owners = Arc::new(Mutex::new(Vec::new()));
     let engine = engines_for(
-        Box::new(ScalarQueryProvider(observed.clone())),
+        Box::new(ScalarQueryProvider {
+            query: observed.clone(),
+            owners: Some(Arc::clone(&owners)),
+        }),
         false,
         ProviderOrigin::Process,
         fsl_route::ProviderParty::ThirdParty,
     );
-    let (_, served) = both_entries_with_items(
+    let mut caller_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    caller_limits.value.value_occurrences = 83;
+    let (_, served) = both_entries_under(
         &fixture,
         &engine,
-        ExtentClassification::Unbounded {
-            finite_bound_available: false,
-        },
         false,
+        CertificationPolicy::AdmitAny,
         vec![fixture.item(
             &engine,
             ExtentClassification::Unbounded {
                 finite_bound_available: false,
             },
         )],
+        caller_limits,
     );
     assert_eq!(served.records.len(), 1);
     let recorded = observed.lock().expect("the query record lock").clone();
@@ -461,6 +477,10 @@ fn scalar_query_selection_is_request_bound_and_canonical() {
     assert_eq!(
         bytes,
         b"(set-logic QF_LIA)\n(declare-const p0 Int)\n(declare-const p1 Int)\n(assert (= p1 0))\n(check-sat)\n"
+    );
+    assert_eq!(
+        owners.lock().expect("the owner observations").as_slice(),
+        &[83, 83,]
     );
 }
 
@@ -510,7 +530,10 @@ fn div14_holding_query_retains_guard_and_emits_checked_package() {
     let fixture = Fixture::new(DIV14_HOLDING);
     let observed = Arc::new(Mutex::new(None));
     let engine = engines_for(
-        Box::new(ScalarQueryProvider(observed.clone())),
+        Box::new(ScalarQueryProvider {
+            query: observed.clone(),
+            owners: None,
+        }),
         false,
         ProviderOrigin::Process,
         fsl_route::ProviderParty::ThirdParty,
@@ -643,6 +666,7 @@ fn both_entries_with_items(
         pre_cancelled,
         CertificationPolicy::AdmitAny,
         items,
+        AnalyzeLimits::published(DeadlineSupply::Unbounded),
     )
 }
 
@@ -652,6 +676,7 @@ fn both_entries_under(
     pre_cancelled: bool,
     certification: CertificationPolicy,
     items: Vec<NegotiatedItem>,
+    limits: AnalyzeLimits,
 ) -> (AnalyzeOutcome, ProviderResults) {
     let context = FixtureContext::new();
     let packages = fsl_model_intake::package_input(
@@ -659,7 +684,7 @@ fn both_entries_under(
         context.bounds(),
         context.storage(),
     )
-        .expect("no domain packages are required");
+    .expect("no domain packages are required");
     let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
     let request = AnalyzeRequest {
         binding: SubjectBinding {
@@ -677,7 +702,6 @@ fn both_entries_under(
         certification,
         invocation: None,
     };
-    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let analyze_cancel = Cancel::new();
     let provider_cancel = Cancel::new();
     if pre_cancelled {
@@ -778,8 +802,14 @@ fn external_unbounded_counterexamples_are_called_and_replayed_by_both_entries() 
         analyzed.records[0].backend().map(BackendId::as_str),
         Some(EXTERNAL)
     );
-    let target = ValueTarget::select(&fixture.package, "q", &fixture.claim, fixture_bounds(), fixture_storage())
-        .expect("the replay target is the producer's division claim");
+    let target = ValueTarget::select(
+        &fixture.package,
+        "q",
+        &fixture.claim,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the replay target is the producer's division claim");
     for result in [&analyzed.counterexamples, &served.counterexamples] {
         let kept = assignment_counterexample(result);
         assert_eq!(kept.claim, fixture.claim);
@@ -871,8 +901,14 @@ fn a_bounded_external_candidate_keeps_its_unknown_verdict_instead_of_a_native_re
     let native = fsl_analyze::value_check::check_value(
         &fsl_analyze::value_check::ValueRequest {
             target: fsl_analyze::value_check::NativeValueTarget::new(
-                ValueTarget::select(&fixture.package, "q", &fixture.claim, fixture_bounds(), fixture_storage())
-                    .expect("the finite native target exists"),
+                ValueTarget::select(
+                    &fixture.package,
+                    "q",
+                    &fixture.claim,
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("the finite native target exists"),
             ),
             max_cases: None,
             reported: None,
@@ -1896,6 +1932,7 @@ fn a_required_certification_withholds_provider_proofs_at_both_entries() {
             false,
             CertificationPolicy::RequireCertified,
             vec![fixture.item(&engines, ExtentClassification::Bounded)],
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
         );
         let analyzed_document: serde_json::Value = serde_json::from_slice(
             &fsl_command::outcome_format::outcome_document_bytes(

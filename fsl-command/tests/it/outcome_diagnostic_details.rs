@@ -52,9 +52,9 @@ fn refused(unit: &str, function: &str, arguments: Value) -> (Value, Value) {
     }});
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = command::run(&fsl_command::command::RunRequest {
+    let error = command::run(&mut fsl_command::command::RunRequest {
         limits: RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .unwrap_or_else(|| panic!("{function} refuses"));

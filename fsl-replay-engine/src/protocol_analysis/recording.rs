@@ -56,7 +56,7 @@ pub use inputs::{
     NativeSubject, RecordingSelection, RequirementMonitor, RequirementRoute, RequirementRun,
     RequirementVerdict,
 };
-use inputs::{RecordingCharges, RequirementEnv};
+use inputs::{RecordingCallbacks, RequirementEnv};
 pub use native::{
     assess_recording_native, NativeRecordingCompletion, NativeRecordingRequest,
     NativeRecordingSystem,
@@ -827,6 +827,16 @@ impl RecordingRefusal {
         }
     }
 
+    /// A refusal for an observation record over `observation.input_bytes`.
+    pub(super) fn input_bytes_exceeded(detail: impl Into<String>) -> Self {
+        let mut refusal = Self::limit("observation-input-bytes", detail);
+        refusal.native_catalog = Some(CatalogCode::new(
+            "stage_limit_exceeded",
+            "input-bytes-exceeded",
+        ));
+        refusal
+    }
+
     pub(super) fn clause_limit_failure(limit: fsl_foundation::diagnostic::LimitExceeded) -> Self {
         let mut refusal = Self::limit("required-temporal-form", String::new());
         refusal.native_catalog = Some(limit.catalog_code());
@@ -837,24 +847,6 @@ impl RecordingRefusal {
     /// Classify an original prefix failure without moving or cloning its owner.
     pub fn native_prefix_code(failure: &NativeProtocolPrefixRefusal) -> CatalogCode {
         Self::native_prefix_classification(failure).1
-    }
-
-    /// The original visit denial: the setting that owns it, the visits the
-    /// refused step needed, and its locus. Every other bound is a carried
-    /// kernel stop, not a configured limit.
-    pub fn native_prefix_limit(
-        failure: &NativeProtocolPrefixRefusal,
-    ) -> Option<(
-        fsl_foundation::Setting,
-        u128,
-        Option<filament_contract_model::NativeJoinLocus>,
-    )> {
-        match failure {
-            NativeProtocolPrefixRefusal::Visits { denied, locus } => {
-                Some((fsl_foundation::Setting::I2WorkUnits, denied.visits, *locus))
-            }
-            _ => None,
-        }
     }
 
     #[implements("FR-895-AC-57")]
@@ -933,13 +925,6 @@ impl RecordingRefusal {
                     fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
                 (RefusalKind::Native, CatalogCode::new(code.as_str(), cause))
             }
-            P::Visits { .. } => (
-                RefusalKind::Limit,
-                CatalogCode::new(
-                    "stage_limit_exceeded",
-                    fsl_foundation::Setting::I2WorkUnits.kind().catalog_cause(),
-                ),
-            ),
             P::Limited { .. } => (
                 RefusalKind::Native,
                 CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
@@ -2357,7 +2342,7 @@ fn assess_with_input_retained<'a>(
         (selected_protocol, bytes),
         selection,
         subset,
-        RecordingCharges {
+        RecordingCallbacks {
             funds: &mut funds,
             definition: &mut |raw, ctx| {
                 let text = lifecycle::original_definition_text(raw, bytes)?;
@@ -2407,7 +2392,7 @@ fn assess_with_native_definitions<'a, M: fsl_eval::simulation::protocol::MemoryM
         (Some(selected_protocol), bytes),
         selection,
         (join_tables, original_indices),
-        RecordingCharges {
+        RecordingCallbacks {
             funds: &mut funds,
             definition: &mut |raw, ctx| {
                 (operations.poll)(native).map_err(RecordingRefusal::native_prefix_failure)?;
@@ -2427,7 +2412,7 @@ fn assess_with_input_retained_by<'a>(
     (selected_protocol, bytes): (Option<&str>, &[u8]),
     selection: RecordingSelection<'_>,
     (join_tables, original_indices): (Option<&JoinTables>, Option<(&[usize], usize)>),
-    charges: RecordingCharges<'_>,
+    callbacks: RecordingCallbacks<'_>,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<RetainedAssessment<'a>, RecordingRefusal> {
     // Keep canonical duplicate admission ahead of Value-backed evidence fields.
@@ -2490,7 +2475,7 @@ fn assess_with_input_retained_by<'a>(
         selection,
         bytes.len(),
         original_indices.map(|(indices, _)| indices),
-        charges,
+        callbacks,
         ctx,
     )
     .map(|(assessment, admitted)| (assessment, admitted, protocol))
@@ -2512,7 +2497,7 @@ fn assess_admitted_input<'tables>(
     selection: RecordingSelection<'_>,
     input_bytes: usize,
     original_indices: Option<&[usize]>,
-    RecordingCharges { funds, definition }: RecordingCharges<'_>,
+    RecordingCallbacks { funds, definition }: RecordingCallbacks<'_>,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<(RecordingAssessment, lifecycle::AdmittedRecording), RecordingRefusal> {
     let RecordingSelection {

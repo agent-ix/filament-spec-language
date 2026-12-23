@@ -4,7 +4,9 @@
 use std::fs;
 use std::sync::{Arc, Mutex};
 
-use filament_exact::{Bounds, Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
+use filament_exact::{
+    Bounds, Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass,
+};
 use fsl_analyze::analyze::{document::Negotiate, ClaimItem, DispositionDiagnostic};
 use fsl_command::{
     command::{
@@ -18,10 +20,8 @@ use fsl_command::{
     },
 };
 use fsl_foundation::{
-    canonical_json::encode,
-    diagnostic::Locus,
-    source::provenance::RawSourceRef,
-    RequestIndex, Setting, SettingLimits,
+    canonical_json::encode, diagnostic::Locus, source::provenance::RawSourceRef, RequestIndex,
+    Setting, SettingLimits,
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
@@ -36,17 +36,20 @@ struct NativeOnly;
 
 impl Negotiate for NativeOnly {
     fn negotiate(
-        &self,
+        &mut self,
         _: &ClaimItem,
         candidates: &CandidateOutcome,
-    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
         let CandidateOutcome::Candidates(set) = candidates else {
             panic!("original recording must have a candidate");
         };
         let [candidate] = set.candidates() else {
             panic!("one native recording candidate");
         };
-        (RouteDisposition::Supported(candidate.clone()), None)
+        Ok((RouteDisposition::Supported(candidate.clone()), None))
     }
 }
 
@@ -97,17 +100,14 @@ fn recording<R>(
         }
     }
     let mut caller = CommandLimits::analyze();
-    for setting in [
-        Setting::I2NativeJoinStorage,
-        Setting::I2ReadStorageBytes,
-    ] {
+    for setting in [Setting::I2NativeJoinStorage, Setting::I2ReadStorageBytes] {
         assert!(caller.set_bound(setting, NATIVE_BOUND));
     }
     with_analyze_execution(
         &directory.path().join("analyze.json"),
         RunLimits::default(),
         &caller,
-        &NativeOnly,
+        &mut NativeOnly,
         Vec::new(),
         &Default::default(),
         cancel,
@@ -137,7 +137,12 @@ fn recording<R>(
 fn bind<'r>(context: &AnalyzeReadContext<'_>, result: &'r RunResult) -> RecordingAttachment<'r> {
     let fixture = FixtureContext::new();
     context
-        .recording_attachment(result, RequestIndex::new(ITEM), fixture.bounds(), fixture.storage())
+        .recording_attachment(
+            result,
+            RequestIndex::new(ITEM),
+            fixture.bounds(),
+            fixture.storage(),
+        )
         .expect("original binding")
 }
 
@@ -201,7 +206,10 @@ fn check_with(
     storage_bytes: u64,
     cancel: &Cancel,
 ) -> Result<EvidenceAttachmentResult, EvidenceAttachmentError> {
-    let bounds = Bounds::new(fsl_replay_base::test_support::scalar_limits(), cancel.clone());
+    let bounds = Bounds::new(
+        fsl_replay_base::test_support::scalar_limits(),
+        cancel.clone(),
+    );
     let storage = StorageBudget::new(StorageClass::Builder, storage_bytes);
     attach_evidence(
         bytes,
@@ -371,7 +379,12 @@ fn refuses_foreign_result_and_conflicting_logical_run() {
                 Err(RecordingAttachmentError::WrongSession { item }) if item.get() == ITEM)
             );
             assert!(second
-                .recording_attachment(other, RequestIndex::new(ITEM), fixture.bounds(), fixture.storage())
+                .recording_attachment(
+                    other,
+                    RequestIndex::new(ITEM),
+                    fixture.bounds(),
+                    fixture.storage()
+                )
                 .is_ok());
         });
         recording(true, None, &Cancel::new(), |second, other| {
@@ -525,17 +538,13 @@ fn graph_funds_dynamic_refusal_pointer_before_materialization() {
             },
         )
     };
-    assert!(
-        matches!(run(1 << 24), Err(EvidenceAttachmentError::Shape {
+    assert!(matches!(run(1 << 24), Err(EvidenceAttachmentError::Shape {
         cause: AttachmentShapeCause::UnknownMember, locus: Locus::Artifact { pointer, .. }
-    }) if pointer.as_str() == pointer_text)
-    );
-    assert!(
-        matches!(run(1), Err(EvidenceAttachmentError::GraphStop {
+    }) if pointer.as_str() == pointer_text));
+    assert!(matches!(run(1), Err(EvidenceAttachmentError::GraphStop {
         stop: filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }),
         locus: Locus::Artifact { pointer, .. }
-    }) if pointer.as_str().is_empty())
-    );
+    }) if pointer.as_str().is_empty()));
 }
 
 #[test]
@@ -645,7 +654,9 @@ fn recording_binding_preserves_projection_deadline() {
             binding,
             Err(RecordingAttachmentError::Admission(
                 AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Stopped {
-                    stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline },
+                    stop: filament_exact::Stop::Cancelled {
+                        cause: CancelCause::Deadline
+                    },
                     ..
                 })
             ))

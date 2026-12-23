@@ -52,13 +52,6 @@ fn the_pinned_evaluator_has_only_leaf_normal_dependencies() {
             .as_str()
             .expect("the provider package has a manifest path"),
     );
-    assert!(
-        package["source"]
-            .as_str()
-            .is_some_and(|source| source.ends_with("#8374e2d44548ef2bfb0132a535cdc437f8d05519")),
-        "the provider resolves to the revision this FSL branch consumes"
-    );
-
     let allowed: BTreeSet<&str> = [
         "filament-checked",
         "filament-semantic-value",

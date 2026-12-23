@@ -274,7 +274,7 @@ fn model_sources_keep_the_existing_budget_refusals() {
     for limits in [
         SyntaxLimits::default().with_tokens(1),
         SyntaxLimits::default().with_nodes(1),
-        SyntaxLimits::default().with_work_units(0),
+        SyntaxLimits::default().with_steps(0),
     ] {
         let diagnostic = match fsl_cst::parse(
             &qsl3309_parser_context,

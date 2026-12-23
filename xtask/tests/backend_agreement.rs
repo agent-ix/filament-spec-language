@@ -726,7 +726,7 @@ mod backend_agreement {
     fn replay_refusals_are_not_definite_and_faults_fail() {
         let mut provider = FixtureProvider::new(Plan::WrongProof, 2);
         let outcome = Corpus::new()
-            .run(&provider, &["--limit", "accounting.value_occurrences=0"])
+            .run(&provider, &["--limit", "value.value_occurrences=0"])
             .unwrap();
         assert_eq!(outcome.code, 0);
         assert_eq!(

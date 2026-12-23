@@ -171,6 +171,10 @@ pub struct SingleExistentialRun {
     /// clause's object parameters (ADR-023 HS-3); none for a clause with no
     /// instance (FR-125 `NoInstance`).
     pub instances: Vec<ExistentialInstanceOutcome>,
+    /// A run-level stop before any canonical instance could be admitted.
+    /// When present, `instances` is empty and callers settle this stop once
+    /// for the clause rather than fabricating an instance binding.
+    pub run_end: Option<RunEnd>,
     /// The seed selected for this run. It is used only when `phase0_started` is true.
     pub seed: u64,
     /// Whether the native sampler was actually invoked for at least one walk.
@@ -221,6 +225,23 @@ pub fn check_single_existential_capturing(
         }
         .into());
     };
+    // Preserve a shared cancellation outcome before model admission can turn
+    // the stop into a construction refusal (FR-181-AC-16). No binding has
+    // been admitted yet, so this is a run-level no-decision record.
+    if cancel.poll() {
+        let source = cancel
+            .cause()
+            .ok_or_else(|| fault("a-polled-cancellation-has-a-cause"))?;
+        let record =
+            exec::record(ctx, Stop::Cancelled { cause: source }).map_err(stopped_refusal)?;
+        let end = halt_of(record).into_end(ctx)?;
+        return Ok(SingleExistentialRun {
+            phase0_started: false,
+            instances: Vec::new(),
+            run_end: Some(end),
+            seed,
+        });
+    }
     let system = ModelSystem::for_hyper_alias(
         request.subject.simulation.clone(),
         clause,
@@ -247,6 +268,7 @@ pub fn check_single_existential_capturing(
                     stats: RunStats::default(),
                 })
                 .collect(),
+            run_end: None,
             seed,
         });
     }
@@ -351,7 +373,7 @@ struct Decision<'d, 'r, 'x, 'a, 'capture> {
     /// The product states the run did not fully expand, with the reason.
     open: BTreeMap<ProductStateId, OpenCause>,
     /// The state key of each initial state of the subject, in subject order.
-    initials: Vec<fsl_eval::simulation::StateKey>,
+    initials: &'d [fsl_eval::simulation::StateKey],
 }
 
 struct Run<'r, 'a, 'capture> {
@@ -380,6 +402,7 @@ impl<'a> Run<'_, 'a, '_> {
                 let end = halt.into_end(ctx)?;
                 return Ok(SingleExistentialRun {
                     phase0_started: self.phase0_started,
+                    run_end: None,
                     instances: bindings
                         .iter()
                         .map(|binding| {
@@ -400,6 +423,41 @@ impl<'a> Run<'_, 'a, '_> {
                 });
             }
         };
+        if bindings.is_empty() {
+            return Ok(SingleExistentialRun {
+                phase0_started: self.phase0_started,
+                instances: Vec::new(),
+                run_end: None,
+                seed: self.seed,
+            });
+        }
+        let initials = match self.initial_keys(ctx)? {
+            Ok(initials) => initials,
+            Err(end) => {
+                return Ok(SingleExistentialRun {
+                    phase0_started: self.phase0_started,
+                    run_end: None,
+                    instances: bindings
+                        .iter()
+                        .zip(sampled)
+                        .map(|(binding, sampled)| {
+                            Ok(ExistentialInstanceOutcome {
+                                certificate: None,
+                                instance: named(binding),
+                                outcome: ExistentialOutcome::NoDecision {
+                                    end: retained_end(&end)?,
+                                    open: BTreeSet::new(),
+                                },
+                                sampled: sampled.witnesses,
+                                walks_stopped: sampled.stopped,
+                                stats: RunStats::default(),
+                            })
+                        })
+                        .collect::<Result<Vec<_>, ModelCheckRefusal>>()?,
+                    seed: self.seed,
+                });
+            }
+        };
         let mut totals = Totals::default();
         let mut instances = Vec::with_capacity(bindings.len());
         for (binding, sampled) in bindings.iter().zip(sampled) {
@@ -409,32 +467,14 @@ impl<'a> Run<'_, 'a, '_> {
                 Explored::Halted(end) => {
                     Self::undecided(&sampled.witnesses, retained_end(end)?, ctx)?
                 }
-                Explored::Product(product, end) => {
-                    let mut initials = Vec::new();
-                    for state in self.system.try_initial(ctx).map_err(|stop| {
-                        if stop.kernel_stop().is_some() {
-                            ModelCheckRefusal::StateUnobservable(stop)
-                        } else {
-                            not_simulated(fsl_eval::simulation::NotSimulated::native_construction(
-                                stop,
-                            ))
-                        }
-                    })? {
-                        let (bytes, _) = self
-                            .system
-                            .state_key(&state, IdentityLimits::default(), ctx)
-                            .map_err(key_refusal)?;
-                        initials.push(fsl_eval::simulation::StateKey::from_canonical_bytes(bytes));
-                    }
-                    Decision {
-                        run: self,
-                        product,
-                        end,
-                        open: Self::open_states(product, ctx)?,
-                        initials,
-                    }
-                    .decide(&sampled.witnesses, ctx)?
+                Explored::Product(product, end) => Decision {
+                    run: self,
+                    product,
+                    end,
+                    open: Self::open_states(product, ctx)?,
+                    initials: &initials,
                 }
+                .decide(&sampled.witnesses, ctx)?,
             };
             let certificate = if matches!(outcome, ExistentialOutcome::Witnessed { .. }) {
                 let Explored::Product(product, _) = &explored else {
@@ -503,9 +543,47 @@ impl<'a> Run<'_, 'a, '_> {
         }
         Ok(SingleExistentialRun {
             phase0_started: self.phase0_started,
+            run_end: None,
             instances,
             seed: self.seed,
         })
+    }
+
+    /// Retain every model initial key in subject order before exploration.
+    /// Product roots cannot stand in for this list: automaton starts may
+    /// duplicate or omit model roots when a bounded graph stops early.
+    fn initial_keys(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Result<Vec<fsl_eval::simulation::StateKey>, RunEnd>, ModelCheckRefusal> {
+        let states = match self.system.initial_states(ctx) {
+            Ok(states) => states,
+            Err(stop) if matches!(stop.kernel_stop(), Some(Stop::Cancelled { .. })) => {
+                let Some(Stop::Cancelled { cause }) = stop.kernel_stop() else {
+                    return Err(fault("a-cancelled-initial-stop-has-a-cause"));
+                };
+                let end = Halt {
+                    cause: IncompleteCause::Cancelled { source: *cause },
+                    limit: None,
+                }
+                .into_end(ctx)?;
+                return Ok(Err(end));
+            }
+            Err(stop) => {
+                return Err(not_simulated(
+                    fsl_eval::simulation::NotSimulated::native_construction(stop),
+                ));
+            }
+        };
+        let mut initials = Vec::with_capacity(states.len());
+        for state in states {
+            let (bytes, _) = self
+                .system
+                .state_key(state, IdentityLimits::default(), ctx)
+                .map_err(key_refusal)?;
+            initials.push(fsl_eval::simulation::StateKey::from_canonical_bytes(bytes));
+        }
+        Ok(Ok(initials))
     }
 
     /// Phase 0 for every instance (FR-166): `Err` is the stop that ended it.
@@ -1773,6 +1851,7 @@ fn decide_closed(
             }
             return Ok(SingleExistentialRun {
                 phase0_started: false,
+                run_end: None,
                 instances,
                 seed,
             });
@@ -1814,6 +1893,7 @@ fn decide_closed(
                 )?;
             return Ok(SingleExistentialRun {
                 phase0_started: false,
+                run_end: None,
                 instances: bindings
                     .iter()
                     .map(|binding| {
@@ -2021,6 +2101,7 @@ fn decide_closed(
     }
     Ok(SingleExistentialRun {
         phase0_started: false,
+        run_end: None,
         instances: outcomes,
         seed,
     })

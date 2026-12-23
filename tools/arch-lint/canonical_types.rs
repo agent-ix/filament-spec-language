@@ -2193,10 +2193,10 @@ mod tests {
 
     #[test]
     #[trace("TC-748", "FR-273-AC-5")]
-    fn normalization_charge_point_is_reported_until_renamed() {
+    fn normalization_step_stage_is_reported_until_renamed() {
         renamed_namesake_is_reported_then_cleared(
-            "ChargePoint",
-            "NormalizationChargePoint",
+            "StepStage",
+            "NormalizationStage",
             "fsl-semantics-model/src/model/accounting.rs",
         );
     }
@@ -2206,7 +2206,7 @@ mod tests {
     fn normalization_incomplete_is_reported_until_renamed() {
         renamed_namesake_is_reported_then_cleared(
             "Incomplete",
-            "NormalizationIncomplete",
+            "NormalizationStepLimit",
             "fsl-semantics-model/src/model/accounting.rs",
         );
     }
@@ -2216,7 +2216,7 @@ mod tests {
     fn normalization_meter_is_reported_until_renamed() {
         renamed_namesake_is_reported_then_cleared(
             "Meter",
-            "NormalizationMeter",
+            "NormalizationSteps",
             "fsl-semantics-model/src/model/accounting.rs",
         );
     }

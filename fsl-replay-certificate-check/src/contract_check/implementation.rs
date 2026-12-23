@@ -613,7 +613,7 @@ fn read_execution(
         .map_err(|_| fault("the-selected-clause-has-a-qualified-name"))?;
     let evaluated = input
         .evaluator
-        .evaluate_clause(&name, &observations, input.types, ctx);
+        .evaluate_clause(&name, &observations, input.types, input.session_limits(), ctx);
     poll_route(ctx.route())?;
     let evaluated =
         evaluated.map_err(|error| ImplementationContractRefusal::Evaluation(Box::new(error)))?;

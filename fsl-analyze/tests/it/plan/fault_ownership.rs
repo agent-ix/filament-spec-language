@@ -64,8 +64,9 @@ fn a_bounded_tester_preparation_stop_allows_clean_plan_recovery() {
     .unwrap();
     let read_limits = fsl_package::V2ReadLimits::fixture();
     let fixture = FixtureContext::new();
-    let evidence = fsl_package::checked_package_evidence(&world.documents.packages, &BTreeMap::new())
-        .expect("the selected package evidence admits");
+    let evidence =
+        fsl_package::checked_package_evidence(&world.documents.packages, &BTreeMap::new())
+            .expect("the selected package evidence admits");
     let admitted = fsl_package::admit_checked_package_with_evidence_bounded(
         emission.package().bytes(),
         &evidence,
@@ -74,10 +75,18 @@ fn a_bounded_tester_preparation_stop_allows_clean_plan_recovery() {
         fixture.storage(),
     )
     .unwrap();
-    let identities = fsl_package::identity_rows(&emission, &admitted, fixture.bounds(), fixture.storage()).unwrap();
-    let equality = fsl_package::equality_witness(&emission, &admitted, fixture.bounds(), fixture.storage()).unwrap();
-    let identity_bytes = identities.to_bytes(&admitted, fixture.bounds(), fixture.storage()).unwrap();
-    let equality_bytes = equality.to_bytes(&admitted, fixture.bounds(), fixture.storage()).unwrap();
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture.bounds(), fixture.storage())
+            .unwrap();
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture.bounds(), fixture.storage())
+            .unwrap();
+    let identity_bytes = identities
+        .to_bytes(&admitted, fixture.bounds(), fixture.storage())
+        .unwrap();
+    let equality_bytes = equality
+        .to_bytes(&admitted, fixture.bounds(), fixture.storage())
+        .unwrap();
     let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
@@ -99,7 +108,10 @@ fn a_bounded_tester_preparation_stop_allows_clean_plan_recovery() {
         fixture.storage(),
     )
     .unwrap();
-    let original = Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(fixture.bounds(), fixture.storage()));
+    let original = Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+        fixture.bounds(),
+        fixture.storage(),
+    ));
     let model = model.with_reference_budget(
         original.clone(),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -125,7 +137,9 @@ fn a_bounded_tester_preparation_stop_allows_clean_plan_recovery() {
         exploration: fsl_eval::simulation::ExplorationLimits::default(),
         position_limit: limits.position_limit,
     };
-    model.prepare_model_based_target(&request, fixture.bounds(), fixture.storage()).unwrap();
+    model
+        .prepare_model_based_target(&request, fixture.bounds(), fixture.storage())
+        .unwrap();
     let resolved = ResolvedPlan::admit(
         PlanPackage::Package(PackagePlanInput {
             model: &model,
@@ -143,7 +157,8 @@ fn a_bounded_tester_preparation_stop_allows_clean_plan_recovery() {
     )
     .unwrap();
     let short = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
-    let failure = model.prepare_model_based_target(&request, fixture.bounds(), &short)
+    let failure = model
+        .prepare_model_based_target(&request, fixture.bounds(), &short)
         .expect_err("preparation must stop before obtaining new storage");
     let stop = match failure {
         ModelBasedTestError::Stopped(stop) => *stop,
@@ -151,22 +166,26 @@ fn a_bounded_tester_preparation_stop_allows_clean_plan_recovery() {
             let PendingPackageForm::Preparation(original) = *failure else {
                 panic!("the native preparation owner survives: {failure:?}");
             };
-            original.stop().cloned().expect("the original preparation stop")
+            original
+                .stop()
+                .cloned()
+                .expect("the original preparation stop")
         }
         other => panic!("the bounded preparation must report its stop: {other:?}"),
     };
     assert!(matches!(
         stop,
         filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
-            bound: 0, ..
+            bound: 0,
+            ..
         })
     ));
-    let negotiate = Recording::default();
+    let mut negotiate = Recording::default();
     let outcome = execute_resolved_plan(
         &resolved,
         &inputs(&world, &document),
         &Engines::fsl().expect("the actual value-validity engine is registered"),
-        &negotiate,
+        &mut negotiate,
         &limits,
         fixture.bounds().cancel(),
     )
@@ -181,7 +200,10 @@ fn a_bounded_tester_preparation_stop_allows_clean_plan_recovery() {
     let tested = &outcome.dispositions[2];
     assert_eq!(tested.0, "tested");
     assert_eq!(tested.1.status, PlanStatus::Tested);
-    assert!(matches!(tested.1.result, Some(PlanResult::ModelBasedTest(_))));
+    assert!(matches!(
+        tested.1.result,
+        Some(PlanResult::ModelBasedTest(_))
+    ));
     assert_eq!(outcome.dispositions[3].0, "independent");
     let Some(PlanResult::Analysis(sibling)) = &outcome.dispositions[3].1.result else {
         panic!("the independent sibling must retain an actual engine result");

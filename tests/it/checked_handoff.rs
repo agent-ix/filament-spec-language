@@ -1675,7 +1675,7 @@ const TIMED: Option<&str> = Some("timed-node-reference");
 const EP: &str = "event_position";
 const FS: &str = "fixed_sample";
 const TS: &str = "timestamped_event";
-const LAW: &str = "/semantic_graph/nodes/*/body/operation/laws/0/definition";
+const PROFILE_DEFINITION: &str = "/semantic_graph/nodes/*/body/temporal_profile";
 
 /// FR-518's table, written by hand in table order (30 cases).
 fn table() -> Vec<Row> {
@@ -1745,7 +1745,7 @@ fn table() -> Vec<Row> {
             EP,
             "unknown_profile",
             Some("unsupported-selection"),
-            LAW,
+            PROFILE_DEFINITION,
         ),
         reader(
             "definition-artifact-digest-closed-shape",

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-531: real shared-budget row materialization and allocation refusals.
 
-use fsl_package_base::NativeLedger;
 use super::*;
 use crate::{NativeRowError, NativeRowErrorCode};
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::{PhysicalStop, Stop};
 use filament_semantic_value::checking::CheckMode;
+use fsl_package_base::NativeLedger;
 
-fn ample() -> NativeJoinBudget {
-    NativeJoinBudget::new(4_000_000, 4_000_000)
+fn ample() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+    crate::emit::tests::execution()
 }
 
 const ROWS: &str = "\
@@ -40,18 +40,25 @@ fn native(emission: &Emission) -> CheckedPackageV2 {
 /// A storage bound of zero refuses `materialize` with the storage stop, and no
 /// byte stays live; an ample allowance materializes.
 fn refuses_without_storage<T: std::fmt::Debug>(
-    mut materialize: impl FnMut(&mut NativeJoinBudget) -> Result<T, NativeRowError>,
+    mut materialize: impl FnMut(
+        &filament_exact::Bounds,
+        &filament_exact::StorageBudget,
+    ) -> Result<T, NativeRowError>,
 ) {
-    materialize(&mut ample()).expect("ample allowance materializes real rows");
-    let mut limited = NativeJoinBudget::new(u64::MAX, 0);
-    let error = materialize(&mut limited).expect_err("no storage is admitted");
+    let (bounds, storage) = ample();
+    materialize(&bounds, &storage).expect("ample allowance materializes real rows");
+    let limited = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let error = materialize(&bounds, &limited).expect_err("no storage is admitted");
     assert_eq!(error.code(), NativeRowErrorCode::Stopped);
     assert!(matches!(
         error.stop(),
-        Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            bound: 0,
+            ..
+        }))
     ));
     assert!(error.locus().is_some());
-    assert_eq!(limited.storage().live(), 0);
+    assert_eq!(limited.live(), 0);
 }
 
 #[trace("TC-1331", "FR-531-AC-29")]
@@ -60,13 +67,12 @@ fn equality_witness_materializes_complete_original_rows() {
     let (bounds, storage) = crate::emit::tests::execution();
     let emission = emission();
     let package = native(&emission);
-    refuses_without_storage(|budget| {
-        crate::emit::equality_reader::equality_witness(
-            &emission, &package, budget.bounds(), budget.storage(),
-        )
+    refuses_without_storage(|bounds, storage| {
+        crate::emit::equality_reader::equality_witness(&emission, &package, bounds, storage)
     });
-    let witness = crate::emit::equality_reader::equality_witness(&emission, &package, &bounds, &storage)
-        .expect("real witness");
+    let witness =
+        crate::emit::equality_reader::equality_witness(&emission, &package, &bounds, &storage)
+            .expect("real witness");
     let applications = emission.equality_producer_identity_rows();
     assert_eq!(witness.applications().len(), applications.len());
     for (row, original) in witness.applications().iter().zip(applications) {
@@ -96,9 +102,12 @@ fn equality_witness_materializes_complete_original_rows() {
         assert_eq!(row.owner.as_ref(), original.owner());
         assert_eq!(row.value_type.as_deref(), original.value_type());
     }
-    let bytes = witness.to_bytes(&package, &bounds, &storage).expect("authentic rows encode");
+    let bytes = witness
+        .to_bytes(&package, &bounds, &storage)
+        .expect("authentic rows encode");
     assert_eq!(
-        crate::ReadEqualityRows::read(&bytes, &package, &bounds, &storage).expect("native witness round-trip"),
+        crate::ReadEqualityRows::read(&bytes, &package, &bounds, &storage)
+            .expect("native witness round-trip"),
         witness
     );
 }
@@ -107,16 +116,16 @@ fn equality_witness_materializes_complete_original_rows() {
 #[test]
 fn enum_and_collection_conversions_preserve_owner_values_under_one_allowance() {
     let emission = mixed_emission();
-    refuses_without_storage(|budget| {
+    refuses_without_storage(|bounds, storage| {
         crate::emit::selected_rows::selected_source_enum_rows(
             &emission,
-            &mut NativeLedger::of(budget).expect("an empty reservation is admitted"),
+            &mut NativeLedger::new(bounds, storage).expect("an empty reservation is admitted"),
         )
     });
-    refuses_without_storage(|budget| {
+    refuses_without_storage(|bounds, storage| {
         crate::emit::selected_rows::selected_ir_model_enum_shape_rows(
             &emission,
-            &mut NativeLedger::of(budget).expect("an empty reservation is admitted"),
+            &mut NativeLedger::new(bounds, storage).expect("an empty reservation is admitted"),
         )
     });
     for (index, row) in emission
@@ -124,27 +133,28 @@ fn enum_and_collection_conversions_preserve_owner_values_under_one_allowance() {
         .iter()
         .enumerate()
     {
-        refuses_without_storage(|budget| {
+        refuses_without_storage(|bounds, storage| {
             fsl_package_base::selected_source_collection_row_to_ir(
                 row,
-                budget.bounds(),
-                budget.storage(),
+                bounds,
+                storage,
                 collection_locus(index),
             )
         });
     }
-    let shared = ample();
+    let (shared_bounds, shared_storage) = ample();
     let source = crate::emit::selected_rows::selected_source_enum_rows(
         &emission,
-        &mut NativeLedger::of(&shared).expect("an empty reservation is admitted"),
+        &mut NativeLedger::new(&shared_bounds, &shared_storage)
+            .expect("an empty reservation is admitted"),
     )
-        .expect("source rows");
-    let model =
-        crate::emit::selected_rows::selected_ir_model_enum_shape_rows(
-            &emission,
-            &mut NativeLedger::of(&shared).expect("an empty reservation is admitted"),
-        )
-            .expect("model shape rows");
+    .expect("source rows");
+    let model = crate::emit::selected_rows::selected_ir_model_enum_shape_rows(
+        &emission,
+        &mut NativeLedger::new(&shared_bounds, &shared_storage)
+            .expect("an empty reservation is admitted"),
+    )
+    .expect("model shape rows");
     let collections: Vec<_> = emission
         .selected_source_collection_rows()
         .iter()
@@ -152,8 +162,8 @@ fn enum_and_collection_conversions_preserve_owner_values_under_one_allowance() {
         .map(|(index, row)| {
             fsl_package_base::selected_source_collection_row_to_ir(
                 row,
-                shared.bounds(),
-                shared.storage(),
+                &shared_bounds,
+                &shared_storage,
                 collection_locus(index),
             )
             .expect("selected collection row")
@@ -239,11 +249,11 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
         .enumerate()
         .find(|(_, row)| row.key_node.is_none())
         .expect("same emission retains a representable collection");
-    let mut conversion_budget = ample();
+    let (conversion_bounds, conversion_storage) = ample();
     let converted = fsl_package_base::selected_source_collection_row_to_ir(
         supported,
-        conversion_budget.bounds(),
-        conversion_budget.storage(),
+        &conversion_bounds,
+        &conversion_storage,
         collection_locus(supported_index),
     )
     .expect("unrelated map must not poison selected collection conversion");
@@ -254,10 +264,20 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     assert_eq!(converted.element_node, supported.element_node);
     let package = native(&maps);
     let joined = filament_contract_model::SelectedExactIdentities::empty()
-        .with_source_collection_rows(&package, [converted], &mut conversion_budget)
+        .with_source_collection_rows_bounded(
+            &package,
+            [converted],
+            &conversion_bounds,
+            &conversion_storage,
+        )
         .expect("IR joins only the requested supported collection despite the retained map");
     let projected = package
-        .project_exact_type(&supported.structural_node, &joined, &mut conversion_budget)
+        .project_exact_type_bounded(
+            &supported.structural_node,
+            &joined,
+            &conversion_bounds,
+            &conversion_storage,
+        )
         .expect("IR projects the authentic converted supported collection");
     assert_eq!(projected.value_type(), &*supported.value_type);
 
@@ -267,19 +287,19 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
         .enumerate()
         .find(|(_, row)| row.key_node.is_some())
         .expect("same emission retains map");
-    refuses_without_storage(|budget| {
+    refuses_without_storage(|bounds, storage| {
         fsl_package_base::selected_source_collection_row_to_ir(
             map_row,
-            budget.bounds(),
-            budget.storage(),
+            bounds,
+            storage,
             collection_locus(map_index),
         )
     });
-    let mut shared = NativeJoinBudget::new(10_000_000, 10_000_000);
+    let (shared_bounds, shared_storage) = ample();
     let converted = fsl_package_base::selected_source_collection_row_to_ir(
         map_row,
-        shared.bounds(),
-        shared.storage(),
+        &shared_bounds,
+        &shared_storage,
         collection_locus(map_index),
     )
     .expect("selected map preserves its real key and value");
@@ -289,18 +309,27 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     assert!(matches!(&*converted.value_type, ValueType::Map(_)));
     assert_ne!(converted.key_node.as_ref(), Some(&converted.element_node));
     let original_key = converted.key_node.clone().expect("the original map key");
-    let identity_rows = crate::emit::identity_rows::identity_rows(
-        &maps, &package, shared.bounds(), shared.storage(),
-    )
-        .expect("authentic record witnesses");
+    let identity_rows =
+        crate::emit::identity_rows::identity_rows(&maps, &package, &shared_bounds, &shared_storage)
+            .expect("authentic record witnesses");
     let identities = identity_rows
-        .selected(&package, shared.bounds(), shared.storage())
+        .selected(&package, &shared_bounds, &shared_storage)
         .expect("native source-record identity joins");
     let joined = identities
-        .with_source_collection_rows(&package, [converted.clone()], &mut shared)
+        .with_source_collection_rows_bounded(
+            &package,
+            [converted.clone()],
+            &shared_bounds,
+            &shared_storage,
+        )
         .expect("native map join");
     let projected = package
-        .project_exact_type(&map_row.structural_node, &joined, &mut shared)
+        .project_exact_type_bounded(
+            &map_row.structural_node,
+            &joined,
+            &shared_bounds,
+            &shared_storage,
+        )
         .expect("native bounded map and record value projection");
     assert_eq!(projected.value_type(), &*map_row.value_type);
     let ValueType::Map(map_type) = projected.value_type() else {
@@ -312,26 +341,32 @@ fn a_retained_map_never_loses_its_key_or_poisons_another_collection() {
     missing_key.key_node = None;
     let mut wrong_key = converted.clone();
     wrong_key.key_node = Some(converted.element_node.clone());
-    let conversion = ample();
+    let (conversion_bounds, conversion_storage) = ample();
     let mut misplaced_key = fsl_package_base::selected_source_collection_row_to_ir(
         supported,
-        conversion.bounds(),
-        conversion.storage(),
+        &conversion_bounds,
+        &conversion_storage,
         collection_locus(supported_index),
     )
     .expect("the unrelated sequence still converts");
     misplaced_key.key_node = Some(original_key);
     for candidate in [missing_key, wrong_key, misplaced_key] {
         let requested = candidate.structural_node.clone();
-        let mut budget = ample();
-        let result = identities.with_source_collection_rows(&package, [candidate], &mut budget);
-        let error = result.expect_err("invalid map-key association must not join");
-        assert_eq!(
-            error.code,
-            filament_contract_model::ExactTypeProjectionErrorCode::MismatchedIdentityWitness
+        let (bounds, storage) = ample();
+        let result = identities.with_source_collection_rows_bounded(
+            &package,
+            [candidate],
+            &bounds,
+            &storage,
         );
-        assert_eq!(error.requested.as_deref(), Some(&requested));
-        assert_eq!(error.stop, None, "semantic key refusal is not exhaustion");
+        let error = result.expect_err("invalid map-key association must not join");
+        assert!(matches!(
+            error,
+            filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal)
+                if refusal.code == filament_contract_model::ExactTypeProjectionErrorCode::MismatchedIdentityWitness
+                    && refusal.requested.as_deref() == Some(&requested)
+                    && refusal.stop.is_none()
+        ));
     }
     assert_eq!(map_row.key_node, converted.key_node);
     assert_eq!(map_row.value_type, converted.value_type);
@@ -381,8 +416,12 @@ fn final_row_membership_matches_the_original_filter_after_carry_and_rekey() {
         path: omitted.path.clone(),
         ordinal: omitted.ordinal + 1,
     };
-    let mut carried =
-        super::super::monitor_plan::carry_rows(&retained, &[(omitted.clone(), renamed.clone())], &bounds, &storage);
+    let mut carried = super::super::monitor_plan::carry_rows(
+        &retained,
+        &[(omitted.clone(), renamed.clone())],
+        &bounds,
+        &storage,
+    );
     let mut final_nodes = typed_nodes(&emission);
     for node in &mut final_nodes {
         if node.node_id == omitted {
@@ -457,23 +496,30 @@ fn mixed_collection_package() -> CheckedPackage {
                 bound.map(|(lower, upper)| CardinalityBound::new(lower, upper).expect("a bound")),
             )
             .expect("a leaf key"),
-         &bounds, &storage)
+            &bounds,
+            &storage,
+        )
     };
-    let collection = ValueType::collection(CollectionType::new(
-        CollectionKind::Sequence,
-        ValueType::Boolean,
-        None,
-    ), &bounds, &storage);
+    let collection = ValueType::collection(
+        CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None),
+        &bounds,
+        &storage,
+    );
     let record = CompositeDeclaration::new(
         handle,
         "R",
         CompositeShape::Record(vec![
             FieldDeclaration::new(
                 "m",
-                map(ValueType::Composite(value_handle), Some((1, 4))).expect("the generous fixture allowance admits"),
+                map(ValueType::Composite(value_handle), Some((1, 4)))
+                    .expect("the generous fixture allowance admits"),
                 Presence::Required,
             ),
-            FieldDeclaration::new("n", collection.expect("the generous fixture allowance admits"), Presence::Required),
+            FieldDeclaration::new(
+                "n",
+                collection.expect("the generous fixture allowance admits"),
+                Presence::Required,
+            ),
         ]),
     );
     let span = fsl_foundation::Span { start: 0, end: 0 };
@@ -489,8 +535,7 @@ fn mixed_collection_package() -> CheckedPackage {
         fsl_forms::Expression::boolean(true),
     )];
     declarations.package_name = "pkg".to_owned();
-    declarations.types =
-        crate::emit::tests::type_environment([value_record, record], []);
+    declarations.types = crate::emit::tests::type_environment([value_record, record], []);
     let graph = declarations
         .check(
             CheckMode::Linked,
@@ -518,7 +563,8 @@ fn fresh_signed_boundary_payloads_remain_exact_through_the_observed_equality_ada
             "1361129467683753853853498429727072845825",
         ),
     ] {
-        let copied = cold_integer_adapter_controls(&|| cold_integer_emission_with_bounds(lower, upper));
+        let copied =
+            cold_integer_adapter_controls(&|| cold_integer_emission_with_bounds(lower, upper));
         // These independent numeric oracles are constructed only after the
         // observed call; no formatting or comparison warms its input payloads.
         let expected = filament_exact::IntegerInterval::construct(
@@ -552,8 +598,9 @@ fn cold_integer_adapter_controls(emit: &dyn Fn() -> Emission) -> crate::ReadEqua
     let emission = emit();
     let package = native(&emission);
     let (bounds, storage) = crate::emit::tests::execution();
-    let expected = crate::emit::equality_reader::equality_witness(&emission, &package, &bounds, &storage)
-        .expect("independent complete materialization");
+    let expected =
+        crate::emit::equality_reader::equality_witness(&emission, &package, &bounds, &storage)
+            .expect("independent complete materialization");
     // A newly built emission holds empty lazy caches. It is built outside
     // observation and is never inspected first.
     let cold = emit();
@@ -577,10 +624,7 @@ fn cold_integer_adapter_controls(emit: &dyn Fn() -> Emission) -> crate::ReadEqua
     let mut copied = None;
     let admitted = allocation_counter::measure(|| {
         copied = Some(crate::emit::equality_reader::equality_witness(
-            &fresh,
-            &package,
-            &bounds,
-            &storage,
+            &fresh, &package, &bounds, &storage,
         ));
     });
     assert!(
@@ -596,7 +640,8 @@ fn cold_integer_adapter_controls(emit: &dyn Fn() -> Emission) -> crate::ReadEqua
 
 fn exact_integer(digits: &str) -> filament_exact::Integer {
     let (bounds, storage) = crate::emit::tests::execution();
-    filament_exact::Integer::parse_canonical(digits, &bounds, &storage).expect("canonical integer digits")
+    filament_exact::Integer::parse_canonical(digits, &bounds, &storage)
+        .expect("canonical integer digits")
 }
 
 fn cold_integer_emission() -> Emission {
@@ -796,4 +841,3 @@ fn shared_value_validity_application_uses_each_occurrence_region() {
     assert_eq!(nine_byte_regions, COUNT);
     assert_eq!(generated_regions, expression_regions);
 }
-

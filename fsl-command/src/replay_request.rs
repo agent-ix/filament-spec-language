@@ -197,10 +197,20 @@ pub fn read_corpus_declared_domain(
     result.map_err(|error: LeafFailure| error.located(pointer))
 }
 
+/// Admit one `stage_limits` entry by the names a replay request carries,
+/// refusing as `StageLimits::decode` does.
+#[implements("FSpec-FR-323-AC-8")]
+fn admit_stage_limit(setting: &str, bound: u64, pointer: &str) -> Result<(), RequestDefect> {
+    use fsl_replay_base::limits::spine_limits::StageLimitsExt as _;
+    fsl_replay::StageLimits::decode(BTreeMap::from([(setting.to_owned(), bound)]), false)
+        .map(drop)
+        .map_err(|refusal| RequestDefect::new(pointer, refusal.to_string()))
+}
+
 /// FSpec FR-336's common top-level replay request members, in the order a
 /// missing member is reported. `invocation` and `observation` are conditional
 /// on a function target and are checked after the target is decoded.
-pub const MEMBERS: [&str; 13] = [
+pub const MEMBERS: [&str; 14] = [
     "profile_selections",
     "package",
     "dependencies",
@@ -209,6 +219,7 @@ pub const MEMBERS: [&str; 13] = [
     "obligation_identity",
     "backend",
     "state_environment",
+    "evaluation_bounds",
     "stage_limits",
     "supplied_limits",
     "object_environment",
@@ -350,7 +361,7 @@ pub fn read<E>(
 /// function-only `invocation` and `observation`, and then every missing common member, in
 /// [`MEMBERS`] order.
 #[ix_trace_rs::string_edge]
-#[implements("FSpec-FR-336-AC-7", "FR-071-AC-33")]
+#[implements("FSpec-FR-336-AC-7", "FR-071-AC-33", "FR-862-AC-1")]
 fn closed_members<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Result<(), RequestDefect> {
     if names.clone().any(|name| name == "clocks") {
         return Err(RequestDefect::new(
@@ -594,7 +605,12 @@ fn optional<T, E>(
 /// Read the closed corpus request encoding into the public request carrier;
 /// package, target and semantic admission remain with the native request reader.
 #[ix_trace_rs::string_edge]
-#[implements("FR-071-AC-33", "FSpec-FR-336-AC-7", "FR-862-AC-9")]
+#[implements(
+    "FR-071-AC-33",
+    "FSpec-FR-336-AC-7",
+    "FR-862-AC-2",
+    "FR-862-AC-9"
+)]
 fn decode<E>(
     value: &Value,
     mut provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
@@ -677,12 +693,10 @@ fn decode<E>(
     for (setting, bound) in object(&value["stage_limits"], "/stage_limits")? {
         let pointer = format!("/stage_limits/{setting}");
         let bound = unsigned(bound, &pointer)?;
-        fsl_replay::StageLimits::default()
-            .with_named(setting, bound)
-            .map_err(|error| RequestDefect::new(&pointer, error.to_string()))?;
+        admit_stage_limit(setting, bound, &pointer)?;
         stage_limits.insert(setting.clone(), bound);
     }
-    let value_limits = fsl_replay_base::limits::default_value_limits();
+    let value_limits = evaluation_bounds(&value["evaluation_bounds"])?;
     let supplied_limits = optional(&value["supplied_limits"], |value| {
         let parsed = object(value, "/supplied_limits")?
             .iter()
@@ -840,6 +854,21 @@ fn decode<E>(
         byte_provision,
         documents,
     })
+}
+
+#[implements("FR-862-AC-1")]
+fn evaluation_bounds(value: &Value) -> Result<filament_exact::ValueLimits, RequestDefect> {
+    let mut limits = fsl_replay_base::limits::default_value_limits();
+    for (setting_name, bound) in object(value, "/evaluation_bounds")? {
+        let pointer = format!("/evaluation_bounds/{setting_name}");
+        let setting = fsl_foundation::Setting::from_name(setting_name)
+            .filter(|setting| fsl_foundation::VALUE_SETTINGS.contains(setting))
+            .ok_or_else(|| RequestDefect::new(&pointer, "unknown evaluation bound"))?;
+        let bound = unsigned(bound, &pointer)?;
+        *fsl_foundation::value_limit_field(&mut limits, setting)
+            .expect("the setting is a value bound") = bound;
+    }
+    Ok(limits)
 }
 
 #[ix_trace_rs::string_edge]
@@ -1590,7 +1619,7 @@ fn witness_leaf(
 
 #[cfg(test)]
 mod tests {
-    use super::{closed_members, invocation_ref, MEMBERS};
+    use super::{admit_stage_limit, closed_members, evaluation_bounds, invocation_ref, MEMBERS};
     use ix_trace_rs::trace;
 
     fn exact_integer_text(value: &filament_exact::Integer) -> String {
@@ -1617,6 +1646,50 @@ mod tests {
             "missing members /profile_selections, /byte_provision at \"/profile_selections\""
         );
         assert!(closed_members(MEMBERS.iter().copied()).is_ok());
+    }
+
+    #[trace("FR-862-AC-1")]
+    #[test]
+    fn evaluation_bounds_are_captured_from_the_request() {
+        use fsl_foundation::{value_limit_field, Setting};
+        use serde_json::json;
+
+        let mut limits = evaluation_bounds(&json!({
+            "value.integer_bits": "37",
+            "value.text_scalars": "41"
+        }))
+        .expect("the authored evaluation bounds are valid");
+        assert_eq!(
+            *value_limit_field(&mut limits, Setting::ValueIntegerBits)
+                .expect("integer bits are a value setting"),
+            37
+        );
+        assert_eq!(
+            *value_limit_field(&mut limits, Setting::ValueTextScalars)
+                .expect("text scalars are a value setting"),
+            41
+        );
+        assert!(evaluation_bounds(&json!({"search.max_states": 2})).is_err());
+    }
+
+    /// FSpec FR-323-AC-8 (negative): the owner storage settings and the
+    /// projected-node admission are no replay `stage_limits` entry.
+    #[trace("FSpec-FR-323-AC-8", "FR-255-AC-24")]
+    #[test]
+    fn storage_and_projection_settings_are_no_replay_stage_limit() {
+        for setting in fsl_replay_base::limits::spine_limits::REPLAY_REQUEST_REFUSED {
+            let name = setting.name();
+            let pointer = format!("/stage_limits/{name}");
+            let defect = admit_stage_limit(name, 1, &pointer).unwrap_err();
+            assert_eq!(defect.pointer(), pointer);
+            assert_eq!(
+                defect.to_string(),
+                format!(
+                    "invalid_runtime_input/unknown-member: `{name}` is not a stage limit a request carries at \"{pointer}\""
+                )
+            );
+        }
+        assert!(admit_stage_limit("s1.tokens", 1, "/stage_limits/s1.tokens").is_ok());
     }
 
     #[trace("FR-071-AC-33")]

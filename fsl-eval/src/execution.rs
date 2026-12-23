@@ -231,13 +231,13 @@ impl BackendCoverage {
 }
 
 /// FR-294: the translation work and generated code size one `prepare` may
-/// use, the FR-255 settings `prepare.compile_work_units` and
+/// use, the FR-255 settings `prepare.compile_steps` and
 /// `prepare.code_bytes`. Each bound is used as given, including zero. The
-/// interpreter translates nothing and charges neither.
+/// interpreter translates nothing and retains no generated code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PrepareLimits {
-    /// Compile work units one `prepare` may charge.
-    pub compile_work_units: u64,
+    /// Checked node visits one `prepare` may perform.
+    pub compile_steps: u64,
     /// Generated code bytes one `prepare` may keep.
     pub code_bytes: u64,
 }
@@ -245,7 +245,7 @@ pub struct PrepareLimits {
 impl PrepareLimits {
     /// The published defaults (FR-294).
     pub const DEFAULT: Self = Self {
-        compile_work_units: 16_777_216,
+        compile_steps: 16_777_216,
         code_bytes: 67_108_864,
     };
 }
@@ -259,14 +259,14 @@ impl Default for PrepareLimits {
 impl SettingLimits for PrepareLimits {
     fn bounds(&self) -> Vec<(Setting, u64)> {
         vec![
-            (Setting::PrepareCompileWorkUnits, self.compile_work_units),
+            (Setting::PrepareCompileSteps, self.compile_steps),
             (Setting::PrepareCodeBytes, self.code_bytes),
         ]
     }
 
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         match setting {
-            Setting::PrepareCompileWorkUnits => self.compile_work_units = bound,
+            Setting::PrepareCompileSteps => self.compile_steps = bound,
             Setting::PrepareCodeBytes => self.code_bytes = bound,
             _ => return false,
         }
@@ -436,6 +436,7 @@ pub trait PreparedEntries {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &CallLimits,
         ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure>;
@@ -555,53 +556,53 @@ impl<'a> SuppliedBackends<'a> {
     }
 }
 
-/// The charges of one `prepare` (FR-294 "Prepare charges"). A backend
-/// charges one work unit before it translates each checked node and the byte
-/// length of each block before it keeps it; each charge polls the handle.
+/// The compile visits and code bytes of one `prepare` (FR-294). A backend
+/// admits each checked node before translating it and the byte length of each
+/// block before retaining it. Both admissions poll cancellation.
 #[derive(Debug)]
-pub struct PrepareMeter<'a> {
+pub struct PrepareSteps<'a> {
     limits: &'a PrepareLimits,
     cancel: &'a Cancel,
-    work: u64,
+    nodes: u64,
     bytes: u64,
 }
 
-impl<'a> PrepareMeter<'a> {
-    /// A meter with nothing charged.
+impl<'a> PrepareSteps<'a> {
+    /// A preparation with no visits or retained code bytes yet.
     #[must_use]
     pub const fn new(limits: &'a PrepareLimits, cancel: &'a Cancel) -> Self {
         Self {
             limits,
             cancel,
-            work: 0,
+            nodes: 0,
             bytes: 0,
         }
     }
 
-    /// Charge one compile work unit.
+    /// Admit one checked node for translation.
     ///
     /// # Errors
     /// [`PrepareFailure::Cancelled`] for a cancelled handle, else
-    /// [`PrepareFailure::Limit`] naming the counter the charge would reach.
-    pub fn charge_node(&mut self) -> Result<(), PrepareFailure> {
+    /// [`PrepareFailure::Limit`] naming the compile step bound.
+    pub fn visit_node(&mut self) -> Result<(), PrepareFailure> {
         self.poll()?;
-        let reached = u128::from(self.work) + 1;
-        if reached > u128::from(self.limits.compile_work_units) {
+        let reached = u128::from(self.nodes) + 1;
+        if reached > u128::from(self.limits.compile_steps) {
             return Err(PrepareFailure::Limit(LimitExceeded::new(
-                Setting::PrepareCompileWorkUnits,
-                self.limits.compile_work_units,
+                Setting::PrepareCompileSteps,
+                self.limits.compile_steps,
                 reached,
             )));
         }
-        self.work += 1;
+        self.nodes += 1;
         Ok(())
     }
 
-    /// Charge `length` generated-code bytes.
+    /// Admit a generated code block of `length` bytes.
     ///
     /// # Errors
-    /// As [`Self::charge_node`], for `prepare.code_bytes`.
-    pub fn charge_block(&mut self, length: u64) -> Result<(), PrepareFailure> {
+    /// As [`Self::visit_node`], for `prepare.code_bytes`.
+    pub fn visit_block(&mut self, length: u64) -> Result<(), PrepareFailure> {
         self.poll()?;
         let reached = u128::from(self.bytes) + u128::from(length);
         if reached > u128::from(self.limits.code_bytes) {
@@ -692,13 +693,22 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &CallLimits,
         ctx: &mut EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         if let Some(cause) = cancel.cause() {
             return Err(CallFailure::Cancelled(cause));
         }
-        let evaluated = self.package.evaluate_clause(clause, input, ctx);
+        let evaluated = crate::value::evaluate_source_clause_with_observation(
+            self.package,
+            clause,
+            input,
+            None,
+            limits.session,
+            ctx,
+            None,
+        );
         if let Some(cause) = cancel.tripped() {
             return Err(CallFailure::Cancelled(cause));
         }
@@ -888,7 +898,15 @@ pub fn execute(
             run,
             cancel,
         }),
-        ExecuteSelection::Clause { clause, input } => prepared.evaluate(clause, input, ctx, cancel),
+        ExecuteSelection::Clause { clause, input } => prepared.evaluate(
+            clause,
+            input,
+            &CallLimits {
+                session: limits.session,
+            },
+            ctx,
+            cancel,
+        ),
         ExecuteSelection::Expression {
             expression,
             arguments,
@@ -918,7 +936,7 @@ fn call_failure(failure: PrepareFailure) -> CallFailure {
     match failure {
         PrepareFailure::Limit(limit) => {
             let setting = match limit.setting() {
-                Setting::PrepareCompileWorkUnits => PrepareSetting::CompileWorkUnits,
+                Setting::PrepareCompileSteps => PrepareSetting::CompileWorkUnits,
                 Setting::PrepareCodeBytes => PrepareSetting::CodeBytes,
                 _ => {
                     return CallFailure::Fault(InternalFault::new(

@@ -14,6 +14,29 @@ use fsl_semantics::model::intake::admit_units;
 use fsl_semantics::model::key::object_type_node_key;
 use ix_trace_rs::trace;
 
+struct StorageStopNegotiation;
+
+impl fsl_analyze::analyze::document::Negotiate for StorageStopNegotiation {
+    fn negotiate(
+        &mut self,
+        _item: &fsl_analyze::analyze::ClaimItem,
+        _candidates: &fsl_route::CandidateOutcome,
+        _bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
+        Err(storage
+            .reserve(1)
+            .expect_err("the caller's storage budget is zero"))
+    }
+}
+
 pub(super) fn declarations(sources: [&str; 2], documents: &[&[u8]]) -> PackageDeclarations {
     let context = fsl_cst::ParserContext::new();
     let fixture = FixtureContext::new();
@@ -75,7 +98,7 @@ pub(super) fn declarations(sources: [&str; 2], documents: &[&[u8]]) -> PackageDe
     .with_unwritten_timed_members()
 }
 
-#[trace("FR-230-AC-74", "FSpec-FR-415-AC-30")]
+#[trace("FR-230-AC-74", "FSpec-FR-415-AC-30", "FR-281-AC-28")]
 #[test]
 fn time_owner_uses_the_declaring_units_package_for_a_repeated_alias() {
     let other = "test/secondary";
@@ -297,12 +320,12 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             &limits,
             &mut fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
         );
-        let settled = settle_run(
+        let settled = crate::analyze_cli_support::settle_run_for_test(
             AnalyzeRun {
                 source_observation: None,
                 package,
                 binding: binding.clone(),
-                provision,
+                provision: provision.clone(),
                 items,
                 engines: &engines,
                 limits,
@@ -310,7 +333,7 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
                 invocation: None,
                 selections: &selections,
             },
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
         )
         .expect("the named source item settles");
@@ -330,6 +353,119 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             assert_eq!(item["counterexample"]["kind"], "time-lock", "{item}");
             assert_eq!(item["replay"]["reproduced"], true, "{item}");
         }
+
+        let fresh_items = || {
+            resolve_items(
+                package,
+                &SubjectSelection::default(),
+                Some(&selections),
+                &registry,
+                &units,
+                &binding,
+                &limits,
+                &mut fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
+            )
+        };
+        let cancelled = Cancel::new();
+        let cancel_root = limits.route_root(&cancelled);
+        let mut cancel_owner = cancel_root.exec();
+        cancelled.cancel(filament_exact::CancelCause::Requested);
+        let cancelled_result = fsl_analyze::analyze::document::settle_run(
+            AnalyzeRun {
+                source_observation: None,
+                package,
+                binding: binding.clone(),
+                provision: provision.clone(),
+                items: fresh_items(),
+                engines: &engines,
+                limits,
+                certification: Default::default(),
+                invocation: None,
+                selections: &selections,
+            },
+            &mut crate::analyze_cli_support::Fr290,
+            &mut cancel_owner,
+        );
+        assert!(
+            match cancelled_result {
+                Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped {
+                    stop:
+                        filament_exact::Stop::Cancelled {
+                            cause: filament_exact::CancelCause::Requested,
+                        },
+                    record,
+                }) => record.cause == fsl_foundation::stop_record::StopCause::Cancelled,
+                Ok(settled) => settled.records.iter().any(|record| {
+                    matches!(
+                        record.value(),
+                        fsl_replay::TerminalValue::Incomplete(
+                            fsl_replay::IncompleteCause::Cancelled { .. }
+                        )
+                    )
+                }),
+                Err(_) => false,
+            },
+            "settlement observes cancellation on the caller's context"
+        );
+
+        let storage_cancel = Cancel::new();
+        let storage_bounds = fsl_replay_spine::route::route_bounds(limits.value, &storage_cancel);
+        let mut storage_owner = fsl_replay_spine::route::route_ctx(
+            &storage_bounds,
+            filament_eval::StorageLimits {
+                builder_bytes: 0,
+                pending_bytes: 0,
+            },
+        );
+        let storage_result = fsl_analyze::analyze::document::settle_run(
+            AnalyzeRun {
+                source_observation: None,
+                package,
+                binding: binding.clone(),
+                provision,
+                items: fresh_items(),
+                engines: &engines,
+                limits,
+                certification: Default::default(),
+                invocation: None,
+                selections: &selections,
+            },
+            &mut StorageStopNegotiation,
+            &mut storage_owner,
+        );
+        assert!(
+            match storage_result {
+                Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped {
+                    stop:
+                        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+                            class: filament_exact::StorageClass::Builder,
+                            ..
+                        }),
+                    record,
+                }) => {
+                    record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                        && record.setting == Some("storage.builder_bytes")
+                        && record.bound == Some(0)
+                }
+                Ok(settled) => {
+                    let values: Vec<_> = settled
+                        .records
+                        .iter()
+                        .map(|record| record.value())
+                        .collect();
+                    values.iter().any(|value| {
+                        matches!(
+                            value,
+                            fsl_replay::TerminalValue::Incomplete(
+                                fsl_replay::IncompleteCause::Stopped { stop }
+                            ) if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                        )
+                    })
+                }
+                Err(_) => false,
+            },
+            "settlement observes storage exhaustion on the caller's context"
+        );
         let provided = fsl_package::provide_package(package, &[], limits.subject.emit, &cancel)
             .expect("the original source compiler provides its package");
         let AnalysisEmission::Complete(emission) = provided.emission else {
@@ -340,10 +476,12 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             .expect("strict reader admits both timed roots");
         let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
         let (_, witness_storage) = limits.read.execution_resources(witness_bounds.cancel());
-        let identities = fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
-            .expect("original identity witnesses");
-        let equality = fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
-            .expect("original equality witnesses");
+        let identities =
+            fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
+                .expect("original identity witnesses");
+        let equality =
+            fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
+                .expect("original equality witnesses");
         let bare = BarePackage::new(&admitted)
             .with_canonical_bytes(bytes)
             .with_supply(
@@ -381,7 +519,7 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
                 invocation: None,
                 source_observation: None,
             },
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             &cancel,
         )
         .expect("the named package item settles from its bytes and witnesses");

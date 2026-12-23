@@ -24,7 +24,7 @@ use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::DependencyInput;
 use fsl_replay_base::test_support::prelude::*;
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
+use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationSteps};
 use fsl_semantics::model::domain_package::{DomainPackageRecord, PortDirection};
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::systems::{
@@ -233,7 +233,7 @@ fn architecture_fixture_binds_references_through_spine_i2() {
         (1, Some(1))
     );
     let selected_domain = selected_package.clone();
-    let mut meter = NormalizationMeter::new(ModelNormalizationLimits::default());
+    let mut meter = NormalizationSteps::new(ModelNormalizationLimits::default());
     let systems = classify(&selected_domain, &mut meter).expect("selected systems classify");
     assert_eq!(
         check_connection(

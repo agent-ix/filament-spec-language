@@ -353,18 +353,24 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
             package_budget.0.storage(),
         )
         .expect("admitted original package supply");
-    let input = PackageModelInput::of_bounded(
-        &bare,
-        documents.packages(),
-        source.model.simulation.limits.normalization,
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("package model input");
+    let package_input = || {
+        PackageModelInput::of_bounded(
+            &bare,
+            documents.packages(),
+            source.model.simulation.limits.normalization,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("package model input")
+    };
+    // The invocation's native-join allowance is bound on the package owner
+    // itself, as the production routes do, so the recording's original
+    // preparation budget is the one the caller supplied.
+    let bound_input =
+        package_input().with_reference_budget(Arc::clone(&package_budget.0), package_budget.1);
+    let input = package_input();
     let mut package = documents.subject(compiled.checked(), protocol);
-    package.model.simulation.input = input
-        .input()
-        .with_reference_budget(Arc::clone(&package_budget.0), package_budget.1);
+    package.model.simulation.input = bound_input.input();
     package.memory = ResolvedMemory::resolve_package(
         &bare
             .protocol_execution_named(protocol)

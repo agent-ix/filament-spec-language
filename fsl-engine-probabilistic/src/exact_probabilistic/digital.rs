@@ -1561,27 +1561,6 @@ impl<'c> FormValues<'c> for Copying<'_, '_> {
     }
 }
 
-/// A form read for its shape alone: it copies no value and reads no plan, so
-/// a claim that needs either is no window formula.
-struct ShapeOnly;
-
-impl<'c> FormValues<'c> for ShapeOnly {
-    fn window(&self, _: WindowParts<'c>) -> Result<WindowForm<'c>, ProductRefusal> {
-        Err(fault("a-shape-read-copies-no-window"))
-    }
-
-    fn copy(&self, _: &Rational) -> Result<Q, ProductRefusal> {
-        Err(fault("a-shape-read-copies-no-constant"))
-    }
-
-    fn reads(
-        &self,
-        _: fsl_semantics::source::ClaimRef<'c>,
-    ) -> Result<Vec<(UndefinedRead, &'c CheckedPredicate)>, ReadsRefusal> {
-        Err(ReadsRefusal::Shape)
-    }
-}
-
 impl<'c> Form<'c> {
     #[implements("FR-204-AC-21")]
     #[implements("FR-498-AC-3")]
@@ -2422,11 +2401,100 @@ pub(super) fn residual_formula(
 
 /// Whether the claim is a window form, read by FR-196's window monitor.
 pub(super) fn bounded_window_form(claim: fsl_semantics::source::ClaimRef<'_>) -> bool {
-    // A time-window measure is no window formula, so no value is copied.
-    matches!(
-        Form::read(claim, &ShapeOnly),
-        Ok(Form::WindowFormula { .. })
-    )
+    let ProbForm::Probability {
+        event: Event::Formula { formula, .. },
+        ..
+    } = claim.form()
+    else {
+        return false;
+    };
+    let checked = formula.formula();
+    let nodes = checked.nodes();
+    let Some(root) = nodes.get(checked.root().index()) else {
+        return false;
+    };
+    let plain = |interval: &filament_semantic_value::bound::TimedInterval| {
+        interval.lower().numerator().is_zero()
+            && interval.lower_closed()
+            && interval.upper_closed()
+            && interval.upper().is_some()
+    };
+    let root_is_deadline = match root {
+        FormulaNode::Unary {
+            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+            interval: Some(CheckedInterval::Timed(interval)),
+            operand,
+        } if plain(interval) => matches!(nodes.get(operand.index()), Some(FormulaNode::Holds)),
+        FormulaNode::Binary {
+            operator: BinaryTemporal::Until,
+            interval: Some(CheckedInterval::Timed(interval)),
+            left,
+            right,
+        } if plain(interval) => {
+            matches!(nodes.get(left.index()), Some(FormulaNode::Holds))
+                && matches!(nodes.get(right.index()), Some(FormulaNode::Holds))
+        }
+        _ => false,
+    };
+    if root_is_deadline {
+        return false;
+    }
+    let root_is_window = matches!(
+        root,
+        FormulaNode::And(..)
+            | FormulaNode::Or(..)
+            | FormulaNode::Not(..)
+            | FormulaNode::Implies(..)
+            | FormulaNode::Unary {
+                operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                interval: Some(CheckedInterval::Timed(_)),
+                ..
+            }
+            | FormulaNode::Binary {
+                operator: BinaryTemporal::Until | BinaryTemporal::Release,
+                interval: Some(CheckedInterval::Timed(_)),
+                ..
+            }
+    );
+    if !root_is_window {
+        return false;
+    }
+
+    // Validate only the supported operator shape. Building `WindowShape`
+    // copies interval endpoints into `Bounds`, which is unnecessary for this
+    // classifier and can fail on the deliberate no-copy path.
+    let mut pending = vec![checked.root().index()];
+    while let Some(at) = pending.pop() {
+        let Some(node) = nodes.get(at) else {
+            return false;
+        };
+        match node {
+            FormulaNode::Constant(_) => {}
+            FormulaNode::Holds if formula.condition(at).is_some() => {}
+            FormulaNode::Holds | FormulaNode::Aggregate => return false,
+            FormulaNode::Not(inner) => pending.push(inner.index()),
+            FormulaNode::And(left, right)
+            | FormulaNode::Or(left, right)
+            | FormulaNode::Implies(left, right) => {
+                pending.extend([left.index(), right.index()]);
+            }
+            FormulaNode::Unary {
+                operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                interval: Some(CheckedInterval::Timed(interval)),
+                operand,
+            } if interval.upper().is_some() => pending.push(operand.index()),
+            FormulaNode::Binary {
+                operator: BinaryTemporal::Until | BinaryTemporal::Release,
+                interval: Some(CheckedInterval::Timed(interval)),
+                left,
+                right,
+            } if interval.upper().is_some() => {
+                pending.extend([left.index(), right.index()]);
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 #[implements("FR-877-AC-7", "FR-877-AC-14", "FR-877-AC-15")]

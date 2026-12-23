@@ -105,6 +105,13 @@ pub fn replay_realizability_counterexample(
     if stated_key != key {
         return Ok(Err(RealizabilityDisagreement::KeyMismatch));
     }
+    if matches!(
+        counterexample,
+        RealizabilityCounterexample::EnvironmentDefeat { defeats_per_branch, .. }
+            if defeats_per_branch.is_empty()
+    ) {
+        return Ok(Err(RealizabilityDisagreement::NotTheStatedViolation));
+    }
     let Some(expected_record) = root.record(obligation, position).ok() else {
         return Ok(Err(RealizabilityDisagreement::RecordMismatch));
     };

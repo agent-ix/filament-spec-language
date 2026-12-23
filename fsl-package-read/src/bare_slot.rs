@@ -8,7 +8,7 @@
 //! (FR-383's layout), the `protocol_locations` rows and the binder nodes of
 //! the root's dependency closure (FR-390 "Selection and supply admission",
 //! rule 3). Nothing here names a `CheckedPackage`, a `CheckedBody` or a
-//! source graph, and nothing takes a `Meter`.
+//! source graph.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -792,21 +792,26 @@ impl<'p> BarePackage<'p> {
                 SlotSelectionFailure::MalformedNode(anchor_key.clone()).into(),
             )
         };
-        let selected_work_limit = supply
-            .identities
-            .source_operation_validation_work_limit(package)
-            .map_err(stopped)?;
-        bounds.poll().map_err(stopped)?;
         let selected = supply
             .identities
-            .selected_source_operations(package, selected_work_limit);
+            .selected_source_operations(package, bounds, storage);
         bounds.poll().map_err(stopped)?;
-        let selected = selected.map_err(|_| malformed())?;
-        // The callable read is a finite walk of the admitted package; the caller
-        // holds no work counter to cap it with (S1).
-        let read = package.source_operation_callable(&selected, anchor, u64::MAX);
+        let selected = selected.map_err(|error| match error {
+            filament_contract_model::SelectedSourceOperationBoundedError::Refused(_) => malformed(),
+            filament_contract_model::SelectedSourceOperationBoundedError::Stopped(stop) => {
+                stopped(stop)
+            }
+        })?;
+        let read = package.source_operation_callable_bounded(&selected, anchor, bounds, storage);
         bounds.poll().map_err(stopped)?;
-        let read = read.map_err(|_| malformed())?;
+        let read = read.map_err(|error| match error {
+            filament_contract_model::CheckedSourceOperationCallableBoundedError::Refused(_) => {
+                malformed()
+            }
+            filament_contract_model::CheckedSourceOperationCallableBoundedError::Stopped(stop) => {
+                stopped(stop)
+            }
+        })?;
         let Some(callable) = read.callable() else {
             return Err(SlotSelectionFailure::MalformedNode(anchor_key.clone()).into());
         };
@@ -1796,7 +1801,7 @@ impl<'p> BarePackage<'p> {
         if !world.belongs_to(self) {
             return Err(invalid());
         }
-        preparation.work(1).map_err(InputPreparationFailure::from)?;
+        preparation.poll().map_err(InputPreparationFailure::from)?;
         let graph = self.package().resolved_graph();
         let graph = crate::wire_id::WireGraph::try_with_operand_rows_native(
             graph.nodes.iter().map(|node| &node.node_id),
@@ -1808,7 +1813,7 @@ impl<'p> BarePackage<'p> {
             .try_key_native(&function.node, preparation)
             .map_err(InputPreparationFailure::from)?;
         preparation
-            .work(declaration.origin().role().as_str().len() as u128)
+            .poll()
             .map_err(InputPreparationFailure::from)?;
         if !crate::wire_id::compare_node_keys_native(declaration.node(), &key, preparation)
             .map_err(InputPreparationFailure::from)?

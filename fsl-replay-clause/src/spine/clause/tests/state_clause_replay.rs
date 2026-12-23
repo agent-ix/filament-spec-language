@@ -34,7 +34,15 @@ fn replay_state_clause(
 ) -> Result<StateClauseReplayResult, ReplayRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let fixture = FixtureContext::new();
-    crate::replay_state_clause(wire, &packages, envelope, limits, fixture.bounds().cancel())
+    crate::replay_state_clause(
+        wire,
+        &packages,
+        envelope,
+        limits,
+        fixture.bounds(),
+        fixture.storage(),
+        fixture.bounds().cancel(),
+    )
 }
 fn derive_state_clause_witness(
     wire: ReplayRequestWire,
@@ -43,7 +51,15 @@ fn derive_state_clause_witness(
 ) -> Result<Option<fsl_replay_base::result::SeparatingWitnessRecord>, crate::spine::clause::DerivationRefusal> {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     let fixture = FixtureContext::new();
-    crate::derive_state_clause_witness(wire, &packages, envelope, limits, fixture.bounds().cancel())
+    crate::derive_state_clause_witness(
+        &wire,
+        &packages,
+        envelope,
+        limits,
+        fixture.bounds(),
+        fixture.storage(),
+        fixture.bounds().cancel(),
+    )
 }
 
 fn name(text: &str) -> Identifier {
@@ -513,6 +529,29 @@ fn an_input_arm_envelope_reproduces_without_a_witness() {
     assert_eq!(result.clause_node().clone(), node);
     assert_eq!(result.occurrence_key(), &occurrence);
     assert_eq!(result.documents(), &read[..]);
+}
+
+/// FR-122-AC-1: a state-clause envelope yields its owned FR-072 result when consumed.
+#[trace("TC-517", "FR-122-AC-1")]
+#[test]
+fn a_state_clause_result_can_be_consumed_for_its_owned_replay_result() {
+    let result = replay(case_with_comparison_witness(
+        config_version_unit(),
+        "VersionUnchanged",
+        changed_version(),
+        witness_source(),
+    ))
+    .expect("the replay settles");
+    assert!(matches!(result.result(), ReplayResult::Witness(_)));
+
+    let ReplayResult::Witness(arm) = result.into_result() else {
+        panic!("expected the consumed witness result");
+    };
+    assert_eq!(
+        arm.settlement(),
+        WitnessSettlement::ReproducedWithEvaluatedWitness
+    );
+    assert_eq!(arm.category(), Category::Violation);
 }
 
 /// TC-517 step 1 (FR-122-AC-1): `ParentOrder` over violating-parent's

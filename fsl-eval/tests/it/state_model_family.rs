@@ -28,7 +28,7 @@ use fsl_semantics::model::intake::SelectedModel;
 use fsl_semantics::model::normalize::EffectiveView;
 use fsl_semantics::model::observation::{AdmittedObservations, DocumentRef};
 use fsl_semantics::model::population::{
-    admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
+    admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits, PopulationDocument,
     PopulationMember,
 };
 use ix_trace_rs::trace;
@@ -416,7 +416,7 @@ pub(super) fn no_std_absent_state_model_lookup() -> Result<(), CallFailure> {
         &key(POPULATION),
         GeneralizationClosure::Closed,
         Some(3),
-        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &mut AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     ) {
@@ -511,7 +511,7 @@ fn source_lookup_function_carries_model_refusal_and_present_control_completes() 
         &key(POPULATION),
         GeneralizationClosure::Closed,
         Some(3),
-        &mut AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED),
+        &mut AdmissionSteps::new(PopulationAdmissionLimits::UNLIMITED),
         &route::bounds(),
         &route::builder(route::STORAGE_BYTES),
     ) {
@@ -611,6 +611,61 @@ fn source_state_clause_retains_false_selected_precondition_as_model_undefined() 
             assert_eq!(cause.undefined_record().fields["operation"], "ready");
         }
     }
+}
+
+/// FR-107-AC-23 / NFR-130-AC-3: request-scoped clause evaluation carries the
+/// caller's live-occurrence limit into nested applications.
+#[trace("FR-107-AC-23", "NFR-130-AC-3")]
+#[test]
+fn execute_clause_uses_the_callers_live_occurrence_limit() {
+    let (graph, view) = graph("pre F using v on M::A::ready { self.ready() }", true);
+    let observations = observations(&graph, &view);
+    let package = CheckedPackage::link(graph);
+    let request = ExecuteRequest {
+        selection: ExecuteSelection::Clause {
+            clause: QualifiedName::unqualified(
+                "F",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("clause name"),
+            input: observations,
+        },
+        backend: ExecutionBackendChoice::Interpreter,
+    };
+    let limits = ExecuteLimits {
+        prepare: fsl_eval::execution::PrepareLimits::default(),
+        session: SessionLimits {
+            live_occurrences: 0,
+            held: 0,
+            held_frames: 0,
+        },
+    };
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        route::bounds(),
+        route::builder(route::STORAGE_BYTES),
+    )
+    .expect("supplied run initializes");
+    let evaluated = fsl_eval::execution::execute(
+        &package,
+        &request,
+        &SuppliedBackends::default(),
+        &limits,
+        &mut route::root(&route::bounds()),
+        &mut run,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the clause reaches the evaluator")
+    .evaluation;
+    assert!(matches!(
+        evaluated.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::LiveOccurrences,
+            bound: 0,
+            ..
+        }))
+    ));
 }
 
 /// FR-107-AC-19/-20: the first precondition that is not `Completed(true)`,

@@ -94,7 +94,7 @@ fn checked_package(source_text: &str) -> CheckedPackage {
             source_bytes: 1 << 28,
             tokens: 2_000_000,
             nodes: 2_000_000,
-            work_units: 1 << 30,
+            steps: 1 << 30,
             diagnostics: 100,
         },
     )
@@ -293,7 +293,8 @@ fn i2_reads_one_thousand_enum_declarations_at_its_counted_boundaries() {
 #[test]
 fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
     let package = checked_package(&flat_source());
-    let emit = EmitLimits::new(1 << 32);
+    let mut emit = EmitLimits::new(1 << 32);
+    emit.use_location_storage = 1 << 32;
     let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::new(emit))
         .expect("the package emits");
     let package_bytes = emission.package().bytes();
@@ -310,7 +311,8 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
     .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
-    let mut limits = V2ReadLimits::bounded(1 << 24).with_work(1 << 24);
+    let mut limits = V2ReadLimits::bounded(1 << 28).with_work(1 << 24);
+    limits.read_storage_bytes = 1 << 28;
     limits.artifact_bytes = package_bytes.len();
     limits.nodes = node_count as u64;
     let read =
@@ -348,7 +350,11 @@ fn extends_chain_rows(
     )
     .expect("the identity rows join the admitted package");
     identity_rows
-        .selected_source_objects(read.admitted())
+        .selected_source_objects(
+            read.admitted(),
+            &fsl_replay_base::test_support::fixture_bounds(),
+            &fsl_replay_base::test_support::fixture_storage(),
+        )
         .expect("the source-object rows match the admitted nodes");
     assert_eq!(identity_rows.source_objects().len(), LINK_TYPES);
     let objects: std::collections::BTreeMap<&str, _> = identity_rows
@@ -511,7 +517,8 @@ fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
 #[test]
 fn i2_reads_one_hundred_thousand_ordered_values_at_exact_byte_and_node_bounds() {
     let package = checked_package(&sequence_source());
-    let emit = EmitLimits::new(1 << 32);
+    let mut emit = EmitLimits::new(1 << 32);
+    emit.use_location_storage = 1 << 32;
     let emission = fsl_package::emit(&package, &fsl_package::EmitRequest::new(emit))
         .expect("the package emits");
     let bytes = emission.package().bytes();

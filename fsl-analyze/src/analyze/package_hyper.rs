@@ -9,13 +9,13 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::CheckedStepMatch;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     CheckedHyperLetters, ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
     PackageModelInput,
 };
-use fsl_eval::context::EvalContext;
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_route::Mode;
@@ -100,7 +100,7 @@ impl<'a> PackageHyperSubject<'a> {
             let form = &self.form;
             let limits = self.limits;
             let simulation = ModelSimulationRequest {
-                input: self.input.clone(),
+                input: self.input.clone().with_session_limits(limits.evaluation),
                 packages: self.binding.packages,
                 snapshots: self.binding.snapshots,
                 initial: self.binding.initial.clone(),
@@ -401,6 +401,11 @@ impl<'a> PackageHyperSubject<'a> {
             Ok(run) => run,
             Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
         };
+        match super::hyper_route::preflight_run_end(run.run_end) {
+            Ok(Some(cause)) => return Ok(EngineReport::Refused(Refusal::Incomplete(cause))),
+            Ok(None) => {}
+            Err(()) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+        }
         let proof_bounds = match form
             .proof_bounds
             .iter()

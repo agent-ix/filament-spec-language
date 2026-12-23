@@ -251,11 +251,11 @@ impl ReaderProvision for PreparationCaller<'_> {
     }
     #[implements("FR-226-AC-13")]
     fn permit_allocation(&self, _requested: usize) -> Result<(), AdmissionStopped> {
-        self.admitted(|preparation| Ok(preparation.work(0).map_err(WireGraphPreparationError::from)?))
+        self.admitted(|preparation| Ok(preparation.poll().map_err(WireGraphPreparationError::from)?))
     }
     #[implements("FR-226-AC-13")]
     fn work(&self, _units: usize) -> Result<(), AdmissionStopped> {
-        self.admitted(|preparation| Ok(preparation.work(0).map_err(WireGraphPreparationError::from)?))
+        self.admitted(|preparation| Ok(preparation.poll().map_err(WireGraphPreparationError::from)?))
     }
     #[implements("FR-226-AC-13")]
     fn storage(&self, bytes: usize) -> Result<(), AdmissionStopped> {
@@ -291,7 +291,11 @@ impl ReaderProvision for PreparationCaller<'_> {
         index: &super::super::WireIndex<'_>,
         root: &CheckedNodeId,
     ) -> Result<Option<crate::equality_file::EqualityWitnessRefusal>, AdmissionStopped> {
-        self.admitted(|preparation| Ok(index.equality_refusal_with(root, preparation)?))
+        self.admitted(|preparation| {
+            let bounds = preparation.bounds();
+            let storage = preparation.storage_owner();
+            Ok(index.equality_refusal_with(root, preparation, bounds, storage)?)
+        })
     }
     #[implements("FR-226-AC-13")]
     fn integer_u64(
@@ -676,30 +680,30 @@ pub(super) fn references_with<'a>(
     preparation: &mut InputPreparation<'_>,
 ) -> Result<Vec<&'a CheckedNodeId>, WireGraphPreparationError> {
     let mut references = Vec::new();
-        crate::wire_id::visit_node_references_with(term, preparation, &mut |id, preparation| {
-            preparation.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
-            references.try_reserve_exact(1).map_err(|_| {
-                Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                    requested: filament_exact::Needed::Exact(
-                        std::mem::size_of::<&CheckedNodeId>() as u64,
-                    ),
-                })
-            })?;
-            references.push(id);
-            Ok(())
-        })
-        .map_err(|original| match original {
-            filament_contract_model::CheckedReferenceTraversalError::Budget(stop) => {
-                WireGraphPreparationError::from(stop)
-            }
-            filament_contract_model::CheckedReferenceTraversalError::Allocation {
-                requested,
-            } => WireGraphPreparationError::References(
-                filament_contract_model::CheckedReferenceTraversalError::Allocation {
-                    requested,
-                },
-            ),
+    let bounds = preparation.bounds();
+    let storage = preparation.storage_owner();
+    crate::wire_id::visit_node_references_with(term, bounds, storage, &mut |id| {
+        preparation.reserve_bytes(std::mem::size_of::<&CheckedNodeId>() as u128)?;
+        references.try_reserve_exact(1).map_err(|_| {
+            Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                requested: filament_exact::Needed::Exact(
+                    std::mem::size_of::<&CheckedNodeId>() as u64,
+                ),
+            })
         })?;
+        references.push(id);
+        Ok(())
+    })
+    .map_err(|original| match original {
+        filament_contract_model::CheckedReferenceTraversalError::Budget(stop) => {
+            WireGraphPreparationError::from(stop)
+        }
+        filament_contract_model::CheckedReferenceTraversalError::Allocation { requested } => {
+            WireGraphPreparationError::References(
+                filament_contract_model::CheckedReferenceTraversalError::Allocation { requested },
+            )
+        }
+    })?;
     Ok(references)
 }
 
@@ -716,7 +720,7 @@ pub(super) fn binders_with<'a>(
         crate::introduced_binders::reach_term_with(
             &mut |id: &CheckedNodeId, preparation: &mut InputPreparation<'_>| {
                 for node in &admitted.resolved_graph().nodes {
-                    preparation.work(0)?;
+                    preparation.poll()?;
                     if super::compare_node_ids(&node.node_id, id, preparation)?.is_eq() {
                         return Ok(Some(node));
                     }
@@ -730,7 +734,7 @@ pub(super) fn binders_with<'a>(
                 if let Some(wanted) = name {
                     // The name filter reads a Text-bearing name member;
                     // its payload is borrowed by the native reader.
-                    preparation.work(0)?;
+                    preparation.poll()?;
                     let Some(parameter) = super::super::parameter_name(
                         &node.body,
                         preparation.bounds(),
@@ -745,7 +749,7 @@ pub(super) fn binders_with<'a>(
                 }
                 let mut at = 0;
                 while at < found.len() {
-                    preparation.work(0)?;
+                    preparation.poll()?;
                     match super::compare_node_ids(&found[at].node_id, &node.node_id, preparation)? {
                         std::cmp::Ordering::Equal => return Ok(()),
                         std::cmp::Ordering::Greater => break,

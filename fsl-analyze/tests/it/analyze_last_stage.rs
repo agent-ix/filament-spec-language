@@ -91,16 +91,17 @@ fn refusals_name_their_stage() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancel);
-    let document: Value = match fsl_command::command::analyze(&path, &Fr290, fixture.bounds().cancel()) {
-        Ok(result) => {
-            serde_json::from_str(&result.value.to_string()).expect("the document is JSON")
-        }
-        Err(error) => serde_json::from_slice(
-            &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
-                .expect("the edge writer serializes the outcome"),
-        )
-        .expect("the document is JSON"),
-    };
+    let document: Value =
+        match fsl_command::command::analyze(&path, &mut Fr290, fixture.bounds().cancel()) {
+            Ok(result) => {
+                serde_json::from_str(&result.value.to_string()).expect("the document is JSON")
+            }
+            Err(error) => serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                    .expect("the edge writer serializes the outcome"),
+            )
+            .expect("the document is JSON"),
+        };
     assert_eq!(document["category"], "incomplete", "{document}");
     assert!(document["last_stage"].is_null(), "{document}");
 }
