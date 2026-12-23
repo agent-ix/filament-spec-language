@@ -75,7 +75,7 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
                 && row.occurrence.role == CheckedOccurrenceRole::Generated
                 && row.occurrence.ordinal == occurrence.origin().ordinal()
         }) {
-            { eprintln!("TEMPDBG site {} ordinal {} rows {:?}", line!(), occurrence.origin().ordinal(), package.package().requirement_items().iter().filter(|r| r.kind == CapabilityKind::OperationContract).map(|r| (r.claim == *declaration, r.occurrence.role, r.occurrence.ordinal)).collect::<Vec<_>>()); return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into()); }
+            { eprintln!("TEMPDBG site {} ordinal {} rows {:?}", line!(), occurrence.origin().ordinal(), package.package().requirement_items().iter().filter(|r| r.kind == CapabilityKind::OperationContract).map(|r| (r.claim == *declaration, r.occurrence.role.clone(), r.occurrence.ordinal)).collect::<Vec<_>>()); return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into()); }
         }
         if !std::ptr::eq(input.package(), package) {
             return Err(OperationContractFact::RefinementModelInputOwner.into());

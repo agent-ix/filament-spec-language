@@ -1029,7 +1029,7 @@ mod tests {
         }
         assert!(matches!(
             cancelled_or::<()>(super::super::RunCause::AnalyzeFault),
-            Err(super::super::RunCause::analyze_fault(file!(), line!()))
+            Err(super::super::RunCause::AnalyzeFault)
         ));
     }
 }
