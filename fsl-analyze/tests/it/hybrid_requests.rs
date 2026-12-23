@@ -3126,11 +3126,13 @@ synthesis Reach using p grammar Tank domain Lengths
     );
 
     let cancel_seen = Arc::new(AtomicBool::new(false));
-    let cancelled_engine =
-        recording_hybrid_engine(Arc::new(Mutex::new(None)), false, Arc::clone(&cancel_seen));
-    let caller_cancel = filament_exact::Cancel::new();
-    caller_cancel.cancel(filament_exact::CancelCause::Requested);
-    let fixture = FixtureContext::new().with_cancel(caller_cancel);
+    let cancelled_engine = plan_hybrid_engine(
+        Arc::new(Mutex::new(None)),
+        false,
+        Arc::clone(&cancel_seen),
+        true,
+    );
+    let fixture = FixtureContext::new();
     let cancelled_result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         providers: vec![cancelled_engine],
         options: fsl_analyze::provider::ProviderOptions::default(),
@@ -3625,6 +3627,9 @@ struct RecordingHybridPlanProvider {
     observed: Arc<Mutex<Option<Value>>>,
     malformed_trace: bool,
     cancel_seen: Arc<AtomicBool>,
+    /// Request cancellation as the provider is first called, the way a caller
+    /// cancels a run already past input admission.
+    cancel_on_solve: bool,
 }
 
 impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
@@ -3641,6 +3646,9 @@ impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
         request: &fsl_replay::HybridPlanSolveRequest<'_>,
         cancel: &filament_exact::Cancel,
     ) -> fsl_replay::HybridPlanAnswer {
+        if self.cancel_on_solve {
+            cancel.cancel(filament_exact::CancelCause::Requested);
+        }
         self.cancel_seen
             .store(cancel.cause().is_some(), Ordering::SeqCst);
         *self
@@ -3679,6 +3687,15 @@ fn recording_hybrid_engine(
     malformed_trace: bool,
     cancel_seen: Arc<AtomicBool>,
 ) -> Engine {
+    plan_hybrid_engine(observed, malformed_trace, cancel_seen, false)
+}
+
+fn plan_hybrid_engine(
+    observed: Arc<Mutex<Option<Value>>>,
+    malformed_trace: bool,
+    cancel_seen: Arc<AtomicBool>,
+    cancel_on_solve: bool,
+) -> Engine {
     let descriptor = fsl_route::descriptor_from_manifest_with_dynamics(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("tc-3035-provider")),
         fsl_route::ProviderOrigin::Linked,
@@ -3702,6 +3719,7 @@ fn recording_hybrid_engine(
             observed,
             malformed_trace,
             cancel_seen,
+            cancel_on_solve,
         }),
     )
     .expect("the fixture descriptor advertises the hybrid capability")

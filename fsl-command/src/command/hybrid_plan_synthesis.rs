@@ -209,6 +209,7 @@ enum PlanDisposition {
 enum IncompleteCause {
     Limit { limit: &'static str, value: u64 },
     GridExhausted(Rational),
+    Cancelled(CancelCause),
 }
 
 use adapter::FinalModeCandidateValidation as FinalModeCandidate;
@@ -471,6 +472,21 @@ fn provider_validates_final_mode_candidate(
     })
 }
 
+/// A candidate stop that is the caller's cancellation settles the plan
+/// `incomplete` with that cause; any other stop stays the run's error.
+#[implements("FR-1021-AC-4")]
+fn cancelled_or<T>(
+    error: super::RunCause,
+) -> std::result::Result<Option<std::result::Result<T, CancelCause>>, super::RunCause> {
+    match error {
+        super::RunCause::SpineRun(refusal) => match *refusal {
+            fsl_replay::spine::RunRefusal::Cancelled(cause) => Ok(Some(Err(cause))),
+            other => Err(super::RunCause::SpineRun(Box::new(other))),
+        },
+        other => Err(other),
+    }
+}
+
 #[implements("FR-1010-AC-3", "FR-1011-AC-1", "FR-1021-AC-1")]
 fn incomplete_result(input: IncompleteResultInput<'_>) -> super::Result<super::RunResult> {
     let IncompleteResultInput {
@@ -490,6 +506,13 @@ fn incomplete_result(input: IncompleteResultInput<'_>) -> super::Result<super::R
             "limit": limit,
             "value": value,
             "setting": format!("plan_search.{limit}"),
+        }),
+        IncompleteCause::Cancelled(source) => json!({
+            "type": "cancelled",
+            "source": match source {
+                CancelCause::Requested => "requested",
+                CancelCause::Deadline => "deadline",
+            },
         }),
         IncompleteCause::GridExhausted(dwell_grid) => {
             let numerator =
@@ -544,20 +567,8 @@ fn stopped_result(
 ) -> super::Result<super::RunResult> {
     let cause = match stop {
         SearchStop::Limit { limit, value } => IncompleteCause::Limit { limit, value },
-        SearchStop::Deadline => {
-            return Err(super::ctx_stop(
-                ctx,
-                filament_exact::Stop::Cancelled {
-                    cause: CancelCause::Deadline,
-                },
-            ))
-        }
-        SearchStop::Cancelled(cause) => {
-            return Err(super::ctx_stop(
-                ctx,
-                filament_exact::Stop::Cancelled { cause },
-            ))
-        }
+        SearchStop::Deadline => IncompleteCause::Cancelled(CancelCause::Deadline),
+        SearchStop::Cancelled(cause) => IncompleteCause::Cancelled(cause),
         SearchStop::GridExhausted(grid) => IncompleteCause::GridExhausted(grid),
         SearchStop::Stopped(stop) => return Err(super::ctx_stop(ctx, stop)),
     };
@@ -678,7 +689,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
         },
         |candidate, claim, schedule| {
             if matches!(synthesis.goal(), HybridPlanGoal::FinalMode { .. }) {
-                match provider_validates_final_mode_candidate(
+                let validated = provider_validates_final_mode_candidate(
                     GeneratedClaimContext {
                         ctx: &ctx,
                         directory,
@@ -699,7 +710,12 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
                     schedule,
                     synthesis.goal(),
                     &ctx,
-                )? {
+                );
+                let validated = match validated {
+                    Ok(validated) => validated,
+                    Err(error) => return cancelled_or(error),
+                };
+                match validated {
                     FinalModeCandidate::Validated | FinalModeCandidate::NotApplicable => {}
                     FinalModeCandidate::Rejected => {
                         if let Some(cause) = settle.cancel.cause() {
@@ -708,7 +724,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
                     }
                 }
             }
-            let Some(settled) = settle_generated_claim(
+            let settled = settle_generated_claim(
                 GeneratedClaimContext {
                     ctx: &ctx,
                     directory,
@@ -724,8 +740,12 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
                 },
                 candidate,
                 claim,
-            )?
-            else {
+            );
+            let settled = match settled {
+                Ok(settled) => settled,
+                Err(error) => return cancelled_or(error),
+            };
+            let Some(settled) = settled else {
                 return Ok(None);
             };
             Ok(proved_with_sound_method(&settled).then_some(Ok(settled)))
@@ -755,12 +775,19 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
             });
         }
         HybridCandidateSearch::Feasible {
-            value: Err(cause), ..
+            value: Err(cause),
+            counts,
+            ..
         } => {
-            return Err(super::ctx_stop(
-                &ctx,
-                filament_exact::Stop::Cancelled { cause },
-            ));
+            return incomplete_result(IncompleteResultInput {
+                package,
+                declaration: synthesis.name(),
+                request: &request,
+                sources: make_sources(),
+                counts,
+                cause: IncompleteCause::Cancelled(cause),
+                ctx: &ctx,
+            });
         }
         HybridCandidateSearch::Stopped { counts, cause } => {
             return stopped_result(
