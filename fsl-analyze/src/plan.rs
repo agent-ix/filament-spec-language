@@ -527,6 +527,14 @@ pub fn plan_consumers(
                 if bounded_tester {
                     let bound = system
                         .model_based_test_value_bits(&exec)
+                        .or_else(|failure| match failure {
+                            fsl_eval::simulation::model::ModelBasedTestError::Stopped(stop)
+                                if matches!(*stop, filament_exact::Stop::Cancelled { .. }) =>
+                            {
+                                Ok(ModelBasedTestValueBits::Unsupported)
+                            }
+                            failure => Err(failure),
+                        })
                         .map_err(|failure| match failure {
                             fsl_eval::simulation::model::ModelBasedTestError::Fault(fault) => {
                                 StageFailure::Fault(fault)
@@ -549,6 +557,9 @@ pub fn plan_consumers(
                     }
                 }
             }
+            // An interrupted admission decides nothing about the snapshot:
+            // the step it belongs to settles the stop.
+            Err(cause) if admission_interrupted(&cause) => admitted_initial = true,
             Err(cause) if !binding.initial.is_empty() => {
                 initial_failure.get_or_insert(cause);
             }
@@ -561,6 +572,20 @@ pub fn plan_consumers(
         }
     }
     Ok(consumers)
+}
+
+/// Whether an admission failure is a cancel or deadline interruption.
+fn admission_interrupted(failure: &fsl_semantics::model::observation::AdmissionFailure) -> bool {
+    use fsl_semantics::model::observation::AdmissionFailure;
+    match failure {
+        AdmissionFailure::Stopped(filament_exact::Stop::Cancelled { .. }) => true,
+        AdmissionFailure::Recorded(record) => matches!(
+            record.cause,
+            fsl_foundation::stop_record::StopCause::Cancelled
+                | fsl_foundation::stop_record::StopCause::Deadline
+        ),
+        _ => false,
+    }
 }
 
 fn consumes_initial(

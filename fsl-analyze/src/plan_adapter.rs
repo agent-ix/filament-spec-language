@@ -791,6 +791,13 @@ pub fn execute_plan_with<T, E>(
     let subject = fsl_replay::checked_subject(&model, Vec::new()).ok_or_else(|| {
         PlanRenderFailure::analysis(PlanModelError::InvalidCheckedPlan("missing plan subject"))
     })?;
+    // A handle already cancelled or expired stops the run as policy selection's
+    // stop, before the model admission that would otherwise report it.
+    exec.poll().map_err(|record| {
+        PlanRenderFailure::analysis(policy_selection_stop(
+            fsl_eval::automaton::PolicyStateError::Stopped(*record),
+        ))
+    })?;
     let system =
         admit_plan_model(package, synthesis, model, exec).map_err(PlanRenderFailure::analysis)?;
     let (policies, reader_policies) = (|| {

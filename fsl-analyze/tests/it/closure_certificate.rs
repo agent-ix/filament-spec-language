@@ -79,6 +79,15 @@ fn cancelled_fixture(cause: CancelCause) -> FixtureContext {
     }
 }
 
+/// The setting an interruption's record names: the deadline names the setting
+/// that raises it, a requested cancellation names none (FR-286).
+fn interruption_setting(cause: CancelCause) -> Option<&'static str> {
+    match cause {
+        CancelCause::Requested => None,
+        CancelCause::Deadline => Some(fsl_foundation::stop_record::DEADLINE_SETTING),
+    }
+}
+
 struct SettledModelCheckForTest(fsl_replay::SettledModelCheck);
 
 impl SettledModelCheckForTest {
@@ -1729,7 +1738,8 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
         ));
         assert!(matches!(
             stopped.record().value().incomplete_cause(),
-            Some(IncompleteCause::Stopped { stop }) if stop.setting.is_none() && stop.bound.is_none()
+            Some(IncompleteCause::Stopped { stop })
+                if stop.setting == interruption_setting(source_cause) && stop.bound.is_none()
         ));
         assert_eq!(stopped.record().execution(), Execution::ResourceIncomplete);
         assert!(!matches!(
@@ -1772,7 +1782,8 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         );
         assert!(matches!(
             settled.record().value().incomplete_cause(),
-            Some(IncompleteCause::Stopped { stop }) if stop.setting.is_none() && stop.bound.is_none()
+            Some(IncompleteCause::Stopped { stop })
+                if stop.setting == interruption_setting(source) && stop.bound.is_none()
         ));
         holding_source = settled.into_source();
     }

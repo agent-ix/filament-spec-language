@@ -1146,7 +1146,6 @@ fn reserve_temporal_transfer_context(
                 claim,
                 &request.subject.binding,
                 None,
-                ctx.bounds(),
                 ctx.builder(),
             )
             .map(Some)

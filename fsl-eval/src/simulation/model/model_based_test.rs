@@ -1179,8 +1179,14 @@ fn subject_error(failure: AdmissionFailure) -> ModelBasedTestError {
             })
         }
         AdmissionFailure::Fault(original) => ModelBasedTestError::Fault(original),
-        AdmissionFailure::Stopped(stop) => stop.into(),
-        AdmissionFailure::Recorded(record) => record.into(),
+        AdmissionFailure::Stopped(stop) => settled_stop(stop),
+        AdmissionFailure::Recorded(record) => match record.cause {
+            StopCause::Cancelled => {
+                request_error(cancelled(filament_exact::CancelCause::Requested))
+            }
+            StopCause::Deadline => request_error(cancelled(filament_exact::CancelCause::Deadline)),
+            _ => record.into(),
+        },
     }
 }
 

@@ -65,7 +65,6 @@ pub fn settle_contract_report<'r, 'p>(
         &request.claim,
         &request.subject.binding,
         Some(&request.abstract_initial),
-        exec.bounds(),
         exec.storage().budget(),
     ) {
         Ok(storage) => storage,

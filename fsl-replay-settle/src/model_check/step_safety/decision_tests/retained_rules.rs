@@ -45,7 +45,6 @@ fn the_private_fold_checks_its_own_invariants_before_steps_rejections_and_other_
             &occurrence,
             &selected.concrete,
             Some(&selected.abstract_.initial),
-            fixture.bounds(),
             eval.builder(),
         )
         .unwrap();

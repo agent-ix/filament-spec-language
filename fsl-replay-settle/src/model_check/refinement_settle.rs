@@ -360,7 +360,7 @@ fn reserve_transfer_context(
                 }
                 fsl_replay_base::refinement::vocabulary::AbstractInitial::Mapped => None,
             };
-            return crate::settling::reserve_transfer_context(package.checked().package_name(), claim, &request.concrete.binding, abstract_initial, ctx.bounds(), ctx.builder())
+            return crate::settling::reserve_transfer_context(package.checked().package_name(), claim, &request.concrete.binding, abstract_initial, ctx.builder())
                 .map(Some)
                 .map_err(|failure| fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError::RunEndAdmission { failure });
         }
