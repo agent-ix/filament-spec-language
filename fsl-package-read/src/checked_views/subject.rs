@@ -764,6 +764,8 @@ fn occurrences(
     let declaration = &node.node_id;
     let wire = unless_stopped(wire_graph(package, bounds, storage), unresolved)??;
     let key = unless_stopped(wire.key(declaration, bounds, storage), unresolved)??;
+    // Each lookup below rebuilds its own graph.
+    drop(wire);
     let mut found = Vec::new();
     for occurrence in node
         .occurrences
