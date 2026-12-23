@@ -2521,6 +2521,59 @@ fn every_cancelled_run_settles_incomplete_or_reports_the_live_result() {
     }
 }
 
+/// FR-752-AC-5 and FR-752-AC-13: a second run of one system expands under its
+/// own `max_value_bits`, not the candidate stop of an earlier run.
+#[trace("FR-752-AC-13", "FR-752-AC-5")]
+#[test]
+fn a_later_run_does_not_reuse_an_earlier_runs_candidate_stop() {
+    let mut world = world_with_level_bound(
+        vec![operation(
+            "observe",
+            &[("sample", "ix://filament/native/Integer")],
+            None,
+            frame(&[], false, false),
+        )],
+        "invariant Safe using v on M::Counter at current { self.value <= 5 }",
+        5,
+    );
+    let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
+    let system = ModelSystem::new(
+        request(&world, vec![initial], universe(&["c1"]), 20),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("the system admits");
+    let run = |bits| {
+        run_model_based_state_invariant_with_value_bits(
+            &system,
+            "Safe",
+            &sampler(),
+            7,
+            2,
+            2,
+            Some(bits),
+            10_000,
+            ExplorationLimits::default()
+                .with_max_states(100)
+                .with_max_transitions(1_000),
+            &mut route::root(&route::bounds()),
+        )
+    };
+
+    // Eight size bits give 511 arguments, past the bound of 20.
+    let wide = run(8);
+    assert!(
+        matches!(
+            &wide,
+            Err(ModelBasedTestError::Expansion(stop))
+                if stop.limit == Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
+        ),
+        "{wide:?}"
+    );
+    // Two size bits give 7, within it.
+    let narrow = run(2).expect("the narrow run expands within the bound");
+    assert_eq!(narrow.evidence, ModelBasedTestEvidence::Tested);
+}
+
 /// The model-based run of the counter temporal clause `formula` with the
 /// candidate bound `max_candidates`, seed 7, 4 cases of up to 8 steps.
 fn counter_temporal_run(

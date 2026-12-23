@@ -1366,6 +1366,13 @@ impl<'a> ModelSystem<'a> {
     /// state's cuts and findings again.
     pub(crate) fn forget_applications(&self) {
         self.lock_applied().clear();
+        self.forget_bounded_expansions();
+    }
+
+    /// Forget every remembered candidate-bound stop. A stop holds only under
+    /// the settings it was reached with, so each run that changes them
+    /// forgets the earlier ones.
+    pub(super) fn forget_bounded_expansions(&self) {
         self.lock_bounded().clear();
     }
 

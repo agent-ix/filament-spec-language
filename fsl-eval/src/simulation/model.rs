@@ -4967,6 +4967,8 @@ impl<'a> ModelSystem<'a> {
     }
 
     pub(super) fn reset_value_bound_cuts(&self) {
+        // A remembered stop would skip the expansion that records the cuts.
+        self.forget_bounded_expansions();
         if let Ok(mut cuts) = self.value_bound_cuts.lock() {
             cuts.clear();
         }
