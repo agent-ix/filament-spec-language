@@ -176,6 +176,8 @@ mod obligation_tests;
 mod owned_operation_tests;
 #[cfg(test)]
 mod provision_identity_tests;
+#[cfg(test)]
+mod subject_stop_tests;
 
 type CandidateRow = (
     usize,
@@ -1027,6 +1029,23 @@ fn stopped_or<O>(
     }
 }
 
+/// Why the subjects did not open: the stop that interrupted opening them,
+/// which `open_systems` reports as [`SubjectRefusal::Stopped`], else the
+/// refusal.
+fn open_refused<O>(
+    refusal: SubjectRefusal,
+    exec: &(impl Settle + ?Sized),
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
+    match refusal {
+        SubjectRefusal::Stopped(stop) => stopped_or(
+            stop.kernel_stop().cloned(),
+            exec,
+            ZoneCertificateRefusal::NativeConstruction(stop),
+        ),
+        refusal => Err(subject_refusal(refusal)),
+    }
+}
+
 /// A timed reading's refusal, or the stop that interrupted the reading.
 fn timed_subject_refused<O>(
     refusal: TimedSubjectRefusal,
@@ -1675,15 +1694,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 exec,
             ) {
                 Ok(systems) => systems,
-                // `open_systems` reports an admission stop as this arm.
-                Err(SubjectRefusal::Stopped(stop)) => {
-                    return stopped_or(
-                        stop.kernel_stop().cloned(),
-                        exec,
-                        ZoneCertificateRefusal::NativeConstruction(stop),
-                    )
-                }
-                Err(refusal) => return Err(subject_refusal(refusal)),
+                Err(refusal) => return open_refused(refusal, exec),
             };
             systems.concrete = systems.concrete.with_identity_limits(request.identity);
             systems.abstract_system = systems
