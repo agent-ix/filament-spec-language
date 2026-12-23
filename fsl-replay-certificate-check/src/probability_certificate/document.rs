@@ -1076,8 +1076,8 @@ fn ratio_checked(
         }
     }
     // A canonical spelling is the one the kernel reads; any other is malformed.
-    let numerator = canonical_integer(&wire.numerator, meter)?;
-    let denominator = canonical_integer(&wire.denominator, meter)?;
+    let numerator = canonical_integer(&wire.numerator, bits, meter)?;
+    let denominator = canonical_integer(&wire.denominator, bits, meter)?;
     if denominator <= Integer::from(0_i64) {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -1130,18 +1130,20 @@ pub(super) fn wire_read<T>(
 /// spelling is malformed, and a bound stop keeps its record.
 fn canonical_integer(
     text: &str,
+    bits: u64,
     meter: &ProbabilityCheck<'_>,
 ) -> Result<Integer, ProbabilityDocumentError> {
     Integer::parse_canonical(text, meter.bounds(), meter.storage()).map_err(|stop| match stop {
         filament_exact::Stop::Semantic(filament_exact::SemanticStop::IntegerSpelling) => {
             ProbabilityDocumentError::Malformed
         }
-        // The check's integer-bit ceiling is the document's scalar ceiling.
+        // A refusal at the document's own scalar ceiling is that ceiling's
+        // limit; a narrower caller check keeps its stop record.
         filament_exact::Stop::ValueLimit {
             limit: filament_exact::LimitKind::IntegerBits,
             bound,
             needed,
-        } => exceeded(
+        } if bound == bits => exceeded(
             ProbabilityDocumentLimit::RationalBits,
             bound,
             match needed {
