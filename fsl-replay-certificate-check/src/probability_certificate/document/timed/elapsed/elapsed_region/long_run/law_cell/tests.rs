@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use super::super::owner_bound;
 use super::*;
 use crate::probability_certificate::ProbabilityBounds;
 use fsl_replay_base::test_support::prelude::*;
@@ -220,13 +221,14 @@ fn reused_ready_owner_preserves_original_vector_denial_empty_cell_and_cancel() {
         .unwrap();
     assert!(empty.relation.is_empty());
     let spent = *budget.storage;
-    budget.limits.storage_bytes = spent;
+    let check = budget.meter;
     let bytes =
         u64::try_from(cell.proposals[0] * std::mem::size_of::<(usize, Rational)>()).unwrap();
-    assert!(
-        matches!(cell.ready_projection(&ready, None, 1, &mut budget),
-            Err(Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
-                if bound == spent && actual == spent + bytes)
+    let fill = owner_bound::leave(check, bytes - 1);
+    let record = owner_bound::stop(check, cell.ready_projection(&ready, None, 1, &mut budget));
+    assert_eq!(
+        owner_bound::needed(&record),
+        Some(check.storage().bound() + 1)
     );
     assert_eq!(
         *budget.storage, spent,
@@ -236,6 +238,7 @@ fn reused_ready_owner_preserves_original_vector_denial_empty_cell_and_cancel() {
         .contains_ready_with_projection(&fixed, &mut budget)
         .unwrap());
     assert_eq!(*budget.storage, spent);
+    drop(fill);
     cancel.cancel(filament_exact::CancelCause::Deadline);
     cancel.cancel(filament_exact::CancelCause::Requested);
     for branch in [&cell, &empty] {
@@ -340,27 +343,33 @@ fn consumed_native_atom_preserves_spent_prefix_and_first_denial_before_cancel() 
     cell.minimum(&[0], &mut budget).unwrap();
     let cancelled = cell.fork(&mut budget).unwrap();
     let spent = *budget.storage;
-    budget.limits.storage_bytes = spent;
+    let check = budget.meter;
     let bytes = u64::try_from(3 * std::mem::size_of::<(bool, LawCell)>()).unwrap();
     let atom = PlaceConstraint::new(
         0,
         filament_checked::model::task::ClockOp::Equal,
         fraction(1, 1),
     );
-    assert!(
-        matches!(cell.split_atom_owned(None, &ages, &atom, 1, &mut budget),
-            Err(Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
-                if bound == spent && actual == spent + bytes)
+    let fill = owner_bound::leave(check, bytes - 1);
+    let record = owner_bound::stop(
+        check,
+        cell.split_atom_owned(None, &ages, &atom, 1, &mut budget),
+    );
+    assert_eq!(
+        owner_bound::needed(&record),
+        Some(check.storage().bound() + 1)
     );
     assert_eq!(
         *budget.storage, spent,
         "result-vector refusal precedes any branch acquisition"
     );
+    drop(fill);
     cancel.cancel(filament_exact::CancelCause::Deadline);
     cancel.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
         cancelled.split_atom_owned(None, &ages, &atom, 1, &mut budget),
-        Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        Err(Error::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(*budget.storage, spent);
 }
@@ -539,24 +548,24 @@ fn original_ready_projection_retains_spent_prefix_and_first_cancellation() {
     let (cell, _) = LawCell::new(&region, &[0], &[2], 1, 1, &mut budget).unwrap();
     let ready = valuation(vec![fraction(1, 4)]);
     let prefix = *budget.storage;
+    assert!(prefix > 29);
     assert!(cell.contains_ready(&ready, 1, &mut budget).unwrap());
-    let bytes = *budget.storage - prefix;
-    assert!(bytes > 0 && prefix > 29);
-    let spent = *budget.storage;
-    budget.limits.storage_bytes = spent + bytes - 1;
-    assert!(matches!(
-        cell.contains_ready(&ready, 1, &mut budget),
-        Err(Error::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes,
-            ..
-        })
-    ));
-    assert_eq!(*budget.storage, spent);
-    budget.limits.storage_bytes = spent + bytes;
+    // The fixed coordinates: zero and each original origin.
+    let bytes =
+        u64::try_from(cell.proposals[0] * std::mem::size_of::<(usize, Rational)>()).unwrap();
+    let check = budget.meter;
+    let fill = owner_bound::leave(check, bytes - 1);
+    let record = owner_bound::stop(check, cell.contains_ready(&ready, 1, &mut budget));
+    assert_eq!(
+        owner_bound::needed(&record),
+        Some(check.storage().bound() + 1)
+    );
+    drop(fill);
+    let fill = owner_bound::leave(check, bytes);
     assert!(cell.contains_ready(&ready, 1, &mut budget).unwrap());
-    assert_eq!(*budget.storage, spent + bytes);
+    drop(fill);
+    assert_eq!(*budget.storage, prefix);
     let spent = *budget.storage;
-    budget.limits.storage_bytes = spent;
     cancel.cancel(filament_exact::CancelCause::Deadline);
     assert!(matches!(
         cell.contains_ready(&ready, 1, &mut budget),
@@ -899,24 +908,26 @@ fn original_ready_fire_membership_retains_spent_prefix_and_first_native_stops() 
     assert!(cell
         .contains_ready_fire(&ready, &delay, 1, &mut budget)
         .unwrap());
-    let bytes = *budget.storage - prefix;
-    assert!(bytes > 0);
-    let spent = *budget.storage;
-    budget.limits.storage_bytes = spent + bytes - 1;
-    assert!(
-        matches!(cell.contains_ready_fire(&ready, &delay, 1, &mut budget),
-            Err(Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
-                if bound == spent + bytes - 1 && actual == spent + bytes)
+    // The fixed coordinates: zero, each original origin and the winner.
+    let bytes =
+        u64::try_from((cell.proposals[0] + 1) * std::mem::size_of::<(usize, Rational)>()).unwrap();
+    let check = budget.meter;
+    let fill = owner_bound::leave(check, bytes - 1);
+    let record = owner_bound::stop(
+        check,
+        cell.contains_ready_fire(&ready, &delay, 1, &mut budget),
     );
     assert_eq!(
-        *budget.storage, spent,
-        "the point buffer is denied before any growth"
+        owner_bound::needed(&record),
+        Some(check.storage().bound() + 1)
     );
-    budget.limits.storage_bytes = spent + bytes;
+    drop(fill);
+    let fill = owner_bound::leave(check, bytes);
     assert!(cell
         .contains_ready_fire(&ready, &delay, 1, &mut budget)
         .unwrap());
-    assert_eq!(*budget.storage, spent + bytes);
+    drop(fill);
+    assert_eq!(*budget.storage, prefix);
     let original_bits = budget.limits.scalar_bits;
     budget.limits.scalar_bits = 1;
     let spent = *budget.storage;
