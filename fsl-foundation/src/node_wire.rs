@@ -6,25 +6,39 @@ pub use crate::node_identity::{
     encode_node_key, project_node_key, NodeIdentitySink, TextNodeIdentity,
 };
 pub use filament_exact::node_wire::*;
+use ix_trace_rs::implements;
 
 /// Copy a borrowed structural node identity into an owned key under the
 /// caller's bounds and storage owner. Nested identities are visited iteratively;
 /// temporary frames, path entries and text copies remain leased until the copy
-/// is complete.
+/// is complete. Every growth of a frame stack or path vector leases its whole
+/// capacity change, so the lease bounds the memory the copy holds.
 ///
 /// # Errors
 /// The caller's cancellation, value-limit, storage or physical allocation stop.
+#[implements("FR-277-AC-4")]
 pub fn node_key_from_view(
     view: filament_exact::NodeKeyView<'_>,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<filament_exact::NodeKey, filament_exact::Stop> {
     use alloc::{string::String, vec::Vec};
-    use filament_exact::{NodeKeyView, PathSegment, PathSegmentView, PhysicalStop, StorageLease};
+    use filament_exact::{
+        NodeKeyView, NodePathIter, PathSegment, PathSegmentView, PhysicalStop, StorageLease,
+    };
 
     struct Frame<'a> {
         view: NodeKeyView<'a>,
+        rest: NodePathIter<'a>,
         path: Vec<PathSegment>,
+    }
+
+    fn open(view: NodeKeyView<'_>) -> Frame<'_> {
+        Frame {
+            view,
+            rest: view.path(),
+            path: Vec::new(),
+        }
     }
 
     fn capacity_stop() -> filament_exact::Stop {
@@ -43,6 +57,27 @@ pub fn node_key_from_view(
         let more = u64::try_from(bytes).map_err(|_| capacity_stop())?;
         let total = lease.bytes().checked_add(more).ok_or_else(capacity_stop)?;
         lease.resize(total)
+    }
+
+    /// Append `item`, leasing the capacity the vector gains before it grows.
+    fn push_leased<T>(
+        items: &mut Vec<T>,
+        item: T,
+        lease: &mut StorageLease,
+    ) -> Result<(), filament_exact::Stop> {
+        if items.len() == items.capacity() {
+            let before = items.capacity();
+            let grown = before
+                .checked_mul(2)
+                .map_or(4, |double| double.max(4));
+            let width = core::mem::size_of::<T>();
+            reserve_more(lease, grown.saturating_sub(before).saturating_mul(width))?;
+            items
+                .try_reserve_exact(grown - before)
+                .map_err(|_| allocation_stop(grown.saturating_mul(width)))?;
+        }
+        items.push(item);
+        Ok(())
     }
 
     fn copy_text(
@@ -64,43 +99,19 @@ pub fn node_key_from_view(
 
     let mut lease = storage.reserve(0)?;
     let mut frames: Vec<Frame<'_>> = Vec::new();
-    reserve_more(&mut lease, core::mem::size_of::<Frame<'_>>())?;
-    frames
-        .try_reserve_exact(1)
-        .map_err(|_| allocation_stop(core::mem::size_of::<Frame<'_>>()))?;
     bounds.poll()?;
-    frames.push(Frame {
-        view,
-        path: Vec::new(),
-    });
+    push_leased(&mut frames, open(view), &mut lease)?;
 
     loop {
         bounds.poll()?;
-        let segment = frames
-            .last_mut()
-            .and_then(|frame| frame.view.path().next());
-        match segment {
+        let frame = frames.last_mut().ok_or_else(capacity_stop)?;
+        match frame.rest.next() {
             Some(PathSegmentView::Text(text)) => {
                 let text = copy_text(text, bounds, &mut lease)?;
-                let frame = frames.last_mut().ok_or_else(capacity_stop)?;
-                if frame.path.len() == frame.path.capacity() {
-                    reserve_more(&mut lease, core::mem::size_of::<PathSegment>())?;
-                    frame
-                        .path
-                        .try_reserve(1)
-                        .map_err(|_| allocation_stop(core::mem::size_of::<PathSegment>()))?;
-                }
-                frame.path.push(PathSegment::Text(text));
+                push_leased(&mut frame.path, PathSegment::Text(text), &mut lease)?;
             }
             Some(PathSegmentView::Node(child)) => {
-                reserve_more(&mut lease, core::mem::size_of::<Frame<'_>>())?;
-                frames
-                    .try_reserve(1)
-                    .map_err(|_| allocation_stop(core::mem::size_of::<Frame<'_>>()))?;
-                frames.push(Frame {
-                    view: child,
-                    path: Vec::new(),
-                });
+                push_leased(&mut frames, open(child), &mut lease)?;
             }
             None => {
                 let frame = frames.pop().ok_or_else(capacity_stop)?;
@@ -113,14 +124,7 @@ pub fn node_key_from_view(
                 )?;
                 match frames.last_mut() {
                     Some(parent) => {
-                        if parent.path.len() == parent.path.capacity() {
-                            reserve_more(&mut lease, core::mem::size_of::<PathSegment>())?;
-                            parent
-                                .path
-                                .try_reserve(1)
-                                .map_err(|_| allocation_stop(core::mem::size_of::<PathSegment>()))?;
-                        }
-                        parent.path.push(PathSegment::Node(key));
+                        push_leased(&mut parent.path, PathSegment::Node(key), &mut lease)?;
                     }
                     None => return Ok(key),
                 }
@@ -257,5 +261,79 @@ pub fn discard_node_json(value: serde_json::Value) {
             Value::Object(members) => pending.extend(members.into_iter().map(|(_, member)| member)),
             Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::node_key_from_view;
+    use filament_exact::{
+        Bounds, Cancel, NodeKey, PathSegment, PhysicalStop, Stop, StorageBudget, StorageClass,
+    };
+    use ix_trace_rs::trace;
+
+    fn bounds() -> Bounds {
+        Bounds::new(crate::default_value_limits(), Cancel::new())
+    }
+
+    fn leaf(storage: &StorageBudget) -> NodeKey {
+        NodeKey::construct(
+            "p".to_owned(),
+            vec![PathSegment::Text("a".to_owned())],
+            0,
+            &bounds(),
+            storage,
+        )
+        .expect("a leaf identity constructs")
+    }
+
+    /// A key whose two nested operands are one shared child, `depth` levels
+    /// deep: it expands to `2^depth` leaves while sharing `depth + 1` nodes.
+    fn shared_pair(depth: u32, storage: &StorageBudget) -> NodeKey {
+        let mut key = leaf(storage);
+        for level in 0..depth {
+            key = NodeKey::construct(
+                "p".to_owned(),
+                vec![
+                    PathSegment::Text(format!("level-{level}")),
+                    PathSegment::Node(key.clone()),
+                    PathSegment::Node(key),
+                ],
+                u64::from(level),
+                &bounds(),
+                storage,
+            )
+            .expect("a shared pair constructs");
+        }
+        key
+    }
+
+    #[trace("FR-277-AC-4")]
+    #[test]
+    fn a_copy_reproduces_the_nested_identity() {
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 24);
+        let key = shared_pair(4, &storage);
+        let copy = node_key_from_view(key.view(), &bounds(), &storage)
+            .expect("a small identity copies within its budget");
+        assert_eq!(copy, key);
+        assert_eq!(copy.ordinal(), key.ordinal());
+    }
+
+    #[trace("FR-277-AC-4")]
+    #[test]
+    fn a_copy_of_a_heavily_shared_identity_stops_at_the_storage_budget() {
+        let build = StorageBudget::new(StorageClass::Builder, 1 << 24);
+        let key = shared_pair(24, &build);
+        let budget = 1 << 20;
+        let storage = StorageBudget::new(StorageClass::Builder, budget);
+        let copy = node_key_from_view(key.view(), &bounds(), &storage);
+        assert!(
+            matches!(
+                copy,
+                Err(Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
+            ),
+            "the expanded copy is denied by its storage bound"
+        );
+        assert_eq!(storage.live(), 0, "a denied copy leaves nothing leased");
     }
 }
