@@ -1327,3 +1327,54 @@ fn a_symbolic_bound_stated_twice_is_refused() {
     let run = analyze_under(&request, &[(Setting::ZoneCheckMaxSymbolicStates, 2)]);
     assert_eq!(run.exit, 20);
 }
+
+/// FR-418-AC-20: with `zone_check.max_check_work` below the work the check
+/// needs the item settles `incomplete` / `limit-reached` naming `max_check_work`
+/// and its setting, never `proved`.
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-20")]
+#[test]
+#[trace("FR-621-AC-37", "FSpec-FR-331-AC-85")]
+fn a_small_max_check_work_settles_limit_reached() {
+    let declarations = format!(
+        "taskset Calm {{ task t periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
+         schedulable CalmFp on Calm under fixed_priority;\n{}",
+        sources("Calm", &["t"])
+    );
+    let run = run(
+        "task-product-check-work",
+        &["t"],
+        &declarations,
+        json!([{
+            "claim": "CalmFp",
+            "backend": "en-6",
+            "temporal": {"limits": {"max_check_work": 3}}
+        }]),
+    );
+    let item = run.item(0);
+    assert_eq!(label(&item), "incomplete", "{item}");
+    let cause = &item["record"]["cause"];
+    assert_eq!(cause["kind"], "limit-reached", "{item}");
+    assert_eq!(cause["limit"], "max_check_work", "{item}");
+    assert_eq!(cause["setting"], "zone_check.max_check_work", "{item}");
+    assert!(item.get("certificate").is_none(), "{item}");
+    assert_eq!(item["accounting"]["limits"]["max_check_work"], 3);
+    assert!(item["accounting"]["reached"]
+        .as_array()
+        .expect("actual checker stop")
+        .iter()
+        .any(|name| name == "max_check_work"));
+}
+
+/// FR-239 "Budget sources": the caller's `zone_check.max_check_work` bounds
+/// the task product's pass.
+#[trace("FR-239-AC-9")]
+#[test]
+fn a_caller_work_bound_stops_the_task_product() {
+    let request = one_task(
+        "task-product-caller-work",
+        json!([{"claim": "OneFp", "backend": "en-6"}]),
+    );
+    let run = analyze_under(&request, &[(Setting::ZoneCheckMaxCheckWork, 2)]);
+    assert_symbolic_stop(&run.item(0), "max_check_work", 2);
+    assert_eq!(run.exit, 22);
+}
