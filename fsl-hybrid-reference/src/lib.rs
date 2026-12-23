@@ -121,7 +121,7 @@ impl HybridProvider for ReferenceProvider {
                 transitions,
             }),
         };
-        if answer.check_exact_certificate(request).is_ok() {
+        if matches!(answer.check_exact_certificate(request), Ok(Ok(()))) {
             answer
         } else {
             HybridPlanAnswer::inconclusive()
