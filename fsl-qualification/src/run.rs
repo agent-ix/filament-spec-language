@@ -256,14 +256,21 @@ pub fn run_case_with(
     // The cases here route their items by hand, so layer R's registry has no
     // part in them; FR-566 holds the outcome unchanged whatever it holds.
     let _ = registry;
-    let cancel = operation_handle(case.cancellation);
+    let cancel = match case.input {
+        CaseInput::Package(_) => Cancel::new(),
+        _ => operation_handle(case.cancellation),
+    };
     let parameters = &case.parameters;
     let mut records = Vec::new();
     let mut execution = None;
     let mut counterexamples = Vec::new();
     let report = match &case.input {
-        CaseInput::Check(input) => front_end(input, false, parameters, &cancel)?,
-        CaseInput::Package(input) => front_end(input, true, parameters, &cancel)?,
+        CaseInput::Check(input) => {
+            front_end(input, false, parameters, &cancel, case.cancellation)?
+        }
+        CaseInput::Package(input) => {
+            front_end(input, true, parameters, &cancel, case.cancellation)?
+        }
         CaseInput::Execute(input) => run_execute(input, parameters, &cancel, &mut execution)?,
         CaseInput::Analyze(input) => run_analyze(
             input,
@@ -384,13 +391,16 @@ impl Prepared {
     }
 }
 
-/// `check` or `package` over the case's unit.
+/// `check` or `package` over the case's unit. A packaged case checks and probes
+/// its emission under the live handle and cancels that same handle only just
+/// before `package`, so the cancellation reaches package's own guard.
 #[implements("FR-565-AC-2")]
 fn front_end(
     input: &FrontEndInput,
     packaged: bool,
     parameters: &RequestParameters,
     cancel: &Cancel,
+    plan: Cancellation,
 ) -> Result<Report, CaseError> {
     let defaults = SpineLimits::default();
     let prepared = Prepared::new(&input.unit, input.packages, parameters)?;
@@ -425,6 +435,9 @@ fn front_end(
         FrontEndLimit::OutputBytesOneBelowEmitted => one_below_emitted(&checked, cancel),
         FrontEndLimit::Default | FrontEndLimit::S3Nodes(_) => PackageEmissionLimits::default(),
     };
+    if let Cancellation::BeforeCall(cause) = plan {
+        cancel.cancel(cause);
+    }
     let emitted = package(&checked, limits, cancel);
     Ok(Report::Document(Box::new(OutcomeDocument::from_package(
         &emitted,
