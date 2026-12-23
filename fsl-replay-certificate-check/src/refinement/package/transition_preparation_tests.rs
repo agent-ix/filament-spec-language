@@ -174,8 +174,20 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
     )
     .expect("both transitions are covered by their actual operation clauses");
     let world = bare.world(bounds, storage).expect("original model world");
-    let graph = fsl_package_read::internal::read::wire_graph(admitted, bounds, storage)
-        .expect("original structural keys");
+    // Clause preparation accepts only keys that retain the package's admission.
+    let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
+        bounds,
+        storage,
+        filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "transition-preparation-fixture",
+        },
+    );
+    let graph = fsl_package_base::wire_id::WireGraph::try_of_admitted_package_native(
+        admitted,
+        &mut preparation,
+    )
+    .expect("original structural keys");
     assert!(bare
         .first_unread_protocol_refinement_form_bounded(
             &[view],
