@@ -164,6 +164,16 @@ pub fn run(request: RunRequest<'_>) -> Result<spine::CallExecution, Box<RunRefus
     spine::run::<UseEmissionBudget>(request)
 }
 
+/// Run [`spine::run_with_stop_at_step`] with the package writer.
+#[implements("FR-277-AC-17")]
+pub fn run_with_stop_at_step(
+    request: RunRequest<'_>,
+    exec: &fsl_foundation::exec::Exec<'_>,
+    stop_at: filament_eval::StopAtStep,
+) -> Result<spine::CallExecution, Box<RunRefusal>> {
+    spine::run_with_stop_at_step::<UseEmissionBudget>(request, exec, stop_at)
+}
+
 /// Run [`spine::call_requirements::run_with_requirements`] with the package writer.
 #[implements("FR-100-AC-27")]
 pub fn run_with_requirements<T>(

@@ -65,6 +65,7 @@ mod run_override_routes;
 mod run_requirement_items;
 mod run_text_record_name;
 mod run_text_witness;
+mod stop_at_step;
 mod runtime_monitor_generation;
 mod selection_text;
 mod short_circuit_integer_division;
