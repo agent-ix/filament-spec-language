@@ -1898,7 +1898,7 @@ pub(crate) fn identity_cause(
             RunCause::AnalyzeEmission(cause)
         }
         fsl_analyze::analyze::document::HeldIdentityError::Stopped(stop) => return Err(stop),
-        fsl_analyze::analyze::document::HeldIdentityError::NotInGraph(_) => RunCause::AnalyzeFault,
+        fsl_analyze::analyze::document::HeldIdentityError::NotInGraph(_) => RunCause::analyze_fault(file!(), line!()),
     })
 }
 
@@ -3339,7 +3339,7 @@ fn reject_current_parameters_before_sources(
         return Ok(());
     };
     let Some(clause) = clause else {
-        return Err(RunCause::AnalyzeFault);
+        return Err(RunCause::analyze_fault(file!(), line!()));
     };
     let _observation_limits =
         fsl_replay::spine::ObservationLimitsWire::resolve(clause.observation_limits.as_ref())
@@ -6047,7 +6047,7 @@ fn complete_sources(
                     packages,
                     points,
                     checked,
-                    inventory: inventory.ok_or(RunCause::AnalyzeFault)?,
+                    inventory: inventory.ok_or_else(|| RunCause::analyze_fault(file!(), line!()))?,
                     emit: limits.package.emit(),
                     emitted,
                 })

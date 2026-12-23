@@ -133,7 +133,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
                 selection,
             } => {
                 if self.input.is_none() {
-                    return Err(AnalyzeDocumentError::Fault.into());
+                    return Err(AnalyzeDocumentError::FaultAt(file!(), line!()).into());
                 }
                 if let Some(failure) =
                     task_preparation::refusal(self.input, &declaration, ordinal, self.exec)?
@@ -200,7 +200,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
                 .map_settled(|settled| selection.early_settlement(settled)),
             Named::Settled(record) => Resolution::Settled(record),
             Named::Composition { .. } | Named::Simulation(_) | Named::Hybrid { .. } => {
-                return Err(AnalyzeDocumentError::Fault.into())
+                return Err(AnalyzeDocumentError::FaultAt(file!(), line!()).into())
             }
         })
     }

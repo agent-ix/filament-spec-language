@@ -5236,6 +5236,9 @@ pub enum AnalyzeDocumentError {
     /// An internal fault stopped the run.
     #[error("the analyze run faulted")]
     Fault,
+    /// TEMPDBG
+    #[error("the analyze run faulted at {0}:{1}")]
+    FaultAt(&'static str, u32),
     /// A result node id could not be written in the document-held form.
     #[error(transparent)]
     Identity(#[from] HeldIdentityError),
@@ -5289,7 +5292,7 @@ fn smt_encoding_failure(
 ) -> AnalyzeDocumentError {
     match refusal {
         fsl_replay::SmtEncodingRefusal::Stopped(stop) => stopped(exec, stop),
-        _ => AnalyzeDocumentError::Fault,
+        _ => AnalyzeDocumentError::FaultAt(file!(), line!()),
     }
 }
 
@@ -5331,7 +5334,7 @@ fn outcome_item_document_error(error: fsl_replay::OutcomeItemError) -> AnalyzeDo
         fsl_replay::OutcomeItemError::MissingCounterexample
         | fsl_replay::OutcomeItemError::CounterexampleAssociation
         | fsl_replay::OutcomeItemError::CounterexampleBodyMismatch
-        | fsl_replay::OutcomeItemError::Unspelled(_) => AnalyzeDocumentError::Fault,
+        | fsl_replay::OutcomeItemError::Unspelled(_) => AnalyzeDocumentError::FaultAt(file!(), line!()),
     }
 }
 
@@ -5418,7 +5421,7 @@ pub enum TemporalSmtOutcomeRefusal {
 ///
 /// [`AnalyzeDocumentError::Refused`] for a whole-request refusal (the
 /// caller writes FR-624's refusal document), and
-/// [`AnalyzeDocumentError::Fault`] for an internal fault.
+/// [`AnalyzeDocumentError::FaultAt(file!(), line!())`] for an internal fault.
 pub fn analyze_document(
     run: AnalyzeRun<'_>,
     negotiate: &mut dyn Negotiate,
@@ -5857,7 +5860,7 @@ fn with_settlement<'a, R>(
         &ItemReads {
             admit: &|item, exec| admit_reductions(&analysis.model, &binding, &limits, item, exec),
             extent: &|item, _| {
-                source_request_extent(package, item).map_err(|_| AnalyzeDocumentError::Fault)
+                source_request_extent(package, item).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))
             },
             owner: &|claim| {
                 package
@@ -5942,7 +5945,7 @@ fn with_settlement<'a, R>(
                 .ok()
                 .and_then(|library| package.dependencies().get(&library).cloned())
                 .map(|component| (index, component))
-                .ok_or_else(|| AnalyzeDocumentError::Fault)
+                .ok_or_else(|| AnalyzeDocumentError::FaultAt(file!(), line!()))
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
     let negotiated = &negotiated;
@@ -6010,13 +6013,13 @@ fn with_settlement<'a, R>(
                         || matching_item.disposition.target().map(|target| target.id())
                             != Some(evidence.backend())
                     {
-                        return Err(AnalyzeDocumentError::Fault);
+                        return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
                     }
                     let ItemForm::Temporal(temporal) = matching_item
                         .item
                         .form
                         .as_ref()
-                        .ok_or(AnalyzeDocumentError::Fault)?
+                        .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?
                     else {
                         return Err(TemporalSmtOutcomeRefusal::NotTemporalRequest {
                             request_index: index,
@@ -6029,7 +6032,7 @@ fn with_settlement<'a, R>(
                         || evidence.temporal_clock_selections() != clock_selections
                         || evidence.smt_encoding() != &encoding
                     {
-                        return Err(AnalyzeDocumentError::Fault);
+                        return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
                     }
                     let subject = fsl_eval::model_subject::ModelSubject {
                         simulation: super::request::simulation(&source_input, binding, &limits),
@@ -6050,11 +6053,11 @@ fn with_settlement<'a, R>(
                     .map_err(|stop| stopped(&*execute_exec, stop))?
                         != *evidence.subject()
                     {
-                        return Err(AnalyzeDocumentError::Fault);
+                        return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
                     }
                     let base_position = records.iter()
                         .position(|record| record.as_ref().is_some_and(|record| record.request_index() == index))
-                        .ok_or(AnalyzeDocumentError::Fault)?;
+                        .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
                     if records.iter().filter_map(Option::as_ref)
                         .filter(|record| record.request_index() == index)
                         .count()
@@ -6066,11 +6069,11 @@ fn with_settlement<'a, R>(
                             .count()
                             != 1
                     {
-                        return Err(AnalyzeDocumentError::Fault);
+                        return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
                     }
 
                     let base_record = records[base_position].take()
-                        .ok_or(AnalyzeDocumentError::Fault)?;
+                        .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
                     let backend = evidence.backend().clone();
                     let non_proof_status = evidence.non_proof_status();
                     let (settlement, cross_check_runs) = evidence.into_settlement_and_runs();
@@ -6090,7 +6093,7 @@ fn with_settlement<'a, R>(
                                     node.identity() == matching_item.item.claim.node()
                                         && node.claim() == matching_item.item.claim.origin()
                                 })
-                                .ok_or(AnalyzeDocumentError::Fault)?;
+                                .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
                             let expected_digests = match settlement.value() {
                                 TerminalValue::Proved {
                                     basis: fsl_replay::ProofBasis::BoundedComplete { depth },
@@ -6262,11 +6265,11 @@ fn with_settlement<'a, R>(
                     records[base_position] = Some(record);
                 }
                 outcome.records = records.into_iter().collect::<Option<Vec<_>>>()
-                    .ok_or(AnalyzeDocumentError::Fault)?;
+                    .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
                 for index in checker_updates {
                     let detail = outcome.details.iter_mut()
                         .find(|detail| detail.request_index == index)
-                        .ok_or(AnalyzeDocumentError::Fault)?;
+                        .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
                     detail.checker = Some(fsl_replay::CertificateChecker::SmtProof);
                 }
                 gate_compositions(&mut outcome.records, &gates);
@@ -6319,7 +6322,7 @@ fn with_settlement<'a, R>(
                             return Err(AnalyzeDocumentError::IncompleteProjectionCapacity { requested });
                         }
                         Err(super::simulation_item::SimulationFault::Fault) => {
-                            return Err(AnalyzeDocumentError::Fault);
+                            return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
                         }
                     }
                 }
@@ -6384,8 +6387,8 @@ fn analysis_failure(
         fsl_foundation::diagnostic::StageFailure::Cancelled(cause) => {
             stopped(exec, Stop::Cancelled { cause })
         }
-        fsl_foundation::diagnostic::StageFailure::Fault(_) => AnalyzeDocumentError::Fault,
-        _ => AnalyzeDocumentError::Fault,
+        fsl_foundation::diagnostic::StageFailure::Fault(_) => AnalyzeDocumentError::FaultAt(file!(), line!()),
+        _ => AnalyzeDocumentError::FaultAt(file!(), line!()),
     }
 }
 
@@ -6827,7 +6830,7 @@ fn negotiate_items(
                 RequestItemWireError::Stopped(stop) => {
                     AnalyzeDocumentError::CauseCodec(fsl_replay::CauseCodecError::Stopped(stop))
                 }
-                RequestItemWireError::Json(_) => AnalyzeDocumentError::Fault,
+                RequestItemWireError::Json(_) => AnalyzeDocumentError::FaultAt(file!(), line!()),
             })?;
         if reads.operation == fsl_replay::Operation::Prove {
             if let Some(request) = echo.as_object_mut() {
@@ -6861,7 +6864,7 @@ fn negotiate_items(
         let identity = owning
             .map(|model| fsl_replay::certificate_identity_wire(&item.claim, &model))
             .transpose()
-            .map_err(|_| AnalyzeDocumentError::Fault)?;
+            .map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
         let native = native.map(|mut plan| {
             // FR-1044: the native backend is no candidate, so the item has no
             // `candidates` member, and its premise items are bound here.
@@ -6890,7 +6893,7 @@ fn negotiate_items(
             echoes
                 .get_mut(&item.request_index)
                 .and_then(|echo| echo.native.as_mut())
-                .ok_or(AnalyzeDocumentError::Fault)?
+                .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?
                 .bind_claim(item.claim);
             settled.insert(
                 item.request_index,
@@ -7133,7 +7136,7 @@ fn write_run(
     original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
     exec: Option<&EvalContext<'_>>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    let exec = exec.ok_or(AnalyzeDocumentError::Fault)?;
+    let exec = exec.ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
     let mut output_admission = outcome.output_admission;
     let mut records: Vec<TerminalRecord> = outcome.records;
     let mut details: BTreeMap<_, _> = outcome
@@ -7183,7 +7186,7 @@ fn write_run(
         .iter()
         .any(|record| record.value().is_unlisted_certificate_rejection())
     {
-        return Err(AnalyzeDocumentError::Fault);
+        return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
     }
     if let Some((request_index, source)) =
         outcome.recording_settlements.iter_mut().find_map(|slot| {
@@ -7454,7 +7457,7 @@ fn write_run(
                 .as_u64()
                 .and_then(|index| usize::try_from(index).ok())
                 .map(RequestIndex::new)
-                .ok_or(AnalyzeDocumentError::Fault)?;
+                .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
             let mut record = unavailable_graph_record(index, &cause)?;
             item = unavailable_graph_item(
                 &mut record,
@@ -7500,7 +7503,7 @@ fn write_run(
         document = outcome_document_data_value(&base, operation)?;
         if document["category"] != "internal-failure" {
             document["last_stage"] =
-                serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
+                serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
         }
     }
     document["items"] = Value::Array(items.clone());
@@ -7568,21 +7571,21 @@ fn write_run(
 fn project_prove_results(items: &mut [Value]) -> Result<(), AnalyzeDocumentError> {
     for item in items {
         let Some(record) = item.get("record").and_then(Value::as_object) else {
-            return Err(AnalyzeDocumentError::Fault);
+            return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
         };
         match record.get("settled_by").and_then(Value::as_str) {
             Some("result") => {
                 let Some(result) = record.get("result") else {
-                    return Err(AnalyzeDocumentError::Fault);
+                    return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
                 };
                 item["result"] = result.clone();
             }
             Some("disposition") => {
                 item.as_object_mut()
-                    .ok_or(AnalyzeDocumentError::Fault)?
+                    .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?
                     .remove("result");
             }
-            _ => return Err(AnalyzeDocumentError::Fault),
+            _ => return Err(AnalyzeDocumentError::FaultAt(file!(), line!())),
         }
     }
     Ok(())
@@ -7681,11 +7684,11 @@ fn unavailable_graph_item(
     )
     .map_err(outcome_item_document_error)?;
     let written = serde_json::to_value(base.items())
-        .map_err(|_| AnalyzeDocumentError::Fault)?
+        .map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?
         .as_array()
         .and_then(|items| items.first())
         .cloned()
-        .ok_or(AnalyzeDocumentError::Fault)?;
+        .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
     item_document(
         written,
         ItemMembers {
@@ -7717,11 +7720,11 @@ fn outcome_document_data_value(
     document: &fsl_replay::OutcomeDocument,
     operation: fsl_replay::Operation,
 ) -> Result<Value, AnalyzeDocumentError> {
-    let items = serde_json::to_value(document.items()).map_err(|_| AnalyzeDocumentError::Fault)?;
+    let items = serde_json::to_value(document.items()).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
     let diagnostics =
-        serde_json::to_value(document.diagnostics()).map_err(|_| AnalyzeDocumentError::Fault)?;
+        serde_json::to_value(document.diagnostics()).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
     let result =
-        serde_json::to_value(document.result_data()).map_err(|_| AnalyzeDocumentError::Fault)?;
+        serde_json::to_value(document.result_data()).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
     let mut value = json!({
         "format": fsl_replay::OUTCOME_FORMAT,
         "operation": operation,
@@ -8104,7 +8107,7 @@ fn generic_finite_replay_disposition(
     let outcome = match record.get("result").and_then(Value::as_str) {
         Some("proved") => {
             if detail.and_then(|detail| detail.replayed_steps).is_none() {
-                return Err(AnalyzeDocumentError::Fault);
+                return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
             }
             ItemRunOutcome::Settled(true)
         }
@@ -8112,13 +8115,13 @@ fn generic_finite_replay_disposition(
             let diagnostic = record
                 .get("diagnostic")
                 .and_then(Value::as_object)
-                .ok_or(AnalyzeDocumentError::Fault)?;
+                .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
             let text = |member| {
                 diagnostic
                     .get(member)
                     .and_then(Value::as_str)
                     .map(str::to_owned)
-                    .ok_or(AnalyzeDocumentError::Fault)
+                    .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))
             };
             let mut fields = BTreeMap::new();
             if let Some(details) = diagnostic.get("detail").and_then(Value::as_object) {
@@ -8127,14 +8130,14 @@ fn generic_finite_replay_disposition(
                         "position",
                         position
                             .as_u64()
-                            .ok_or(AnalyzeDocumentError::Fault)?
+                            .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?
                             .to_string(),
                     );
                 }
                 if let Some(path) = details.get("path") {
                     fields.insert(
                         "path",
-                        path.as_str().ok_or(AnalyzeDocumentError::Fault)?.to_owned(),
+                        path.as_str().ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?.to_owned(),
                     );
                 }
             }
@@ -8154,18 +8157,18 @@ fn generic_finite_replay_disposition(
             let cause = finite
                 .undefined_cause
                 .as_ref()
-                .ok_or(AnalyzeDocumentError::Fault)?;
+                .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
             return fsl_replay::spine::undefined_item_disposition_value(
                 fsl_replay::undefined_reason(cause),
             )
             .map(Some)
-            .map_err(|_| AnalyzeDocumentError::Fault);
+            .map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()));
         }
         _ => return Ok(None),
     };
     fsl_replay::spine::item_run_disposition_value(&outcome)
         .map(Some)
-        .map_err(|_| AnalyzeDocumentError::Fault)
+        .map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))
 }
 
 /// One FR-621 item from the FR-286 item `written`.
@@ -8194,7 +8197,7 @@ fn item_document(
         smt_cross_check_disagreement,
     } = members;
     let Value::Object(mut record) = written else {
-        return Err(AnalyzeDocumentError::Fault);
+        return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
     };
     record.remove("accounting");
     let terminal_record = record.remove("record");
@@ -8228,7 +8231,7 @@ fn item_document(
     let item_level_diagnostics = record.remove("load_buffering_diagnostics");
     item.insert(
         "accounting".to_owned(),
-        serde_json::to_value(accounting).map_err(|_| AnalyzeDocumentError::Fault)?,
+        serde_json::to_value(accounting).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?,
     );
     item.insert("request_index".to_owned(), index);
     item.insert(
@@ -8287,15 +8290,15 @@ fn item_document(
         .as_ref()
         .and_then(|detail| detail.refinement_replay.as_ref());
     if let Some(replay) = refinement_replay {
-        let name = claim_name.as_deref().ok_or(AnalyzeDocumentError::Fault)?;
+        let name = claim_name.as_deref().ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
         let replay = fsl_replay::outcome::RefinementReplayOutput::from_settlement(
             name,
             replay.borrowed_settlement(),
         )
-        .map_err(|_| AnalyzeDocumentError::Fault)?;
+        .map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
         item.insert(
             "replay".to_owned(),
-            serde_json::to_value(replay).map_err(|_| AnalyzeDocumentError::Fault)?,
+            serde_json::to_value(replay).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?,
         );
     }
     if let Some(counterexample) = counterexample {
@@ -8325,7 +8328,7 @@ fn item_document(
     }
     if let Some(payload) = recording_payload {
         let Value::Object(members) = payload else {
-            return Err(AnalyzeDocumentError::Fault);
+            return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
         };
         // MOVE one funded row payload into the item. It is intentionally not
         // copied into the terminal record as a second recording payload.
@@ -8338,7 +8341,7 @@ fn item_document(
         {
             item.insert(
                 "recording".to_owned(),
-                serde_json::to_value(identity).map_err(|_| AnalyzeDocumentError::Fault)?,
+                serde_json::to_value(identity).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?,
             );
         }
     }
@@ -8528,7 +8531,7 @@ pub fn test_support_prove_item(
     )
     .map_err(|error| accounting_document_error(&exec, error))?;
     let entry = item_document(
-        serde_json::to_value(item).map_err(|_| AnalyzeDocumentError::Fault)?,
+        serde_json::to_value(item).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?,
         ItemMembers {
             recording_payload: None,
             accounting,
@@ -8578,7 +8581,7 @@ pub fn test_support_prove_item(
         "gaps": gaps,
     });
     document["items"] = Value::Array(Vec::from(items));
-    fsl_foundation::canonical_json::encode(&document).map_err(|_| AnalyzeDocumentError::Fault)
+    fsl_foundation::canonical_json::encode(&document).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))
 }
 
 include!("document_unlisted_rejection_tests.rs");
@@ -8678,7 +8681,7 @@ mod funded_projection_error_tests {
         assert_eq!(record.value().category(), original_category);
         assert!(matches!(
             outcome_item_document_error(fsl_replay::OutcomeItemError::MissingCounterexample),
-            AnalyzeDocumentError::Fault
+            AnalyzeDocumentError::FaultAt(file!(), line!())
         ));
     }
 }
@@ -8739,7 +8742,7 @@ mod front_end_stop_adapter_tests {
             )),
         );
 
-        assert!(matches!(error, AnalyzeDocumentError::Fault));
+        assert!(matches!(error, AnalyzeDocumentError::FaultAt(file!(), line!())));
     }
 }
 

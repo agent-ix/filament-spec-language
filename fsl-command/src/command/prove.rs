@@ -150,7 +150,7 @@ pub fn prove_with_providers_and_limits_and_certification(
         Box::new(RunError {
             operation: fsl_replay::Operation::Prove,
             recording_retained: None,
-            cause: super::RunCause::AnalyzeFault,
+            cause: super::RunCause::analyze_fault(file!(), line!()),
             sources: sources.clone(),
         })
     })?;
@@ -188,7 +188,7 @@ fn prove_outcome_read_error(
 /// A refusal of the analyze reader that prove shares, named as the prove
 /// request's own.
 fn prove_request_refusal(mut error: Box<RunError>) -> Box<RunError> {
-    error.cause = match std::mem::replace(&mut error.cause, super::RunCause::AnalyzeFault) {
+    error.cause = match std::mem::replace(&mut error.cause, super::RunCause::analyze_fault(file!(), line!())) {
         super::RunCause::AnalyzeRequest { member, reason } => {
             super::RunCause::ProveRequest { member, reason }
         }

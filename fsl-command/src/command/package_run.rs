@@ -1909,7 +1909,7 @@ fn execute_inner(
                         .with_named(vec![("source", format!("{other:?}"))]),
                     ))),
                 })?;
-            let settle = settle.ok_or(RunCause::AnalyzeFault)?;
+            let settle = settle.ok_or_else(|| RunCause::analyze_fault(file!(), line!()))?;
             let mut result = plan::execute(
                 &bare,
                 &package_bytes,
@@ -2357,7 +2357,7 @@ fn settle_value_call(
         fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
             super::ctx_stop(context, stop)
         }
-        fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => RunCause::AnalyzeFault,
+        fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => RunCause::analyze_fault(file!(), line!()),
     })?;
     let resolved = super::settle::resolve_held_claims_in(&graph, requirements, context)?;
     let super::settle::ValueCallItems { items, selections } = super::settle::value_call_items(
@@ -2378,8 +2378,8 @@ fn settle_value_call(
                 .stop()
                 .cloned()
                 .map(|stop| route_stop(context, stop))
-                .unwrap_or(RunCause::AnalyzeFault),
-            _ => RunCause::AnalyzeFault,
+                .unwrap_or_else(|| RunCause::analyze_fault(file!(), line!())),
+            _ => RunCause::analyze_fault(file!(), line!()),
         })?;
     fsl_analyze::analyze::document::settle_package_call_with_checkpoint(
         PackageRun {

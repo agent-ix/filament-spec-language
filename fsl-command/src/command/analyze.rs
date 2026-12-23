@@ -599,7 +599,7 @@ fn package_composition_cause(
     refusal: fsl_replay::planner::PackageCompositionRefusal,
 ) -> RunCause {
     let fsl_replay::planner::PackageCompositionRefusal::Stopped { stop, .. } = refusal else {
-        return RunCause::AnalyzeFault;
+        return RunCause::analyze_fault(file!(), line!());
     };
     input_stop_cause(stop, "bounded composition projection stopped".to_owned())
 }
@@ -2038,7 +2038,7 @@ fn prepare_prove_options(items: Option<&mut Vec<ItemSelection>>, request_dir: &P
 #[implements("FR-964-AC-4")]
 pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) -> Result<Engines> {
     let linked = match options.engine_set {
-        EngineSet::Linked => crate::linked::linked_engines().map_err(|_| RunCause::AnalyzeFault)?,
+        EngineSet::Linked => crate::linked::linked_engines().map_err(|_| RunCause::analyze_fault(file!(), line!()))?,
         EngineSet::Empty => Engines::default(),
     };
     let mut engines = linked.under(*options);
@@ -3011,7 +3011,7 @@ fn with_settled_items<'u, R>(
     for descriptor in settle.engines.registrations() {
         registry
             .register(descriptor.clone())
-            .map_err(|_| RunCause::AnalyzeFault)?;
+            .map_err(|_| RunCause::analyze_fault(file!(), line!()))?;
     }
     check_memory(package, &routed.memory)?;
     let binding = routed
@@ -4012,7 +4012,7 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
         AnalyzeDocumentError::NativeConstructionShared(outcome) => {
             native_construction_shared_cause(outcome)
         }
-        AnalyzeDocumentError::Accounting(_) => RunCause::AnalyzeFault,
+        AnalyzeDocumentError::Accounting(_) => RunCause::analyze_fault(file!(), line!()),
         // A bound or an interruption of the run's own work is the run's stop.
         AnalyzeDocumentError::Stopped { record, .. } => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
@@ -4044,8 +4044,12 @@ pub(super) fn analyze_document_cause(error: AnalyzeDocumentError) -> RunCause {
                 ),
             ))
         }
+        AnalyzeDocumentError::FaultAt(f, l) => {
+            eprintln!("TEMPDBG fault at {f}:{l}");
+            RunCause::analyze_fault(file!(), line!())
+        }
         AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
-            RunCause::AnalyzeFault
+            RunCause::analyze_fault(file!(), line!())
         }
         AnalyzeDocumentError::Identity(error) => match super::identity_cause(error) {
             Ok(cause) => cause,
@@ -4075,7 +4079,7 @@ pub(super) fn native_construction_cause(
             requested,
             location,
         },
-        _ => RunCause::AnalyzeFault,
+        _ => RunCause::analyze_fault(file!(), line!()),
     }
 }
 

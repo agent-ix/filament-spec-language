@@ -298,7 +298,7 @@ pub(super) fn run_selected(
             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
                 super::ctx_stop(route_ctx, stop)
             }
-            fsl_semantics::model::observation::AdmissionFailure::Fault(_) => RunCause::AnalyzeFault,
+            fsl_semantics::model::observation::AdmissionFailure::Fault(_) => RunCause::analyze_fault(file!(), line!()),
         })?;
     }
     if let Some(file) = &plan_request.initial {
@@ -673,7 +673,7 @@ pub(super) fn plan_refusal(
             return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
         }
         StageFailure::Refused(refusal) => refusal,
-        _ => return RunCause::AnalyzeFault,
+        _ => return RunCause::analyze_fault(file!(), line!()),
     };
     match refusal {
         PlanRefusal::UnavailableDomainDeclaration { pointer, package, name } => refuse(

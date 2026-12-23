@@ -155,7 +155,7 @@ impl ReceiptError {
             Self::Allocation { requested } => super::AnalyzeDocumentError::from(
                 super::super::AnalyzeRefusal::Document(allocation_failure(requested)),
             ),
-            Self::Fault => super::AnalyzeDocumentError::Fault,
+            Self::Fault => super::AnalyzeDocumentError::FaultAt(file!(), line!()),
         }
     }
 
@@ -597,11 +597,11 @@ pub fn validate(
 #[implements("FR-741-AC-7")]
 fn written_recommendation(recommendation: &[u8]) -> Result<Vec<u8>, super::AnalyzeDocumentError> {
     let text =
-        std::str::from_utf8(recommendation).map_err(|_| super::AnalyzeDocumentError::Fault)?;
+        std::str::from_utf8(recommendation).map_err(|_| super::AnalyzeDocumentError::FaultAt(file!(), line!()))?;
     let written = fsl_replay::shared_wire::typed_value_wire(text)
-        .map_err(|_| super::AnalyzeDocumentError::Fault)?;
+        .map_err(|_| super::AnalyzeDocumentError::FaultAt(file!(), line!()))?;
     filament_canonical::to_vec(&written, filament_canonical::Limits::new(u64::MAX))
-        .map_err(|_| super::AnalyzeDocumentError::Fault)
+        .map_err(|_| super::AnalyzeDocumentError::FaultAt(file!(), line!()))
 }
 
 impl SettledRun {
@@ -620,7 +620,7 @@ impl SettledRun {
         documents: &DocumentProvision,
         exec: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<(), super::AnalyzeDocumentError> {
-        let selected = selections(items).map_err(|_| super::AnalyzeDocumentError::Fault)?;
+        let selected = selections(items).map_err(|_| super::AnalyzeDocumentError::FaultAt(file!(), line!()))?;
         // Normalize each provision identity once, including identities selected
         // repeatedly. File-byte accounting has already happened in command intake.
         let mut receipts = BTreeMap::new();
@@ -631,7 +631,7 @@ impl SettledRun {
                 }
                 let bytes = documents
                     .get(&document.reference())
-                    .ok_or(super::AnalyzeDocumentError::Fault)?;
+                    .ok_or(super::AnalyzeDocumentError::FaultAt(file!(), line!()))?;
                 let receipt = read(bytes, &location(item, position, document, ""))
                     .map_err(ReceiptError::into_analyze_error)?;
                 receipts.insert(document, receipt);
@@ -663,7 +663,7 @@ impl SettledRun {
                 if let Some(record) = step
                     .transition
                     .recommendation_document()
-                    .map_err(|_| super::AnalyzeDocumentError::Fault)?
+                    .map_err(|_| super::AnalyzeDocumentError::FaultAt(file!(), line!()))?
                 {
                     let count = occurrences
                         .entry(written_recommendation(&record)?)
@@ -684,7 +684,7 @@ impl SettledRun {
             for (position, document) in entries.iter().enumerate() {
                 let receipt = receipts
                     .get(document)
-                    .ok_or(super::AnalyzeDocumentError::Fault)?;
+                    .ok_or(super::AnalyzeDocumentError::FaultAt(file!(), line!()))?;
                 let at = location(index.get(), position, document, "/decision");
                 let refusal = match occurrences.get(&receipt.decision).copied().unwrap_or(0) {
                     0 => Some(ReceiptRefusal::WrongDecision(at)),
@@ -750,7 +750,7 @@ impl SettledRun {
             let record = records
                 .get_mut(&index)
                 .map(|record| &mut **record)
-                .ok_or(super::AnalyzeDocumentError::Fault)?;
+                .ok_or(super::AnalyzeDocumentError::FaultAt(file!(), line!()))?;
             let claim_name = item["claim_name"].as_str().map(str::to_owned);
             let request = item["request"].clone();
             let written = fsl_replay::OutcomeItem::wire_from_terminal_using(
@@ -766,7 +766,7 @@ impl SettledRun {
                     accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal(
                         record,
                     )
-                    .map_err(|_| super::AnalyzeDocumentError::Fault)?,
+                    .map_err(|_| super::AnalyzeDocumentError::FaultAt(file!(), line!()))?,
                     claim_name,
                     request: Some(request),
                     identity: None,
@@ -785,11 +785,11 @@ impl SettledRun {
         self.document["items"] = Value::Array(self.items.clone());
         let diagnostics = self.document["diagnostics"]
             .as_array_mut()
-            .ok_or(super::AnalyzeDocumentError::Fault)?;
+            .ok_or(super::AnalyzeDocumentError::FaultAt(file!(), line!()))?;
         for refusal in failures.values() {
             diagnostics.push(
                 serde_json::to_value(refusal.diagnostic())
-                    .map_err(|_| super::AnalyzeDocumentError::Fault)?,
+                    .map_err(|_| super::AnalyzeDocumentError::FaultAt(file!(), line!()))?,
             );
         }
         if let Some(gaps) = self.document["aggregate"]["gaps"].as_array_mut() {
@@ -945,7 +945,7 @@ mod tests {
         let error = classify(Err(error)).unwrap_err();
         assert!(matches!(
             error.into_analyze_error(),
-            super::super::AnalyzeDocumentError::Fault
+            super::super::AnalyzeDocumentError::FaultAt(file!(), line!())
         ));
         let error = filament_canonical::read_bounded(bytes, bytes.len() as u64, 0).unwrap_err();
         assert!(matches!(error, filament_canonical::ReadError::Limit(_)));
@@ -991,7 +991,7 @@ mod tests {
             assert!(matches!(error, filament_canonical::Error::Limit(_)));
             assert!(matches!(
                 encoder_failure(error).into_analyze_error(),
-                super::super::AnalyzeDocumentError::Fault
+                super::super::AnalyzeDocumentError::FaultAt(file!(), line!())
             ));
         }
         let mut bytes = Vec::new();
