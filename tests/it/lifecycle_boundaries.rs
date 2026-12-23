@@ -78,8 +78,14 @@ fn check_after_select(
 }
 
 fn checked() -> CheckedUnit {
-    let parsed = parse(UNIT, SpineLimits::default(), &Cancel::new()).expect("source parses");
-    check(&parsed, SpineLimits::default(), &Cancel::new()).expect("sum checks")
+    checked_under(&Cancel::new())
+}
+
+/// The checked unit of an operation that goes on to emit it: the source-use
+/// owner the check prepares is bound to this handle, so E4 takes the same one.
+fn checked_under(cancel: &Cancel) -> CheckedUnit {
+    let parsed = parse(UNIT, SpineLimits::default(), cancel).expect("source parses");
+    check(&parsed, SpineLimits::default(), cancel).expect("sum checks")
 }
 
 fn limit(failure: FrontEndFailure) -> LimitExceeded {
@@ -193,8 +199,9 @@ fn the_fifth_expression_node_names_its_s3_setting_and_source_locus() {
 #[test]
 #[trace("FR-255-AC-1", "FR-277-AC-1")]
 fn package_output_ceiling_is_inclusive_and_never_returns_a_truncated_artifact() {
-    let checked = checked();
-    let complete = spine::package(&checked, PackageEmissionLimits::default(), &Cancel::new())
+    let cancel = Cancel::new();
+    let checked = checked_under(&cancel);
+    let complete = spine::package(&checked, PackageEmissionLimits::default(), &cancel)
         .expect("the real checked source emits")
         .into_value();
     let bytes = complete.package().bytes();
@@ -203,7 +210,7 @@ fn package_output_ceiling_is_inclusive_and_never_returns_a_truncated_artifact() 
         spine::package(
             &checked,
             PackageEmissionLimits::default().with_output_bytes(length - 1),
-            &Cancel::new(),
+            &cancel,
         )
         .expect_err("one byte below the actual canonical artifact denies emission"),
     );
@@ -214,7 +221,7 @@ fn package_output_ceiling_is_inclusive_and_never_returns_a_truncated_artifact() 
     let exact = spine::package(
         &checked,
         PackageEmissionLimits::default().with_output_bytes(length),
-        &Cancel::new(),
+        &cancel,
     )
     .expect("the exact byte bound admits the whole artifact")
     .into_value();

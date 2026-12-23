@@ -3974,6 +3974,7 @@ impl<'a> Lowering<'a> {
     /// Start the declared record or tuple `declaration`: its node
     /// if it is built, its placeholder if it is being built (it reached
     /// itself), or its open frame.
+    #[implements("FR-093-AC-80")]
     #[ix_trace_rs::string_edge]
     fn open_composite<'v>(
         &mut self,
@@ -4018,6 +4019,7 @@ impl<'a> Lowering<'a> {
                 if let CompositeShape::Record(fields) = composite.shape() {
                     for field in fields {
                         let value_node = self.type_node(field.value_type(), location)?;
+                        self.record_selected_model_type(&value_node, &type_declaration(&alias));
                         self.source_value_member_nodes.insert(
                             (model_node_key.clone(), field.name().to_owned()),
                             value_node,

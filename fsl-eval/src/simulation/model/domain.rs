@@ -976,22 +976,32 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
             ValueType::CarriedQuantity(carried) => leaf(self.carried_quantity(carried)?),
             ValueType::Text(text_type) => leaf(Domain::Text(*text_type)),
             ValueType::Int(interval) => {
-                let (span, lower, length) = {
+                // The size is a count of the declared type, not a value of
+                // the subject, so no integer wider than an endpoint is formed:
+                // the caller's `integer_bits` must not stop an interval whose
+                // endpoints it admits.
+                let (lower, distance) = {
                     let mut values = self.references.values.borrow_mut();
-                    let difference = values
-                        .integer_sub(interval.upper(), interval.lower())
-                        .ok_or(NoDomain)?;
-                    let span = values
-                        .integer_add(&difference, &Integer::one())
-                        .ok_or(NoDomain)?;
+                    let distance =
+                        if interval.lower().is_negative() && !interval.upper().is_negative() {
+                            let below = values.integer_abs(interval.lower()).ok_or(NoDomain)?;
+                            let below = values.integer_u64(&below).ok_or(NoDomain)?;
+                            let above = values.integer_u64(interval.upper()).ok_or(NoDomain)?;
+                            below
+                                .zip(above)
+                                .and_then(|(below, above)| below.checked_add(above))
+                        } else {
+                            let difference = values
+                                .integer_sub(interval.upper(), interval.lower())
+                                .ok_or(NoDomain)?;
+                            values.integer_u64(&difference).ok_or(NoDomain)?
+                        };
                     let lower = values.integer_copy(interval.lower()).ok_or(NoDomain)?;
-                    let length = values.integer_u64(&span).ok_or(NoDomain)?;
-                    (span, lower, length)
+                    (lower, distance)
                 };
-                drop(span);
                 leaf(Domain::Int {
                     lower,
-                    len: length.map_or(u128::MAX, u128::from),
+                    len: distance.map_or(u128::MAX, |distance| u128::from(distance) + 1),
                 })
             }
             ValueType::Option(payload) => {
