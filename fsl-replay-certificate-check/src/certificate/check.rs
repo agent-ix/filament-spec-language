@@ -16,6 +16,7 @@ use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, BOUND_POSITIONS};
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::stop_record::StopRecord;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use crate::certificate::closure::{ClosureRefusal, TemporalCertificateCheck};
@@ -144,6 +145,10 @@ pub(super) fn finish(
         Ok(()) => Ok(TemporalCertificateCheck::Accepted),
         Err(Halt::Check(result)) => Ok(*result),
         Err(Halt::Refusal(refusal)) => Err(*refusal),
+        // A cancellation or expired deadline keeps its source (FR-339-AC-6).
+        Err(Halt::Kernel(filament_exact::Stop::Cancelled { cause })) => Ok(
+            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: cause }),
+        ),
         Err(Halt::Kernel(stop)) => match exec.record(stop) {
             Ok(record) => Ok(TemporalCertificateCheck::Stopped(
                 crate::certificate::exact_ops::stopped_cause(record),
@@ -154,6 +159,19 @@ pub(super) fn finish(
                 ))
             }
         },
+    }
+}
+
+/// The halt of an admission `refusal`: a caller's bound, storage or
+/// cancellation that stopped the admission ends the check stopped (FR-339-AC-6),
+/// any other refusal is the request's fault.
+pub(super) fn admission_halt(refusal: ClosureRefusal) -> Halt {
+    match refusal {
+        ClosureRefusal::Admission(failure) => match *failure {
+            AdmissionFailure::Stopped(stop) => Halt::Kernel(stop),
+            other => Halt::Refusal(Box::new(ClosureRefusal::Admission(Box::new(other)))),
+        },
+        other => Halt::Refusal(Box::new(other)),
     }
 }
 

@@ -47,16 +47,15 @@ use std::collections::VecDeque;
 use filament_checked::model::state_graph::CheckedStateGraphClaim;
 use filament_checked::model::state_graph::PredicateRole;
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
-use filament_exact::{ObjectReference, Stop, ValueType};
+use filament_exact::{ObjectReference, ValueType};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances, PredicateReading, TerminalClass,
 };
 use fsl_eval::simulation::{StateKey, StateKeyMap, StateKeySet, TransitionSystem};
-use fsl_semantics::model::observation::AdmissionFailure;
 
 use crate::certificate::check::{
-    admit, expansion_halt, finish, stopped, widen, Budgets, Checker, Halt, Step,
+    admission_halt, admit, expansion_halt, finish, stopped, widen, Budgets, Checker, Halt, Step,
 };
 use crate::certificate::closure::key_halt;
 use crate::certificate::closure::{CertificateRejection, ClosureRefusal, TemporalCertificateCheck};
@@ -146,13 +145,7 @@ pub fn check_state_graph(
     let budgets = Budgets::of(&simulation);
     let system = match admit(simulation, &request.subject.proof_bounds, exec) {
         Ok(system) => system,
-        Err(ClosureRefusal::Admission(failure)) => match *failure {
-            AdmissionFailure::Stopped(stop) => {
-                return finish(Err(stop_halt(stop)), &*exec);
-            }
-            failure => return Err(ClosureRefusal::Admission(Box::new(failure))),
-        },
-        Err(refusal) => return Err(refusal),
+        Err(refusal) => return finish(Err(admission_halt(refusal)), &*exec),
     };
     if claim.over().is_none()
         && system
@@ -182,16 +175,6 @@ pub fn check_state_graph(
     };
     let run = check.run(claim.form());
     finish(run, &check.exec)
-}
-
-/// Checkpoint and admission cancellations carry the original cancellation source.
-fn stop_halt(stop: Stop) -> Halt {
-    match stop {
-        Stop::Cancelled { cause } => Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
-            IncompleteCause::Cancelled { source: cause },
-        ))),
-        stop => Halt::Kernel(stop),
-    }
 }
 
 /// The request's `over` binding, when it is one of the subject's instances
@@ -290,7 +273,7 @@ fn validate_certificate_shape(
 ) -> Step<()> {
     let mut previous: Option<&StateKey> = None;
     for state in &certificate.closure {
-        exec.bounds().poll().map_err(stop_halt)?;
+        exec.bounds().poll().map_err(Halt::Kernel)?;
         let encoded = is_model_state_key(state.as_bytes()).map_err(|_| {
             Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
                 IncompleteCause::ResourceExhausted,
@@ -379,7 +362,7 @@ struct Check<'c, 'a, 'e> {
 
 impl Check<'_, '_, '_> {
     fn poll(&self) -> Step<()> {
-        self.exec.bounds().poll().map_err(stop_halt)
+        self.exec.bounds().poll().map_err(Halt::Kernel)
     }
 
     fn halt(&self, stop: &fsl_eval::simulation::ExpansionStop) -> Halt {
