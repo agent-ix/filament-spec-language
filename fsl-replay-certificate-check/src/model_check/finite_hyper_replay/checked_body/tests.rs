@@ -138,7 +138,6 @@ fn finite_body_cancellation_keeps_the_original_cause() {
     let checked = checked("", "false");
     let package = checked.package();
     let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Requested);
     let root = Root::with_cancel(&cancel);
     let mut context = root.ctx();
     let expression = package
@@ -146,6 +145,8 @@ fn finite_body_cancellation_keeps_the_original_cause() {
         .finite_hyper_expression("Det", context.bounds(), context.builder())
         .expect("expression lookup is bounded")
         .expect("actual literal body");
+    // The lookup polls, so the handle trips only once the body is in hand.
+    cancel.cancel(CancelCause::Requested);
     let result = super::evaluate(
         package,
         &expression,

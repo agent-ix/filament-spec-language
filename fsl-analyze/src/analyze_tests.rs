@@ -2467,7 +2467,13 @@ mod tests {
         ];
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
         let exec = root.exec();
-        let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
+        // The records are projected after the cancel, under an untripped handle.
+        let wire_root = crate::test_context::TestRoot::new();
+        let wire_exec = wire_root.exec();
+        let wire = fsl_foundation::identity_text::WireLimits::new(
+            wire_exec.bounds(),
+            wire_exec.builder(),
+        );
         let records = analyze_items(
             &engines,
             items,
@@ -2733,7 +2739,13 @@ mod tests {
         );
         let root = crate::test_context::TestRoot::with_cancel(&cancel);
         let exec = root.exec();
-        let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
+        // The records are projected after the cancel, under an untripped handle.
+        let wire_root = crate::test_context::TestRoot::new();
+        let wire_exec = wire_root.exec();
+        let wire = fsl_foundation::identity_text::WireLimits::new(
+            wire_exec.bounds(),
+            wire_exec.builder(),
+        );
         let records = analyze_items(
             &engines,
             vec![item],

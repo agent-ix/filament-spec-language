@@ -109,6 +109,8 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
     drop(admission);
     let tight = funded(&scenario.exact_limits(), Cancel::new(), prefix, prefix);
     let view = if case == 5 { tight.item } else { item };
+    // Built while the handle is live: a tripped item holds no new value.
+    let (one, zero, no_rewards) = constants(item);
     if case == 6 {
         cancel.cancel(CancelCause::Requested);
     }
@@ -122,7 +124,6 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
     } else {
         setup.live()
     };
-    let (one, zero, no_rewards) = constants(item);
     let mut builder = Builder {
         system: &system,
         timed: &timed,
