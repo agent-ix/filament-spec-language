@@ -100,6 +100,9 @@ fn key_refusal(item: &ItemExec<'_>, error: ModelKeyError) -> ProbabilityDocument
         ModelKeyError::Origins(OriginError::Stopped(stop)) => stop_error(item, stop),
         ModelKeyError::Encoding(error) => ProbabilityDocumentError::KeyEncoding(error),
         ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Unsupported,
+        ModelKeyError::KernelFailure(_) => ProbabilityDocumentError::Build(Box::new(
+            fsl_replay_base::exact_probabilistic::ExactProbBuildIssue::BrokenInvariant,
+        )),
         ModelKeyError::Fault(_) => ProbabilityDocumentError::Build(Box::new(
             fsl_replay_base::exact_probabilistic::ExactProbBuildIssue::BrokenInvariant,
         )),

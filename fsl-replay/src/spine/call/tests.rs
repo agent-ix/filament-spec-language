@@ -114,7 +114,7 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
     else {
         panic!("population admission must preserve its typed incomplete result");
     };
-    assert_eq!(refusal_code, Code::ResourceExhausted);
+    assert_eq!(refusal_code, fsl_foundation::diagnostic::Code::ResourceExhausted);
     assert_eq!(
         incomplete.cause,
         fsl_foundation::stop_record::StopCause::LiveFrames

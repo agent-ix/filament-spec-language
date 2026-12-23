@@ -4049,6 +4049,7 @@ fn assert_budget_field(
             let amount = match needed.amount {
                 filament_exact::Needed::Exact(amount)
                 | filament_exact::Needed::AtLeast(amount) => amount,
+                filament_exact::Needed::Unrepresentable => u128::MAX,
             };
             assert!(amount > counter - 1, "`{field:?}`");
         }

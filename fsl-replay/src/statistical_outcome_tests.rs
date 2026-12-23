@@ -343,6 +343,11 @@ fn each_outcome_row_settles_as_the_map_states() {
                     fsl_foundation::stop_record::StopCause::ValueLimit,
                 ))
             }
+            Some(ExpansionLimit::Storage(_)) => {
+                ExpansionFailure::Stopped(fsl_foundation::stop_record::StopRecord::bare(
+                    fsl_foundation::stop_record::StopCause::StorageLimit,
+                ))
+            }
             None => ExpansionFailure::fault(cause),
         };
         settle(stopped(StatisticalStop::Expansion(failure)))

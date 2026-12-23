@@ -54,7 +54,7 @@ pub(crate) fn assert_verdict(actual: &ZoneCertificateVerdict, expected: &ZoneCer
             assert_eq!(stop, expected_stop);
         }
         (ZoneCertificateVerdict::Stopped(IncompleteCause::ResourceExhausted), ZoneCertificateVerdict::Stopped(IncompleteCause::ResourceExhausted)) => {}
-        (ZoneCertificateVerdict::Stopped(IncompleteCause::Cancelled { source }), ZoneCertificateVerdict::Stopped(IncompleteCause::Cancelled { source: expected })) => assert_eq!(source, expected),
+        (ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop }), ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop: expected })) => assert_eq!(stop.cause, expected.cause),
         _ => panic!("the concrete zone verdict fields differ or require an explicit fixture oracle: {actual:?}, {expected:?}"),
     }
 }
