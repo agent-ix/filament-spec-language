@@ -2250,7 +2250,7 @@ fn write_temporal_as<T: Spelling>(
         .map(T::fairness)
         .collect::<Result<Vec<Json>, _>>()?;
     let mut kind = kind;
-    if matches!(
+    if !formula_kind && matches!(
         counterexample.kind,
         CounterexampleKind::UndefinedEvaluation(_)
     ) {

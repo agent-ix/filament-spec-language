@@ -83,9 +83,9 @@ fn run(unit: &str, with_model: bool, member: (&str, Value)) -> (u8, Value) {
 fn write_request(directory: &Path, request: &Value) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(&path, serde_json::to_vec(request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (
             result.exit_code,
@@ -286,7 +286,7 @@ fn finite_parameter_refusals(model: &Value, label: &str) -> Vec<(Value, Value, O
         let path = directory.path().join("request.json");
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let failure = if running {
-            fsl_command::command::run(&fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)).map(|_| ()).unwrap_err()
+            fsl_command::command::run(&mut fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)).map(|_| ()).unwrap_err()
         } else {
             fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path)).map(|_| ()).unwrap_err()
         };
@@ -925,9 +925,9 @@ fn the_six_reference_planning_examples_plan_as_specified() {
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
         std::fs::copy(&envelope, &request).unwrap();
-        let (exit, value) = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let (exit, value) = match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &request,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         )) {
             Ok(result) => (
                 result.exit_code,
@@ -1222,9 +1222,9 @@ fn run_path(
     path: &Path,
     overrides: &fsl_command::command::RequestOverrides<'_>,
 ) -> (u8, Value, Option<fsl_replay::OutcomeDocument>) {
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         overrides: *overrides,
-        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (
             result.exit_code,
@@ -1268,7 +1268,7 @@ pub(crate) fn counter_analysis() -> (u8, Value) {
     .expect("write native-analyze request");
     let result = fsl_command::command::analyze(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     )
     .expect("analyze the counter with FSL");
@@ -1429,9 +1429,9 @@ fn an_export_writes_its_target_file_from_the_member_or_the_override() {
         "{value}"
     );
     // The same path again: refused by path before any stage, bytes unchanged.
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest {
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         overrides: RequestOverrides::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect_err("an existing path refuses");
     assert_eq!(error.category().exit_code(), 20);
@@ -1775,11 +1775,11 @@ fn run_with_providers(
         "models": [], "program": {"source": source("unit.native")}, "synthesis": synthesis}});
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         providers,
         options: fsl_analyze::provider::ProviderOptions::default(),
         cancel: Some(&filament_exact::Cancel::new()),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (
             result.exit_code,
@@ -1837,9 +1837,9 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
             serde_json::to_vec(&request).expect("request JSON"),
         )
         .expect("request file");
-        let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &request_path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .expect_err("form admission refuses before any engine");
         assert_eq!(error.category().exit_code(), 20);
@@ -2119,7 +2119,7 @@ fn fixture_request(
 
 fn run_plan_path(path: &Path) -> (u8, Value) {
     run_result(fsl_command::command::run(
-        &fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290),
+        &mut fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290),
     ))
 }
 
@@ -2231,12 +2231,12 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
 
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
     let (_, value) = run_result(fsl_command::command::run(
-        &fsl_command::command::RunRequest {
+        &mut fsl_command::command::RunRequest {
             plan_fault: Some(&PlanFault::DropSuccessor {
                 entry: 0,
                 successor: 1,
             }),
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         },
     ));
     let outcome = &value["synthesis"];
@@ -2253,12 +2253,12 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
         json!({}),
     );
     let (exit, value) = run_result(fsl_command::command::run(
-        &fsl_command::command::RunRequest {
+        &mut fsl_command::command::RunRequest {
             plan_fault: Some(&PlanFault::DropSuccessor {
                 entry: 0,
                 successor: 0,
             }),
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         },
     ));
     let outcome = &value["synthesis"];
@@ -2276,9 +2276,9 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
 fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
     let (exit, value) = run_result(fsl_command::command::run(
-        &fsl_command::command::RunRequest {
+        &mut fsl_command::command::RunRequest {
             plan_fault: Some(&PlanFault::ReportPlan(vec!["double".to_owned(); 5])),
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         },
     ));
     assert_eq!(exit, 30, "{value}");
@@ -2924,9 +2924,9 @@ fn transfer_run_declaring(
     let path = directory.path().join("request.json");
     let request = json!({"format": "native-run/1", "request": request});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         overrides: *overrides,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (
             result.exit_code,
@@ -3177,7 +3177,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             source_observation: None,
             selections: &[],
         },
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     )
     .unwrap();
@@ -3217,7 +3217,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             invocation: None,
             source_observation: None,
         },
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         fixture.bounds().cancel(),
     )
     .unwrap();
@@ -3557,7 +3557,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             source_observation: None,
             selections: &[],
         },
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &cancel,
     )
     .unwrap();
@@ -3786,7 +3786,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             source_observation: None,
             selections: &[],
         },
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     )
     .unwrap();
@@ -3855,7 +3855,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             source_observation: None,
             selections: &[],
         },
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     )
     .unwrap();

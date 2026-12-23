@@ -90,9 +90,9 @@ pub(crate) fn run_file(path: &Path) -> Output {
 
 /// `command::run` with byte ceilings over the request file at `path`.
 pub(crate) fn run_file_with_limits(path: &Path, limits: RunLimits) -> Output {
-    match command::run(&fsl_command::command::RunRequest {
+    match command::run(&mut fsl_command::command::RunRequest {
         limits,
-        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => Output {
             status: Status(result.exit_code),
@@ -107,7 +107,7 @@ pub(crate) fn run_file_with_limits(path: &Path, limits: RunLimits) -> Output {
 pub(crate) fn analyze_file(path: &Path) -> Output {
     match command::analyze(
         path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     ) {
         Ok(result) => Output {

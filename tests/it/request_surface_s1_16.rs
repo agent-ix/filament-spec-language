@@ -160,9 +160,9 @@ fn run_plan(unit: &str, mut synthesis: Value) -> (u8, Value) {
 pub(crate) fn write_request(directory: &Path, request: &Value) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(&path, serde_json::to_vec(request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (
             result.exit_code,
@@ -2845,14 +2845,14 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
 
-    let expected = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let expected = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
-    let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+    let prepared = fsl_command::command::prepare_run(&mut fsl_command::command::RunRequest {
         limits: fsl_command::command::RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     let fsl_command::command::PreparedRun::TlLowering(prepared) = prepared else {
@@ -2868,9 +2868,9 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     failing_request["request"]["tl_lowering"]["clause"] = json!("Missing");
     let failing_path = directory.path().join("failing-lowering.json");
     std::fs::write(&failing_path, serde_json::to_vec(&failing_request).unwrap()).unwrap();
-    let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+    let prepared = fsl_command::command::prepare_run(&mut fsl_command::command::RunRequest {
         limits: fsl_command::command::RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&failing_path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&failing_path, &mut crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("the failing clause still prepares: {error}"));
     let fsl_command::command::PreparedRun::TlLowering(prepared) = prepared else {
@@ -2887,12 +2887,12 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     assert!(paths.contains(&"unit.native"), "{paths:?}");
     assert!(paths.contains(&"spine-model.semantic-ir.json"), "{paths:?}");
 
-    let limited = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+    let limited = fsl_command::command::prepare_run(&mut fsl_command::command::RunRequest {
         limits: fsl_command::command::RunLimits {
             dependent_bytes: 1,
             ..fsl_command::command::RunLimits::default()
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("the configured dependent-file ceiling must refuse before execution");
@@ -2901,13 +2901,13 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     assert!(refusal.to_string().contains("dependent_bytes"), "{refusal}");
 
     let limits = std::collections::BTreeMap::from([(Setting::S1Nodes, 1)]);
-    let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+    let prepared = fsl_command::command::prepare_run(&mut fsl_command::command::RunRequest {
         limits: fsl_command::command::RunLimits::default(),
         overrides: fsl_command::command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| {
         panic!("the TL lowering request prepares under its stage limit: {error}")
@@ -2938,13 +2938,13 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     );
 
     let limits = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
-    let prepared = fsl_command::command::prepare_run(&fsl_command::command::RunRequest {
+    let prepared = fsl_command::command::prepare_run(&mut fsl_command::command::RunRequest {
         limits: fsl_command::command::RunLimits::default(),
         overrides: fsl_command::command::RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| {
         panic!("the TL lowering request prepares under its emit limit: {error}")
@@ -3786,9 +3786,9 @@ fn package_clause_selection_outcomes(
     let execute = |directory: &Path, request: &Value| {
         let path = directory.join("request.json");
         std::fs::write(&path, serde_json::to_vec(request).unwrap()).unwrap();
-        match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         )) {
             Ok(result) => (
                 result.exit_code,
@@ -4170,9 +4170,9 @@ fn a_model_counterexample_keeps_a_non_conforming_admitted_binding() {
     let execute = |request: Value| {
         let path = directory.path().join("request.json");
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-        let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
         let document = result.value.as_value().clone();
@@ -4377,9 +4377,9 @@ fn package_remainder_caller_source_carrier_refuses_before_file_io() {
         let raw = format!("{{\"format\":\"native-run/1\",\"request\":{{\"models\":[],\"package\":{{\"file\":\"unavailable-package.json\"}},{members},\"tl_lowering\":{{\"clause\":\"Low\"}}}}}}");
         let path = directory.path().join("raw.json");
         std::fs::write(&path, raw).unwrap();
-        let refusal = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let refusal = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .expect_err("malformed carrier refuses");
         let value = refusal.value().unwrap();
@@ -4400,9 +4400,9 @@ fn package_remainder_caller_source_carrier_refuses_before_file_io() {
         let raw = format!("{{\"format\":\"native-run/1\",\"request\":{{\"models\":[],\"package\":{{\"file\":\"unavailable-package.json\"}},{members},\"call\":{{\"function\":\"unused\",\"arguments\":[]}}}}}}");
         let path = directory.path().join("priority.json");
         std::fs::write(&path, raw).unwrap();
-        let refused = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let refused = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .err()
         .unwrap();
@@ -4510,9 +4510,9 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
         dependent_bytes,
         ..RunLimits::default()
     };
-    prepare_run(&fsl_command::command::RunRequest {
+    prepare_run(&mut fsl_command::command::RunRequest {
         limits,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect("64 selected files exactly at both byte bounds admit");
     for (limits, setting) in [
@@ -4531,9 +4531,9 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
             "dependent_bytes",
         ),
     ] {
-        let refusal = prepare_run(&fsl_command::command::RunRequest {
+        let refusal = prepare_run(&mut fsl_command::command::RunRequest {
             limits,
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
         .err()
         .expect("one byte over stops intake");
@@ -4547,9 +4547,9 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
         .unwrap()
         .push(selected);
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let refusal = prepare_run(&fsl_command::command::RunRequest {
+    let refusal = prepare_run(&mut fsl_command::command::RunRequest {
         limits: RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .err()
     .expect("65 files stops intake");
@@ -4560,9 +4560,9 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     assert_eq!(native["details"]["requested"], 62, "{native}");
     request["request"]["sources"] = json!([]);
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    prepare_run(&fsl_command::command::RunRequest {
+    prepare_run(&mut fsl_command::command::RunRequest {
         limits: RunLimits::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect("the next invocation has fresh budgets");
 }
@@ -5681,9 +5681,9 @@ fn run_member(
     let path = directory.path().join("request.json");
     let body = json!({"format": "native-run/1", "request": body});
     std::fs::write(&path, serde_json::to_vec(&body).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         overrides: *overrides,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (
             result.exit_code,
@@ -5766,9 +5766,9 @@ fn write_request_overridden(
 ) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(&path, serde_json::to_vec(request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         overrides: *overrides,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),

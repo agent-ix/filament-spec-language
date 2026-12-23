@@ -358,9 +358,9 @@ fn export_unit_with_protocol_role_and_over_type(
         format!("{unit}{tail}"),
     )
     .unwrap();
-    let result = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (
             result.exit_code,
@@ -424,9 +424,9 @@ fn export_two_model_protocol(
         }}),
     );
     std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &request_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (
             result.exit_code,
@@ -554,9 +554,9 @@ mod dense_time {
     }
 
     fn run_lamp(path: &Path) -> (u8, Value) {
-        match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         )) {
             Ok(result) => (
                 result.exit_code,
@@ -3107,9 +3107,9 @@ fn tableau_request_with_formula(
 }
 
 fn run_tableau(path: &std::path::Path) -> (u8, Value) {
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (
             result.exit_code,

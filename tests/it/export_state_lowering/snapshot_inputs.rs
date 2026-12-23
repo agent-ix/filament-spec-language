@@ -21,9 +21,9 @@ fn run_initial(models: Models<'_>, unit: &str, snapshot: &Value, profile: &str) 
     }});
     let path = directory.path().join("request.json");
     std::fs::write(&path, request.to_string()).unwrap();
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("an initial-snapshot export result");
     (
@@ -145,9 +145,9 @@ fn run_spine_initial(snapshot: &Value, profile: &str) -> (u8, Value) {
     }});
     let path = directory.path().join("request.json");
     std::fs::write(&path, request.to_string()).unwrap();
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("a ConfigVersion initial-snapshot export result");
     (

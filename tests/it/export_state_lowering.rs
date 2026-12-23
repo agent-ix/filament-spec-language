@@ -73,9 +73,9 @@ fn selected_package_export_uses_its_models_to_lower_object_state() {
     }});
     let request_path = directory.path().join("request.json");
     std::fs::write(&request_path, request.to_string()).unwrap();
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &request_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the checked package exports");
     let value = result.value.as_value();
@@ -268,9 +268,9 @@ fn init_without_a_snapshot_is_the_well_typedness() {
         .unwrap()
         .remove("initial");
     std::fs::write(&path, request.to_string()).unwrap();
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("exports");
     assert_eq!(result.exit_code, 0);
@@ -308,9 +308,9 @@ fn run_export(
         "export": member}});
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ));
     (directory, result)
 }
@@ -875,9 +875,9 @@ fn a_bounded_population_is_lowered_in_both_targets() {
             format!("{unit}bound B on Counter::counters [3]\n"),
         )
         .unwrap();
-        let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .expect("a bounded export document");
         let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
@@ -1001,9 +1001,9 @@ fn an_incomplete_export_renders_its_limit() {
     let mut export = tla();
     export["limits"] = json!({"export.output_bytes": 1});
     let path = counter_request(directory.path(), export);
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("a result");
     assert_eq!(result.exit_code, 22);
@@ -1044,9 +1044,9 @@ fn render(result: &fsl_command::command::RunResult) -> Vec<String> {
 fn an_export_with_no_output_file_renders_none() {
     let directory = tempfile::tempdir().unwrap();
     let path = counter_request(directory.path(), tla());
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("a result");
     let lines = render(&result);
@@ -1084,9 +1084,9 @@ fn an_optional_self_reference_is_lowered_under_every_floor() {
                 "export": member}});
             let path = directory.path().join("request.json");
             std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-            let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
                 &path,
-                &crate::negotiation::Fr290,
+                &mut crate::negotiation::Fr290,
             ))
             .expect("an optional-reference export document");
             let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();

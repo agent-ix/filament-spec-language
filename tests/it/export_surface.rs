@@ -30,9 +30,9 @@ fn a_refused_record_fails_the_floor_before_a_mapper_failure() {
     let mut member = counter_member(None);
     member["obligations"] = json!(["Nope", "Bounded"]);
     let path = counter_request(directory.path(), member);
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("refused");
     assert_eq!(result.exit_code, 21);
@@ -48,9 +48,9 @@ fn the_closure_of_an_obligation_stops_at_the_node_bound() {
     let mut member = counter_member(Some("any"));
     member["limits"] = json!({"export.nodes": 1});
     let path = counter_request(directory.path(), member);
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("an incomplete export is a result");
     assert_eq!(result.exit_code, 22);
@@ -74,9 +74,9 @@ fn the_initial_member_must_name_a_snapshot() {
         json!({"format": "not-a-snapshot"}).to_string(),
     )
     .unwrap();
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("a non-snapshot refuses");
     assert_eq!(error.category().exit_code(), 20);
@@ -100,9 +100,9 @@ fn observer_member(file: Option<&str>) -> Value {
 fn an_unsupported_observer_names_its_output_with_no_bytes() {
     let directory = tempfile::tempdir().unwrap();
     let path = braking_request(directory.path(), observer_member(Some("m.tla")));
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("a result");
     assert_eq!(result.exit_code, 21);
@@ -122,9 +122,9 @@ fn output_admission_refusals_precede_the_observer_refusal() {
     let directory = tempfile::tempdir().unwrap();
     let path = braking_request(directory.path(), observer_member(Some("m.tla")));
     std::fs::write(directory.path().join("m.tla"), b"old").unwrap();
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("an existing path refuses");
     assert_eq!(error.category().exit_code(), 20);
@@ -143,9 +143,9 @@ fn output_admission_refusals_precede_the_observer_refusal() {
         output: Some(&other),
         ..Default::default()
     };
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest {
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         overrides,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect_err("a doubled output refuses");
     assert_eq!(error.category().exit_code(), 20);
@@ -163,9 +163,9 @@ fn a_file_that_cannot_be_written_is_an_output_failure_after_s4() {
     let mut member = braking_member();
     member["output"] = json!({"file": "missing-directory/m.tla"});
     let path = braking_request(directory.path(), member);
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("an unwritable path fails");
     assert_eq!(error.category().exit_code(), 30);

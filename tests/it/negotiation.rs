@@ -26,28 +26,28 @@ impl fsl_analyze::analyze::document::Negotiate for Fr290 {
         use fsl_route::routing::RouteDisposition;
         use fsl_route::NegotiationOutcome;
         match candidates {
-            fsl_route::CandidateOutcome::UnknownBackend(backend) => (
+            fsl_route::CandidateOutcome::UnknownBackend(backend) => Ok((
                 RouteDisposition::InvalidRequest,
                 Some(DispositionDiagnostic {
                     code: NegotiationOutcome::UnknownBackend.code(),
                     payload: Payload::Backend(backend.clone()),
                 }),
-            ),
+            )),
             fsl_route::CandidateOutcome::Candidates(set) => match set.candidates() {
-                [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
-                [] => (
+                [candidate] => Ok((RouteDisposition::Supported(candidate.clone()), None)),
+                [] => Ok((
                     RouteDisposition::Unsupported,
                     Some(DispositionDiagnostic {
                         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: Payload::Kind(item.kind),
                     }),
-                ),
-                _ => (
+                )),
+                _ => Ok((
                     RouteDisposition::InvalidRequest,
                     Some(DispositionDiagnostic::new(
                         NegotiationOutcome::AmbiguousBackend.code(),
                     )),
-                ),
+                )),
             },
         }
     }

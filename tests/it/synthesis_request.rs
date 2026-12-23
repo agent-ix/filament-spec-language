@@ -328,9 +328,9 @@ fn run_with(unit: &str, members: Value) -> (u8, Value) {
     }
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (
             result.exit_code,
@@ -376,9 +376,9 @@ fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) 
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).expect("request JSON"))
         .expect("request file");
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("the request is refused");
     let document = error.outcome_document();
@@ -443,9 +443,9 @@ fn v1_run_019_refusal_packet_matches_the_native_outcome() {
     ))
     .expect("the packet expected document is JSON");
     let request = directory.path().join("run-019-refusal-run.json");
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &request,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("V1-RUN-019 selects an undeclared synthesis declaration");
     let actual = error.outcome_document();
@@ -1011,9 +1011,9 @@ fn run_overridden(
     }
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         overrides: *overrides,
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (
             result.exit_code,
