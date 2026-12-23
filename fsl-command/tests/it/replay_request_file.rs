@@ -1050,7 +1050,7 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
         absent,
         RunLimits::default(),
         &CommandLimits::replay(),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &filament_exact::Cancel::new(),
     )
     .expect_err("analyze refuses replay limits");
@@ -1224,7 +1224,7 @@ fn a_replay_run_applies_or_refuses_each_override() {
             "output override",
         ),
     ] {
-        let error = run(&fsl_command::command::RunRequest {
+        let error = run(&mut fsl_command::command::RunRequest {
             overrides,
             ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
@@ -1256,7 +1256,7 @@ fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
     request["request"]["stage_limits"] = json!({"s1.tokens": "1"});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
 
-    let error = run(&fsl_command::command::RunRequest {
+    let error = run(&mut fsl_command::command::RunRequest {
         overrides: Default::default(),
         ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
@@ -1265,7 +1265,7 @@ fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
     assert_eq!(envelope["code"], "stage_limit_exceeded", "{envelope}");
 
     let limits = BTreeMap::from([(Setting::S1Tokens, 100_000)]);
-    let replayed = run(&fsl_command::command::RunRequest {
+    let replayed = run(&mut fsl_command::command::RunRequest {
         overrides: RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
@@ -1289,7 +1289,7 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
         &fixture.package,
         fsl_replay_base::limits::default_value_limits(),
     );
-    let control = run(&fsl_command::command::RunRequest {
+    let control = run(&mut fsl_command::command::RunRequest {
         overrides: Default::default(),
         ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
@@ -1297,7 +1297,7 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
     assert_eq!(control.exit_code, 0, "{}", control.value);
 
     let limits = BTreeMap::from([(Setting::AnalysisRetainedBytes, 1)]);
-    let error = run(&fsl_command::command::RunRequest {
+    let error = run(&mut fsl_command::command::RunRequest {
         overrides: RequestOverrides {
             limits: Some(&limits),
             ..Default::default()
@@ -1315,7 +1315,7 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     request["request"]["stage_limits"] = json!({"analysis.retained_bytes": "1"});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = run(&fsl_command::command::RunRequest {
+    let error = run(&mut fsl_command::command::RunRequest {
         overrides: Default::default(),
         ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })

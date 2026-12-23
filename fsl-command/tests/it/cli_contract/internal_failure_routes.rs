@@ -39,7 +39,7 @@ fn analyze_with(path: &Path, settings: &[(&str, u64)]) -> Outcome {
         path,
         RunLimits::default(),
         &caller,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         Vec::new(),
         &ProviderOptions::default(),
         &Cancel::new(),
@@ -51,7 +51,7 @@ fn analyze_with(path: &Path, settings: &[(&str, u64)]) -> Outcome {
 
 /// `fsl prove <path>` with the driver's defaults.
 fn prove(path: &Path) -> Outcome {
-    match command::prove(path, &crate::negotiation::Fr290, &Cancel::new()) {
+    match command::prove(path, &mut crate::negotiation::Fr290, &Cancel::new()) {
         Ok(result) => Outcome::from_value(&result.outcome.as_json(), result.exit_code),
         Err(error) => Outcome::refusal(&error),
     }

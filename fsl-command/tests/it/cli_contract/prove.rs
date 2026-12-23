@@ -273,7 +273,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
                 &path,
                 RunLimits::default(),
                 &CommandLimits::prove(),
-                &crate::negotiation::Fr290,
+                &mut crate::negotiation::Fr290,
                 vec![proof_backend(backend, Arc::clone(&recorded))],
                 &ProviderOptions::default(),
                 &Cancel::new(),
@@ -329,7 +329,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
             &opaque_path,
             RunLimits::default(),
             &CommandLimits::prove(),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             vec![proof_backend("opaque", Arc::clone(&opaque_recorded))],
             &ProviderOptions::default(),
             &Cancel::new(),
@@ -353,7 +353,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
         &refused_path,
         RunLimits::default(),
         &CommandLimits::prove(),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         vec![proof_backend("verus", Arc::clone(&recorded))],
         &ProviderOptions::default(),
         &Cancel::new(),
@@ -387,7 +387,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
             &no_crate_path,
             RunLimits::default(),
             &CommandLimits::prove(),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             vec![proof_backend("no-crate", Arc::clone(&no_crate_recorded))],
             &ProviderOptions::default(),
             &Cancel::new(),
@@ -414,7 +414,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
         &verus_unwind_path,
         RunLimits::default(),
         &CommandLimits::prove(),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         vec![proof_backend("verus", Arc::clone(&verus_calls))],
         &ProviderOptions::default(),
         &Cancel::new(),
@@ -503,7 +503,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
                 &path,
                 RunLimits::default(),
                 &CommandLimits::prove(),
-                &crate::negotiation::Fr290,
+                &mut crate::negotiation::Fr290,
                 vec![proof_backend("kani", Arc::clone(&recorded))],
                 &ProviderOptions::default(),
                 &Cancel::new(),
@@ -546,7 +546,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
             &path,
             RunLimits::default(),
             &CommandLimits::prove(),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             vec![proof_backend("kani", Arc::clone(&recorded))],
             &ProviderOptions {
                 engine_set: fsl_analyze::provider::EngineSet::Empty,
@@ -598,7 +598,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
             &path,
             RunLimits::default(),
             &CommandLimits::prove(),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             vec![proof_backend(
                 "kani",
                 Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -625,7 +625,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
             &path,
             RunLimits::default(),
             &CommandLimits::prove(),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             vec![proof_backend(
                 "kani",
                 Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -656,7 +656,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
             &path,
             RunLimits::default(),
             &CommandLimits::prove(),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             vec![proof_backend("kani", Arc::clone(&recorded))],
             &ProviderOptions {
                 engine_set: fsl_analyze::provider::EngineSet::Empty,
@@ -691,7 +691,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
         &unnamed_path,
         RunLimits::default(),
         &CommandLimits::prove(),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         vec![
             proof_backend("kani", Arc::clone(&kani_calls)),
             proof_backend("verus", Arc::clone(&verus_calls)),
@@ -760,7 +760,7 @@ fn prove_source_expansion_keeps_each_authored_options_owner() {
         &path,
         RunLimits::default(),
         &CommandLimits::prove(),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         vec![proof_backend("kani", Arc::clone(&recorded))],
         &ProviderOptions {
             engine_set: fsl_analyze::provider::EngineSet::Empty,
@@ -814,7 +814,7 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
         &path,
         RunLimits::default(),
         &CommandLimits::prove(),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         Vec::new(),
         &ProviderOptions::default(),
         command::ProveRunControls {
@@ -828,7 +828,7 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
     let mut explicit = prove_request(false);
     explicit["request"]["require_certified"] = json!(true);
     let explicit_path = _case.json("prove-source-require-certified.json", &explicit);
-    let explicit = command::prove(&explicit_path, &crate::negotiation::Fr290, &Cancel::new())
+    let explicit = command::prove(&explicit_path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("the explicit certification request is admitted");
     assert_eq!(result.exit_code, explicit.exit_code);
     assert_eq!(
@@ -841,7 +841,7 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
 #[trace("FSpec-FR-833-AC-20")]
 fn prove_outcome_reread_uses_the_caller_replay_input_bound() {
     let (_case, path) = prepare_source_case();
-    let negotiate = &crate::negotiation::Fr290;
+    let negotiate = &mut crate::negotiation::Fr290;
     let baseline = command::prove(&path, negotiate, &Cancel::new())
         .expect("the fixture settles without counterexample replay");
     let bytes = baseline.outcome.to_bytes().expect("the outcome writes");
@@ -880,7 +880,7 @@ fn caller_certification_does_not_hide_an_invalid_request_member() {
         &path,
         RunLimits::default(),
         &CommandLimits::prove(),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         Vec::new(),
         &ProviderOptions::default(),
         command::ProveRunControls {
@@ -927,7 +927,7 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
         &prove_path,
         RunLimits::default(),
         &CommandLimits::prove(),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         Vec::new(),
         &ProviderOptions::default(),
         command::ProveRunControls {
@@ -948,7 +948,7 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
         &explicit_path,
         RunLimits::default(),
         &CommandLimits::prove(),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         Vec::new(),
         &ProviderOptions::default(),
         &Cancel::new(),
@@ -1053,7 +1053,7 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
         .remove("program");
     packaged["request"]["package"] = json!({"directory":"handoff"});
 
-    let unbound = command::prove(&source_path, &crate::negotiation::Fr290, &Cancel::new())
+    let unbound = command::prove(&source_path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("source route produces the protocol counterexample");
     let unbound_bytes = unbound.outcome.to_bytes().expect("source outcome writes");
     let item = &unbound.outcome.items()[0];
@@ -1096,7 +1096,7 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
 
     let bound_outcome = command::prove(
         &source_bound_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &Cancel::new(),
     )
     .expect("effect binding settles the wrong receipt as a refusal");
@@ -1119,7 +1119,7 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
             path,
             RunLimits::default(),
             &limits,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             &Cancel::new(),
         )
     };
@@ -1172,7 +1172,7 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
 #[trace("FSpec-FR-833-AC-6", "FSpec-FR-833-AC-20", "FSpec-FR-290-AC-1")]
 fn prove_unknown_backend_is_invalid_capability_without_a_result_entry() {
     let (_case, path) = prove_request_for_backend("missing-backend");
-    let result = command::prove(&path, &crate::negotiation::Fr290, &Cancel::new())
+    let result = command::prove(&path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("an item refusal is a settled prove outcome");
     assert_eq!(result.exit_code, 20);
     let item = &result.outcome.items()[0];
@@ -1189,7 +1189,7 @@ fn prove_unknown_backend_is_invalid_capability_without_a_result_entry() {
 #[trace("FSpec-FR-833-AC-7", "FSpec-FR-833-AC-20", "FSpec-FR-290-AC-1")]
 fn prove_known_backend_without_a_candidate_is_unsupported() {
     let (_case, path) = prove_request_for_backend("contract-checker");
-    let result = command::prove(&path, &crate::negotiation::Fr290, &Cancel::new())
+    let result = command::prove(&path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("an unsupported candidate is a settled prove outcome");
     assert_eq!(result.exit_code, 21);
     let item = &result.outcome.items()[0];

@@ -54,7 +54,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
     let direct = run_cancelled(
         model_test("Ready"),
         &direct_cancel,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     );
     assert_eq!(direct.0, 22);
     assert_eq!(direct.1["code"], "cancelled");

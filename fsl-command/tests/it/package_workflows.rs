@@ -166,7 +166,7 @@ fn fixture_with_model_and_program(model: &str, program: &str) -> tempfile::TempD
 }
 
 fn run(root: &Path, package: bool, member: Value, limits: &BTreeMap<Setting, u64>) -> (u8, Value) {
-    run_with_negotiation(root, package, member, limits, &crate::negotiation::Fr290)
+    run_with_negotiation(root, package, member, limits, &mut crate::negotiation::Fr290)
 }
 
 fn run_with_negotiation(

@@ -263,7 +263,7 @@ fn prove_refusal_names_prove() {
         .unwrap();
         let error = command::prove(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             &filament_exact::Cancel::new(),
         )
         .err()

@@ -8,7 +8,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn exported(path: &Path, selection: ExportSelection, limits: RunLimits) -> Value {
-    let (exit, document) = match run(&fsl_command::command::RunRequest {
+    let (exit, document) = match run(&mut fsl_command::command::RunRequest {
         export: Some(selection),
         limits,
         overrides: RequestOverrides::default(),
@@ -228,7 +228,7 @@ fn deeply_nested_requests_refuse_at_every_entry_on_a_small_stack() {
             .spawn(move || {
                 let path = Path::new(&input);
                 let export = exported(path, ExportSelection::Ordinary, RunLimits::default());
-                let error = run(&fsl_command::command::RunRequest {
+                let error = run(&mut fsl_command::command::RunRequest {
                     limits: RunLimits::default(),
                     ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
                 })
