@@ -129,14 +129,14 @@ impl Negotiate for Supported {
     > {
         match candidates {
             CandidateOutcome::Candidates(set) => match set.candidates() {
-                [candidate] => (
+                [candidate] => Ok((
                     fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                     None,
-                ),
-                _ => (fsl_route::routing::RouteDisposition::Unsupported, None),
+                )),
+                _ => Ok((fsl_route::routing::RouteDisposition::Unsupported, None)),
             },
             CandidateOutcome::UnknownBackend(_) => {
-                (fsl_route::routing::RouteDisposition::Unsupported, None)
+                Ok((fsl_route::routing::RouteDisposition::Unsupported, None))
             }
         }
     }
@@ -403,13 +403,13 @@ mod tests {
             if item.request_index.get() == 0 {
                 use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
                 use fsl_semantics::check::NegotiationOutcome;
-                return (
+                return Ok((
                     fsl_route::routing::RouteDisposition::Unsupported,
                     Some(DispositionDiagnostic {
                         code: NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: Payload::Kind(item.kind),
                     }),
-                );
+                ));
             }
             let mut supported = Supported;
             supported.negotiate(item, candidates, _bounds, _storage, _cancel)

@@ -789,7 +789,7 @@ impl fsl_analyze::analyze::document::Negotiate for NoProvider {
         ),
         filament_exact::Stop,
     > {
-        (fsl_route::routing::RouteDisposition::Unsupported, None)
+        Ok((fsl_route::routing::RouteDisposition::Unsupported, None))
     }
 }
 
