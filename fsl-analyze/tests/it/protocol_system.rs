@@ -1948,11 +1948,11 @@ fn an_undefined_or_exhausted_predicate_is_never_read_as_false() {
     let reached = reachable(&system);
     let at = at_join(&system, &reached, &[("a", Completed)]);
     assert!(join_step(&reached, at).is_some());
-    // The join's 200-term predicate exceeds a 50-occurrence value bound.
+    // The join's 200-term sum outgrows a 4-bit integer bound.
     let tight = case.subject("P");
     let root = crate::route::TestRoot::with_limits(
         filament_exact::ValueLimits {
-            value_occurrences: 50,
+            integer_bits: 4,
             ..crate::route::value_limits()
         },
         &filament_exact::Cancel::new(),
