@@ -207,11 +207,15 @@ fn rewrite_identities(
                 && object.contains_key("ordinal")
         });
         if is_id {
+            // A nested operand id also has a `package` member, so a dependency
+            // position is matched by its exact shape.
             let has_dependency_position = current["path"].as_array().is_some_and(|path| {
                 path.iter().any(|segment| {
-                    segment
-                        .as_object()
-                        .is_some_and(|object| object.contains_key("package"))
+                    segment.as_object().is_some_and(|object| {
+                        object.len() == 2
+                            && object.contains_key("node")
+                            && object.contains_key("package")
+                    })
                 })
             });
             if to_document && has_dependency_position {
@@ -539,6 +543,30 @@ mod tests {
             json!({"node": 1})
         );
         assert_eq!(held["claim"]["path"][1], json!({"node": 0}));
+    }
+
+    /// FR-621-AC-16: a nested operand id is written as its index segment,
+    /// while an id naming a dependency position stays as written.
+    #[trace("FR-621-AC-16")]
+    #[test]
+    fn a_nested_operand_is_not_taken_for_a_dependency_position() {
+        let context = fsl_replay_base::test_support::FixtureContext::new();
+        let dependency = json!({"package": "own", "ordinal": 0, "path": [
+            "application", {"package": "test/part-b", "node": 0}]});
+        let value = json!({
+            "nested": id("own", "own", "leaf"),
+            "dependency": dependency});
+        let held = hold(
+            &value,
+            &graph("own"),
+            None,
+            None,
+            context.bounds(),
+            context.storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error));
+        assert_eq!(held["nested"]["path"][1], json!({"node": 0}));
+        assert_eq!(held["dependency"], dependency);
     }
 
     /// FR-621-AC-16, FSpec FR-412-AC-34: a certificate identity keeps its
