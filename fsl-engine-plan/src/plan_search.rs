@@ -1869,7 +1869,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                                 weighted_regions = Some((regions, words));
                             } else if dense_regions.is_some() {
                                 if states.get().is_none() {
-                                    let prefix = self.prefix_states(parent);
+                                    let mut prefix = self.prefix_states(parent);
+                                    prefix.push(state.clone());
                                     let _ = states.set(prefix);
                                 }
                                 let prefix =
