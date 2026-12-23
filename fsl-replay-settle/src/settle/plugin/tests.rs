@@ -1372,8 +1372,17 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
             continue;
         }
         // This literal oracle is independent of the replay setting predicate.
+        // Compile-request settings the replay wire refuses (FR-255).
+        let refused = [
+            "output.projected_nodes",
+            "storage.checker_bytes",
+            "storage.cache_bytes",
+            "storage.session_bytes",
+            "storage.builder_bytes",
+        ];
         let expected = (!crate::request_fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES
-            .contains(&name))
+            .contains(&name)
+            && !refused.contains(&name))
         .then_some(&bound);
         assert_eq!(wire.stage_limits.get(name), expected, "{name}");
     }
