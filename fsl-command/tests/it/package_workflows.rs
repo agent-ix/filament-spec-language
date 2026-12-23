@@ -189,7 +189,7 @@ fn run_with_negotiation(
         serde_json::to_vec(&json!({"format":"native-run/1","request":body})).unwrap(),
     )
     .unwrap();
-    let request = RunRequest {
+    let mut request = RunRequest {
         overrides: RequestOverrides {
             limits: Some(limits),
             ..Default::default()

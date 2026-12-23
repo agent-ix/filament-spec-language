@@ -255,7 +255,7 @@ fn pre_cancelled_package_process_run_preserves_the_typed_stop() {
     )
     .unwrap();
     let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new().with_deadline();
-    let request = fsl_command::command::RunRequest {
+    let mut request = fsl_command::command::RunRequest {
         cancel: Some(fixture.bounds().cancel()),
         ..fsl_command::command::RunRequest::new(&path, crate::negotiation::fr290())
     };

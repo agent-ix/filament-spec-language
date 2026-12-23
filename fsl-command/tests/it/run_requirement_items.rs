@@ -131,7 +131,7 @@ fn a_required_call_stopped_at_publication_uses_the_closed_cancelled_error_and_re
         let reached = Arc::new(AtomicBool::new(false));
         let observed = reached.clone();
         let cancel = Cancel::new();
-        let mut request = RunRequest::new(&path, &mut Fr290);
+        let mut request = RunRequest::new(&path, crate::negotiation::fr290());
         request.cancel = Some(&cancel);
         request.limits.deadline_ms = Some(100);
         let result = command::run_with_test_clock(

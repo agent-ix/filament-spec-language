@@ -635,13 +635,13 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         );
         let mut requested = plan_request();
         requested["requirements"]["options"] = json!({"method":"digital-clocks"});
-        let source_calls = Recording::default();
+        let mut source_calls = Recording::default();
         let expected = run_with_negotiation(
             root,
             false,
             requested.clone(),
             &BTreeMap::new(),
-            &source_calls,
+            &mut source_calls,
         );
         assert_eq!(expected.0, 22, "{expected:?}");
         assert_eq!(
@@ -656,13 +656,13 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
         assert_eq!(source_calls.len(), 1);
         assert_eq!(source_calls[0].0, usize::from(tester_first));
         std::fs::remove_file(root.join("program.native")).unwrap();
-        let package_calls = Recording::default();
+        let mut package_calls = Recording::default();
         let actual = run_with_negotiation(
             root,
             true,
             package_plan(requested),
             &BTreeMap::new(),
-            &package_calls,
+            &mut package_calls,
         );
         assert_run_equal(&actual, &expected);
         let package_calls = package_calls.0.into_inner();

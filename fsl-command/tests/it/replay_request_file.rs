@@ -934,7 +934,7 @@ fn injected_deadline_stops_replay_after_admitting_real_source_and_event_inputs()
         let reached = Arc::new(AtomicBool::new(false));
         let observed = reached.clone();
         let cancel = Cancel::new();
-        let mut request = RunRequest::new(&path, &mut crate::negotiation::Fr290);
+        let mut request = RunRequest::new(&path, crate::negotiation::fr290());
         request.cancel = Some(&cancel);
         request.limits.deadline_ms = Some(100);
         let result = run_with_test_clock(

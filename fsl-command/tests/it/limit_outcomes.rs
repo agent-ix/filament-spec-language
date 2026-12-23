@@ -238,7 +238,7 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                 } else {
                     &mut Fr290
                 };
-            let request = command::RunRequest {
+            let mut request = command::RunRequest {
                 overrides,
                 export,
                 cancel: Some(&cancel),
