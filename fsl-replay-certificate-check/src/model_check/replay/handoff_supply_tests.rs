@@ -86,7 +86,7 @@ fn emitted(
         &checked,
         &[],
         limits.package,
-        &cancel,
+        fixture.bounds().cancel(),
     )
     .expect("the declarations emit")
     .into_value();

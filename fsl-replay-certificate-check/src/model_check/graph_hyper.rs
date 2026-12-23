@@ -1547,7 +1547,7 @@ mod identity_halt_tests {
         // Model-derived clocks are selected per quantified trace (FR-640).
         let selections = fixture_selections(&spine::RequestClocks::default(), &checked, &[&parsed])
             .expect("select trace a's event-position clock");
-        fixture_package(&checked, &selections, limits.package, &cancel)
+        fixture_package(&checked, &selections, limits.package, ctx.bounds().cancel())
             .expect("the event-position clause emits with its clock");
         let checked_package = checked.package();
         let selected = DocumentRef {
