@@ -2680,12 +2680,12 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
 }
 
 #[test]
-#[trace("TC-1325", "FR-350-AC-3", "FR-350-AC-10")]
-fn replay_evaluated_limits_retain_the_named_setting_and_bound() {
-    // No value bound is reached during evaluation for this fixture: any bound
-    // below its stage assembly needs stops the recompile there, and the next
-    // bound admitted completes without a limit. The retained named bound is
-    // therefore the stage assembly stop.
+#[trace("TC-1325", "FR-350-AC-10")]
+fn replay_zero_value_bound_stops_at_stage_assembly_as_a_stage_limit() {
+    // No value bound is reached during evaluation for this fixture, so the
+    // zero bound is observed as the stage-assembly stop. That stop record
+    // carries no budget kind, bound or setting (details and locus are null),
+    // which FR-350-AC-3 requires of an incomplete vector.
     let fixture = replay_fixture();
     let path = fixture.corpus.join("inputs/request.json");
     let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
