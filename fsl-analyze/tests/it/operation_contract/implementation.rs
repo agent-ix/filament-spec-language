@@ -364,9 +364,11 @@ fn on_both_routes(
     request: &fsl_replay::contract_check::ContractReplayRequest<'_>,
     mut check: impl FnMut(&fsl_replay::contract_check::ContractReplayRequest<'_>),
 ) {
+    // The world links with a prepared source owner, so emission spends it.
     let emission = fsl_package::emit(
         &world.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+            .through_original_operation(),
     )
     .unwrap();
     let limits = fsl_package::V2ReadLimits::fixture();
