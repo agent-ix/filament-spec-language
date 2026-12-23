@@ -182,7 +182,7 @@ fn parts_saga_observations_distinguish_tracked_untracked_and_third_rework() {
     ] {
         let request = authoritative_request(&saga().join(format!("requests/{name}.json")));
         let request_path = write(directory.path(), &request);
-        let run_request = command::RunRequest::new(&request_path, &crate::negotiation::Fr290);
+        let run_request = command::RunRequest::new(&request_path, &mut crate::negotiation::Fr290);
         let output = command::run(&run_request).unwrap_or_else(|error| panic!("{name}: {error}"));
         let native = output.value.as_value();
         fsl_replay::spine::read_native_run_result(&serde_json::to_vec(native).unwrap())
@@ -421,7 +421,7 @@ fn public_source_analysis_distinguishes_consumed_and_stranded_messages() {
     ] {
         let output = command::analyze(
             &write(directory.path(), &analysis_request(&file)),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             &Cancel::new(),
         )
         .expect("a protocol analysis settles");
@@ -615,7 +615,7 @@ fn public_source_projection_realizability_and_deadlock_agree_on_bounded_static_p
         request["request"]["items"] = json!(items);
         let output = command::analyze(
             &write(directory.path(), &request),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             &Cancel::new(),
         )
         .expect("public protocol analysis");

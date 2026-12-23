@@ -567,6 +567,8 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         &packages,
         &envelope,
         ReplayLimits::default(),
+        &fsl_replay_base::test_support::fixture_bounds(),
+        &fsl_replay_base::test_support::fixture_storage(),
         &cancel,
     )
     .expect("D10 state clause replays from either reference order");

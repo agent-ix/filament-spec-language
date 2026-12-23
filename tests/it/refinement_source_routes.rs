@@ -52,7 +52,7 @@ fn analyze(stem: &str) {
     let expected = expected(stem);
     let output = command::analyze(
         &corpus().join(format!("{stem}.analyze.json")),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         &Cancel::new(),
     )
     .unwrap_or_else(|error| panic!("{stem}: source analysis must settle: {error}"));
@@ -221,7 +221,7 @@ fn refinement_package_matches_source_without_source(item_kind: &str) {
         .identity()
         .label(SourceLabel::Identity)
         .to_owned();
-    let source = command::analyze(&source_request, &crate::negotiation::Fr290, &Cancel::new())
+    let source = command::analyze(&source_request, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("source refinement analysis settles before package comparison");
     let source_value = source.value.as_value().clone();
     if item_kind == "refinement" {
@@ -285,7 +285,7 @@ fn refinement_package_matches_source_without_source(item_kind: &str) {
     let package_request = directory.path().join("package-request.json");
     std::fs::write(&package_request, serde_json::to_vec(&request).unwrap()).unwrap();
     let (package_exit, package_value) =
-        match command::analyze(&package_request, &crate::negotiation::Fr290, &Cancel::new()) {
+        match command::analyze(&package_request, &mut crate::negotiation::Fr290, &Cancel::new()) {
             Ok(output) => (output.exit_code, output.value.as_value().clone()),
             Err(error) => (error.category().exit_code(), error.value().unwrap()),
         };

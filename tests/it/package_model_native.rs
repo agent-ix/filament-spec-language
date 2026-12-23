@@ -548,9 +548,9 @@ fn source_model_terminal_witness_uses_the_reconstructed_state_key() {
         "loop":[{"transition":{"type":"terminal-stutter"},"post_state":{"key":"W10"}}]}});
     let path = fixture.directory.path().join("terminal-request.json");
     std::fs::write(&path, request.to_string()).unwrap();
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap_or_else(|error| panic!("source model result: {}", error.value().unwrap()));
     assert_eq!(result.exit_code, 10);

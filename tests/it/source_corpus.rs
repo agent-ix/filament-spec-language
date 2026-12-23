@@ -346,11 +346,11 @@ fn execute_request(
                 ));
             }
             let ran = if format == "native-analyze/1" {
-                fsl_command::command::analyze(request, &OneCandidate, &Cancel::new())
+                fsl_command::command::analyze(request, &mut OneCandidate, &Cancel::new())
             } else {
-                fsl_command::command::run(&fsl_command::command::RunRequest::new(
+                fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
                     request,
-                    &crate::negotiation::Fr290,
+                    &mut crate::negotiation::Fr290,
                 ))
             };
             match ran {
