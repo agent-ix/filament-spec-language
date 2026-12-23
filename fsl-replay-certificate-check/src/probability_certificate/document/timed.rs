@@ -7199,6 +7199,9 @@ fn tied_pending_member(
                     fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
                         ExactProbabilityGraphError::NativeConstruction(stop.into())
                     }
+                    fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+                        ExactProbabilityGraphError::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0))
+                    }
                     _ => ExactProbabilityGraphError::InvalidDigitalKey,
                 })?;
         keyed.push((order, schedule));
@@ -9595,6 +9598,9 @@ pub(super) fn key_error(
         ModelKeyError::Encoding(refusal) => ProbabilityDocumentError::KeyEncoding(refusal),
         ModelKeyError::SizeOverflow | ModelKeyError::Origins(Origin::SizeOverflow) => {
             ProbabilityDocumentError::KeySizeOverflow
+        }
+        ModelKeyError::KernelFailure(failure) => {
+            ProbabilityDocumentError::Kernel(Box::new(failure.0))
         }
         _ => ProbabilityDocumentError::Unsupported,
     }

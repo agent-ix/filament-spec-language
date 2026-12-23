@@ -263,6 +263,9 @@ fn state_key(
 ) -> Result<StateKey, DigitalGraphLimit> {
     timed.state_key(state, ctx).map_err(|error| match error {
         ModelKeyError::Stopped(stop) => DigitalGraphLimit::Stopped(stop),
+        ModelKeyError::KernelFailure(failure) => DigitalGraphLimit::NativeConstruction(
+            fsl_eval::simulation::ExpansionFailure::from_stop(failure.0),
+        ),
         other => DigitalGraphLimit::StateKey(other),
     })
 }

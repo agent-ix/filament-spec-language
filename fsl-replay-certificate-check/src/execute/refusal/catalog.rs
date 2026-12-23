@@ -268,7 +268,7 @@ fn native_package_input_catalog(
             (code, Some(cause))
         }
         Input::Model(AdmissionFailure::Recorded(record)) => {
-            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(record);
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
             (code, Some(cause))
         }
         Input::Stopped(stop) => {
@@ -528,7 +528,7 @@ impl ReplayRefusal {
                             fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
                         }
                         AdmissionFailure::Recorded(record) => {
-                            fsl_replay_base::shared_wire::diagnostic::stop_catalog(record).0
+                            fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).0
                         }
                     },
                     Open::Subject(Subject::Stopped(stop)) => {
@@ -567,7 +567,7 @@ impl ReplayRefusal {
                 fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
             }
             Self::Admission(AdmissionFailure::Recorded(record)) => {
-                fsl_replay_base::shared_wire::diagnostic::stop_catalog(record).0
+                fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).0
             }
             Self::UnfairLasso { .. }
             | Self::UnknownParameter(_)
@@ -665,7 +665,7 @@ impl ReplayRefusal {
                             fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1,
                         ),
                         AdmissionFailure::Recorded(record) => {
-                            Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(record).1)
+                            Some(fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).1)
                         }
                     },
                     Open::Subject(Subject::Stopped(stop)) => Some(stop.catalog_code().cause()),
@@ -750,7 +750,7 @@ impl ReplayRefusal {
                 Some(fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
             }
             Self::Admission(AdmissionFailure::Recorded(record)) => {
-                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(record).1)
+                Some(fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).1)
             }
             Self::LimitAboveReader(_)
             | Self::SourceCount(_)

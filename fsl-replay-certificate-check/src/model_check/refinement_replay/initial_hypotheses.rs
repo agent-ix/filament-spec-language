@@ -90,19 +90,22 @@ fn selected<'a>(
 /// Preserve the first native refusal before observing a later cancellation.
 #[implements("FR-1051-AC-43", "FR-1051-AC-44")]
 fn stopped(
-    _max_candidates: u64,
+    max_candidates: u64,
     stop: ExpansionFailure,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<RefinementTraceSettlement>, ReplayRefusal> {
     let reached = match &stop {
         ExpansionFailure::Stopped(record)
-            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+            if fsl_foundation::stop_record::is_interruption(record) =>
         {
             super::super::replay::poll_cancel(ctx)?;
             return Err(ReplayRefusal::NativeExpansion(stop));
         }
         ExpansionFailure::Stopped(record) if record.setting == Some("expansion.max_candidates") => {
-            record.clone()
+            StopRecord {
+                bound: Some(max_candidates),
+                ..record.clone()
+            }
         }
         _ => return Err(ReplayRefusal::NativeExpansion(stop)),
     };

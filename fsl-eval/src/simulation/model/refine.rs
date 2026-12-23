@@ -1429,6 +1429,9 @@ fn initial_key_refusal(error: super::ModelKeyError) -> InitialStateRefusal {
             InitialStateRefusal::Expansion(ExpansionFailure::Stopped(stopped))
         }
         super::ModelKeyError::Encoding(refusal) => InitialStateRefusal::Encoding(refusal),
+        super::ModelKeyError::KernelFailure(failure) => {
+            InitialStateRefusal::Expansion(ExpansionFailure::from_stop(failure.0))
+        }
         _ => InitialStateRefusal::Expansion(stop(BROKEN)),
     }
 }

@@ -140,6 +140,9 @@ impl NotSimulated {
     pub fn allocation_requested(&self) -> Option<usize> {
         match self {
             Self::KeyEncoding(EncodingRefusal::Allocation { requested }) => Some(*requested),
+            Self::Extent(ClassifyFailure::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { requested_bytes },
+            ))) => Some(*requested_bytes),
             _ => None,
         }
     }
@@ -231,10 +234,9 @@ impl NotSimulated {
                 }
             }),
             Self::KernelFailure(failure) => Some(failure.catalog_code()),
-            Self::Extent(ClassifyFailure::Stopped(_)) => Some(CatalogCode::new(
-                "resource_exhausted",
-                "insufficient-next-charge",
-            )),
+            Self::Extent(ClassifyFailure::Stopped(stop)) => {
+                Some(crate::simulation::ExpansionFailure::from_stop(stop.clone()).catalog_code())
+            }
         }
     }
 

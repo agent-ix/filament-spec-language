@@ -2308,6 +2308,7 @@ fn preparation_stop(
 fn narrowing_key_stop(error: super::ModelKeyError) -> ExpansionFailure {
     match error {
         super::ModelKeyError::Stopped(stopped) => ExpansionFailure::Stopped(stopped),
+        super::ModelKeyError::KernelFailure(failure) => ExpansionFailure::from_stop(failure.0),
         _ => stop(BROKEN),
     }
 }

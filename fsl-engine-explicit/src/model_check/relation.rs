@@ -19,7 +19,7 @@ use fsl_eval::simulation::{
     Expansion, ExpansionFailure, InitialStream, Outcome, StateKey, StateKeyError, SymmetryGroup,
     TransitionSystem,
 };
-use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::stop_record::{StopNeeded, StopRecord, StopUnit};
 use fsl_package::CheckedPackage;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::hyper_counterexample::{
@@ -555,13 +555,23 @@ fn relation_run(
                 if let Some(source) = cancel.cause() {
                     return Fail::from(Stop::Cancelled { cause: source }).settle(stats, ctx);
                 }
+                // An expansion that exhausted a bound is a stop too, never
+                // undecided.
                 if stopped.category() == Category::Incomplete {
-                    return Ok(ModelRelationOutcome::Undecided { stats });
+                    return match graph.stop {
+                        Some(ExpansionFailure::Stopped(record)) => {
+                            Fail::from(record).settle(stats, ctx)
+                        }
+                        Some(failure) => Err(ModelRelationRefusal::Model(
+                            ModelCheckRefusal::StateUnobservable(failure),
+                        )),
+                        None => Err(ModelRelationRefusal::Fault(InternalFault::new(
+                            "S6a",
+                            "relation-kernel-failure",
+                        ))),
+                    };
                 }
-                return Err(ModelRelationRefusal::Fault(InternalFault::new(
-                    "S6a",
-                    "relation-kernel-failure",
-                )));
+                return Ok(ModelRelationOutcome::Undecided { stats });
             }
         }
         systems.push(system);
@@ -621,12 +631,18 @@ fn relation_run(
     let mut positions = vec![0usize; edges.len()];
     loop {
         if stats.relation_tuples >= request.limits.max_relation_tuples {
+            let count = stats.relation_tuples.checked_add(1).ok_or_else(|| {
+                ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-count-fits"))
+            })?;
             return Ok(ModelRelationOutcome::Stopped {
-                stop: ModelCheckLimit::MaxRelationTuples
-                    .stop_record(request.limits.max_relation_tuples, None),
-                count: Some(stats.relation_tuples.checked_add(1).ok_or_else(|| {
-                    ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-count-fits"))
-                })?),
+                stop: ModelCheckLimit::MaxRelationTuples.stop_record(
+                    request.limits.max_relation_tuples,
+                    Some(StopNeeded {
+                        amount: filament_exact::Needed::Exact(count),
+                        unit: StopUnit::Count,
+                    }),
+                ),
+                count: Some(count),
                 stats,
             });
         }

@@ -668,7 +668,7 @@ impl RunRefusal {
                 Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
             }
             Self::PopulationIncomplete { incomplete, .. } => {
-                fsl_replay_base::shared_wire::diagnostic::stop_catalog(incomplete).0
+                fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(incomplete).0
             }
         }
     }
@@ -770,13 +770,12 @@ impl RunRefusal {
             Self::PopulationIncomplete {
                 position,
                 incomplete,
-            } => object(json!({
-                "cause": incomplete.cause.as_str(),
-                "setting": incomplete.setting,
-                "bound": incomplete.bound.map(|bound| bound.to_string()),
-                    "needed": incomplete.needed.map(|needed| format!("{:?}", needed.amount)),
-                "position": position,
-            })),
+            } => {
+                let mut fields =
+                    fsl_replay_base::outcome::front_end_refusal::limit_record_fields(incomplete)?;
+                fields.insert("position", position.to_string());
+                object(json!(fields))
+            }
             Self::Admission { position, refusal } => match &refusal.cause {
                 ModelRefusalCause::ForeignUniverse {
                     actual, expected, ..

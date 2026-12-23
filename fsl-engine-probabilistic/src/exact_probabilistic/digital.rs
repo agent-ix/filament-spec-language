@@ -2121,6 +2121,9 @@ fn plain_key_refusal(item: &ItemExec<'_>, error: ModelKeyError) -> ProductRefusa
         ModelKeyError::Stopped(stop) => {
             ProductRefusal::Stopped(super::ProductStop::Record(Box::new(stop)))
         }
+        ModelKeyError::KernelFailure(failure) => ProductRefusal::Stopped(
+            super::ProductStop::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0)),
+        ),
         _ => fault("a-model-key-operation-reads-the-admitted-subject"),
     }
 }

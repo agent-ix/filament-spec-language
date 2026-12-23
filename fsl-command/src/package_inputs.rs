@@ -141,9 +141,7 @@ impl Error {
             | Self::AmbiguousClause { .. }
             | Self::DuplicateClause { .. } => None,
             Self::Stopped(stop) => {
-                fsl_foundation::stop_record::StopRecord::from_kernel(stop.clone(), "package.input")
-                    .ok()
-                    .map(|record| fsl_replay_base::shared_wire::diagnostic::stop_catalog(&record).0)
+                Some(fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0)
             }
         };
         code.map_or(Category::Refusal.exit_code(), |code| {

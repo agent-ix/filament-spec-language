@@ -1218,12 +1218,7 @@ impl NativeProtocolPrefixScope<'_> {
         if let Some(error) = self.refused.borrow().as_ref() {
             return Err(error.clone());
         }
-        result.map_err(|error| match error {
-            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-                NativeProtocolPrefixRefusal::RecordedStop(Box::new(stop))
-            }
-            other => NativeProtocolPrefixRefusal::Key(other),
-        })
+        result.map_err(NativeProtocolPrefixRefusal::Key)
     }
     fn expansion<T>(
         &self,
@@ -1233,12 +1228,7 @@ impl NativeProtocolPrefixScope<'_> {
         if let Some(error) = self.refused.borrow().as_ref() {
             return Err(error.clone());
         }
-        result.map_err(|error| match error {
-            fsl_eval::simulation::model::ModelKeyExpansionError::Key(
-                fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
-            ) => NativeProtocolPrefixRefusal::RecordedStop(Box::new(stop)),
-            other => NativeProtocolPrefixRefusal::Expansion(other),
-        })
+        result.map_err(NativeProtocolPrefixRefusal::Expansion)
     }
     fn native_wire_bytes<T: fsl_eval::simulation::protocol::ProtocolWireEncode + ?Sized>(
         &self,

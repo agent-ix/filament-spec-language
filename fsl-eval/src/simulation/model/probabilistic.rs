@@ -332,6 +332,7 @@ fn key_stop(error: super::ModelKeyError) -> ExpansionFailure {
         super::ModelKeyError::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         ) => ExpansionFailure::allocation(requested),
+        super::ModelKeyError::KernelFailure(failure) => ExpansionFailure::from_stop(failure.0),
         _ => stop(BROKEN),
     }
 }

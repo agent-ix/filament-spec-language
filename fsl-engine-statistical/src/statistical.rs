@@ -880,19 +880,23 @@ fn copy_interval(
 /// The run's stop for a kernel `stop`: a cancellation or deadline is the
 /// run's `cancelled` cause, every other kernel stop names what ran out.
 fn stopped(stop: Stop) -> StatisticalStop {
-    StatisticalStop::Stopped(
-        StopRecord::from_kernel(stop, StatisticalLimit::MaxSamples.setting())
-            .expect("a kernel stop is representable as a StopRecord"),
-    )
+    match ExpansionFailure::from_stop(stop) {
+        ExpansionFailure::Stopped(record) => StatisticalStop::Stopped(record),
+        failure => StatisticalStop::Expansion(failure),
+    }
 }
 
-fn named_stop(setting: &'static str, bound: u64, needed: Option<u64>) -> StatisticalStop {
+fn named_stop(
+    setting: &'static str,
+    bound: u64,
+    needed: Option<filament_exact::Needed>,
+) -> StatisticalStop {
     StatisticalStop::Stopped(StopRecord {
         cause: StopCause::SearchLimit,
         setting: Some(setting),
         bound: Some(bound),
         needed: needed.map(|amount| StopNeeded {
-            amount: filament_exact::Needed::Exact(amount),
+            amount,
             unit: StopUnit::Count,
         }),
         location: None,
@@ -902,6 +906,14 @@ fn named_stop(setting: &'static str, bound: u64, needed: Option<u64>) -> Statist
     })
 }
 
+/// The samples a preflight test needs, as a stop record states them.
+fn sample_count_needed(required: &Integer) -> filament_exact::Needed {
+    required.to_u64().map_or(
+        filament_exact::Needed::Unrepresentable,
+        filament_exact::Needed::Exact,
+    )
+}
+
 /// The refusal for a kernel `stop` met before any test began: no value
 /// existed yet, so no partial basis is reported.
 fn setup_stop(stop: StopRecord) -> StatisticalRefusal {
@@ -909,10 +921,7 @@ fn setup_stop(stop: StopRecord) -> StatisticalRefusal {
 }
 
 fn setup_kernel_stop(stop: Stop) -> StatisticalRefusal {
-    setup_stop(
-        StopRecord::from_kernel(stop, StatisticalLimit::MaxSamples.setting())
-            .expect("a setup stop is representable as a StopRecord"),
-    )
+    StatisticalRefusal::NativeConstruction(ExpansionFailure::from_stop(stop))
 }
 
 #[derive(Clone, Debug)]
@@ -1186,7 +1195,7 @@ impl Plan<'_> {
                     return Ok(TestEnd::Stopped(named_stop(
                         limit.setting(),
                         value,
-                        required.to_u64(),
+                        Some(sample_count_needed(&required)),
                     )));
                 }
             }
@@ -1571,7 +1580,7 @@ impl Plan<'_> {
                 return Ok(TestEnd::Stopped(named_stop(
                     limit.setting(),
                     value,
-                    count.to_u64(),
+                    Some(sample_count_needed(&count)),
                 )));
             }
         }

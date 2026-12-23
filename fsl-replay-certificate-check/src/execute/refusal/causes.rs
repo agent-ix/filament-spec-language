@@ -387,7 +387,7 @@ impl ObjectEnvironmentFailure {
                 fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
             }
             Self::Admission(AdmissionFailure::Recorded(record)) => {
-                fsl_replay_base::shared_wire::diagnostic::stop_catalog(record).0
+                fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).0
             }
             Self::Reference {
                 resolution: Unresolved::Dangling,
@@ -411,7 +411,7 @@ impl ObjectEnvironmentFailure {
                 Some(fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
             }
             Self::Admission(AdmissionFailure::Recorded(record)) => {
-                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(record).1)
+                Some(fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).1)
             }
             Self::Reference {
                 resolution: Unresolved::Dangling,

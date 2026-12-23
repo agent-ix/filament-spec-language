@@ -6,7 +6,7 @@ use filament_checked::model::temporal::{
     Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
 use filament_exact::{
-    NodeKey, NodePathIter, Origin, PhysicalStop, Stop, StopCause, StopRecord, StorageClass,
+    NodeKey, NodePathIter, Origin, PhysicalStop, Stop, StopRecord, StorageClass,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
@@ -184,7 +184,7 @@ impl PolicyStateError {
     pub const fn code(&self) -> PolicyStateCode {
         match self {
             Self::Stopped(record)
-                if matches!(record.cause, StopCause::Cancelled | StopCause::Deadline) =>
+                if fsl_foundation::stop_record::is_interruption(record) =>
             {
                 PolicyStateCode::Cancelled
             }
@@ -195,7 +195,7 @@ impl PolicyStateError {
             Self::Instances(_) => PolicyStateCode::Instances,
             Self::IdentityLimit { .. } => PolicyStateCode::IdentityLimit,
             Self::NativeKey(crate::simulation::model::ModelKeyError::Stopped(record))
-                if matches!(record.cause, StopCause::Cancelled | StopCause::Deadline) =>
+                if fsl_foundation::stop_record::is_interruption(record) =>
             {
                 PolicyStateCode::Cancelled
             }

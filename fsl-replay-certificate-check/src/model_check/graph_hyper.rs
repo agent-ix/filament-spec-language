@@ -1405,7 +1405,9 @@ fn graph_halt_result(
             {
                 Some((ModelCheckLimit::MaxCandidates, max_candidates))
             }
-            fsl_eval::simulation::ExpansionFailure::Stopped(_) => None,
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                return Err(ReplayRefusal::Stopped(ctx.adopt_record(record)))
+            }
             fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
                 unreachable!("handled above")
             }

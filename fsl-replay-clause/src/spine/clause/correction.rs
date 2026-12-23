@@ -31,9 +31,7 @@ use fsl_replay_spine::spine::evidence_ledger::{
 use fsl_replay_spine::spine::{ClauseRunSelection, NativeRunResultError, TraceInput};
 
 fn recorded_stop(stop: filament_exact::Stop) -> NativeRunResultError {
-    let record = filament_exact::StopRecord::from_kernel(stop, "correction.storage_bytes")
-        .expect("correction writer stops are portable kernel stops");
-    NativeRunResultError::Stopped(record)
+    NativeRunResultError::from_kernel(stop, "correction.storage_bytes")
 }
 
 /// FR-526: a finite-window result's place in its correction chain.

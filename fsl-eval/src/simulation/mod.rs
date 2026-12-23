@@ -47,7 +47,7 @@ pub use discovery::{
     enumerate_request, sampled_coverage, Coverage, Discovered, Enumeration, EnumerationBounds,
     EnumerationEnd, EnumerationRequest, FrontierPosition,
 };
-pub use expansion::{Expansion, ExpansionFailure, ExpansionLimit, StateFindings};
+pub use expansion::{kernel_stop, Expansion, ExpansionFailure, ExpansionLimit, StateFindings};
 pub use explore::{
     cancelled_stop, explore_request, Exploration, ExplorationLimits, InitialStream, Outcome,
     PackedPayload, Plain, Stats, TransitionSystem,

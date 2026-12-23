@@ -3,7 +3,6 @@
 
 use super::{clock_selection_refusal, replay_unknown_edition_details, types};
 use crate::command::{replay::ReplayFailure, SpineFailure};
-use filament_semantic_value::catalog::CatalogCoded;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -18,8 +17,7 @@ fn emission_fields(
     }
     Some(
         refusal
-            .limit()?
-            .catalog_fields()?
+            .fields()?
             .into_iter()
             .map(|(name, value)| (name.to_owned(), value.into()))
             .collect(),

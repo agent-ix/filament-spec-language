@@ -1587,7 +1587,8 @@ fn a_protocol_liveness_run_stops_at_a_one_byte_retention_allowance() {
     let (records, _) = split_records(records, &unit.checked, &root.exec());
     let printed = format!("{records:?}");
     assert!(
-        printed.contains("AnalysisRetainedBytes") && printed.contains("value: 1"),
+        printed.contains(r#"setting: Some("analysis.retained_bytes")"#)
+            && printed.contains("bound: Some(1)"),
         "{printed}"
     );
 }

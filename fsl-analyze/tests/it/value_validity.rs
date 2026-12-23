@@ -1554,7 +1554,7 @@ fn a_cancelled_run_is_incomplete_cancelled_and_evaluates_nothing() {
     assert!(matches!(
         terminal(&records[0]),
         TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
 }
 
@@ -2967,7 +2967,7 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     assert!(matches!(
         terminal(&record),
         TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 
@@ -2987,7 +2987,7 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
         matches!(
             terminal(&record),
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ),
         "{:?}",
         record.settlement

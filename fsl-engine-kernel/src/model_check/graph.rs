@@ -660,6 +660,9 @@ pub fn model_restore_error(
         ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => {
             StateRebuildError::Expansion(stop.into())
         }
+        ModelRestoreError::Key(ModelKeyError::KernelFailure(failure)) => {
+            StateRebuildError::Expansion(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0))
+        }
         other => StateRebuildError::Restore(other.to_string()),
     }
 }
@@ -693,6 +696,9 @@ pub struct GraphExploration<S, T, F, R> {
     pub graph: RetainedGraph<S, T, F, R>,
     /// Exploration status, not a temporal verdict or certificate.
     pub outcome: Outcome,
+    /// The expansion failure behind an [`Outcome::Stopped`], which keeps only
+    /// its catalog cause. `None` for a stop that no expansion raised.
+    pub stop: Option<ExpansionFailure>,
     /// Fingerprint-key input occurrences, including repeats.
     pub fingerprint_key_inputs: u64,
 }
@@ -1072,6 +1078,7 @@ where
             });
         }
     }
+    let mut failure = None;
     let mut seeds = roots::Seeds::new(spill_memory_ceiling_bytes);
     let seeded = seeds.admit(
         system,
@@ -1083,6 +1090,7 @@ where
         &mut graph,
         limits.max_states,
         &mut admit,
+        &mut failure,
         ctx,
     );
     let mut fingerprint_key_inputs = graph.fingerprint_key_inputs;
@@ -1092,6 +1100,7 @@ where
             return Ok(GraphExploration {
                 graph,
                 outcome,
+                stop: failure,
                 fingerprint_key_inputs,
             });
         }
@@ -1140,10 +1149,12 @@ where
             let expansion = match system.successors(&source_state, ctx) {
                 Ok(expansion) => expansion,
                 Err(stop) => {
+                    let cause = stop.catalog_code();
+                    failure = Some(stop);
                     break Outcome::Stopped {
                         stats: graph.stats(transitions),
                         frontier: graph.frontier(source, &mut queue)?,
-                        cause: stop.catalog_code(),
+                        cause,
                     };
                 }
             };
@@ -1220,10 +1231,12 @@ where
                         match system.reconstruction_with_identity(&state, identity_limits, ctx) {
                             Ok(reconstruction) => reconstruction,
                             Err(ReconstructionError::Stopped(stop)) => {
+                                let cause = stop.catalog_code();
+                                failure = Some(stop);
                                 break 'run Outcome::Stopped {
                                     stats: graph.stats(transitions),
                                     frontier: graph.frontier(source, &mut queue)?,
-                                    cause: stop.catalog_code(),
+                                    cause,
                                 };
                             }
                             Err(ReconstructionError::Encoding(error)) => return Err(error.into()),
@@ -1267,6 +1280,7 @@ where
         Ok(GraphExploration {
             graph,
             outcome,
+            stop: failure,
             fingerprint_key_inputs,
         })
     })();

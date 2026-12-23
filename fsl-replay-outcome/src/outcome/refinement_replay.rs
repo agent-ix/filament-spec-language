@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public refinement replay facts from the actual typed replay settlement.
 
-use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::wire::CauseFamily;
 use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::result::DisagreementCause;
@@ -38,14 +38,12 @@ pub enum RefinementReplayOutput {
     Stopped {
         /// The original selected refinement.
         target: RefinementReplayTarget,
-        /// The FR-286 stop cause.
-        cause: String,
-        /// The owning setting that raises the allowance, when bounded.
-        setting: Option<String>,
-        /// The configured allowance, when bounded.
-        bound: Option<u64>,
-        /// The measured need and unit, when present.
-        needed: Option<String>,
+        /// The reached model-check limit's public name.
+        limit: String,
+        /// Its original configured allowance.
+        value: u64,
+        /// The owning setting that raises the allowance.
+        setting: String,
     },
 }
 
@@ -74,22 +72,13 @@ impl RefinementReplayOutput {
                 super::writer_wire_limits(),
             ),
             Self::Stopped {
-                cause,
+                limit,
+                value,
                 setting,
-                bound,
-                needed,
                 ..
-            } => {
-                if cause.is_empty() || setting.as_ref().is_some_and(String::is_empty) {
-                    return Err(CauseCodecError::Shape("replay stop record"));
-                }
-                if bound.is_some() != setting.is_some()
-                    || needed.as_ref().is_some_and(String::is_empty)
-                {
-                    return Err(CauseCodecError::Shape("replay stop record"));
-                }
-                Ok(())
-            }
+            } => ModelCheckLimit::from_wire(limit, setting)
+                .map(|_| ())
+                .ok_or(CauseCodecError::Shape("replay limit")),
         }
     }
 
@@ -113,15 +102,16 @@ impl RefinementReplayOutput {
                 target,
                 cause: serde_json::from_str(&cause.to_json(None, super::writer_wire_limits())?)?,
             },
-            RefinementTraceSettlement::Stopped(reached) => Self::Stopped {
-                target,
-                cause: reached.cause.as_str().to_owned(),
-                setting: reached.setting.map(str::to_owned),
-                bound: reached.bound,
-                needed: reached
-                    .needed
-                    .map(|needed| format!("{:?} {:?}", needed.amount, needed.unit)),
-            },
+            RefinementTraceSettlement::Stopped(record) => {
+                let (limit, value) = ModelCheckLimit::reached(record)
+                    .ok_or(CauseCodecError::Shape("replay limit"))?;
+                Self::Stopped {
+                    target,
+                    limit: limit.as_str().to_owned(),
+                    value,
+                    setting: limit.setting().to_owned(),
+                }
+            }
         };
         output.validate_shape()?;
         Ok(output)
@@ -157,13 +147,12 @@ impl RefinementReplayOutput {
             }),
             Self::Stopped {
                 target,
-                cause,
+                limit,
+                value,
                 setting,
-                bound,
-                needed,
             } => json!({
                 "arm":"refinement", "target":target, "settlement":"incomplete",
-                "category":"incomplete", "stop":{"cause":cause, "setting":setting, "bound":bound, "needed":needed}
+                "category":"incomplete", "limit":{"limit":limit, "value":value.to_string(), "setting":setting}
             }),
         })
     }
@@ -185,13 +174,15 @@ impl RefinementReplayOutput {
                 cause: rename(row["disagreement"].clone(), "kind", "cause")?,
             },
             Some("incomplete") => {
-                let stop = &row["stop"];
+                let limit = &row["limit"];
                 Self::Stopped {
                     target,
-                    cause: stop["cause"].as_str().ok_or_else(invalid)?.to_owned(),
-                    setting: stop["setting"].as_str().map(str::to_owned),
-                    bound: stop["bound"].as_u64(),
-                    needed: stop["needed"].as_str().map(str::to_owned),
+                    limit: limit["limit"].as_str().ok_or_else(invalid)?.to_owned(),
+                    value: limit["value"]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .ok_or_else(invalid)?,
+                    setting: limit["setting"].as_str().ok_or_else(invalid)?.to_owned(),
                 }
             }
             _ => return Err(invalid()),

@@ -1207,7 +1207,8 @@ fn a_one_byte_retention_allowance_stops_before_the_first_stored_state() {
     assert_eq!(counterexamples, 0);
     let printed = format!("{stopped:?}");
     assert!(
-        printed.contains("AnalysisRetainedBytes") && printed.contains("value: 1"),
+        printed.contains(r#"setting: Some("analysis.retained_bytes")"#)
+            && printed.contains("bound: Some(1)"),
         "{printed}"
     );
     assert_eq!(printed, format!("{:?}", run(Some(1)).0));

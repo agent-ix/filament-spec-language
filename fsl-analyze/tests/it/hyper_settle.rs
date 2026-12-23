@@ -199,7 +199,13 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
         &tight,
         &[ModelCheckLimit::MaxWitnessSet],
     );
-    let reached = ModelCheckLimit::MaxWitnessSet.stop_record(0, None);
+    let reached = ModelCheckLimit::MaxWitnessSet.stop_record(
+        0,
+        Some(fsl_foundation::stop_record::StopNeeded {
+            amount: filament_exact::Needed::Exact(1),
+            unit: fsl_foundation::stop_record::StopUnit::Count,
+        }),
+    );
     assert!(matches!(
         stopped.value(),
         TerminalValue::Incomplete(IncompleteCause::Stopped { stop })

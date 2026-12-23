@@ -78,7 +78,7 @@ pub fn reference_error_code(error: &ReferenceCodecError) -> Code {
                 crate::shared_wire::diagnostic::kernel_stop_catalog(stop).0
             }
             AdmissionFailure::Recorded(record) => {
-                crate::shared_wire::diagnostic::stop_catalog(record).0
+                crate::shared_wire::diagnostic::stop_record_catalog(record).0
             }
         },
         ReferenceCodecError::Refused { reason, .. } => match reason {
@@ -172,7 +172,7 @@ pub fn reference_error_cause(error: &ReferenceCodecError) -> Option<&'static str
                 Some(crate::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
             }
             AdmissionFailure::Recorded(record) => {
-                Some(crate::shared_wire::diagnostic::stop_catalog(record).1)
+                Some(crate::shared_wire::diagnostic::stop_record_catalog(record).1)
             }
         },
         ReferenceCodecError::Refused { reason, .. } => Some(match reason {

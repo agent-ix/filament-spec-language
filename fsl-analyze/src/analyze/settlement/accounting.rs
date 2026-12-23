@@ -323,8 +323,11 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     if let Some(fsl_replay_base::result::terminal_data::IncompleteCause::Stopped { stop: reached }) =
         model.value().incomplete_cause()
     {
-        if let Some(setting) = reached.setting {
-            accounting.mark_reached(setting)?;
+        if let Some(limit) = reached
+            .setting
+            .and_then(fsl_replay::ModelCheckLimit::from_setting_name)
+        {
+            accounting.mark_reached(limit.as_str())?;
         }
     }
     if let Some(memory) = model.memory_bound() {

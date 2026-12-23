@@ -636,6 +636,9 @@ fn timed_state_key(
 ) -> Result<fsl_eval::simulation::StateKey, ReplayRefusal> {
     timed.state_key(state, ctx).map_err(|error| match error {
         ModelKeyError::Stopped(stop) => ReplayRefusal::Stopped(Box::new(stop)),
+        ModelKeyError::KernelFailure(failure) => {
+            ReplayRefusal::NativeExpansion(crate::state_key_failure(failure))
+        }
         _ => fault("replayed-timed-state-encodes"),
     })
 }

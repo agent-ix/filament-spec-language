@@ -1009,7 +1009,7 @@ fn instance_verdict(outcome: Option<HyperOutcome>) -> InstanceVerdict<Option<Hyp
         None => InstanceVerdict::Proved(outcome),
         Some(HyperOutcome::Violated { .. }) => InstanceVerdict::Refuted(outcome),
         Some(HyperOutcome::Stopped { stop, .. })
-            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+            if fsl_foundation::stop_record::is_interruption(stop) =>
         {
             InstanceVerdict::RunStop {
                 outcome,

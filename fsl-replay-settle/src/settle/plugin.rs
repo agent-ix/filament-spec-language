@@ -135,11 +135,15 @@ fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> 
                 P::Expansion(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
                     fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
                 )) => Err(R::Stopped(Box::new(stop))),
+                original @ P::Key(fsl_eval::simulation::model::ModelKeyError::KernelFailure(_)) => {
+                    Err(R::NativeProtocolKey(Box::new(original)))
+                }
                 P::Expansion(expansion) => {
                     use fsl_eval::simulation::model::ModelKeyExpansionError as E;
                     if matches!(
                         &expansion,
                         E::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(_))
+                            | E::Key(fsl_eval::simulation::model::ModelKeyError::KernelFailure(_))
                     ) {
                         Err(R::NativeProtocolKey(Box::new(P::Expansion(expansion))))
                     } else {

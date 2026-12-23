@@ -201,6 +201,7 @@ fn key_of(
 ) -> Result<StateKey, TimedRaceStop> {
     system.state_key(state, ctx).map_err(|error| match error {
         ModelKeyError::Stopped(stop) => TimedRaceStop::from(stop),
+        ModelKeyError::KernelFailure(failure) => TimedRaceStop::from(failure.0),
         _ => TimedRaceStop::StateKey,
     })
 }

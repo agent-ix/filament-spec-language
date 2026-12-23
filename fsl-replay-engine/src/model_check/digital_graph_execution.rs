@@ -564,6 +564,9 @@ fn timed_state_key(
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
             DigitalGraphExecutionRefusal::Stopped(stop)
         }
+        fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+            DigitalGraphExecutionRefusal::from(failure.0)
+        }
         _ => DigitalGraphExecutionRefusal::Invariant,
     })
 }

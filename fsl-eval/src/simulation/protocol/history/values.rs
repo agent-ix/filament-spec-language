@@ -3,11 +3,12 @@
 
 use std::sync::Arc;
 
-use filament_exact::{CancelCause, EffectiveId, NodeKey, ObjectReference, Value, ValueType};
-use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-use fsl_foundation::stop_record::StopCause;
+use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
+use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::implements;
+
+use crate::simulation::expansion::kernel_stop;
 
 use super::admission::ProjectionStop;
 use super::retained::LogicalValueRetention;
@@ -34,15 +35,13 @@ pub(super) enum ValueConstructionStop {
     Expansion(crate::simulation::expansion::ExpansionFailure),
 }
 
-/// A construction stop: an interruption of the caller's handle is the
-/// owner's stop; any other stop keeps its expansion failure.
+/// A construction stop: a kernel stop under the owner's bounds is the owner's
+/// stop; any other failure stays an expansion failure.
 fn construction_stop(failure: crate::simulation::ExpansionFailure) -> ValueConstructionStop {
-    let cause = match failure.stop_record().map(|record| record.cause) {
-        Some(StopCause::Cancelled) => CancelCause::Requested,
-        Some(StopCause::Deadline) => CancelCause::Deadline,
-        _ => return ValueConstructionStop::Expansion(failure),
-    };
-    ValueConstructionStop::Projection(ProjectionStop::Owned(BudgetStop::Cancelled(cause)))
+    match failure.stop_record().and_then(kernel_stop) {
+        Some(stop) => ValueConstructionStop::Projection(ProjectionStop::from(stop)),
+        None => ValueConstructionStop::Expansion(failure),
+    }
 }
 
 /// Required actual prepared-context roots, borrowed for liveness only. There

@@ -1527,6 +1527,11 @@ impl<'a> AnalyzeReadContext<'a> {
             )??;
             let search =
                 AnalyzeSelection::is_state_search(self.selection(), entry.record.request_index());
+            // A deadline or cancellation names no configured limit.
+            if let Some(reached) = entry.stop.as_ref().filter(|stop| stop.setting.is_some()) {
+                self.inputs
+                    .validate_reached_limit(expected, reached, provider, search)?;
+            }
             let record = entry.record;
             validate_search_accounting(
                 self.inputs.limits.effective_model_check_search(),

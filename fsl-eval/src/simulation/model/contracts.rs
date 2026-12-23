@@ -695,10 +695,8 @@ fn carried_stop(walk: &Walk<'_, '_, '_>, outcome: &ClauseOutcome) -> Option<Expa
     }
     match outcome {
         ClauseOutcome::KernelStopped(stopped)
-            if matches!(
-                stopped.cause,
-                StopCause::Cancelled | StopCause::Deadline | StopCause::StorageLimit
-            ) =>
+            if fsl_foundation::stop_record::is_interruption(stopped)
+                || stopped.cause == StopCause::StorageLimit =>
         {
             Some(contract_stop(walk, stopped.clone()))
         }

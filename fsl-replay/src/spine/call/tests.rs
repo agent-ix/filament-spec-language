@@ -109,7 +109,10 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
     let [diagnostic] = projected.diagnostics() else {
         panic!("one population admission diagnostic");
     };
-    let refusal_code = refusal.code();
+    let [refusal_code, expected_code] = [
+        refusal.code(),
+        fsl_foundation::diagnostic::Code::StageLimitExceeded,
+    ];
     let RunRefusal::PopulationIncomplete {
         position: 0,
         incomplete,
@@ -117,22 +120,29 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
     else {
         panic!("population admission must preserve its typed incomplete result");
     };
-    assert_eq!(
-        refusal_code,
-        fsl_foundation::diagnostic::Code::ResourceExhausted
-    );
+    assert_eq!(refusal_code, expected_code);
     assert_eq!(
         incomplete.cause,
-        fsl_foundation::stop_record::StopCause::LiveFrames
+        fsl_foundation::stop_record::StopCause::SearchLimit
     );
     assert_eq!(incomplete.setting, Some("admission.population_members"));
     assert_eq!(incomplete.bound, Some(0));
     let needed = incomplete.needed.expect("one member exceeds a zero bound");
     assert_eq!(needed.unit, fsl_foundation::stop_record::StopUnit::Count);
-    assert_eq!(needed.amount, filament_exact::Needed::AtLeast(1));
-    assert!(diagnostic
-        .details()
-        .is_some_and(|details| details.contains_key("setting")));
+    assert_eq!(needed.amount, filament_exact::Needed::Exact(1));
+    use filament_semantic_value::catalog::CatalogCoded as _;
+    let denial = fsl_foundation::diagnostic::LimitExceeded::new(
+        fsl_foundation::Setting::AdmissionPopulationMembers,
+        0,
+        1,
+    );
+    assert_eq!(denial.catalog_code().cause(), "node-count-exceeded");
+    let mut fields = denial.catalog_fields().expect("a limit carries its fields");
+    fields.insert("position", "0".to_owned());
+    assert_eq!(
+        diagnostic.details(),
+        serde_json::to_value(fields).unwrap().as_object()
+    );
 
     let empty = invoke(&[], PopulationAdmissionLimits::default())
         .expect("an empty complete population is admissible");

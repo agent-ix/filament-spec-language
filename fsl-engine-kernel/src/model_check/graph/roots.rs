@@ -205,6 +205,7 @@ impl Seeds {
         graph: &mut RetainedGraph<S::State, S::TransitionId, S::Finding, S::Reconstruction>,
         max_states: usize,
         mut admit: impl FnMut(&S::State, usize) -> Result<(), CatalogCode>,
+        failure: &mut Option<ExpansionFailure>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Option<Outcome>, RetainError> {
         let mut roots = Vec::new();
@@ -215,10 +216,12 @@ impl Seeds {
                 Ok((state, _)) => state,
                 Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
                 Err(ModelKeyExpansionError::Expansion(stop)) => {
+                    let cause = stop.catalog_code();
+                    *failure = Some(stop);
                     return Ok(Some(Outcome::Stopped {
                         stats: graph.stats(0),
                         frontier: Vec::new(),
-                        cause: stop.catalog_code(),
+                        cause,
                     }))
                 }
             };
@@ -250,10 +253,12 @@ impl Seeds {
             let reconstruction = match system.reconstruction_with_identity(&state, identity, ctx) {
                 Ok(reconstruction) => reconstruction,
                 Err(ReconstructionError::Stopped(stop)) => {
+                    let cause = stop.catalog_code();
+                    *failure = Some(stop);
                     return Ok(Some(Outcome::Stopped {
                         stats: graph.stats(0),
                         frontier: self.keys.frontier(count, graph, width)?,
-                        cause: stop.catalog_code(),
+                        cause,
                     }));
                 }
                 Err(ReconstructionError::Encoding(error)) => return Err(error.into()),

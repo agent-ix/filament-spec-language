@@ -192,6 +192,12 @@ fn key_error(item: &ItemExec<'_>, error: ModelKeyError) -> BuildError {
         ModelKeyError::Stopped(stop) => {
             ProductRefusal::Stopped(super::ProductStop::Record(Box::new(stop))).into()
         }
+        ModelKeyError::KernelFailure(failure) => {
+            ProductRefusal::Stopped(super::ProductStop::NativeConstruction(
+                fsl_eval::simulation::ExpansionFailure::from_stop(failure.0),
+            ))
+            .into()
+        }
         _ => crate::exact_probabilistic::product_fault("clock-caps-are-keyed").into(),
     }
 }

@@ -1443,6 +1443,9 @@ fn timed_path_state_key(
                 stop,
             ))
         }
+        fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+            ZoneCheckRefusal::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0))
+        }
         _ => ZoneCheckRefusal::Fault("state-graph-undefined-key"),
     })
 }

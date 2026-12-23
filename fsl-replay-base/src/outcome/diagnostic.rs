@@ -474,17 +474,12 @@ impl OutcomeDiagnostic {
             .limit()
             .is_some_and(|limit| limit.setting().is_emission_limit())
         {
-            if let Some(stop) = refusal.stop_record() {
-                let value = serde_json::to_value(stop.wire(|location| {
-                    serde_json::json!({
-                        "node": format!("{:?}", location.node()),
-                        "role": location.occurrence().role().as_str(),
-                        "ordinal": location.occurrence().ordinal().to_string(),
-                    })
-                }))
-                .expect("a StopRecord has a JSON wire representation");
-                diagnostic = diagnostic.with_details(value.as_object().cloned());
-            }
+            diagnostic = diagnostic.with_details(refusal.fields().map(|fields| {
+                fields
+                    .into_iter()
+                    .map(|(name, value)| (name.to_owned(), value.into()))
+                    .collect()
+            }));
         }
         if let Some(origin) = refusal.unbounded_parameter_origin() {
             diagnostic.locus = origin.map(|origin| OutcomeLocus::ImportedLocated {

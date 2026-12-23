@@ -8,6 +8,7 @@ use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
 use fsl_semantics::model::object_environment::ReferenceOriginProjectionError;
 
 use crate::context::{EvalContext, StorageSettings};
+use crate::simulation::expansion::kernel_stop;
 use crate::simulation::model::ModelKeyError;
 
 #[cfg(test)]
@@ -108,6 +109,10 @@ impl<'a> Admission<'a> {
         result: Result<T, ModelKeyError>,
     ) -> Result<T, ProjectionStop> {
         result.map_err(|error| match error {
+            ModelKeyError::Stopped(record) => match kernel_stop(&record) {
+                Some(stop) => ProjectionStop::from(stop),
+                None => ProjectionStop::Native(ModelKeyError::Stopped(record)),
+            },
             other => ProjectionStop::Native(other),
         })
     }

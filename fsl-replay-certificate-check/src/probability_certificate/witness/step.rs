@@ -211,7 +211,7 @@ pub(super) fn replay<T>(
     if let Some(workload) = workload {
         for candidate in system
             .weighted_steps(state, workload, &mut meter.ctx_mut())
-            .map_err(|stop| cancelled_expansion(stop, cancel))?
+            .map_err(|stop| cancelled_expansion(stop, cancel, meter))?
             .map_err(|_| ExactProbabilityGraphError::UnsupportedDraw)?
         {
             if candidate.identity.as_ref() == Some(action)
@@ -224,7 +224,7 @@ pub(super) fn replay<T>(
     } else {
         for candidate in system
             .actions(state, &mut meter.ctx_mut())
-            .map_err(|stop| cancelled_expansion(stop, cancel))?
+            .map_err(|stop| cancelled_expansion(stop, cancel, meter))?
             .map_err(|_| action_refusal.error())?
         {
             if candidate.identity != *action {
@@ -280,7 +280,7 @@ pub(super) fn replay<T>(
     }
     let action_bytes = system
         .scheduled_identity_key(action)
-        .map_err(|stop| cancelled_expansion(stop, cancel))?;
+        .map_err(|stop| cancelled_expansion(stop, cancel, meter))?;
     let transition_bytes = system
         .transition_key(transition)
         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;

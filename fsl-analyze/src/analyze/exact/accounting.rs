@@ -152,9 +152,12 @@ pub(super) fn stopped(capture: &mut Capture, report: &EngineReport) {
         if !setting.starts_with("exact_prob.") && setting != "expansion.max_candidates" {
             return;
         }
+        let Some(limit) = ModelCheckLimit::from_setting_name(setting) else {
+            return;
+        };
         update(capture, |record| {
-            if record.configured_limit(setting) == stop.bound {
-                record.mark_reached(setting)?;
+            if record.configured_limit(limit.as_str()) == stop.bound {
+                record.mark_reached(limit.as_str())?;
             }
             Ok(())
         });

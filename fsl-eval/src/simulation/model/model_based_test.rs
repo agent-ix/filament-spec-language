@@ -1718,8 +1718,13 @@ impl ReachedBound {
         system: &ModelSystem<'_>,
         stop: &ExpansionFailure,
     ) -> Option<Self> {
-        let _ = (ctx, system);
-        Self::of_record(stop.stop_record()?)
+        let _ = ctx;
+        match stop.limit()? {
+            ExpansionLimit::MaxCandidates => Some(Self::candidates(system)),
+            ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => {
+                Self::of_record(stop.stop_record()?)
+            }
+        }
     }
 }
 

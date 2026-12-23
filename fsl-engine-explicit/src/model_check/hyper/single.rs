@@ -63,7 +63,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
 use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
-use fsl_foundation::stop_record::{StopCause, StopRecord};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::certificate::product::vocabulary::ProductEvidence;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::{
@@ -562,7 +562,7 @@ impl<'a> Run<'_, 'a, '_> {
             Err(stop)
                 if stop
                     .stop_record()
-                    .is_some_and(|record| record.cause == StopCause::Cancelled) =>
+                    .is_some_and(fsl_foundation::stop_record::is_interruption) =>
             {
                 let Some(record) = stop.stop_record() else {
                     return Err(fault("a-cancelled-initial-stop-has-a-cause"));
@@ -1061,7 +1061,7 @@ impl<'a> Run<'_, 'a, '_> {
             .cause()
             .ok_or_else(|| fault("a-cancelled-run-has-a-cause"))?;
         if let Some(end @ RunEnd::StoppedShared { stop }) = prior {
-            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled {
+            if fsl_foundation::stop_record::is_interruption(stop) {
                 return retained_end(end);
             }
         }

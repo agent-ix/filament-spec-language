@@ -56,7 +56,7 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::AtomReading;
 use fsl_eval_kernel::automaton::TimedClaimError;
 use fsl_foundation::exec::Exec;
-use fsl_foundation::stop_record::{RoutePosition, StopCause, StopClass, StopRecord};
+use fsl_foundation::stop_record::{RoutePosition, StopCause, StopRecord};
 use fsl_foundation::{ReductionKind, Setting};
 use fsl_replay_base::certificate::zone_certificate::vocabulary::NonZeno;
 use fsl_replay_base::instance_records::vocabulary::{
@@ -569,9 +569,7 @@ impl From<ExpansionFailure> for Halt {
     /// is the same cancelled stop as one observed between search steps. No
     /// run is at hand here, so the stop carries no counts.
     fn from(stop: ExpansionFailure) -> Self {
-        if stop.stop_record().is_some_and(|record| {
-            matches!(record.cause, StopCause::Cancelled | StopCause::Deadline)
-        }) {
+        if stop.stop_record().is_some_and(fsl_foundation::stop_record::is_interruption) {
             return Self::Outcome(Box::new(Searched::Stopped {
                 cause: ZoneStop::Cancelled,
                 stats: ZoneStats::default(),
@@ -624,6 +622,7 @@ impl From<fsl_eval::simulation::model::ModelKeyError> for Halt {
     fn from(error: fsl_eval::simulation::model::ModelKeyError) -> Self {
         match error {
             fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => stop.into(),
+            fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => failure.0.into(),
             _ => Self::Refusal(ZoneCheckRefusal::Fault("model-key")),
         }
     }
@@ -1598,7 +1597,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         let counted = counted(self.ctx().route(), setting, bound);
         match counted {
             Ok(()) => Ok(()),
-            Err(record) if record.cause.class() == StopClass::Interrupted => {
+            Err(record) if fsl_foundation::stop_record::is_interruption(&record) => {
                 Err(self.stop(ZoneStop::Cancelled))
             }
             Err(record) if record.cause == StopCause::SearchLimit => {

@@ -86,6 +86,20 @@ pub enum NativeRunResultError {
     /// The caller's bound, cancel or storage stopped the write; the stop is
     /// carried, never a defect of the report.
     Stopped(fsl_foundation::stop_record::StopRecord),
+    /// A kernel failure of the write that is not a bound stop, such as a
+    /// refused allocation, carried unchanged.
+    Unrecorded(filament_exact::Stop),
+}
+
+impl NativeRunResultError {
+    /// The error of a kernel `stop` of the write: its record under
+    /// `storage_setting`, or the stop itself when it is not a bound stop.
+    pub fn from_kernel(stop: filament_exact::Stop, storage_setting: &'static str) -> Self {
+        match fsl_foundation::stop_record::StopRecord::from_kernel(stop, storage_setting) {
+            Ok(record) => Self::Stopped(record),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => Self::Unrecorded(stop),
+        }
+    }
 }
 
 impl core::fmt::Display for NativeRunResultError {
@@ -122,7 +136,9 @@ impl core::fmt::Display for NativeRunResultError {
                 f,
                 "semantic-incomplete projection has not been admitted by its owner: {state:?}",
             ),
-            Self::Stopped(_) => f.write_str("the clause-run result write stopped"),
+            Self::Stopped(_) | Self::Unrecorded(_) => {
+                f.write_str("the clause-run result write stopped")
+            }
         }
     }
 }

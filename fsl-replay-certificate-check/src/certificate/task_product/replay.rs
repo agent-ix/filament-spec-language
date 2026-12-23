@@ -101,7 +101,7 @@ impl TaskProductTraceReplayRefusal {
                     fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
                 }
                 fsl_semantics::model::observation::AdmissionFailure::Recorded(record) => {
-                    fsl_replay_base::shared_wire::diagnostic::stop_catalog(record).0
+                    fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).0
                 }
             },
             Self::StateKey(fsl_eval::simulation::model::TaskProductStateKeyRefusal::Source(

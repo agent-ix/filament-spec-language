@@ -864,7 +864,7 @@ impl RecordingRefusal {
             (RefusalKind::Native, CatalogCode::new(code.as_str(), cause))
         }
         fn recorded(stop: &fsl_foundation::stop_record::StopRecord) -> (RefusalKind, CatalogCode) {
-            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(stop);
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
             (RefusalKind::Native, CatalogCode::new(code.as_str(), cause))
         }
         fn key(error: &K) -> (RefusalKind, CatalogCode) {
@@ -925,38 +925,22 @@ impl RecordingRefusal {
                 ),
             },
             P::Stopped { stop, .. } => stopped(stop),
-            P::RecordedStop(record) => {
-                let (code, cause) =
-                    fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
-                (RefusalKind::Native, CatalogCode::new(code.as_str(), cause))
-            }
+            P::RecordedStop(record) => recorded(record),
             P::Limited { .. } => (
                 RefusalKind::Native,
                 CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
             ),
             P::Key(error) | P::Expansion(X::Key(error)) => key(error),
-            P::Expansion(X::Expansion(stop)) => match stop {
-                fsl_eval::simulation::ExpansionFailure::Stopped(record) => (
-                    if record.setting.is_some() {
-                        RefusalKind::Limit
-                    } else {
-                        RefusalKind::Native
-                    },
-                    CatalogCode::new(
-                        fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record)
-                            .0
-                            .as_str(),
-                        fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).1,
-                    ),
-                ),
-                fsl_eval::simulation::ExpansionFailure::Allocation { .. } => (
-                    RefusalKind::Native,
-                    fsl_foundation::diagnostic::ALLOCATION_FAILED,
-                ),
-                fsl_eval::simulation::ExpansionFailure::Fault(code) => {
-                    (RefusalKind::Fault, *code)
-                }
-            },
+            P::Expansion(X::Expansion(stop)) => (
+                if stop.is_internal_failure() {
+                    RefusalKind::Fault
+                } else if stop.limit().is_some() {
+                    RefusalKind::Limit
+                } else {
+                    RefusalKind::Native
+                },
+                stop.catalog_code(),
+            ),
             P::NodeWire(fsl_foundation::node_wire::NodeWireError::Allocation) => (
                 RefusalKind::Native,
                 fsl_foundation::diagnostic::ALLOCATION_FAILED,

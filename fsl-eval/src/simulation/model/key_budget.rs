@@ -480,6 +480,9 @@ impl KeyPolicy for KeyScope<'_> {
                     requested_bytes: *requested,
                 }
             }
+            ModelKeyError::KernelFailure(failure) => {
+                crate::simulation::ExpansionFailure::from_stop(failure.0.clone())
+            }
             _ => super::walk::stop(super::BROKEN),
         };
         self.refused.borrow_mut().get_or_insert(error);

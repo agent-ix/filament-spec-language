@@ -56,7 +56,7 @@ use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
 use fsl_replay_base::request::ReplayRequestRefusal;
 use fsl_replay_base::result::incomplete_fields_json;
 use fsl_replay_base::result::runtime_value_path_json;
-use fsl_replay_base::result::terminal_data::{ExactRational, IncompleteCause};
+use fsl_replay_base::result::terminal_data::{ExactRational, IncompleteCause, ModelCheckLimit};
 use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::shared_wire::diagnostic::DiagnosticReadError;
 use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
@@ -1489,10 +1489,11 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     notes: Vec<ItemNote>,
 
-    /// The common stop record for a state-graph run that stopped.
+    /// The bound stop of a state-graph run, written as FR-286's
+    /// `limit_reached`.
     #[serde(
-        rename = "stop",
-        serialize_with = "serialize_optional_stop_record",
+        rename = "limit_reached",
+        serialize_with = "serialize_optional_reached_limit",
         skip_serializing_if = "Option::is_none"
     )]
     stop: Option<StopRecord>,
@@ -3564,19 +3565,26 @@ impl ConformancePrefixOutput {
     }
 }
 
-fn serialize_optional_stop_record<S>(
+fn serialize_optional_reached_limit<S>(
     stop: &Option<StopRecord>,
     serializer: S,
 ) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
-    match stop {
-        Some(stop) => stop
-            .wire::<serde_json::Value, _>(|_| serde_json::Value::Null)
-            .serialize(serializer),
-        None => serializer.serialize_none(),
+    #[derive(Serialize)]
+    struct ReachedLimitWire<'a> {
+        limit: &'a str,
+        value: Option<u64>,
+        setting: Option<&'a str>,
     }
+    stop.as_ref()
+        .map(|stop| ReachedLimitWire {
+            limit: stop_limit_name(stop),
+            value: stop.bound,
+            setting: stop.setting,
+        })
+        .serialize(serializer)
 }
 
 /// FSpec FR-409's `measured` label and FR-331 cause of a statistical
@@ -4410,7 +4418,10 @@ impl OutcomeItem {
             .expect("a state-graph item has its terminal record");
         output_record.seed = Some(graph.seed().to_string());
         output_record.witness_samples = Some(graph.witness_samples());
-        item.stop = graph.stop().cloned();
+        item.stop = graph
+            .stop()
+            .filter(|stop| stop.setting.is_some() && stop.bound.is_some())
+            .cloned();
         Ok(item)
     }
 
@@ -4805,18 +4816,11 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
             TemporalVerdict::ProgressLimitReached(reached) => {
                 Some(limit(reached.limit, reached.value, reached.setting))
             }
-            TemporalVerdict::ExpansionLimitReached(reached) => {
-                let needed =
-                    reached.needed.map_or(reached.bound.unwrap_or(0), |needed| {
-                        match needed.amount {
-                            filament_exact::Needed::Exact(value)
-                            | filament_exact::Needed::AtLeast(value) => value,
-                            filament_exact::Needed::Unrepresentable => u64::MAX,
-                        }
-                    });
-                let setting = reached.setting.unwrap_or("max_candidates");
-                Some(limit(setting, needed, setting))
-            }
+            TemporalVerdict::ExpansionLimitReached(reached) => Some(limit(
+                stop_limit_name(reached),
+                reached.bound.unwrap_or_default(),
+                reached.setting.unwrap_or_default(),
+            )),
         },
         ClauseDisposition::TemporalRefusal(refusal) => {
             let code = refusal.catalog_code();
@@ -5118,7 +5122,16 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
     };
     let mut item = ItemCause::kind(kind);
     match cause {
-        IncompleteCause::Stopped { stop } => item = stop_cause(stop, "limit-reached", None),
+        // A reached search bound writes FR-331's `limit-reached` members
+        // only: the result-entry reader admits no other.
+        IncompleteCause::Stopped { stop } => match ModelCheckLimit::reached(stop) {
+            Some((limit, value)) if stop_source(stop).is_none() => {
+                item.limit = Some(CauseLimit::Name(limit.as_str()));
+                item.value = Some(value);
+                item.setting = Some(limit.setting());
+            }
+            _ => item = stop_cause(stop, "limit-reached", None),
+        },
         IncompleteCause::IdleTailUndecided(stop) => {
             item.state = Some((&stop.state).into());
             item.search_reason = Some(stop.reason.as_str());

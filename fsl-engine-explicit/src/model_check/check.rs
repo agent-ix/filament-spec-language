@@ -622,7 +622,7 @@ impl Finish {
     fn yields_to_refutation(&self) -> bool {
         match self {
             Self::Violated(_) => false,
-            Self::Stopped(stop) => stop.cause != fsl_foundation::stop_record::StopCause::Cancelled,
+            Self::Stopped(stop) => !fsl_foundation::stop_record::is_interruption(stop),
             Self::Undecided(_) | Self::Incomplete(_) | Self::Memory(_) => true,
         }
     }
@@ -1198,7 +1198,7 @@ fn combine_runs_with_earlier<'a>(
             InstanceVerdict::Proved(earlier)
         }
         ModelCheckOutcome::Stopped { stop, .. }
-            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+            if fsl_foundation::stop_record::is_interruption(stop) =>
         {
             InstanceVerdict::RunStop {
                 outcome: earlier,
@@ -1206,7 +1206,7 @@ fn combine_runs_with_earlier<'a>(
             }
         }
         ModelCheckOutcome::StoppedShared { stop, .. }
-            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+            if fsl_foundation::stop_record::is_interruption(stop) =>
         {
             InstanceVerdict::RunStop {
                 outcome: earlier,

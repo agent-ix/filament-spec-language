@@ -2434,6 +2434,9 @@ fn model_key_halt(error: fsl_eval::simulation::model::ModelKeyError) -> SampleHa
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
             SampleHalt::Expansion(ExpansionFailure::Stopped(stop))
         }
+        fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+            SampleHalt::Expansion(ExpansionFailure::from_stop(failure.0))
+        }
         _ => broken(),
     }
 }

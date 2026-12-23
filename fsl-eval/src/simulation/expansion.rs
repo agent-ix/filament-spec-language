@@ -3,7 +3,7 @@
 //! records from it (FR-101).
 
 use crate::simulation::key::StateKey;
-use filament_exact::{LimitKind, PhysicalStop, Stop, StorageClass};
+use filament_exact::{CancelCause, LimitKind, PhysicalStop, Stop, StorageClass};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::category_of;
@@ -86,32 +86,19 @@ impl ExpansionFailure {
         if setting == "expansion.max_candidates" {
             return Some(ExpansionLimit::MaxCandidates);
         }
-        if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit {
-            let kinds = [
-                LimitKind::IntegerBits,
-                LimitKind::DecimalDigits,
-                LimitKind::ScaleExpansion,
-                LimitKind::TextInputBytes,
-                LimitKind::TextScalars,
-                LimitKind::NormalizedScalars,
-                LimitKind::UnitEdges,
-                LimitKind::ValueOccurrences,
-                LimitKind::LiveOccurrences,
-            ];
-            return kinds
+        // The kernel's live-occurrence limit records as `LiveFrames`.
+        if matches!(
+            record.cause,
+            fsl_foundation::stop_record::StopCause::ValueLimit
+                | fsl_foundation::stop_record::StopCause::LiveFrames
+        ) {
+            return LIMIT_KINDS
                 .into_iter()
                 .find(|kind| fsl_foundation::stop_record::limit_setting(*kind) == setting)
                 .map(ExpansionLimit::ValueLimit);
         }
         if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit {
-            let classes = [
-                StorageClass::Workspace,
-                StorageClass::Builder,
-                StorageClass::Pending,
-                StorageClass::Retained,
-                StorageClass::Cache,
-            ];
-            return classes
+            return STORAGE_CLASSES
                 .into_iter()
                 .find(|class| storage_limit_name(*class) == setting)
                 .map(ExpansionLimit::Storage);
@@ -152,17 +139,7 @@ impl ExpansionFailure {
 
     pub fn catalog_code(&self) -> CatalogCode {
         match self {
-            Self::Stopped(record) => match record.cause {
-                fsl_foundation::stop_record::StopCause::ValueLimit
-                | fsl_foundation::stop_record::StopCause::StorageLimit
-                | fsl_foundation::stop_record::StopCause::SearchLimit
-                | fsl_foundation::stop_record::StopCause::LiveFrames
-                | fsl_foundation::stop_record::StopCause::InputLimit => super::model::EXHAUSTED,
-                fsl_foundation::stop_record::StopCause::Deadline
-                | fsl_foundation::stop_record::StopCause::Cancelled => {
-                    CatalogCode::new("cancelled", "caller-cancelled")
-                }
-            },
+            Self::Stopped(record) => stopped_code(record),
             Self::Allocation { .. } => fsl_foundation::diagnostic::ALLOCATION_FAILED,
             Self::Fault(code) => *code,
         }
@@ -172,6 +149,81 @@ impl ExpansionFailure {
         matches!(self, Self::Fault(code) if category_of(code) == Some(Category::InternalFailure))
     }
 }
+
+/// The catalog code of a stop. A reached `prepare` limit is a stage limit
+/// naming its setting (FR-286-AC-45).
+fn stopped_code(record: &StopRecord) -> CatalogCode {
+    use fsl_foundation::stop_record::StopCause;
+    let prepare = [
+        filament_eval::PrepareSetting::CompileWorkUnits.name(),
+        filament_eval::PrepareSetting::CodeBytes.name(),
+    ]
+    .into_iter()
+    .find(|name| record.setting == Some(name));
+    if let Some(setting) = prepare {
+        return CatalogCode::new("stage_limit_exceeded", setting);
+    }
+    match record.cause {
+        StopCause::ValueLimit
+        | StopCause::StorageLimit
+        | StopCause::SearchLimit
+        | StopCause::LiveFrames
+        | StopCause::InputLimit => super::model::EXHAUSTED,
+        StopCause::Deadline | StopCause::Cancelled => {
+            CatalogCode::new("cancelled", "caller-cancelled")
+        }
+    }
+}
+
+/// The kernel stop `record` was built from: the inverse of
+/// [`ExpansionFailure::from_stop`] over the value, storage and interruption
+/// stops. A search, input or preparation record has no kernel stop.
+pub fn kernel_stop(record: &StopRecord) -> Option<Stop> {
+    use fsl_foundation::stop_record::StopCause;
+    match record.cause {
+        StopCause::Cancelled => Some(Stop::Cancelled {
+            cause: CancelCause::Requested,
+        }),
+        StopCause::Deadline => Some(Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        }),
+        StopCause::ValueLimit | StopCause::LiveFrames => Some(Stop::ValueLimit {
+            limit: LIMIT_KINDS.into_iter().find(|kind| {
+                record.setting == Some(fsl_foundation::stop_record::limit_setting(*kind))
+            })?,
+            bound: record.bound?,
+            needed: record.needed?.amount,
+        }),
+        StopCause::StorageLimit => Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: STORAGE_CLASSES
+                .into_iter()
+                .find(|class| record.setting == Some(storage_limit_name(*class)))?,
+            bound: record.bound?,
+            requested: record.needed?.amount,
+        })),
+        StopCause::SearchLimit | StopCause::InputLimit => None,
+    }
+}
+
+const LIMIT_KINDS: [LimitKind; 9] = [
+    LimitKind::IntegerBits,
+    LimitKind::DecimalDigits,
+    LimitKind::ScaleExpansion,
+    LimitKind::TextInputBytes,
+    LimitKind::TextScalars,
+    LimitKind::NormalizedScalars,
+    LimitKind::UnitEdges,
+    LimitKind::ValueOccurrences,
+    LimitKind::LiveOccurrences,
+];
+
+const STORAGE_CLASSES: [StorageClass; 5] = [
+    StorageClass::Workspace,
+    StorageClass::Builder,
+    StorageClass::Pending,
+    StorageClass::Retained,
+    StorageClass::Cache,
+];
 
 /// A caller-raisable budget of one expansion (FR-120): what
 /// `resource_exhausted`/`insufficient-next-charge` ran out of.

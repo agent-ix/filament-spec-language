@@ -683,6 +683,7 @@ impl TimedSystem<'_, '_> {
     ) -> Result<crate::simulation::StateKey, TimedStop> {
         self.state_key(state, ctx).map_err(|error| match error {
             ModelKeyError::Stopped(stop) => TimedStop::from(stop),
+            ModelKeyError::KernelFailure(failure) => TimedStop::from(failure.0),
             _ => crate::simulation::model::walk::stop(crate::simulation::model::BROKEN).into(),
         })
     }
@@ -1126,6 +1127,7 @@ fn key_stop(error: ModelKeyError) -> TimedStop {
         ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }) => {
             TimedStop::Expansion(crate::simulation::ExpansionFailure::allocation(requested))
         }
+        ModelKeyError::KernelFailure(failure) => TimedStop::from(failure.0),
         _ => TimedStop::Expansion(crate::simulation::ExpansionFailure::allocation(usize::MAX)),
     }
 }

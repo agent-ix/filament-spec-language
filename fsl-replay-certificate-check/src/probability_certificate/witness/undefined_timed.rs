@@ -133,7 +133,7 @@ pub(super) fn replay(
         let activation = activation_instance(system, claim, evidence.instance.as_ref(), meter)?;
         let deterministic = deterministic_scheduler_rows(&evidence.scheduler)?;
         let scheduler = step::scheduler(&deterministic, limits, meter, &mut storage, cancel)?;
-        let initial = timed.initial(&meter.ctx()).map_err(expansion)?;
+        let initial = timed.initial(&meter.ctx()).map_err(|stop| expansion(stop, meter))?;
         let [current] = initial.as_slice() else {
             return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
         };
@@ -475,7 +475,7 @@ pub(super) fn replay(
         for (place, clock) in timed.places().iter().zip(current.clocks().values()) {
             if timed
                 .live(place, current.discrete(), &meter.ctx())
-                .map_err(expansion)?
+                .map_err(|stop| expansion(stop, meter))?
             {
                 live_clocks.push(clock);
             }
@@ -1373,6 +1373,7 @@ fn elapsed_truths(
             &mut meter.ctx_mut(),
         ),
         cancel,
+        meter,
     )?;
     match readings.as_slice() {
         [PredicateReading::True, PredicateReading::True] => Ok(Some((true, true))),
@@ -1393,8 +1394,9 @@ fn elapsed_truths(
 fn elapsed_readings(
     readings: Result<Vec<PredicateReading>, fsl_eval::simulation::ExpansionFailure>,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<PredicateReading>, ProbabilityWitnessError> {
-    readings.map_err(|stop| cancelled_expansion(stop, cancel))
+    readings.map_err(|stop| cancelled_expansion(stop, cancel, meter))
 }
 
 #[ix_trace_rs::string_edge]
@@ -1986,8 +1988,14 @@ mod tests {
         cancel.cancel(filament_exact::CancelCause::Requested);
         let readings = Err(fsl_eval::simulation::ExpansionFailure::allocation(17));
 
+        let limits = crate::ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default());
+        let bounds =
+            crate::probability_certificate::check::ProbabilityBounds::new(&limits, &cancel);
+
         assert!(matches!(
-            elapsed_readings(readings, &cancel),
+            ProbabilityCheck::within(None, &bounds, |meter| elapsed_readings(
+                readings, &cancel, meter
+            )),
             Err(ProbabilityWitnessError::Graph(
                 ExactProbabilityGraphError::Cancelled(filament_exact::CancelCause::Requested)
             ))

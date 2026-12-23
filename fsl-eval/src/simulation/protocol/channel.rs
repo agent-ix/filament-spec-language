@@ -127,19 +127,24 @@ fn package_evaluation_failure(failure: filament_eval::CallFailure) -> ModelKeyEx
             ExpansionFailure::from_stop(stop).into()
         }
         filament_eval::CallFailure::Limit(limit) => {
+            // FR-286-AC-45: compile work is a search bound, generated code a
+            // byte bound.
+            let (cause, unit) = match limit.setting {
+                filament_eval::PrepareSetting::CompileWorkUnits => (
+                    fsl_foundation::stop_record::StopCause::SearchLimit,
+                    fsl_foundation::stop_record::StopUnit::Count,
+                ),
+                filament_eval::PrepareSetting::CodeBytes => (
+                    fsl_foundation::stop_record::StopCause::StorageLimit,
+                    fsl_foundation::stop_record::StopUnit::Bytes,
+                ),
+            };
             match fsl_foundation::stop_record::StopRecord::named_limit(
-                fsl_foundation::stop_record::StopCause::SearchLimit,
+                cause,
                 limit.setting.name(),
                 limit.bound,
                 u128::from(limit.actual),
-                match limit.setting {
-                    filament_eval::PrepareSetting::CompileWorkUnits => {
-                        fsl_foundation::stop_record::StopUnit::Count
-                    }
-                    filament_eval::PrepareSetting::CodeBytes => {
-                        fsl_foundation::stop_record::StopUnit::Bytes
-                    }
-                },
+                unit,
             ) {
                 Ok(record) => ExpansionFailure::Stopped(record).into(),
                 Err(_) => ExpansionFailure::fault(crate::simulation::model::BROKEN).into(),

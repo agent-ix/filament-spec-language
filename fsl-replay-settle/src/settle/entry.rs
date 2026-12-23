@@ -28,6 +28,7 @@
 )]
 
 use filament_contract_model::Std001Code;
+use filament_exact::CancelCause;
 use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, Code, RequestIndex};
 use fsl_replay_base::shared_wire::{StateLocus, WireDefectKind};
@@ -108,6 +109,7 @@ impl ClaimKind {
 /// The largest FR-331 count, 2^53 - 1.
 pub const MAX_COUNT: u64 = (1 << 53) - 1;
 use filament_exact::Needed;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
 use fsl_replay_base::outcome::recording::{
@@ -699,7 +701,7 @@ fn analyze_record(
     if counterexample {
         entry.insert("counterexample".to_owned(), 1.into());
     }
-    let mut result = read_entry(&Value::Object(entry), origin, exec).map_err(|mut defect| {
+    let result = read_entry(&Value::Object(entry), origin, exec).map_err(|mut defect| {
         if let Defect::Refused(refused) = &mut defect {
             if refused.pointer == "/cause/type" {
                 refused.pointer = "/cause/kind".to_owned();
@@ -707,6 +709,36 @@ fn analyze_record(
         }
         defect
     })?;
+    let limit_reached = record
+        .get("cause")
+        .filter(|cause| cause.get("kind").is_some_and(|kind| kind == "limit-reached"));
+    if let (Some(cause), Some(reached)) = (limit_reached, &result.stop) {
+        if cause.get("required").is_some() {
+            return Err(fault(
+                "/cause/required",
+                EntryCause::UnsupportedFeature {
+                    feature: "statistical prerequisite limits".to_owned(),
+                },
+            ));
+        }
+        let searched = [
+            ModelCheckLimit::ValueCheckMaxCases,
+            ModelCheckLimit::MaxStates,
+            ModelCheckLimit::MaxTransitions,
+            ModelCheckLimit::MaxAutomatonStates,
+            ModelCheckLimit::SpillMemoryBytes,
+        ]
+        .into_iter()
+        .any(|limit| reached.setting == Some(limit.setting()));
+        if !searched {
+            return Err(fault(
+                "/cause/limit",
+                EntryCause::UnsupportedFeature {
+                    feature: reached.setting.unwrap_or_default().to_owned(),
+                },
+            ));
+        }
+    }
     Ok(result)
 }
 
@@ -994,6 +1026,13 @@ const BOUNDED_PROOF: Table = &[("bounded-proof", &["checks"], &[])];
 
 const INCOMPLETE: Table = &[
     ("stopped", &["stop"], &[]),
+    (
+        "limit-reached",
+        &["limit", "setting", "value"],
+        &["required"],
+    ),
+    ("cancelled", &["source"], &[]),
+    ("timed-out", &[], &[]),
     ("bounded-search-incomplete", &["reason"], &[]),
     ("precision-budget", &["lower", "upper"], &[]),
     (IdleTailUndecided::CAUSE, &["reason", "state"], &[]),
@@ -1036,8 +1075,10 @@ const FAILED: Table = &[("tool-failure", &["defect"], &["limit", "value"])];
 const TASK_SEARCH: Table = &[(
     "task-search-frontier",
     &["identity", "nodes", "edges", "frontier"],
-    &["stop"],
+    &["limit", "stop"],
 )];
+
+const TASK_SEARCH_LIMIT: Table = &[("limit-reached", &["limit", "value", "setting"], &[])];
 
 /// The ordered check of a typed `cause` object: its kind, `type` member
 /// (absence, kind, spelling), then its required and undefined payload
@@ -1299,10 +1340,75 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
     })
 }
 
+/// FSpec FR-331's `limit-reached` payload as the FR-286 record of the named
+/// limit; `required`, when written, is the count the run needed.
+#[ix_trace_rs::string_edge]
+fn read_limit_reached(members: &Map<String, Value>, base: &str) -> Result<StopRecord, Defect> {
+    let limit = read_text(member_of(members, "limit", base)?, &child(base, "limit"))?;
+    let setting = read_text(member_of(members, "setting", base)?, &child(base, "setting"))?;
+    let value = read_count(member_of(members, "value", base)?, &child(base, "value"))?;
+    let needed = match members.get("required") {
+        None => None,
+        Some(raw) => Some(StopNeeded {
+            amount: read_positive_decimal(raw, &child(base, "required"))?
+                .parse()
+                .map_or(Needed::Unrepresentable, Needed::Exact),
+            unit: StopUnit::Count,
+        }),
+    };
+    let reached = ModelCheckLimit::from_wire(&limit, &setting)
+        .ok_or_else(|| Defect::unsupported(child(base, "limit"), &setting))?;
+    Ok(reached.stop_record(value, needed))
+}
+
+/// An exact positive integer written as canonical decimal text: digits only,
+/// no sign, no leading zero, not zero.
+fn read_positive_decimal(value: &Value, pointer: &str) -> Result<String, Defect> {
+    let text = read_text(value, pointer)?;
+    let canonical = matches!(text.as_bytes().first(), Some(b'1'..=b'9'))
+        && text.bytes().all(|byte| byte.is_ascii_digit());
+    if canonical {
+        Ok(text)
+    } else {
+        Err(Defect::invalid(pointer.to_owned()))
+    }
+}
+
+/// An `incomplete` cause a deadline or cancellation gave, which names no limit.
+fn interrupted(source: CancelCause) -> CauseValue {
+    CauseValue::Incomplete(
+        IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(source)),
+        },
+        None,
+        false,
+    )
+}
+
 #[ix_trace_rs::string_edge]
 fn read_incomplete(value: &Value) -> Result<CauseValue, Defect> {
     let (members, name) = typed_object(value, "cause", INCOMPLETE)?;
     match name {
+        "limit-reached" => {
+            let stop = read_limit_reached(members, "/cause")?;
+            Ok(CauseValue::Incomplete(
+                IncompleteCause::Stopped {
+                    stop: Box::new(stop.clone()),
+                },
+                Some(stop),
+                false,
+            ))
+        }
+        "timed-out" => Ok(interrupted(CancelCause::Deadline)),
+        "cancelled" => {
+            let source = member_of(members, "source", "/cause")?;
+            match source.as_str() {
+                Some("requested") => Ok(interrupted(CancelCause::Requested)),
+                Some("deadline") => Ok(interrupted(CancelCause::Deadline)),
+                Some(_) => Err(Defect::invalid("/cause/source".to_owned())),
+                None => Err(Defect::wrong_kind("/cause/source".to_owned())),
+            }
+        }
         "stopped" => {
             let stop = read_stop_record(member_of(members, "stop", "/cause")?, "/cause/stop")?;
             Ok(CauseValue::Incomplete(
@@ -1623,10 +1729,16 @@ fn read_task_search(value: &Value, exec: &Exec<'_>) -> Result<TaskSearchEvidence
     if reachable.iter().any(|reachable| !reachable) {
         return Err(Defect::invalid("/task_search/nodes".to_owned()));
     }
-    let stop = members
-        .get("stop")
-        .map(|raw| read_stop_record(raw, "/task_search/stop"))
-        .transpose()?;
+    let stop = match (members.get("limit"), members.get("stop")) {
+        (Some(_), Some(_)) => return Err(Defect::unknown("/task_search/stop".to_owned())),
+        (Some(raw), None) => {
+            let (limit_members, _) = typed_object(raw, "limit", TASK_SEARCH_LIMIT)?;
+            Some(read_limit_reached(limit_members, "/task_search/limit")?)
+        }
+        (None, raw) => raw
+            .map(|raw| read_stop_record(raw, "/task_search/stop"))
+            .transpose()?,
+    };
     Ok(TaskSearchEvidence {
         identity: identity.clone(),
         nodes,
@@ -1939,7 +2051,7 @@ mod analyze_spill {
                 "kind": "stopped", "stop": {
                     "cause": "storage-limit", "setting": "model_check.spill_memory_ceiling_bytes",
                     "bound": "1024", "needed": null, "location": null,
-                    "call_stack": null, "position": null, "steps": null
+                    "call_stack": null, "position": null
                 }
             }
         })

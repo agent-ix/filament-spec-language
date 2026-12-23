@@ -65,7 +65,7 @@ use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::Budget;
-use fsl_foundation::stop_record::{StopCause, StopRecord};
+use fsl_foundation::stop_record::StopRecord;
 
 #[implements("FR-621-AC-37")]
 pub(super) fn capture_accounting(
@@ -810,7 +810,7 @@ pub fn check_state_graph_with_accounting(
         Ok(system) => system,
         Err(failure) => match failure
             .stop_record()
-            .filter(|stop| stop.cause == StopCause::Cancelled)
+            .filter(fsl_foundation::stop_record::is_interruption)
         {
             Some(stop) => {
                 return Ok(stopped_before_admission(

@@ -64,7 +64,7 @@ impl ReferenceOutputError {
                 match source.as_ref() {
                     fsl_eval::simulation::model::ModelRestoreError::Key(
                         fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
-                    ) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled => {
+                    ) if fsl_foundation::stop_record::is_interruption(stop) => {
                         (crate::shared_wire::diagnostic::stop_catalog(stop).0, None)
                     }
                     _ => (

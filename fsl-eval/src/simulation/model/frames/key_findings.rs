@@ -26,6 +26,7 @@ fn identity(
 fn key_stop(error: ModelKeyError) -> ExpansionFailure {
     match error {
         ModelKeyError::Stopped(stopped) => ExpansionFailure::Stopped(stopped),
+        ModelKeyError::KernelFailure(failure) => ExpansionFailure::from_stop(failure.0),
         _ => super::stop(super::BROKEN),
     }
 }

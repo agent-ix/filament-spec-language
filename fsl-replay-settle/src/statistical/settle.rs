@@ -19,6 +19,8 @@ use ix_trace_rs::implements;
 
 use crate::settling::{settled_record, SettledEvidence};
 use crate::TerminalRecord;
+use fsl_replay_base::limits::statistical_limits::StatisticalLimit;
+use fsl_replay_base::model_check::bound::verdict::{Decision, UndecidedCause};
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
 use fsl_replay_base::proof_result::{
@@ -85,6 +87,28 @@ pub fn settle_statistical(
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     Ok(match outcome {
+        // FSpec FR-410 requires an `estimate` value of the verdict and of
+        // every test row. A test that counted no sample, or a regenerative
+        // run with no cycle of positive weight, has none (a test an
+        // undefined sample rejected, and one whose first sample reached an
+        // undecided successor, are the FR-409 rows without an estimate), so
+        // the run did not complete its method: it settles `incomplete`,
+        // naming `max_samples` and the samples it counted, and no verdict is
+        // written.
+        StatisticalOutcome::Completed(verdict)
+            if verdict.tests.iter().any(|test| {
+                test.estimate.is_none()
+                    && test.undefined.is_none()
+                    && test.decision != Decision::Undecided(UndecidedCause::UndecidedSuccessor)
+            }) =>
+        {
+            statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(
+                    ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples)
+                        .stop_record(verdict.basis.samples, None),
+                ),
+            }))
+        }
         StatisticalOutcome::Completed(verdict) => {
             statistical_record_of(TerminalValue::Measured(verdict))
         }
@@ -134,13 +158,20 @@ fn expansion_stop(
     subject: SubjectLimits<'_>,
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
-    let _ = (subject, exec);
     match stop {
-        ExpansionFailure::Stopped(record) => Ok(statistical_record_of(TerminalValue::Incomplete(
-            IncompleteCause::Stopped {
-                stop: Box::new(record),
-            },
-        ))),
+        ExpansionFailure::Stopped(record) => {
+            let stop = if record.setting == Some(ModelCheckLimit::MaxCandidates.setting()) {
+                Box::new(
+                    ModelCheckLimit::MaxCandidates
+                        .stop_record(subject.expansion.max_candidates, None),
+                )
+            } else {
+                exec.adopt_record(record)
+            };
+            Ok(statistical_record_of(TerminalValue::Incomplete(
+                IncompleteCause::Stopped { stop },
+            )))
+        }
         ExpansionFailure::Allocation { .. } => Err(UnsettledRefusal::NativeConstruction(stop)),
         ExpansionFailure::Fault(code) if stop.is_internal_failure() => {
             Ok(statistical_record_failed(BROKEN))
@@ -171,7 +202,7 @@ fn native_construction(
     match &stop {
         ExpansionFailure::Stopped(record) => Ok(statistical_record_of(TerminalValue::Incomplete(
             IncompleteCause::Stopped {
-                stop: Box::new(record.clone()),
+                stop: exec.adopt_record(record.clone()),
             },
         ))),
         ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
@@ -384,7 +415,7 @@ fn predicate_record(outcome: &ClauseOutcome, exec: &Exec<'_>) -> Option<Statisti
         ClauseOutcome::KernelStopped(stop) => {
             return Some(statistical_record_of(TerminalValue::Incomplete(
                 IncompleteCause::Stopped {
-                    stop: Box::new(stop.clone()),
+                    stop: exec.adopt_record(stop.clone()),
                 },
             )))
         }

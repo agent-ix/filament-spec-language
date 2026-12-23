@@ -79,11 +79,21 @@ pub(super) fn stale_step<S, M: MemoryModel>(
             return Err(ReplayFault::Incomplete(Box::new(stop.clone())));
         }
         #[cfg(feature = "test-support")]
-        if matches!(
-            &failure,
-            Err(ReplayFault::Incomplete(_) | ReplayFault::Stopped(_))
-        ) {
-            super::visit(super::Event::DiagnosticDenied);
+        // Only a denial counts: the caller's own stop is not one.
+        {
+            use fsl_eval::simulation::ExpansionFailure;
+            use fsl_foundation::stop_record::is_interruption;
+            let denied = match &failure {
+                Err(ReplayFault::Incomplete(record)) => !is_interruption(record),
+                Err(ReplayFault::Stopped(ExpansionFailure::Stopped(record))) => {
+                    !is_interruption(record)
+                }
+                Err(ReplayFault::Stopped(_)) => true,
+                _ => false,
+            };
+            if denied {
+                super::visit(super::Event::DiagnosticDenied);
+            }
         }
         let failure = failure?;
         if attempted {

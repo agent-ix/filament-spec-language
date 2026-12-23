@@ -37,7 +37,7 @@ pub fn admission_refusal(
         }
         AdmissionFailure::Recorded(record) => {
             return stopped(
-                fsl_replay_base::shared_wire::diagnostic::stop_catalog(record),
+                fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record),
                 message,
             );
         }

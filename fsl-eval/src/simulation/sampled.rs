@@ -213,6 +213,7 @@ impl From<Stop> for SampleStop {
 fn key_stop(error: ModelKeyError) -> SampleStop {
     match error {
         ModelKeyError::Stopped(stop) => stop.into(),
+        ModelKeyError::KernelFailure(failure) => failure.0.into(),
         _ => broken(),
     }
 }

@@ -594,21 +594,7 @@ pub fn verdict_wire(
         // bound `max_candidates`, or the `accounting.*` counter), its value
         // and its setting.
         TemporalVerdict::ExpansionLimitReached(reached) => {
-            let limit = reached.setting.unwrap_or(reached.cause.as_str());
-            let value = reached.needed.map_or(0, |needed| match needed.amount {
-                filament_exact::Needed::Exact(value) | filament_exact::Needed::AtLeast(value) => {
-                    value
-                }
-                filament_exact::Needed::Unrepresentable => u64::MAX,
-            });
-            (
-                TemporalWire::Incomplete,
-                Some(Outcome::reached(
-                    limit,
-                    value,
-                    reached.setting.unwrap_or(limit),
-                )),
-            )
+            (TemporalWire::Incomplete, Some(Outcome::stopped(reached)))
         }
     })
 }

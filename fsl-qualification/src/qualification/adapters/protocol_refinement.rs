@@ -33,10 +33,9 @@ enum ReplayProjection {
         cause: Value,
     },
     Stopped {
-        cause: String,
-        setting: Option<String>,
-        bound: Option<u64>,
-        needed: Option<String>,
+        limit: String,
+        value: u64,
+        setting: String,
     },
 }
 
@@ -132,16 +131,14 @@ pub(super) fn project(outcome: &Value) -> Result<Value, Failure> {
                     ReplayProjection::Inconclusive { cause }
                 }
                 RefinementReplayOutput::Stopped {
-                    cause,
+                    limit,
+                    value,
                     setting,
-                    bound,
-                    needed,
                     ..
                 } => ReplayProjection::Stopped {
-                    cause,
+                    limit,
+                    value,
                     setting,
-                    bound,
-                    needed,
                 },
             })
         })

@@ -247,6 +247,18 @@ impl<'b> EvalContext<'b> {
         self.eval.stop_record(stop, location)
     }
 
+    /// Adopt a record an expansion built below this context, naming this
+    /// route's storage setting and position.
+    #[must_use]
+    pub fn adopt_record(&self, record: StopRecord) -> Box<StopRecord> {
+        let pending = record.setting == Some("storage.pending_bytes");
+        let mut record = self.route.adopt_record(record);
+        if pending {
+            record.setting = Some(self.settings.pending);
+        }
+        record
+    }
+
     /// Poll cancellation where no dispatch is taken: tail calls and cache hits.
     ///
     /// # Errors

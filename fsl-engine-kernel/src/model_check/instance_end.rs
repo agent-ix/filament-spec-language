@@ -3,15 +3,16 @@
 //! (FR-126 "TP-4 items"; arch rulings Q1 to Q3 on QSL-3601).
 
 use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 
 /// What a stop ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum End {
     /// The whole run: no later instance is decided. `cancel` is set for a
-    /// cancellation, which overrides an earlier instance's outcome.
+    /// cancellation or deadline, which overrides an earlier instance's outcome.
     Run {
-        /// Whether the stop is a cancellation.
+        /// Whether the stop is a cancellation or a deadline.
         cancel: bool,
     },
     /// The one instance: the next instance is decided.
@@ -25,17 +26,22 @@ pub enum End {
 /// expansion stop that names no limit, ends its instance only (Q3).
 #[implements("FR-126-AC-30", "FR-126-AC-31")]
 pub fn instance_end(stop: &StopRecord) -> End {
-    if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled {
+    if fsl_foundation::stop_record::is_interruption(stop) {
         return End::Run { cancel: true };
     }
-    match stop.setting {
-        Some(
-            "model.max_states"
-            | "model.max_transitions"
-            | "model.analysis_retained_bytes"
-            | "model.max_clocks",
-        ) => End::Run { cancel: false },
-        _ => End::Instance,
+    let run_level = [
+        ModelCheckLimit::MaxStates,
+        ModelCheckLimit::MaxTransitions,
+        ModelCheckLimit::AnalysisRetainedBytes,
+        ModelCheckLimit::MaxClocks,
+    ];
+    if run_level
+        .into_iter()
+        .any(|limit| stop.setting == Some(limit.setting()))
+    {
+        End::Run { cancel: false }
+    } else {
+        End::Instance
     }
 }
 
@@ -59,15 +65,18 @@ mod tests {
     #[test]
     fn only_the_listed_limits_end_the_run() {
         for run in [
-            "model.max_states",
-            "model.max_transitions",
-            "model.analysis_retained_bytes",
-            "model.max_clocks",
+            ModelCheckLimit::MaxStates,
+            ModelCheckLimit::MaxTransitions,
+            ModelCheckLimit::AnalysisRetainedBytes,
+            ModelCheckLimit::MaxClocks,
         ] {
-            assert_eq!(end(run), End::Run { cancel: false }, "{run:?}");
+            assert_eq!(end(run.setting()), End::Run { cancel: false }, "{run:?}");
         }
-        for binding in ["model.max_candidates", "model.max_automaton_states"] {
-            assert_eq!(end(binding), End::Instance, "{binding:?}");
+        for binding in [
+            ModelCheckLimit::MaxCandidates,
+            ModelCheckLimit::MaxAutomatonStates,
+        ] {
+            assert_eq!(end(binding.setting()), End::Instance, "{binding:?}");
         }
     }
 

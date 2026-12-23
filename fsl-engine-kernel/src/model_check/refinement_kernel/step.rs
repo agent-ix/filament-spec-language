@@ -442,7 +442,7 @@ pub fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionFailure) -> StepVer
         Some(ExpansionLimit::MaxCandidates) | None => {
             let bound = system.max_candidates();
             StepVerdict::Stopped(StopRecord::search_limit(
-                "model.max_candidates",
+                fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates.setting(),
                 bound,
                 u128::from(bound) + 1,
             ))
@@ -1314,7 +1314,7 @@ fn completions(
     if total.is_none_or(|total| total > system.max_candidates()) {
         let bound = system.max_candidates();
         return Err(StepVerdict::Stopped(StopRecord::search_limit(
-            "model.max_candidates",
+            fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates.setting(),
             bound,
             u128::from(bound) + 1,
         )));

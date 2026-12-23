@@ -3,6 +3,7 @@
 
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 
 /// Apply a fallible change to an accounting record while preserving its first error.
@@ -24,9 +25,14 @@ pub fn reached(
     reached: Option<StopRecord>,
 ) -> Result<(), AccountingError> {
     if let Some(reached) = reached {
-        if let (Some(setting), Some(bound)) = (reached.setting, reached.bound) {
-            accounting.set_limit(setting, bound)?;
-            accounting.mark_reached(setting)?;
+        // Accounting names a limit by its short name, not its setting; a stop
+        // at no run limit has no accounting row.
+        let limit = reached
+            .setting
+            .and_then(ModelCheckLimit::from_setting_name);
+        if let (Some(limit), Some(bound)) = (limit, reached.bound) {
+            accounting.set_limit(limit.as_str(), bound)?;
+            accounting.mark_reached(limit.as_str())?;
         }
     }
     Ok(())

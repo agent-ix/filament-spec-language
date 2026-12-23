@@ -791,7 +791,10 @@ fn shared_end(end: &RunEnd) -> RunEnd {
             stop: std::sync::Arc::clone(stop),
         },
         RunEnd::Stopped(stop) => RunEnd::Stopped(stop.clone()),
-        RunEnd::Incomplete(_) | RunEnd::IncompleteShared { .. } => {
+        RunEnd::IncompleteShared { cause } => RunEnd::IncompleteShared {
+            cause: std::sync::Arc::clone(cause),
+        },
+        RunEnd::Incomplete(_) => {
             unreachable!("shared end forwards only an already retained run stop")
         }
     }
@@ -874,7 +877,7 @@ fn replayed(
             GraphReplaySettlement::Stopped(reached) => replay_limit_row(reached),
         },
         Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(stop))) => {
-            super::settle::stop_row(ctx, stop)
+            graph_setup_stop(ctx, stop)?
         }
         Err(ReplayRefusal::Admission(AdmissionFailure::Recorded(record))) => row_stopped_run(
             IncompleteCause::Stopped {
@@ -970,7 +973,7 @@ mod stop_custody_tests {
         assert!(matches!(
             row.value.native_value(),
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-                if stop.setting == Some("model.max_states") && stop.bound == Some(3)
+                if stop.setting == Some("model_check.max_states") && stop.bound == Some(3)
         ));
         assert!(matches!(
             cause.as_ref().as_ref(),

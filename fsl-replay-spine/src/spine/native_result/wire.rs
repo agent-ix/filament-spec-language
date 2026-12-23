@@ -275,16 +275,6 @@ impl Outcome {
         }
     }
 
-    /// A stop at a limit `setting` raises, with its configured bound.
-    #[implements("FR-267-AC-43", "FSpec-FR-352-AC-30")]
-    pub(super) fn reached(limit: &str, value: u64, setting: &str) -> Self {
-        Self::Incomplete {
-            limit: limit.to_owned(),
-            value: Some(value.to_string()),
-            setting: Some(setting.to_owned()),
-        }
-    }
-
     /// The stop of an execution: its limit is the last segment of the setting
     /// that raises its bound, or its cause when no setting does. The bound
     /// and the setting are carried when the stop has them, so a deadline or

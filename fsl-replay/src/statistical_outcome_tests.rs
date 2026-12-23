@@ -402,7 +402,10 @@ fn each_outcome_row_settles_as_the_map_states() {
         )
         .value()
         .native_value(),
-        TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == StopCause::ValueLimit
+                && stop.setting.is_none()
+                && stop.bound.is_none()
     ));
     assert_limit(
         expansion(Some(ExpansionLimit::MaxCandidates), exhausted).value(),

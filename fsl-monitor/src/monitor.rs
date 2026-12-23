@@ -566,7 +566,7 @@ fn admission_document(failure: &AdmissionFailure, message: String) -> OutcomeDoc
         fsl_engine_kernel::engine_kernel::admission_refusal::admission_refusal(failure, message);
     let category = match failure {
         AdmissionFailure::Recorded(record) => {
-            fsl_replay_base::shared_wire::diagnostic::stop_catalog(record)
+            fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record)
                 .0
                 .category()
         }

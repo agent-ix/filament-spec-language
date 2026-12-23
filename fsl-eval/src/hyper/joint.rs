@@ -297,7 +297,7 @@ impl<'r, 's> Joint<'r, 's> {
                 )
             }
             Err(MatchIncomplete { stop, .. })
-                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+                if fsl_foundation::stop_record::is_interruption(&stop) =>
             {
                 return Err(self.record(HyperProductHalt::from(stop)))
             }

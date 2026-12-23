@@ -439,10 +439,19 @@ pub fn stop_record_catalog(
     }
 }
 
-/// Classify the canonical stop record retained by a refusal.
+/// The catalog code and cause of a record carried in place of a kernel stop:
+/// the pair [`kernel_stop_catalog`] gives that stop. A search or input record
+/// has no kernel stop and takes its [`stop_record_catalog`] row.
 #[must_use]
 pub fn stop_catalog(record: &fsl_foundation::stop_record::StopRecord) -> (Code, &'static str) {
-    stop_record_catalog(record)
+    use fsl_foundation::stop_record::StopCause;
+    match record.cause {
+        StopCause::Cancelled | StopCause::Deadline => (Code::Cancelled, "cancelled"),
+        StopCause::ValueLimit | StopCause::LiveFrames | StopCause::StorageLimit => {
+            (Code::ResourceExhausted, "insufficient-next-charge")
+        }
+        StopCause::SearchLimit | StopCause::InputLimit => stop_record_catalog(record),
+    }
 }
 
 /// Catalog classification for a kernel failure that has not become a

@@ -161,9 +161,17 @@ pub fn settle_exact_prob_build_issue(
             backend_transition: None,
         },
         ExactProbBuildIssue::Expansion(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record)
+                if record.setting == Some(ModelCheckLimit::MaxCandidates.setting()) =>
+            {
+                incomplete(
+                    ModelCheckLimit::MaxCandidates,
+                    subject.expansion.max_candidates,
+                )
+            }
             fsl_eval::simulation::ExpansionFailure::Stopped(record) => ExactProbBuildRecord {
                 value: TerminalValue::Incomplete(IncompleteCause::Stopped {
-                    stop: Box::new(record),
+                    stop: exec.adopt_record(record),
                 }),
                 diagnostic: None,
                 region: None,
@@ -219,10 +227,13 @@ fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<ExactProbBuildRecord, S
     })
 }
 
-fn stopped_record(stop: fsl_foundation::stop_record::StopRecord) -> ExactProbBuildRecord {
+fn stopped_record(
+    exec: &Exec<'_>,
+    stop: fsl_foundation::stop_record::StopRecord,
+) -> ExactProbBuildRecord {
     ExactProbBuildRecord {
         value: TerminalValue::Incomplete(IncompleteCause::Stopped {
-            stop: Box::new(stop),
+            stop: exec.adopt_record(stop),
         }),
         diagnostic: None,
         region: None,
@@ -246,7 +257,7 @@ fn predicate_shared(
             _ => failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(*code),
-        ClauseOutcome::KernelStopped(stop) => stopped_record(stop.clone()),
+        ClauseOutcome::KernelStopped(stop) => stopped_record(exec, stop.clone()),
         ClauseOutcome::FamilyIncomplete(_) => {
             let cause =
                 fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(
@@ -282,7 +293,7 @@ fn predicate(
             _ => failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(code),
-        ClauseOutcome::KernelStopped(stop) => stopped_record(stop),
+        ClauseOutcome::KernelStopped(stop) => stopped_record(exec, stop),
         ClauseOutcome::FamilyIncomplete(cause) => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
             diagnostic: None,

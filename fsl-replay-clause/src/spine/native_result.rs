@@ -25,10 +25,7 @@ use std::collections::BTreeMap;
 mod clause_report;
 
 fn record_stop(stop: filament_exact::Stop) -> NativeRunResultError {
-    NativeRunResultError::Stopped(
-        fsl_foundation::stop_record::StopRecord::from_kernel(stop, "clause.result")
-            .expect("wire stop is recordable"),
-    )
+    NativeRunResultError::from_kernel(stop, "clause.result")
 }
 
 /// An occurrence locus is spelled under the originating wire limits.
@@ -36,12 +33,7 @@ fn outcome_locus(
     locus: &Locus,
     wire: &fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<OutcomeLocus, NativeRunResultError> {
-    OutcomeLocus::of(locus, wire.bounds, wire.storage).map_err(|stop| {
-        NativeRunResultError::Stopped(
-            fsl_foundation::stop_record::StopRecord::from_kernel(stop, "clause.result")
-                .expect("wire stop is recordable"),
-        )
-    })
+    OutcomeLocus::of(locus, wire.bounds, wire.storage).map_err(record_stop)
 }
 
 /// The writer's fixed wire limits: it has no caller route.
@@ -119,6 +111,9 @@ impl ClauseDispositionWire for Disposition {
                 let mut source: &CompileRefusal = refusal.as_ref();
                 while let CompileRefusal::Dependency { refusal, .. } = source {
                     source = refusal.as_ref();
+                }
+                if let Some(fields) = source.fields() {
+                    record = record.fields(fields);
                 }
                 if let CompileRefusal::Limit(limit) = source {
                     record.locus = limit

@@ -66,7 +66,7 @@ pub(super) fn claim_binding_with_meter(
         Ok(binding) => Ok(binding),
         Err(ExactProbabilityGraphError::NativeConstruction(stop)) => match stop {
             fsl_eval::simulation::ExpansionFailure::Stopped(record) => Err(
-                bounded::document_error(ProbabilityDocumentError::Stopped(Box::new(record))),
+                bounded::document_error(meter.stop_record_error(record)),
             ),
             stop => Err(ProbabilityWitnessError::Graph(
                 ExactProbabilityGraphError::NativeConstruction(stop),
@@ -205,6 +205,9 @@ pub(in crate::probability_certificate) fn copy_evidence(
     let (bounds, storage) = (meter.bounds(), meter.storage());
     let key = |error: fsl_eval::simulation::model::ModelKeyError| match error {
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_record_error(stop),
+        fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+            meter.stop_error(failure.0)
+        }
         _ => ProbabilityDocumentError::Malformed,
     };
     let mut scheduler = Vec::new();
@@ -266,6 +269,9 @@ pub(in crate::probability_certificate) fn copy_step(
     let (bounds, storage) = (meter.bounds(), meter.storage());
     let key = |error: fsl_eval::simulation::model::ModelKeyError| match error {
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_record_error(stop),
+        fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+            meter.stop_error(failure.0)
+        }
         _ => ProbabilityDocumentError::Malformed,
     };
     let draw = match step.draw.as_deref() {
@@ -341,6 +347,9 @@ pub(in crate::probability_certificate) fn copy_undefined(
         .map_err(|error| match error {
             fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
                 meter.stop_record_error(stop)
+            }
+            fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+                meter.stop_error(failure.0)
             }
             _ => ProbabilityDocumentError::Malformed,
         })?;
@@ -659,7 +668,7 @@ fn untimed(
             Err(TimedSubjectRefusal::NoTimedModel { .. }) => Ok(true),
             Err(TimedSubjectRefusal::Construction(stop)) => match stop {
                 fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
-                    Err(ProbabilityDocumentError::Stopped(Box::new(record)).into())
+                    Err(meter.stop_record_error(record).into())
                 }
                 fsl_eval::simulation::ExpansionFailure::Allocation { .. }
                 | fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(false),
@@ -947,7 +956,7 @@ fn replay_probabilistic_witness_impl(
                 .ok_or(ProbabilityWitnessError::Refused)?;
             let enabled = system
                 .actions(state, &mut meter.ctx_mut())
-                .map_err(|stop| cancelled_expansion(stop, cancel))?
+                .map_err(|stop| cancelled_expansion(stop, cancel, meter))?
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
             // An identity with no schedule is not an enabled choice; it never refuses the entry itself.
             let enabled_actions: Vec<ProductAction> = enabled
@@ -1098,7 +1107,7 @@ fn replay_probabilistic_witness_impl(
                         observe(ProbabilityWitnessSemanticPhase::StepReturned);
                     }
                     for candidate in candidates
-                        .map_err(|stop| cancelled_expansion(stop, cancel))?
+                        .map_err(|stop| cancelled_expansion(stop, cancel, meter))?
                         .map_err(|_| ExactProbabilityGraphError::UnsupportedDraw)?
                     {
                         poll_cancel(cancel)?;
@@ -1122,7 +1131,7 @@ fn replay_probabilistic_witness_impl(
                         observe(ProbabilityWitnessSemanticPhase::StepReturned);
                     }
                     for action in actions
-                        .map_err(|stop| cancelled_expansion(stop, cancel))?
+                        .map_err(|stop| cancelled_expansion(stop, cancel, meter))?
                         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?
                     {
                         poll_cancel(cancel)?;
@@ -1489,7 +1498,7 @@ fn witness_is_fair(
             .ok_or(ProbabilityWitnessError::Refused)?;
         let actions = system
             .actions(state, &mut meter.ctx_mut())
-            .map_err(|stop| cancelled_expansion(stop, cancel))?
+            .map_err(|stop| cancelled_expansion(stop, cancel, meter))?
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let support: Vec<crate::Schedule> = match entry {
             ProbabilisticSchedulerChoice::Deterministic(ProductAction::Identity(schedule)) => {
@@ -1719,7 +1728,7 @@ fn key_of(
                 ExactProbabilityGraphError::ExpansionRefused.into()
             }
             fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
-                expansion(crate::state_key_failure(failure))
+                expansion(crate::state_key_failure(failure), meter)
             }
         })?;
     model_product_key(binding, &bytes, None, limits.document, cancel)
@@ -1736,7 +1745,7 @@ fn observes(
 ) -> Result<bool, ProbabilityWitnessError> {
     let readings = system.state_predicates(state, &[(predicate, binding)], &mut meter.ctx_mut());
     poll_cancel(cancel)?;
-    match readings.map_err(expansion)?.first() {
+    match readings.map_err(|stop| expansion(stop, meter))?.first() {
         Some(PredicateReading::True) => Ok(true),
         Some(PredicateReading::False) => Ok(false),
         Some(PredicateReading::Refused(outcome)) => Err(ProbabilityWitnessError::Build(Box::new(
@@ -1748,16 +1757,20 @@ fn observes(
 fn cancelled_expansion(
     stop: fsl_eval::simulation::ExpansionFailure,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> ProbabilityWitnessError {
     match poll_cancel(cancel) {
         Err(error) => error.into(),
-        Ok(()) => expansion(stop),
+        Ok(()) => expansion(stop, meter),
     }
 }
-fn expansion(stop: fsl_eval::simulation::ExpansionFailure) -> ProbabilityWitnessError {
+fn expansion(
+    stop: fsl_eval::simulation::ExpansionFailure,
+    meter: &ProbabilityCheck<'_>,
+) -> ProbabilityWitnessError {
     match stop {
         fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
-            ProbabilityDocumentError::Stopped(Box::new(record)).into()
+            meter.stop_record_error(record).into()
         }
         stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
         | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {

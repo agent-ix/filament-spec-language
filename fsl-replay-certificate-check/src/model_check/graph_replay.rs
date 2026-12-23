@@ -1755,6 +1755,9 @@ impl CheckedDigitalGraph {
                 fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
                     DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::Stopped(stop))
                 }
+                fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+                    DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0))
+                }
                 _ => DigitalStop::Unbounded,
             })
         };
@@ -2333,6 +2336,9 @@ fn model_key_fault(
     match error {
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
             ReplayRefusal::Stopped(Box::new(stop))
+        }
+        fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+            ReplayRefusal::NativeExpansion(crate::state_key_failure(failure))
         }
         _ => fault(cause),
     }

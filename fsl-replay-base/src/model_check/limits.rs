@@ -207,7 +207,8 @@ impl ModelCheckLimit {
         let cause = match self {
             Self::SpillMemoryBytes
             | Self::CertificateMaxBytes
-            | Self::CertificateMaxWorkingBytes => StopCause::StorageLimit,
+            | Self::CertificateMaxWorkingBytes
+            | Self::AnalysisRetainedBytes => StopCause::StorageLimit,
             Self::IdentityInputBytes | Self::I2InputBytes => StopCause::InputLimit,
             _ => StopCause::SearchLimit,
         };
@@ -223,8 +224,19 @@ impl ModelCheckLimit {
         }
     }
 
+    /// The model-check limit and configured allowance `record` names, the
+    /// pair a replay row writes. `None` for a stop at no such limit.
+    pub fn reached(record: &StopRecord) -> Option<(Self, u64)> {
+        Some((Self::from_setting_name(record.setting?)?, record.bound?))
+    }
+
     /// Resolve a wire limit/setting pair against the closed engine table.
     pub fn from_wire(name: &str, setting: &str) -> Option<Self> {
+        Self::from_setting_name(setting).filter(|limit| limit.as_str() == name)
+    }
+
+    /// The limit a request's `setting` name raises.
+    pub fn from_setting_name(setting: &str) -> Option<Self> {
         [
             ModelCheckLimit::MaxStates,
             ModelCheckLimit::MaxTransitions,
@@ -300,7 +312,7 @@ impl ModelCheckLimit {
             ),
         ]
         .into_iter()
-        .find(|limit| limit.as_str() == name && limit.setting() == setting)
+        .find(|limit| limit.setting() == setting)
     }
 }
 

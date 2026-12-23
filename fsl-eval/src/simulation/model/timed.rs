@@ -886,6 +886,9 @@ fn subject_key_stop(error: super::ModelKeyError) -> TimedSubjectRefusal {
         super::ModelKeyError::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         ) => TimedSubjectRefusal::Construction(ExpansionFailure::allocation(requested)),
+        super::ModelKeyError::KernelFailure(failure) => {
+            TimedSubjectRefusal::Construction(ExpansionFailure::from_stop(failure.0))
+        }
         _ => TimedSubjectRefusal::Construction(stop(BROKEN)),
     }
 }

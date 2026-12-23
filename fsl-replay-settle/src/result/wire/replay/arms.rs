@@ -13,6 +13,7 @@ use serde_json::Value;
 use super::{limit_wire, LimitWire};
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::counterexample::ObservedTemporalKind;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::replay_values::{
     GraphReplayResult, GraphReplaySettlement, ProtocolReplayResult, ProtocolReplaySettlement,
     WalkDisagreement,
@@ -269,22 +270,22 @@ struct PredicateWire {
 
 #[derive(Serialize)]
 struct ReachedWire {
-    cause: &'static str,
-    setting: Option<&'static str>,
-    bound: Option<u64>,
-    needed: Option<String>,
+    limit: &'static str,
+    value: String,
+    setting: &'static str,
 }
 
-impl From<&StopRecord> for ReachedWire {
-    fn from(reached: &StopRecord) -> Self {
-        Self {
-            cause: reached.cause.as_str(),
-            setting: reached.setting,
-            bound: reached.bound,
-            needed: reached
-                .needed
-                .map(|needed| format!("{:?} {:?}", needed.amount, needed.unit)),
-        }
+impl TryFrom<&StopRecord> for ReachedWire {
+    type Error = CauseCodecError;
+
+    fn try_from(record: &StopRecord) -> Result<Self, Self::Error> {
+        let (limit, value) =
+            ModelCheckLimit::reached(record).ok_or(CauseCodecError::Shape("replay limit"))?;
+        Ok(Self {
+            limit: limit.as_str(),
+            value: value.to_string(),
+            setting: limit.setting(),
+        })
     }
 }
 
@@ -324,7 +325,7 @@ pub(super) fn model_graph(
             GraphReplaySettlement::Reproduced | GraphReplaySettlement::Stopped(_) => None,
         },
         limit: match &result.settlement {
-            GraphReplaySettlement::Stopped(reached) => Some(ReachedWire::from(reached)),
+            GraphReplaySettlement::Stopped(reached) => Some(ReachedWire::try_from(reached)?),
             GraphReplaySettlement::Reproduced | GraphReplaySettlement::Inconclusive(_) => None,
         },
     };

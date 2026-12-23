@@ -124,8 +124,14 @@ impl StateGraphRecord {
     }
     /// The common stop record, when the run stopped at a bound, deadline or cancellation.
     pub fn stop(&self) -> Option<&StopRecord> {
-        match &self.value {
-            TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => Some(stop),
+        if let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = &self.value {
+            return Some(stop);
+        }
+        // A record whose well-definedness went unchecked keeps its verdict
+        // value and states the stop on the run's end.
+        match &self.end {
+            Some(RunEnd::Stopped(stop)) => Some(stop),
+            Some(RunEnd::StoppedShared { stop }) => Some(stop.as_ref().as_ref()),
             _ => None,
         }
     }

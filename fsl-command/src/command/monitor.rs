@@ -230,7 +230,12 @@ fn report_value(
         &wire,
     )
     .map_err(|error| match error {
-        fsl_replay::spine::NativeRunResultError::Stopped(stop) => super::ctx_stop_record(stop),
+        fsl_replay::spine::NativeRunResultError::Stopped(record) => {
+            super::ctx_stop_record(*context.adopt_record(record))
+        }
+        fsl_replay::spine::NativeRunResultError::Unrecorded(stop) => {
+            super::package_run::route_stop(context, stop)
+        }
         fsl_replay::spine::NativeRunResultError::Witness(
             fsl_replay::CauseCodecError::Stopped(stop)
             | fsl_replay::CauseCodecError::ProofBasisIdentityCopy(stop)

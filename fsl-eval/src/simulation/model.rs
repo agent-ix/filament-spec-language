@@ -817,6 +817,7 @@ impl ClauseOutcome {
             Self::KernelStopped(record)
                 if matches!(record.cause,
                     fsl_foundation::stop_record::StopCause::ValueLimit
+                    | fsl_foundation::stop_record::StopCause::LiveFrames
                     | fsl_foundation::stop_record::StopCause::StorageLimit)
         )
         .then_some(EXHAUSTED)
@@ -7714,7 +7715,7 @@ pub fn sample_model_runs(
                 if let crate::simulation::sample::SampleExpansion::Stopped(stop) =
                     &observation.expansion
                 {
-                    stop_limit = None;
+                    stop_limit = stop.limit();
                 }
                 crate::simulation::sample::ObserverDecision::Continue
             },

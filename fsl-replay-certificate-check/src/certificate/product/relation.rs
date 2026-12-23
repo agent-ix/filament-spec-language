@@ -66,8 +66,12 @@ fn expansion_refusal(
     otherwise: impl FnOnce(fsl_eval::simulation::ExpansionFailure) -> ProductClosureRefusal,
 ) -> ProductClosureRefusal {
     match stop {
-        stop @ fsl_eval::simulation::ExpansionFailure::Stopped(_) => otherwise(stop),
-        stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => otherwise(stop),
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => ProductClosureRefusal::Stopped(
+            crate::certificate::exact_ops::stopped_cause(exec.adopt_record(record)),
+        ),
+        stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+            ProductClosureRefusal::NativeConstruction(stop)
+        }
         stop @ fsl_eval::simulation::ExpansionFailure::Fault(_) => otherwise(stop),
     }
 }

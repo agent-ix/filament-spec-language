@@ -988,7 +988,7 @@ fn run_relation<'a>(
                 if stats.relation_tuples > 0
                     || stopped.as_ref().is_some_and(|stop| {
                         stop.setting
-                            == Some(fsl_replay::ModelCheckLimit::MaxRelationTuples.as_str())
+                            == Some(fsl_replay::ModelCheckLimit::MaxRelationTuples.setting())
                     })
                 {
                     core.set_limit(

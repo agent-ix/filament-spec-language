@@ -518,6 +518,17 @@ impl ProducerNativeProtocolPrefixScope<'_> {
             locus: Some(self.locus()),
         }
     }
+    /// The refusal of a record the identity codec built: the prefix keeps the
+    /// original kernel stop and its locus where the record has one.
+    fn record_stop(
+        &self,
+        record: fsl_foundation::stop_record::StopRecord,
+    ) -> NativeProtocolPrefixRefusal {
+        match fsl_eval::simulation::kernel_stop(&record) {
+            Some(stop) => self.stop(stop),
+            None => NativeProtocolPrefixRefusal::RecordedStop(Box::new(record)),
+        }
+    }
     #[implements("FR-895-AC-57")]
     fn remember<T>(
         &self,
@@ -646,7 +657,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         }
         result.map_err(|error| match error {
             fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-                NativeProtocolPrefixRefusal::RecordedStop(Box::new(stop))
+                self.record_stop(stop)
             }
             other => NativeProtocolPrefixRefusal::Key(other),
         })
@@ -662,7 +673,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         result.map_err(|error| match error {
             fsl_eval::simulation::model::ModelKeyExpansionError::Key(
                 fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
-            ) => NativeProtocolPrefixRefusal::RecordedStop(Box::new(stop)),
+            ) => self.record_stop(stop),
             other => NativeProtocolPrefixRefusal::Expansion(other),
         })
     }

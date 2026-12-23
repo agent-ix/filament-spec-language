@@ -362,22 +362,27 @@ impl<'a> AnalyzeInputs<'a> {
         if reached.setting == Some(Setting::ModelCheckSpillMemoryCeilingBytes.name()) {
             return validate_spill_ceiling(&self.limits, search, reached.bound.unwrap_or(0));
         }
+        // A request's `limits` member is keyed by the limit's short name, the
+        // last segment of its setting.
+        let limit = reached
+            .setting
+            .and_then(|setting| setting.rsplit('.').next());
         let expected = ["check", "temporal", "hybrid", "probabilistic"]
             .iter()
             .find_map(|family| {
                 request
                     .get(*family)?
                     .get("limits")?
-                    .get(reached.setting.unwrap_or(reached.cause.as_str()))?
+                    .get(limit?)?
                     .as_u64()
             })
             .or_else(|| {
                 meaning_settings(&self.limits)
-                    .get(reached.setting.unwrap_or(reached.cause.as_str()))
+                    .get(reached.setting?)
                     .copied()
             })
             .or_else(|| {
-                (reached.setting == Some("max_cases"))
+                (limit == Some("max_cases"))
                     .then(|| provider.max_cases().map(std::num::NonZeroU64::get))
                     .flatten()
             });

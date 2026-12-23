@@ -119,6 +119,9 @@ fn model_key_stop(
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
             ExploreStop::Stopped(Box::new(stop))
         }
+        fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+            ExploreStop::Physical(failure.0)
+        }
         _ => ExploreStop::StateKey,
     }
 }

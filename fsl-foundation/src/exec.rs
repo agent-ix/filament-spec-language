@@ -184,6 +184,15 @@ impl<'bounds> Exec<'bounds> {
         StopRecord::from_kernel(stop, setting).map(|record| self.finish(record))
     }
 
+    /// Adopt a record built below this route: a storage stop names this
+    /// route's storage setting, and every stop takes the route's position.
+    pub fn adopt_record(&self, mut record: StopRecord) -> Box<StopRecord> {
+        if record.cause == crate::stop_record::StopCause::StorageLimit {
+            record.setting = Some(self.storage.setting);
+        }
+        self.finish(record)
+    }
+
     fn finish(&self, mut record: StopRecord) -> Box<StopRecord> {
         record.position = self.position.get();
         Box::new(record)
