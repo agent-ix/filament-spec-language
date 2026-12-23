@@ -25,7 +25,7 @@ impl PlanLimit {
     ];
 
     /// The bare member name a plan request's `limits` object uses.
-    #[implements("FR-1011-AC-3")]
+    #[implements("FR-1011-AC-2")]
     pub const fn member(self) -> &'static str {
         match self {
             Self::MaxStates => "max_states",
@@ -35,7 +35,7 @@ impl PlanLimit {
     }
 
     /// The `plan_search.<member>` setting name (FSpec FR-461 Behavior 5).
-    #[implements("FR-1011-AC-3")]
+    #[implements("FR-1011-AC-2")]
     pub const fn setting(self) -> &'static str {
         match self {
             Self::MaxStates => "plan_search.max_states",
@@ -45,13 +45,13 @@ impl PlanLimit {
     }
 
     /// The member named `member`, if it is one of FR-801's.
-    #[implements("FR-1011-AC-3")]
+    #[implements("FR-1011-AC-2")]
     pub fn from_member(member: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|limit| limit.member() == member)
     }
 
     /// The member whose setting is `setting`, if it is one of FR-801's.
-    #[implements("FR-1011-AC-3")]
+    #[implements("FR-1011-AC-2")]
     pub fn from_setting(setting: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
@@ -59,7 +59,7 @@ impl PlanLimit {
     }
 
     /// FSpec FR-801's published default for this member.
-    #[implements("FR-1011-AC-3")]
+    #[implements("FR-1011-AC-2")]
     const fn default_value(self) -> u64 {
         match self {
             Self::MaxStates => 10_000_000,
@@ -81,7 +81,7 @@ pub struct PlanSearchLimits {
 }
 
 impl Default for PlanSearchLimits {
-    #[implements("FR-1011-AC-3")]
+    #[implements("FR-1011-AC-2")]
     fn default() -> Self {
         Self {
             max_states: PlanLimit::MaxStates.default_value(),
@@ -110,7 +110,7 @@ impl PlanSearchLimits {
 
     /// Every member in force by setting name, defaults filled (FSpec
     /// FR-805 `limits`).
-    #[implements("FR-1011-AC-3")]
+    #[implements("FR-1011-AC-2")]
     pub fn by_setting(&self) -> BTreeMap<&'static str, u64> {
         PlanLimit::ALL
             .into_iter()
@@ -128,7 +128,7 @@ impl PlanSearchLimits {
 }
 
 impl SettingLimits for PlanSearchLimits {
-    #[implements("FR-1011-AC-3")]
+    #[implements("FR-1011-AC-2")]
     fn bounds(&self) -> Vec<(Setting, u64)> {
         PlanLimit::ALL
             .into_iter()
@@ -136,7 +136,7 @@ impl SettingLimits for PlanSearchLimits {
             .collect()
     }
 
-    #[implements("FR-1011-AC-3")]
+    #[implements("FR-1011-AC-2")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
         let limit = match setting {
             Setting::PlanSearchMaxStates => PlanLimit::MaxStates,
@@ -149,7 +149,7 @@ impl SettingLimits for PlanSearchLimits {
     }
 }
 
-#[implements("FR-1011-AC-3")]
+#[implements("FR-1011-AC-2")]
 fn setting_for(limit: PlanLimit) -> Setting {
     match limit {
         PlanLimit::MaxStates => Setting::PlanSearchMaxStates,
