@@ -10,7 +10,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 
-const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction seven using v(): Int pure { 7 }\n";
+const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction seven using v(): Int[0, 10] pure { 7 }\n";
 
 fn request<'a>(
     cancel: &'a Cancel,
