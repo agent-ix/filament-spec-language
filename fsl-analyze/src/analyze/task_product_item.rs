@@ -372,6 +372,10 @@ pub(super) fn prepared_item_selected<'a>(
                 let max_steps = bounds
                     .get(Setting::TaskProductMaxWork)
                     .unwrap_or(fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK);
+                let step_limit = fsl_replay::ModelCheckLimit::TaskProductMaxSteps;
+                accounting::update(&mut accounting, |record| {
+                    record.set_limit(step_limit.as_str(), max_steps)
+                });
                 let mut outcome =
                     match crate::zone_check::check_task_product(&product, max_steps, &mut exec) {
                         Ok(outcome) => outcome,
@@ -408,6 +412,15 @@ pub(super) fn prepared_item_selected<'a>(
                         }
                         Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                     };
+                if matches!(
+                    &outcome,
+                    crate::zone_check::TaskProductSearchOutcome::Stopped { cause, .. }
+                        if cause.reached_step_bound()
+                ) {
+                    accounting::update(&mut accounting, |record| {
+                        record.mark_reached(step_limit.as_str())
+                    });
+                }
                 let proof = match &outcome {
                     crate::zone_check::TaskProductSearchOutcome::Refuted(_)
                     | crate::zone_check::TaskProductSearchOutcome::Stopped {

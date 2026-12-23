@@ -264,11 +264,17 @@ pub fn check_task_product(
                 });
             }
         }
-        let key = product.search_state_key(&pending.state, ctx)?;
+        // A loop closes and replays on exact elapsed times, so the sporadic
+        // saturation holds only before the first miss.
+        let key = if pending.state.deadline_missed() {
+            product.state_key(&pending.state, ctx)?
+        } else {
+            product.search_state_key(&pending.state, ctx)?
+        };
         if !pending.state.deadline_missed() || pending.delay_since_step.is_zero() {
-            // Before the first miss, exact observationally equal product
-            // states have identical futures. Keep only their earliest visit;
-            // the time-ordered queue therefore retains the earliest possible
+            // Before the first miss, states with equal search keys have
+            // identical futures. Keep only their earliest visit; the
+            // time-ordered queue therefore retains the earliest possible
             // deadline-miss path while collapsing repeated periodic schedules.
             // After a miss, preserve each path's continuation history until a
             // replayable lasso or queue-growth witness is found.
