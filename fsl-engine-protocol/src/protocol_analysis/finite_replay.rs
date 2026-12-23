@@ -865,6 +865,7 @@ fn read_claim<A: FiniteReplayEvaluator, M: MemoryModel>(
             let tail = payload.prefix.get(end..).ok_or(ReplayFault::Broken)?;
             #[cfg(feature = "test-support")]
             visit(Event::Splitting);
+            poll(ctx)?;
             // Move the suffix while retaining the prefix allocation for a
             // possible fallback. No nested transition data is duplicated.
             reserve(&mut storage, std::mem::size_of_val(tail))?;
