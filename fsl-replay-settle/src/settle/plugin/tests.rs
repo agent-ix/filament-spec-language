@@ -1373,7 +1373,8 @@ fn tc_774_limits_flow_into_the_request_and_refusals_are_ordered() {
         }
         // This literal oracle is independent of the replay setting predicate.
         let expected = (!crate::request_fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES
-            .contains(&name))
+            .contains(&name)
+            && !crate::request_fixture::REPLAY_WIRE_REFUSED_STAGE_LIMIT_NAMES.contains(&name))
         .then_some(&bound);
         assert_eq!(wire.stage_limits.get(name), expected, "{name}");
     }

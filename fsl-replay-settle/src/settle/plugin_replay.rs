@@ -32,7 +32,7 @@ use fsl_foundation::stop_record::{NotAStop, StopRecord};
 use fsl_foundation::QualifiedName;
 use fsl_foundation::{BackendId, Code, RequestIndex, SettingLimits};
 use fsl_replay_base::identity::{DeclaredDomain, DefinitionSourceRef};
-use fsl_replay_base::limits::spine_limits::is_replay_wire_stage_setting;
+use fsl_replay_base::limits::spine_limits::{is_replay_wire_stage_setting, REPLAY_REQUEST_REFUSED};
 use fsl_replay_base::limits::CallerLimits;
 use fsl_replay_base::outcome::{native_allocation_details, OutcomeDiagnostic};
 use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
@@ -220,7 +220,9 @@ impl PluginReplayContext {
         let stage_limits = limits
             .bounds()
             .into_iter()
-            .filter(|(setting, _)| is_replay_wire_stage_setting(*setting))
+            .filter(|(setting, _)| {
+                is_replay_wire_stage_setting(*setting) && !REPLAY_REQUEST_REFUSED.contains(setting)
+            })
             .map(|(setting, bound)| (setting.name().to_owned(), bound))
             .collect();
         Ok(Self {

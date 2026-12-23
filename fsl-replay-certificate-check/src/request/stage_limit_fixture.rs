@@ -96,3 +96,14 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "plan_search.max_certificate_entries",
     "plan_search.max_state_key_bytes",
 ];
+
+/// Test oracle for the compile-request settings a replay request refuses at
+/// decode, so a request builder never writes them to the wire.
+#[cfg(test)]
+pub(crate) const REPLAY_WIRE_REFUSED_STAGE_LIMIT_NAMES: &[&str] = &[
+    "output.projected_nodes",
+    "storage.checker_bytes",
+    "storage.cache_bytes",
+    "storage.session_bytes",
+    "storage.builder_bytes",
+];

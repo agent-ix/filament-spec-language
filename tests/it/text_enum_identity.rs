@@ -10,7 +10,7 @@ use filament_exact::{
     IllTypedCause, Needed, SemanticStop, Stop, StorageBudget, StorageClass, Text,
     TextPayload, TextProfile, TextProvenance, TextType, ValueLimits,
 };
-use filament_exact::{LimitKind, Outcome, Refusal};
+use filament_exact::{CancelCause, LimitKind, Outcome, Refusal};
 use filament_semantic_value::enumeration::{compare_enum, EnumValue};
 use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
 use fsl_cst::{ParsedSource, SyntaxLimits};
@@ -73,10 +73,12 @@ fn value(text: &str, profile: TextProfile) -> Text {
     admit(text, &text_type(0, 64, profile)).completed().unwrap()
 }
 
+/// The length of the retained text: `payload()` is the spelling as admitted,
+/// `retained()` the form the profile's length and ordering read.
 fn text_length(text: &Text, profile: TextProfile) -> usize {
     match profile {
-        BinaryUtf8 => text.payload().as_str().len(),
-        UnicodeScalars | Nfc | Nfd | Nfkc | Nfkd => text.payload().as_str().chars().count(),
+        BinaryUtf8 => text.retained().len(),
+        UnicodeScalars | Nfc | Nfd | Nfkc | Nfkd => text.retained().chars().count(),
     }
 }
 
@@ -297,7 +299,10 @@ const T11: ValueLimits = ValueLimits {
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-6")]
 #[test]
 fn t11_text_value_bounds_are_exact_and_refuse_normalized_overflow() {
-    let (left, right) = (value(E_ACUTE, Nfc), value(E_COMBINING, Nfc));
+    // Each operand is admitted on its own against `normalized_scalars`: under
+    // NFD both spellings normalize to two scalars, so a bound of one refuses
+    // at the first operand with the exact count of that operand.
+    let (left, right) = (value(E_ACUTE, Nfd), value(E_COMBINING, Nfd));
     assert_eq!(
         compare_with(T11, Equal, &left, &right),
         Ok(Outcome::Completed(true))
@@ -317,6 +322,21 @@ fn t11_text_value_bounds_are_exact_and_refuse_normalized_overflow() {
             bound: 1,
             needed: Needed::Exact(2),
         }))
+    );
+    // The bound is per operand, not a sum across both: under NFC each
+    // operand normalizes to one scalar, so a bound of one completes.
+    let (left, right) = (value(E_ACUTE, Nfc), value(E_COMBINING, Nfc));
+    assert_eq!(
+        compare_with(
+            ValueLimits {
+                normalized_scalars: 1,
+                ..T11
+            },
+            Equal,
+            &left,
+            &right,
+        ),
+        Ok(Outcome::Completed(true))
     );
 }
 
@@ -584,23 +604,30 @@ fn enum_accounting_exact_bounds_and_named_denials() {
     };
     let status = fixture_declaration(["Example", "Status"], true, &["READY", "DONE"]);
     let (ready, done) = (member(&status, "READY"), member(&status, "DONE"));
-    let bounds = Bounds::new(LIMITS, Cancel::new());
     let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
     let run = |bounds: &Bounds| compare_enum(Less, &ready, &done, bounds, &storage).unwrap();
 
-    assert_eq!(run(&bounds), Outcome::Completed(true));
+    // An enumeration comparison reads declaration positions and charges no
+    // value counter: it completes with every counter at zero.
+    let zero = ValueLimits {
+        value_occurrences: 0,
+        ..LIMITS
+    };
     assert_eq!(
-        run(&Bounds::new(
-            ValueLimits {
-                value_occurrences: 1,
-                ..LIMITS
-            },
-            Cancel::new()
-        )),
-        Outcome::Stopped(Stop::ValueLimit {
-            limit: LimitKind::ValueOccurrences,
-            bound: 1,
-            needed: Needed::Exact(2),
+        run(&Bounds::new(zero, Cancel::new())),
+        Outcome::Completed(true)
+    );
+    assert_eq!(
+        run(&Bounds::new(LIMITS, Cancel::new())),
+        Outcome::Completed(true)
+    );
+    // Its named denial is cancellation, observed before any member is read.
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Deadline);
+    assert_eq!(
+        run(&Bounds::new(LIMITS, cancel)),
+        Outcome::Stopped(Stop::Cancelled {
+            cause: CancelCause::Deadline,
         })
     );
 }
