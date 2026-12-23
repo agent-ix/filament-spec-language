@@ -487,7 +487,7 @@ fn instance(population: &str, key: &str) -> ModelInstance {
 
 /// The requires-bound root of `population`: its declaration node, as FR-120
 /// names a population root.
-fn population_root(population: &str) -> DomainKey {
+pub(crate) fn population_root(population: &str) -> DomainKey {
     DomainKey::Node {
         node: fsl_replay_base::test_support::fixture_key(
             PACKAGE,

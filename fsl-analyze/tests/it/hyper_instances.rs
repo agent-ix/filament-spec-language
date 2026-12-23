@@ -43,8 +43,10 @@ use crate::analyze_cli_support::{
 use crate::counter::{declarations_in, unit_text_in, UNLIMITED};
 use crate::hyper_world::{Vault, World as VaultWorld};
 use crate::model_instances::{
-    hex_key, ident, the_admitted_lamp, typed_key, universes, world, Held, World, PACKAGE,
+    hex_key, ident, population_root, the_admitted_lamp, typed_key, universes, world, Held, World,
+    PACKAGE,
 };
+use fsl_foundation::bound::DomainKind;
 
 fn fixture_declared_type(object: &filament_exact::EffectiveId) -> filament_exact::EffectiveId {
     let owner = object
@@ -1246,7 +1248,14 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
         let Err(ModelCheckRefusal::RequiresBound(bound)) = refusal else {
             panic!("`pets` has no universe: {refusal:?}");
         };
-        assert!(format!("{bound:?}").contains("pets"), "{bound:?}");
+        let roots: Vec<_> = bound
+            .domains
+            .as_ref()
+            .expect("generic unbounded domains")
+            .iter()
+            .map(|(key, kind)| (key.clone(), kind))
+            .collect();
+        assert_eq!(roots, [(population_root("pets"), DomainKind::Population)]);
     }
 
     let mut empty = Pets::LAMP.initial();
