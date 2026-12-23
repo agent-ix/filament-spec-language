@@ -1890,6 +1890,14 @@ fn global_conformance_shares_limits_across_object_keys() {
     );
     // FR-101-AC-15: a budget run out is `incomplete`, exit 22.
     assert_eq!(source_two.exit, 22, "{}", source_two.document());
+    // FR-126: the reached limit names the value the item configured (9), not
+    // the share of it the second key had left.
+    for run in [&source_two, &package_two] {
+        let cause = &run.item(0)["record"]["cause"];
+        assert_eq!(cause["kind"], "limit-reached", "{}", run.document());
+        assert_eq!(cause["limit"], "max_states", "{}", run.document());
+        assert_eq!(cause["value"], 9, "{}", run.document());
+    }
     assert_equal(&source_two, &package_two);
 }
 

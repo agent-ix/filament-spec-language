@@ -1613,13 +1613,46 @@ fn native_spill_parity(
         let path = prepare(&ws);
         native_with_search_controls(&ws, &path, fp, ceiling)
     };
+    // FR-621-AC-37: the item's accounting retains the spill ceiling it was run
+    // under, so the in-memory document has no such member; every other byte of
+    // an item is the same under both strategies (FR-126-AC-34).
+    let without_ceiling = |document: &Value| {
+        let mut items = document["items"].clone();
+        for item in items.as_array_mut().into_iter().flatten() {
+            if let Some(accounting) = item["accounting"].as_object_mut() {
+                accounting.remove("spill_memory_ceiling_bytes");
+            }
+        }
+        serde_json::to_vec(&items).unwrap()
+    };
     let run = |fp| {
         let memory = execute(fp, None);
         let disk = execute(fp, Some(1024));
-        assert_eq!(
-            serde_json::to_vec(&disk["items"]).unwrap(),
-            serde_json::to_vec(&memory["items"]).unwrap()
+        assert!(
+            memory["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|item| item["accounting"].get("spill_memory_ceiling_bytes").is_none()),
+            "the in-memory run records no spill ceiling: {memory}"
         );
+        // The first item is the claim's state search: the disk run ran it under
+        // the 1024-byte ceiling and its accounting says so; no item carries any
+        // other ceiling.
+        assert_eq!(
+            disk["items"][0]["accounting"]["spill_memory_ceiling_bytes"], 1024,
+            "the disk run's state search retains its spill ceiling: {disk}"
+        );
+        assert!(
+            disk["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item["accounting"].get("spill_memory_ceiling_bytes"))
+                .all(|ceiling| *ceiling == 1024),
+            "an item names the ceiling it ran under: {disk}"
+        );
+        assert_eq!(without_ceiling(&disk), without_ceiling(&memory));
         disk
     };
     run(None);

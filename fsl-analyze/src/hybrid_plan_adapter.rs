@@ -1199,10 +1199,10 @@ fn path_dwell_horizon(
             return Ok(None);
         };
         let Some(start) = form::equality_value(&initial.condition, variable, limits())? else {
-            return Ok(None);
+            continue;
         };
         let Some(rate) = form::exact_literal(&equation.rate, limits())? else {
-            return Ok(None);
+            continue;
         };
         if rate.is_zero() {
             continue;
@@ -1210,7 +1210,7 @@ fn path_dwell_horizon(
         let increasing = !rate.numerator().is_negative();
         let Some(bound) = form::invariant_bound(&mode.invariant, variable, increasing, limits())?
         else {
-            return Ok(None);
+            continue;
         };
         let duration = if increasing {
             let gap = exact(RationalArithmetic::Subtract(&bound, &start), exec)?;

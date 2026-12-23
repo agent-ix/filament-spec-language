@@ -2086,6 +2086,7 @@ pub(crate) fn package_global_behavior_item<'a>(
                         scan_subject,
                         limits.replay,
                         limits.effective_model_check_search(),
+                        temporal.limits,
                         remaining_limits,
                         &mut accounting,
                         output_owner,
@@ -2430,6 +2431,7 @@ pub(crate) fn global_behavior_item<'a>(
                         scan_subject,
                         limits.replay,
                         limits.effective_model_check_search(),
+                        form.limits,
                         remaining.limits,
                         &mut accounting,
                         output_owner,
@@ -2633,6 +2635,35 @@ fn clone_protocol_subjects<'a>(
         clone_protocol_subject(subject, exec)?,
         clone_protocol_subject(subject, exec)?,
     ))
+}
+
+/// An instance runs on what is left of the item's shared budget, but a stop
+/// reports the limit as the item configured it (FR-126 `ReachedLimit`).
+#[implements("FR-126-AC-26")]
+fn report_configured_limit(
+    mut outcome: fsl_replay::ModelCheckOutcome<ProtocolTransition>,
+    configured: fsl_replay::ModelCheckLimits,
+) -> fsl_replay::ModelCheckOutcome<ProtocolTransition> {
+    use fsl_replay::ModelCheckLimit as Limit;
+    use fsl_replay::ModelCheckOutcome::{Stopped, StoppedShared};
+    let widen = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
+    if let Stopped {
+        limit: Some(reached),
+        ..
+    }
+    | StoppedShared {
+        limit: Some(reached),
+        ..
+    } = &mut outcome
+    {
+        match reached.limit {
+            Limit::MaxStates => reached.value = widen(configured.limits.max_states),
+            Limit::MaxTransitions => reached.value = widen(configured.limits.max_transitions),
+            Limit::MaxAutomatonStates => reached.value = configured.max_automaton_states,
+            _ => {}
+        }
+    }
+    outcome
 }
 
 fn consume_run_stats(
@@ -2916,7 +2947,8 @@ fn every_behavior_result(
     scan_subject: fsl_eval::model_subject::ProtocolSubject<'_>,
     replay_limits: ReplayLimits,
     search: crate::analyze::ModelCheckSearchOptions,
-    item_limits: fsl_replay::ModelCheckLimits,
+    configured_limits: fsl_replay::ModelCheckLimits,
+    remaining_limits: fsl_replay::ModelCheckLimits,
     accounting: &mut AccountingCapture,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
     exec: &mut EvalContext<'_>,
@@ -2954,7 +2986,7 @@ fn every_behavior_result(
         max_messages: form.max_messages,
         ignore_memory_constraints: false,
         max_live_instances: form.max_live_instances,
-        limits: form.limits,
+        limits: remaining_limits,
     };
     let certificate = match crate::model_check::protocol_certificate_request(
         certificate_subject,
@@ -2987,15 +3019,15 @@ fn every_behavior_result(
         )?;
         record.set_limit(
             "max_states",
-            u64::try_from(item_limits.limits.max_states)
+            u64::try_from(configured_limits.limits.max_states)
                 .map_err(|_| AccountingError::UnsafeCount)?,
         )?;
         record.set_limit(
             "max_transitions",
-            u64::try_from(item_limits.limits.max_transitions)
+            u64::try_from(configured_limits.limits.max_transitions)
                 .map_err(|_| AccountingError::UnsafeCount)?,
         )?;
-        record.set_limit("max_automaton_states", item_limits.max_automaton_states)
+        record.set_limit("max_automaton_states", configured_limits.max_automaton_states)
     });
     let outcome = match fsl_engine_explicit::model_check::check_protocol_with_accounting(
         request, accounting, exec,
@@ -3017,7 +3049,7 @@ fn every_behavior_result(
     let pending_delivery = if exactly_once && pending_delivery::can_scan_after(&outcome) {
         pending_finish_counterexample(
             &scan_subject,
-            form.limits,
+            remaining_limits,
             form.max_messages,
             form.max_live_instances,
             exec,
@@ -3028,7 +3060,7 @@ fn every_behavior_result(
         Ok(PendingFinish::Absent)
     };
     let outcome = match with_pending_finish(outcome, pending_delivery, exec) {
-        Ok(outcome) => outcome,
+        Ok(outcome) => report_configured_limit(outcome, configured_limits),
         Err(refusal) => return Ok(crate::analyze::EngineReport::Refused(*refusal)),
     };
     let record = match fsl_replay::settle_global_conformance(
@@ -3038,7 +3070,7 @@ fn every_behavior_result(
             claim: global_claim,
             kind,
             item_kind: form.item_kind,
-            limits: &form.limits,
+            limits: &remaining_limits,
             replay_limits,
             max_store_buffer: form.max_store_buffer,
             max_messages: form.max_messages,
