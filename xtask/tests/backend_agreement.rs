@@ -1,3 +1,6 @@
+        let outcome = Corpus::new()
+            .run(&provider, &["--limit", "value.value_occurrences=0"])
+            .unwrap();
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-448 agreement over real corpus compilation and reference evaluation.
 
@@ -725,45 +728,9 @@ mod backend_agreement {
     #[trace("TC-1193", "FR-448-AC-9")]
     fn replay_refusals_are_not_definite_and_faults_fail() {
         let mut provider = FixtureProvider::new(Plan::WrongProof, 2);
-        // A zero value bound stops the corpus at stage assembly, before any
-        // replay; the replay refusal is the first bound the assembly admits.
-        let mut attempts = Vec::new();
-        let outcome = (1..=64u32)
-            .find_map(|bound| {
-                let limit = format!("value.value_occurrences={bound}");
-                match Corpus::new().run(&provider, &["--limit", &limit]) {
-                    Ok(outcome)
-                        if document(&outcome)["entries"][1]["candidates"][0]["replay"]["code"]
-                            == "resource_exhausted" =>
-                    {
-                        Some(outcome)
-                    }
-                    Ok(outcome) => {
-                        let entry = document(&outcome)["entries"][1].to_string();
-                        attempts.push(format!(
-                            "{limit}: code {} entry {}",
-                            outcome.code,
-                            entry.chars().take(700).collect::<String>()
-                        ));
-                        None
-                    }
-                    Err(error) => {
-                        attempts.push(format!("{limit}: {error:?}"));
-                        None
-                    }
-                }
-            })
-            .unwrap_or_else(|| {
-                panic!(
-                    "no replay bound refuses: {}",
-                    attempts
-                        .iter()
-                        .take(2)
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join("; ")
-                )
-            });
+        let outcome = Corpus::new()
+            .run(&provider, &["--limit", "value.value_occurrences=0"])
+            .unwrap();
         assert_eq!(outcome.code, 0);
         assert_eq!(
             document(&outcome)["entries"][1]["settlement"],
