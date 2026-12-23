@@ -4584,7 +4584,6 @@ origin	fsl-eval	method	automaton::policy::StepPolicy::reads
 origin	fsl-eval	method	automaton::policy::StepPolicy::rejects
 origin	fsl-eval	method	automaton::policy::StepPolicy::terminal
 origin	fsl-eval	method	automaton::policy::StepPolicy::uses_compact_source_monitor
-origin	fsl-eval	method	context::EvalContext::execution
 origin	fsl-eval	method	execution::BackendCoverage::contains_form
 origin	fsl-eval	method	execution::EntrySelection::expression
 origin	fsl-eval	method	execution::PrepareMeter::charge_block

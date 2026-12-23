@@ -249,7 +249,13 @@ pub fn read_package_refinement<'a>(
                 expression: Expression {
                     world,
                     projection: if histories.is_empty() {
-                        package.project_refinement_row(&field.expression, region, world, bounds, storage)?
+                        package.project_refinement_row(
+                            &field.expression,
+                            region,
+                            world,
+                            bounds,
+                            storage,
+                        )?
                     } else {
                         prepared_fields
                             .next()
@@ -291,7 +297,9 @@ pub fn read_package_refinement<'a>(
                 None
             }
             None if row.source_class.starts_with("memory ") => None,
-            _ => Some(source_operation(view, package, input, row, bounds, storage)?),
+            _ => Some(source_operation(
+                view, package, input, row, bounds, storage,
+            )?),
         };
         let target = match &row.target {
             RefinementStepTarget::Operation {
@@ -301,7 +309,8 @@ pub fn read_package_refinement<'a>(
                 arguments,
             } => {
                 let (operation_owner, operation_node) = selected(package, target)?;
-                let abstract_operation = operation(operation_owner, input, operation_node, bounds, storage)?;
+                let abstract_operation =
+                    operation(operation_owner, input, operation_node, bounds, storage)?;
                 let (type_owner, type_node) = selected(package, target_type)?;
                 let target_type = object_key(type_owner, type_node)?;
                 if arguments.len() != abstract_operation.parameters.len() {
@@ -340,7 +349,13 @@ pub fn read_package_refinement<'a>(
                     receiver: Expression {
                         world,
                         projection: if histories.is_empty() {
-                            package.project_refinement_row(receiver, step_region, world, bounds, storage)?
+                            package.project_refinement_row(
+                                receiver,
+                                step_region,
+                                world,
+                                bounds,
+                                storage,
+                            )?
                         } else {
                             receiver_projection.ok_or_else(|| {
                                 unsupported("history refinement receiver projection")
@@ -456,14 +471,32 @@ pub fn read_package_refinement<'a>(
     let concrete_fairness = view
         .assume()
         .iter()
-        .map(|row| fairness(package, input, &row.operation, row.kind, row.granularity, bounds, storage))
+        .map(|row| {
+            fairness(
+                package,
+                input,
+                &row.operation,
+                row.kind,
+                row.granularity,
+                bounds,
+                storage,
+            )
+        })
         .collect::<Result<_, _>>()?;
     let abstract_fairness = view
         .ensure()
         .iter()
         .map(|row| {
             let (owner, node) = selected(package, &row.operation)?;
-            fairness(owner, input, node, row.kind, row.granularity, bounds, storage)
+            fairness(
+                owner,
+                input,
+                node,
+                row.kind,
+                row.granularity,
+                bounds,
+                storage,
+            )
         })
         .collect::<Result<_, _>>()?;
     Ok(PackageRefinement {

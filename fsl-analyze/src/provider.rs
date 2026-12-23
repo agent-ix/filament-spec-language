@@ -578,7 +578,7 @@ pub struct ProviderRequest<'r> {
     dependencies: Vec<fsl_replay::HybridProcessDependency>,
     /// The evaluator's execution owner supplied to this analyze request.
     /// External providers may use it for bounded decoding and related work.
-    exec: &'r filament_eval::Exec<'r>,
+    exec: &'r fsl_foundation::exec::Exec<'r>,
     /// The request wire value, fully projected under the route's bounded
     /// execution context before the provider is called.
     wire: serde_json::Value,
@@ -591,7 +591,7 @@ impl<'r> ProviderRequest<'r> {
     /// The exact execution owner used to build this provider request. Its
     /// bounds and storage ledger belong to the caller's analyze route; this
     /// accessor creates no new owner.
-    pub fn exec(&self) -> &'r filament_eval::Exec<'r> {
+    pub fn exec(&self) -> &'r fsl_foundation::exec::Exec<'r> {
         self.exec
     }
 
@@ -3297,7 +3297,7 @@ pub(crate) fn settle_items(
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
             limits,
-            exec: exec.execution(),
+            exec: exec.route(),
             wire,
             _wire_storage: wire_storage,
         };

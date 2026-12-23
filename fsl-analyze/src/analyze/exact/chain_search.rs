@@ -1174,7 +1174,13 @@ mod tests {
             limit: 1,
             cancel: &cancel,
         };
-        let stop = match evaluate(&grid, &[true, true], &[Some(0), None], &mut iterations, &exec) {
+        let stop = match evaluate(
+            &grid,
+            &[true, true],
+            &[Some(0), None],
+            &mut iterations,
+            &exec,
+        ) {
             Err(stop) => stop,
             Ok(_) => panic!("over the iteration limit"),
         };
@@ -1219,7 +1225,13 @@ mod tests {
             limit: 100,
             cancel: &cancel,
         };
-        let stop = match evaluate(&grid, &[true, true], &[Some(0), None], &mut iterations, &exec) {
+        let stop = match evaluate(
+            &grid,
+            &[true, true],
+            &[Some(0), None],
+            &mut iterations,
+            &exec,
+        ) {
             Err(stop) => stop,
             Ok(_) => panic!("cancelled"),
         };

@@ -299,24 +299,19 @@ pub(super) fn package_race_candidate<'a>(
         Err(_) => return Ok(None),
     };
     let input = &selected.model.simulation.input;
-    let Some(ProtocolDefinition::Package(form)) = input.protocol_definition(&selected.protocol) else {
+    let Some(ProtocolDefinition::Package(form)) = input.protocol_definition(&selected.protocol)
+    else {
         return Ok(None);
     };
-    let program = match PackageProtocolProgram::with_memory(
-        input,
-        *form,
-        selected.memory.clone(),
-        exec,
-    ) {
-        Ok(program) => program,
-        Err(refusal) => {
-            return Ok(Some(race_candidate(
-                bound,
-                Err(refusal.into_protocol()),
-            )));
-        }
-    };
-    let capacities = match Capacities::admit_input(input, &selected.protocol, &selected.capacities) {
+    let program =
+        match PackageProtocolProgram::with_memory(input, *form, selected.memory.clone(), exec) {
+            Ok(program) => program,
+            Err(refusal) => {
+                return Ok(Some(race_candidate(bound, Err(refusal.into_protocol()))));
+            }
+        };
+    let capacities = match Capacities::admit_input(input, &selected.protocol, &selected.capacities)
+    {
         Ok(capacities) => capacities,
         Err(refusal) => return Ok(Some(race_candidate(bound, Err(refusal.into())))),
     };

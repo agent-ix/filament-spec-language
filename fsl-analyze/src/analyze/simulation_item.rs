@@ -11,6 +11,7 @@ use std::num::NonZeroU64;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::selection::DefinitionRef;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     enumerate_model, sample_model_runs, ClauseOutcome, ModelFinding, ModelSystem, SampledRuns,
 };
@@ -18,7 +19,6 @@ use fsl_eval::simulation::{
     Coverage, EnumerationBounds, EnumerationEnd, ExpansionLimit, NotSimulated, StateKey,
     StopReason, BOUND_POSITIONS,
 };
-use fsl_eval::context::EvalContext;
 use fsl_foundation::stop_record::{NotAStop, StopCause, StopRecord};
 use fsl_foundation::{RequestIndex, Setting};
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -279,8 +279,11 @@ pub(crate) fn simulate(
     let binding = own.as_ref().unwrap_or(binding);
     let root = limits.route_root(cancel);
     let mut exec = root.exec();
-    let system = ModelSystem::new(super::request::simulation(input, binding, limits), &mut exec)
-        .map_err(SimulationFault::Binding)?;
+    let system = ModelSystem::new(
+        super::request::simulation(input, binding, limits),
+        &mut exec,
+    )
+    .map_err(SimulationFault::Binding)?;
     // FR-255: the caller's `simulation.max_steps` stands in for the item's
     // own member; a request that states both is refused before this runs
     // ([`EngineBounds::conflict`]).
@@ -383,7 +386,10 @@ fn not_simulated(refused: &NotSimulated) -> (Category, Value) {
 /// The FR-634 cause of a kernel `stop`, through its portable record. A stop
 /// that is no bound stop (an allocation, capacity or semantic refusal) is the
 /// run's native construction failure.
-fn stop_value(stop: &filament_exact::Stop, exec: &EvalContext<'_>) -> Result<Value, SimulationFault> {
+fn stop_value(
+    stop: &filament_exact::Stop,
+    exec: &EvalContext<'_>,
+) -> Result<Value, SimulationFault> {
     match exec.portable_stop(stop.clone(), None) {
         Ok(record) => Ok(stop_cause_value(&record)),
         Err(NotAStop(stop)) => Err(SimulationFault::NativeConstruction(
@@ -437,7 +443,8 @@ impl Emission {
                     self.stop = Some(stop);
                     return Err(std::io::Error::other("simulation emission stopped"));
                 }
-                self.bytes = self.bytes
+                self.bytes = self
+                    .bytes
                     .checked_add(bytes.len())
                     .ok_or_else(|| std::io::Error::other("simulation output size overflow"))?;
                 Ok(bytes.len())
@@ -447,7 +454,11 @@ impl Emission {
                 Ok(())
             }
         }
-        let mut counter = Counter { bytes: 0, bounds, stop: None };
+        let mut counter = Counter {
+            bytes: 0,
+            bounds,
+            stop: None,
+        };
         let encoded = serde_json::to_writer(&mut counter, trace);
         if let Some(stop) = counter.stop {
             return Err(EmissionAccountFailure::Stopped(stop));
@@ -544,7 +555,9 @@ fn enumerate(
                 break;
             }
             Err(EmissionAccountFailure::Stopped(stop)) => {
-                return Err(SimulationFault::CauseCodec(fsl_replay::CauseCodecError::Stopped(stop)));
+                return Err(SimulationFault::CauseCodec(
+                    fsl_replay::CauseCodecError::Stopped(stop),
+                ));
             }
             Err(EmissionAccountFailure::Encoding) => return Err(SimulationFault::Fault),
         }
@@ -635,7 +648,10 @@ fn finding_value(
     entry.insert("trace".to_owned(), json!(trace.to_string()));
     entry.insert("position".to_owned(), json!(position.to_string()));
     if let Some(evaluation) = evaluation {
-        entry.insert("cause".to_owned(), clause_cause(evaluation, output_owner, exec)?);
+        entry.insert(
+            "cause".to_owned(),
+            clause_cause(evaluation, output_owner, exec)?,
+        );
     }
     Ok(Some(Value::Object(entry)))
 }
@@ -803,7 +819,9 @@ fn sample(
                 break;
             }
             Err(EmissionAccountFailure::Stopped(stop)) => {
-                return Err(SimulationFault::CauseCodec(fsl_replay::CauseCodecError::Stopped(stop)));
+                return Err(SimulationFault::CauseCodec(
+                    fsl_replay::CauseCodecError::Stopped(stop),
+                ));
             }
             Err(EmissionAccountFailure::Encoding) => return Err(SimulationFault::Fault),
         }
@@ -859,7 +877,13 @@ fn sample(
             .unwrap_or(0);
         for entry in trace.findings.iter().filter(|entry| entry.depth < states) {
             for finding in &entry.findings {
-                found.extend(finding_value(finding, index, entry.depth, output_owner, exec)?);
+                found.extend(finding_value(
+                    finding,
+                    index,
+                    entry.depth,
+                    output_owner,
+                    exec,
+                )?);
             }
         }
     }
@@ -918,10 +942,8 @@ mod tests {
         };
         let trace = json!({"states": [1, 2, 3], "steps": [4, 5]});
         let cancel = filament_exact::Cancel::new();
-        let bounds = fsl_replay_spine::route::route_bounds(
-            crate::test_context::value_limits(),
-            &cancel,
-        );
+        let bounds =
+            fsl_replay_spine::route::route_bounds(crate::test_context::value_limits(), &cancel);
         assert!(emission.account(&trace, &bounds).is_ok());
         assert!(matches!(
             emission.account(&trace, &bounds),

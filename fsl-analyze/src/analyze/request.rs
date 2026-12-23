@@ -202,8 +202,8 @@ impl ClaimItem {
         let mut occurrences = graph
             .occurrences(bounds, storage)
             .map_err(ClaimRefusal::Stopped)?;
-        let graph_occurs = occurrences
-            .any(|(node, origin, _)| node == *claim.node() && origin == *claim.origin());
+        let graph_occurs =
+            occurrences.any(|(node, origin, _)| node == *claim.node() && origin == *claim.origin());
         let mut schedule_occurs = false;
         for checked in graph.checked().task_sets().claims() {
             if fsl_semantics::source::schedule_claim_occurrence(checked, bounds, storage)
@@ -260,7 +260,7 @@ impl ClaimItem {
     clippy::large_enum_variant,
     reason = "a public request form built by value at many call sites; boxing is an API change"
 )]
-    pub enum ItemForm {
+pub enum ItemForm {
     /// An authored temporal clause.
     Temporal(TemporalItem),
     /// An exact or statistical probabilistic claim.
@@ -695,7 +695,8 @@ pub(crate) fn analyze_bound<'a>(
         requested,
         components,
         execution,
-        |_, _, execute| execute(),
+        None,
+        |_, _, owner, execute| execute(owner),
     )?
 }
 
@@ -712,11 +713,15 @@ pub(crate) fn with_analyze_bound<'a, R>(
     requested: &[NegotiatedItem],
     components: &BTreeMap<RequestIndex, Arc<fsl_package::CheckedPackage>>,
     execution: AnalyzeExecution<'_>,
+    mut owner: Option<&mut fsl_eval::context::EvalContext<'_>>,
     visit: impl FnOnce(
         Option<&fsl_package_base::Emission>,
         fsl_eval::simulation::model::ModelCheckInput<'a>,
+        Option<&mut fsl_eval::context::EvalContext<'_>>,
         Box<
-            dyn FnOnce() -> Result<
+            dyn FnOnce(
+                    Option<&mut fsl_eval::context::EvalContext<'_>>,
+                ) -> Result<
                     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
                     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
                 > + '_,
@@ -733,13 +738,18 @@ pub(crate) fn with_analyze_bound<'a, R>(
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
     check_invocation_requirements(&analysis, binding, requested).map_err(StageFailure::Refused)?;
-    let root = limits.route_root(cancel);
-    let mut exec = root.exec();
+    let root = owner.is_none().then(|| limits.route_root(cancel));
+    let mut owned_exec = root.as_ref().map(super::RouteRoot::exec);
+    let exec = match owner.as_deref_mut() {
+        Some(exec) => exec,
+        None => owned_exec.as_mut().expect("an owned route root exists"),
+    };
     let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
         Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),
         None => (
             std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-                exec.bounds(), exec.builder(),
+                exec.bounds(),
+                exec.builder(),
             )),
             super::reference_output::identity_limits(limits),
         ),
@@ -927,16 +937,20 @@ pub(crate) fn with_analyze_bound<'a, R>(
                 provision,
                 negotiated: item,
             };
-            work(evidence, engines, limits, shared, cancel)
+            work(evidence, engines, limits, shared, cancel, exec)
         })
         .collect::<Vec<_>>();
     let requirements = items
         .iter()
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
-    let execute = Box::new(|| {
-        let route_root = limits.route_root(cancel);
-        let mut exec = route_root.exec();
+    let execute = Box::new(|owner: Option<&mut fsl_eval::context::EvalContext<'_>>| {
+        let route_root = owner.is_none().then(|| limits.route_root(cancel));
+        let mut owned_exec = route_root.as_ref().map(super::RouteRoot::exec);
+        let exec = match owner {
+            Some(exec) => exec,
+            None => owned_exec.as_mut().expect("an owned route root exists"),
+        };
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
@@ -946,7 +960,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             engines,
             items,
             cancel,
-            &exec,
+            exec,
             certification,
             limits.diagnostics,
             &mut output_admission,
@@ -1007,10 +1021,11 @@ pub(crate) fn with_analyze_bound<'a, R>(
             Vec::new()
         };
         let (records, counterexamples, recording_settlements, precomputed_outcomes) =
-            super::split_records_over_retaining_with_precomputed(settled, Some(package), &exec);
+            super::split_records_over_retaining_with_precomputed(settled, Some(package), exec);
         drop(exec);
+        drop(owned_exec);
         Ok(Staged::new(super::AnalyzeOutcome {
-            route_root: root,
+            route_root,
             recording_settlements,
             shared_recording_outputs,
             records,
@@ -1031,9 +1046,12 @@ pub(crate) fn with_analyze_bound<'a, R>(
             output_admission: std::cell::RefCell::new(output_admission),
         }))
     });
+    drop(exec);
+    drop(owned_exec);
     Ok(visit(
         read.as_ref().map(|read| read.emission()),
         source_input,
+        owner,
         execute,
     ))
 }
@@ -1428,7 +1446,12 @@ pub(super) fn protocol_analysis_item<'a>(
         assessed_root: Some(root),
         budget: fsl_replay::protocol_analysis::RunBudget::default(),
     };
-    crate::protocol_analysis::realizability_item_owned(item.request_index, v2, request, limits.value)
+    crate::protocol_analysis::realizability_item_owned(
+        item.request_index,
+        v2,
+        request,
+        limits.value,
+    )
 }
 
 /// Retained request evidence used to build one negotiated work item.
@@ -1456,6 +1479,7 @@ fn work<'a>(
     limits: &super::AnalyzeLimits,
     shared: Option<crate::provider::Shared<'a>>,
     cancel: &filament_exact::Cancel,
+    exec: &fsl_eval::context::EvalContext<'_>,
 ) -> super::AnalyzeItem<'a> {
     let WorkEvidence {
         analysis,
@@ -1464,8 +1488,6 @@ fn work<'a>(
         negotiated,
     } = evidence;
     let (package, input) = (analysis.package, &analysis.model);
-    let root = limits.route_root(cancel);
-    let mut exec = root.exec();
     use super::AnalyzeItem;
     let item = &negotiated.item;
     let temporal_kind = item.temporal_kind();
@@ -1842,8 +1864,6 @@ fn work<'a>(
             }
         }
         None if item.kind == Capability::ValueValidity => {
-            let root = limits.route_root(cancel);
-            let mut exec = root.exec();
             let select = |name: &str| {
                 fsl_replay::value_check::ValueTarget::select(
                     package,
@@ -1870,10 +1890,7 @@ fn work<'a>(
                                 break;
                             }
                             Err(fsl_replay::value_check::ValueCheckSelection::Stopped(stop)) => {
-                                return stopped(
-                                    stop,
-                                    crate::value_check::manifest::BACKEND_ID,
-                                );
+                                return stopped(stop, crate::value_check::manifest::BACKEND_ID);
                             }
                             Err(_) => {}
                         }
@@ -1920,7 +1937,13 @@ fn work<'a>(
                     max_cases: item.options.max_cases,
                     reported: None,
                 });
-                super::value_item(item.request_index, package, &item.claim, selection, limits.value)
+                super::value_item(
+                    item.request_index,
+                    package,
+                    &item.claim,
+                    selection,
+                    limits.value,
+                )
             }
         }
         None if item.kind == Capability::FiniteReplay => {
@@ -1933,10 +1956,8 @@ fn work<'a>(
             });
             match protocol {
                 Some(protocol) => {
-                    let root = limits.route_root(cancel);
-                    let exec = root.exec();
                     let trace = crate::protocol_analysis::finite_replay::admit_trace(
-                        &exec,
+                        exec,
                         binding,
                         item.options.trace.as_ref(),
                     );
@@ -2005,8 +2026,9 @@ fn work<'a>(
                 exec.bounds(),
                 exec.builder(),
             ) {
-                Ok(routed) => routed
-                    .map(|routed| routed.with_options(item.options.backend_options.clone())),
+                Ok(routed) => {
+                    routed.map(|routed| routed.with_options(item.options.backend_options.clone()))
+                }
                 Err(stop) => return stopped(stop, backend.id().as_str()),
             };
             let selected = match fsl_engine_kernel::contract_selection::select_contract(
@@ -2065,9 +2087,7 @@ fn work<'a>(
                 exec.builder(),
             ) {
                 Ok(selection) => selection,
-                Err(stop) => {
-                    return stopped(stop, crate::contract_check::manifest::BACKEND_ID)
-                }
+                Err(stop) => return stopped(stop, crate::contract_check::manifest::BACKEND_ID),
             };
             let selection = selected.map(|claim| {
                     let abstract_subject = match (claim.subject(), item.form.as_ref()) {
@@ -2143,8 +2163,9 @@ fn work<'a>(
                         exec.bounds(),
                         exec.builder(),
                     ) {
-                        Ok(routed) => routed
-                            .map(|routed| routed.with_options(item.options.backend_options.clone())),
+                        Ok(routed) => routed.map(|routed| {
+                            routed.with_options(item.options.backend_options.clone())
+                        }),
                         Err(stop) => return stopped(stop, backend.id().as_str()),
                     };
                     crate::provider::composition_provider_item_over(
@@ -2378,12 +2399,14 @@ fn operation_contract_unbounded_name(
     let Some(integer_domains) = integer_domains else {
         return Ok(None);
     };
-    let Some(clause) =
-        package.checked().state_clauses().iter().find(|clause| {
-            *clause.identity() == *claim.node() && clause.claim() == claim.origin()
-        }) else {
-            return Ok(None);
-        };
+    let Some(clause) = package
+        .checked()
+        .state_clauses()
+        .iter()
+        .find(|clause| *clause.identity() == *claim.node() && clause.claim() == claim.origin())
+    else {
+        return Ok(None);
+    };
     let Some(semantic_node) = package
         .checker_record()
         .semantic_graph()
@@ -2391,8 +2414,7 @@ fn operation_contract_unbounded_name(
     else {
         return Ok(None);
     };
-    let lowered_parameters = match semantic_node.body()
-    {
+    let lowered_parameters = match semantic_node.body() {
         fsl_semantics::check::BodyTerm::Application(application) => {
             let Some(fsl_semantics::check::MemberTerm::Group(group)) =
                 application.arguments.first()
@@ -2443,12 +2465,7 @@ fn operation_contract_unbounded_name(
         let same_clause =
             candidate.identity() == clause.identity() && candidate.claim() == clause.claim();
         let inherited_invariant = candidate.is_invariant()
-            && types.conforms(
-                &receiver,
-                candidate.context(),
-                bounds,
-                storage,
-            )?;
+            && types.conforms(&receiver, candidate.context(), bounds, storage)?;
         let inherited_precondition = if candidate.kind()
             == filament_semantic_value::temporal::StateClauseKind::Precondition
         {
@@ -2615,7 +2632,7 @@ mod tests {
             context.builder(),
         )
         .unwrap_or_else(|error| std::panic::panic_any(error))
-            .into_value();
+        .into_value();
         let checked = check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -2759,7 +2776,7 @@ mod tests {
             context.builder(),
         )
         .unwrap_or_else(|error| std::panic::panic_any(error))
-            .into_value();
+        .into_value();
         let checked = check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(

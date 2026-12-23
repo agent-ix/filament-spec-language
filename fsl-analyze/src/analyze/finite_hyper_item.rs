@@ -3,12 +3,12 @@
 
 use filament_exact::{FieldValue, OptionValue, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{
     evaluate_finite_hyper, FiniteHyperOutcome, FinitePopulationError, FiniteQuantifier,
     FiniteTrace, FiniteTraceClosure, FiniteTracePopulation, FiniteTupleOutcome,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_eval::context::EvalContext;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::{FiniteHyperReplayFailure, FiniteHyperReplayRequest, PopulationDocument};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -503,7 +503,9 @@ pub(super) fn item<'a>(
 
 fn stop_refusal(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> EngineReport {
     match exec.portable_stop(stop, None) {
-        Ok(record) => EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&record))),
+        Ok(record) => {
+            EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&record)))
+        }
         Err(_) => EngineReport::Refused(Refusal::Failed(CatalogCode::new(
             "runtime_invariant",
             "established-invariant-broken",

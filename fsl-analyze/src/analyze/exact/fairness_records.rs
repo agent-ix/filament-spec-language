@@ -349,17 +349,16 @@ impl FairnessAdmission<'_, '_> {
     /// storage.
     fn encoded(&mut self, value: &impl Encode) -> Result<Vec<u8>, ProbabilityDocumentError> {
         let bytes = self.limits.bytes;
-        super::keys::encode_reserved(value, bytes, &mut self.admission).map_err(
-            |error| match error {
-                filament_canonical::Error::ReservationDenied { .. } => self.admission.denied(),
-                filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
-                    limit: ProbabilityDocumentLimit::Bytes,
-                    bound: limit.bound,
-                    actual: limit.required,
-                },
-                _ => ProbabilityDocumentError::MalformedMember("objective"),
+        super::keys::encode_reserved(value, bytes, &mut self.admission).map_err(|error| match error
+        {
+            filament_canonical::Error::ReservationDenied { .. } => self.admission.denied(),
+            filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::Bytes,
+                bound: limit.bound,
+                actual: limit.required,
             },
-        )
+            _ => ProbabilityDocumentError::MalformedMember("objective"),
+        })
     }
 }
 

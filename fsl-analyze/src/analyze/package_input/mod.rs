@@ -109,7 +109,9 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
         let ordinal = usize::try_from(occurrence.origin().ordinal())
             .map_err(|_| OperationContractFact::GeneratedRefinementOrdinal)?;
         if ordinal > step_mappings(&refinement).count() {
-            return Err(OperationContractFact::GeneratedRefinementOrdinalIsOutsideItsStepFamily.into());
+            return Err(
+                OperationContractFact::GeneratedRefinementOrdinalIsOutsideItsStepFamily.into(),
+            );
         }
         if facts.extents.get(ordinal).is_none() {
             return Err(OperationContractFact::GeneratedRefinementExtent.into());

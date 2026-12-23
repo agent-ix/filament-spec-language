@@ -1237,8 +1237,7 @@ mod mask_retention_tests {
         let limits = ExactProbLimits::default();
         let document = ProbabilityDocumentLimits::for_exact(&limits);
         let mut candidate = CandidateBudget::new(document, &item);
-        let grid =
-            kernel::derive_grid(&timed, claim, &limits, candidate.admission()).unwrap();
+        let grid = kernel::derive_grid(&timed, claim, &limits, candidate.admission()).unwrap();
         let instance = system
             .claim_bindings(&claim.over().unwrap().1, item.bounds(), item.storage())
             .unwrap()
@@ -1309,7 +1308,10 @@ mod mask_retention_tests {
         let bytes = count.checked_mul(std::mem::size_of::<T>()).unwrap();
         let before = item.storage().live();
         let buffer = scalar_buffer::<T>(count, candidate).unwrap();
-        assert_eq!(item.storage().live() - before, u64::try_from(bytes).unwrap());
+        assert_eq!(
+            item.storage().live() - before,
+            u64::try_from(bytes).unwrap()
+        );
         assert!(buffer.is_empty() && buffer.capacity() >= count);
     }
 
@@ -1369,7 +1371,9 @@ mod mask_retention_tests {
                     return;
                 }
                 let available = if case == 2 { bytes } else { 0 };
-                let _fill = storage.reserve(storage.bound() - storage.live() - available).unwrap();
+                let _fill = storage
+                    .reserve(storage.bound() - storage.live() - available)
+                    .unwrap();
                 let before = storage.live();
                 if case == 3 {
                     item.cancel().cancel(CancelCause::Deadline);
@@ -1378,7 +1382,8 @@ mod mask_retention_tests {
                 match (case, result) {
                     (2, Err(ProbabilityDocumentError::Stopped(record))) => {
                         assert_eq!(storage.live(), storage.bound());
-                        let parent_bytes = u64::try_from(std::mem::size_of::<Vec<usize>>()).unwrap();
+                        let parent_bytes =
+                            u64::try_from(std::mem::size_of::<Vec<usize>>()).unwrap();
                         let stopped = storage.reserve(parent_bytes).unwrap_err();
                         assert_eq!(record, item.stop_record(stopped).unwrap());
                     }
@@ -1408,7 +1413,8 @@ mod mask_retention_tests {
                 .unwrap()
                 .is_empty());
             assert_eq!(
-                item.storage().live(), before,
+                item.storage().live(),
+                before,
                 "an inactive original component neither maps a child nor allocates a parent row"
             );
         });

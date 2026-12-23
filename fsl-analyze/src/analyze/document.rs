@@ -5962,11 +5962,12 @@ fn with_settlement<'a, R>(
             source_read: Some(source_read),
             checkpoint,
         },
-        |emission, source_input, analyze| {
-            let mut execute_exec = &mut *exec;
+        Some(&mut *exec),
+        |emission, source_input, owner, analyze| {
+            let mut execute_exec = owner.expect("document settlement supplies its owner");
             let execution_cancel = cancel.clone();
             let execute = Box::new(move || {
-                let mut outcome = analyze()
+                let mut outcome = analyze(Some(&mut *execute_exec))
                     .map_err(|failure| analysis_failure(&*execute_exec, failure))?
                     .into_value();
                 let mut output_admission = outcome.output_admission.into_inner();

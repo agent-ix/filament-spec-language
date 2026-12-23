@@ -137,7 +137,9 @@ pub(super) fn answer(
             )))
         }
         Err(HybridEntryRefusal::NotRead(_)) => Err(unread_entry(entry, call.party, exec)),
-        Err(HybridEntryRefusal::Stopped(stop)) => Err(super::hybrid_item::stop_refusal(exec, *stop)),
+        Err(HybridEntryRefusal::Stopped(stop)) => {
+            Err(super::hybrid_item::stop_refusal(exec, *stop))
+        }
     }
 }
 
@@ -178,7 +180,10 @@ pub(super) fn compose(
     let mut context = HybridProcessPackageContext::new();
     context.support_feature(SUPPORTED_FEATURE);
     match packages {
-        ProcessPackages::Selected { claim, dependencies } => HybridProcessRequest::compose_selected(
+        ProcessPackages::Selected {
+            claim,
+            dependencies,
+        } => HybridProcessRequest::compose_selected(
             call.package,
             &mut context,
             call.deadline_ms,
@@ -194,7 +199,10 @@ pub(super) fn compose(
                 let package = context.read_dependency_package(&dependency.package)?;
                 context.insert_dependency_package(dependency.identity.as_str(), package)?;
             }
-            let stage = HybridProcessStage { manifest: call.manifest.to_vec(), dependencies };
+            let stage = HybridProcessStage {
+                manifest: call.manifest.to_vec(),
+                dependencies,
+            };
             HybridProcessRequest::compose(call.package, &context, call.deadline_ms, &[item], &stage)
         }
     }

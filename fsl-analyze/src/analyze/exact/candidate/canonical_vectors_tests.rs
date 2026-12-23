@@ -158,9 +158,8 @@ fn assert_fixed_outcome(
     let name = vector["name"].as_str().expect("fixture has a name");
     match &vector["expected"] {
         Value::String(bytes) => {
-            let key = actual.unwrap_or_else(|error| {
-                std::panic::panic_any((name.to_owned(), error))
-            });
+            let key =
+                actual.unwrap_or_else(|error| std::panic::panic_any((name.to_owned(), error)));
             assert_eq!(key.as_bytes(), bytes.as_bytes(), "{name}");
         }
         Value::Null => match actual {

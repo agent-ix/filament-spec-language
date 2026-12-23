@@ -172,7 +172,9 @@ fn run(
     let letters = match system.clause_letters(node, &exec) {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                stop,
+            )))
         }
         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
     };
@@ -285,9 +287,7 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
                     Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
                 }
                 ExtentFailureDisposition::Failed(code) => Refusal::Failed(code),
-                ExtentFailureDisposition::Stopped(stop) => {
-                    super::items::kernel_stop_refusal(stop)
-                }
+                ExtentFailureDisposition::Stopped(stop) => super::items::kernel_stop_refusal(stop),
             }
         }
         TimedSubjectRefusal::NoTimedModel { .. } | TimedSubjectRefusal::NotSimulated(_) => {

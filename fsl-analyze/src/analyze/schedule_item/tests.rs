@@ -36,9 +36,9 @@ fn subject() -> ScheduleSubject {
     };
     ScheduleSubject {
         task_set: TaskSet {
-            name: QualifiedName::new(vec![
-                fsl_replay_base::test_support::fixture_identifier("set"),
-            ])
+            name: QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier(
+                "set",
+            )])
             .unwrap(),
             tasks: vec![task],
         },
@@ -83,10 +83,8 @@ fn output_owner() -> OutputAdmission {
 
 fn with_storage<T>(bytes: u64, run: impl FnOnce(&fsl_eval::context::EvalContext<'_>) -> T) -> T {
     let cancel = Cancel::new();
-    let bounds = fsl_replay_spine::route::route_bounds(
-        crate::test_context::value_limits(),
-        &cancel,
-    );
+    let bounds =
+        fsl_replay_spine::route::route_bounds(crate::test_context::value_limits(), &cancel);
     let exec = fsl_replay_spine::route::route_ctx(
         &bounds,
         filament_eval::StorageLimits {
@@ -136,8 +134,8 @@ fn retaining_denial_returns_original_native_cause() {
     };
     let identity = lower(&cause) as *const ExactRational;
     with_storage(0, |exec| {
-        let Err((returned, stop)) = TerminalValue::Incomplete(cause)
-            .try_split_for_retention(exec.bounds(), exec.builder())
+        let Err((returned, stop)) =
+            TerminalValue::Incomplete(cause).try_split_for_retention(exec.bounds(), exec.builder())
         else {
             panic!("the configured builder bound must refuse retention")
         };
@@ -147,9 +145,7 @@ fn retaining_denial_returns_original_native_cause() {
         assert!(std::ptr::eq(lower(&returned), identity));
         assert!(matches!(
             stop,
-            filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::WorkspaceLimit { .. }
-            )
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. })
         ));
     });
 }
@@ -206,8 +202,14 @@ fn retaining_fixed_stops_stay_inline_without_storage() {
         let (terminal, retained) = TerminalValue::Incomplete(IncompleteCause::TimedOut)
             .try_split_for_retention(exec.bounds(), exec.builder())
             .unwrap_or_else(|error| std::panic::panic_any(error));
-        assert!(matches!(terminal, TerminalValue::Incomplete(IncompleteCause::TimedOut)));
-        assert!(matches!(retained, TerminalValue::Incomplete(IncompleteCause::TimedOut)));
+        assert!(matches!(
+            terminal,
+            TerminalValue::Incomplete(IncompleteCause::TimedOut)
+        ));
+        assert!(matches!(
+            retained,
+            TerminalValue::Incomplete(IncompleteCause::TimedOut)
+        ));
     });
 }
 
@@ -304,9 +306,9 @@ fn pair_tasks(second: i64) -> Vec<ClosedFormTask> {
 fn pair(second: i64) -> ScheduleSubject {
     ScheduleSubject {
         task_set: TaskSet {
-            name: QualifiedName::new(vec![
-                fsl_replay_base::test_support::fixture_identifier("Pair"),
-            ])
+            name: QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier(
+                "Pair",
+            )])
             .unwrap(),
             tasks: pair_tasks(second),
         },
@@ -316,10 +318,8 @@ fn pair(second: i64) -> ScheduleSubject {
 
 fn analysed(subject: &ScheduleSubject) -> ClosedFormOutcome {
     let cancel = Cancel::new();
-    let root = crate::analyze::AnalyzeLimits::published(
-        crate::analyze::DeadlineSupply::Unbounded,
-    )
-    .route_root(&cancel);
+    let root = crate::analyze::AnalyzeLimits::published(crate::analyze::DeadlineSupply::Unbounded)
+        .route_root(&cancel);
     let exec = root.exec();
     crate::schedulability::analyze(
         subject,
@@ -366,15 +366,12 @@ fn a_substituted_schedulable_outcome_does_not_settle_proved() {
     let package = pair_package();
     let root = crate::test_context::TestRoot::new();
     let exec = root.exec();
-    let schedule = match CheckedSchedule::from_checked(
-        &package,
-        &claim_key(&package, "PairFp"),
-        &exec,
-    ) {
-        Ok(Ok(schedule)) => schedule,
-        Ok(Err(refusal)) => panic!("the fixture claim admits: {refusal:?}"),
-        Err(stop) => std::panic::panic_any(stop),
-    };
+    let schedule =
+        match CheckedSchedule::from_checked(&package, &claim_key(&package, "PairFp"), &exec) {
+            Ok(Ok(schedule)) => schedule,
+            Ok(Err(refusal)) => panic!("the fixture claim admits: {refusal:?}"),
+            Err(stop) => std::panic::panic_any(stop),
+        };
     let outcome = analysed(&pair(3));
     assert!(matches!(outcome, ClosedFormOutcome::Schedulable(_)));
     let settlement = match schedule.settle(outcome, &exec) {
@@ -397,15 +394,12 @@ fn a_substituted_miss_does_not_settle_refuted() {
     let package = pair_package();
     let root = crate::test_context::TestRoot::new();
     let exec = root.exec();
-    let schedule = match CheckedSchedule::from_checked(
-        &package,
-        &claim_key(&package, "PairOk"),
-        &exec,
-    ) {
-        Ok(Ok(schedule)) => schedule,
-        Ok(Err(refusal)) => panic!("the fixture claim admits: {refusal:?}"),
-        Err(stop) => std::panic::panic_any(stop),
-    };
+    let schedule =
+        match CheckedSchedule::from_checked(&package, &claim_key(&package, "PairOk"), &exec) {
+            Ok(Ok(schedule)) => schedule,
+            Ok(Err(refusal)) => panic!("the fixture claim admits: {refusal:?}"),
+            Err(stop) => std::panic::panic_any(stop),
+        };
     let outcome = analysed(&pair(4));
     assert!(matches!(outcome, ClosedFormOutcome::Miss(_)));
     let settlement = match schedule.settle(outcome, &exec) {
@@ -472,7 +466,10 @@ fn closed_form_terminal_keeps_native_miss_and_binds_the_original_claim() {
     let root = crate::test_context::TestRoot::new();
     let exec = root.exec();
     let storage = exec.builder();
-    for (claim, subject, expected) in [(&ok, pair(3), Category::Success), (&miss, pair(4), Category::Violation)] {
+    for (claim, subject, expected) in [
+        (&ok, pair(3), Category::Success),
+        (&miss, pair(4), Category::Violation),
+    ] {
         let checked = match CheckedSchedule::from_checked(&package, claim, &exec) {
             Ok(Ok(schedule)) => schedule,
             Ok(Err(refusal)) => panic!("the fixture claim admits: {refusal:?}"),
@@ -483,11 +480,19 @@ fn closed_form_terminal_keeps_native_miss_and_binds_the_original_claim() {
             Err(stop) => std::panic::panic_any(stop),
         };
         let (record, outcome) = closed_form_terminal(
-            fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("en-7"),
-            claim, settlement, exec.bounds(), storage,
-        ).unwrap();
+            fsl_foundation::RequestIndex::new(0),
+            fsl_foundation::BackendId::new("en-7"),
+            claim,
+            settlement,
+            exec.bounds(),
+            storage,
+        )
+        .unwrap();
         assert_eq!(record.value().category(), expected);
-        assert_eq!(matches!(outcome, ClosedFormOutcome::Miss(_)), expected == Category::Violation);
+        assert_eq!(
+            matches!(outcome, ClosedFormOutcome::Miss(_)),
+            expected == Category::Violation
+        );
     }
     let checked = match CheckedSchedule::from_checked(&package, &miss, &exec) {
         Ok(Ok(schedule)) => schedule,
@@ -499,9 +504,14 @@ fn closed_form_terminal_keeps_native_miss_and_binds_the_original_claim() {
         Err(stop) => std::panic::panic_any(stop),
     };
     let error = closed_form_terminal(
-        fsl_foundation::RequestIndex::new(0), fsl_foundation::BackendId::new("en-7"),
-        &ok, settlement, exec.bounds(), storage,
-    ).unwrap_err();
+        fsl_foundation::RequestIndex::new(0),
+        fsl_foundation::BackendId::new("en-7"),
+        &ok,
+        settlement,
+        exec.bounds(),
+        storage,
+    )
+    .unwrap_err();
     let ClosedFormTerminalRefusal::ForeignClaim(original) = error else {
         panic!("a foreign checked occurrence refuses before retention");
     };
