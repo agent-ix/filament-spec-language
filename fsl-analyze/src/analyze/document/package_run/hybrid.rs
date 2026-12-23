@@ -221,7 +221,7 @@ pub(super) fn item<'a>(
 ) -> Result<AnalyzeItem<'a>, PackageRunError> {
     let item = &negotiated.item;
     let Some(ItemForm::Hybrid(form)) = &item.form else {
-        return Err(AnalyzeDocumentError::FaultAt(file!(), line!()).into());
+        return Err(AnalyzeDocumentError::Fault.into());
     };
     let mut built = hybrid_item::package_item(
         selected,

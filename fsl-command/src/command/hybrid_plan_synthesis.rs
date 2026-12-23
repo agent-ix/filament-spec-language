@@ -137,7 +137,7 @@ fn settle_generated_claim(
     .map_err(|_| {
         super::poll_cancel(settle.cancel)
             .err()
-            .unwrap_or_else(|| super::RunCause::analyze_fault(file!(), line!()))
+            .unwrap_or(super::RunCause::AnalyzeFault)
     })?;
     if deadline_ms.is_some_and(|limit| deadline_reached(limit, started.elapsed())) {
         return Ok(None);
@@ -153,7 +153,7 @@ fn settle_generated_claim(
     .map_err(|failure| match failure {
         adapter::HybridCandidateAdmissionFailure::Stopped(stop) => super::RunCause::NativeStop(stop),
         adapter::HybridCandidateAdmissionFailure::Admission
-        | adapter::HybridCandidateAdmissionFailure::Evidence => super::RunCause::analyze_fault(file!(), line!()),
+        | adapter::HybridCandidateAdmissionFailure::Evidence => super::RunCause::AnalyzeFault,
     })?;
     if deadline_ms.is_some_and(|limit| deadline_reached(limit, started.elapsed())) {
         return Ok(None);
@@ -441,7 +441,7 @@ fn provider_validates_final_mode_candidate(
     .map_err(|_| {
         super::poll_cancel(settle.cancel)
             .err()
-            .unwrap_or_else(|| super::RunCause::analyze_fault(file!(), line!()))
+            .unwrap_or(super::RunCause::AnalyzeFault)
     })?;
     adapter::validate_final_mode_candidate(adapter::ValidateFinalModeCandidateRequest {
         graph: compiled.checked.package().checker_record(),
@@ -458,7 +458,7 @@ fn provider_validates_final_mode_candidate(
         remaining_deadline_ms: remaining_deadline_ms(deadline_ms, started.elapsed()),
     })
     .map_err(|failure| match failure {
-        adapter::HybridCandidateValidationFailure::Admission => super::RunCause::analyze_fault(file!(), line!()),
+        adapter::HybridCandidateValidationFailure::Admission => super::RunCause::AnalyzeFault,
         adapter::HybridCandidateValidationFailure::InvalidTrace { code, pointer } => {
             super::RunCause::SynthesisRequest {
                 last_stage: None,
@@ -663,7 +663,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
     let model = synthesis.model_form();
     let checked_graph = compiled.checked.package().checker_record();
     let Some(checked_model) = checked_graph.hybrid_models().get(synthesis.model().get()) else {
-        return Err(super::RunCause::analyze_fault(file!(), line!()));
+        return Err(super::RunCause::AnalyzeFault);
     };
     let grid = request
         .dwell_grid
@@ -762,7 +762,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_ , '_>) -> super::Result<super::R
             counts,
         } => {
             let Some(initial) = initial else {
-                return Err(super::RunCause::analyze_fault(file!(), line!()));
+                return Err(super::RunCause::AnalyzeFault);
             };
             return proved_result(PlanResultInput {
                 package,

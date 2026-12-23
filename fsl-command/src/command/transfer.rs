@@ -251,7 +251,7 @@ impl Transfer<'_, '_> {
                             fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
                                 super::ctx_stop(self.ctx, stop)
                             }
-                            fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::analyze_fault(file!(), line!()),
+                            fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
                             fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {
                                 let message = source.to_string();
@@ -274,7 +274,7 @@ impl Transfer<'_, '_> {
                         super::ctx_stop(self.ctx, stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
-                        RunCause::analyze_fault(file!(), line!())
+                        RunCause::AnalyzeFault
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::InvalidSelection(
                         reason,
@@ -292,7 +292,7 @@ impl Transfer<'_, '_> {
                         result: wire::refinement_transfer_result::PlannerResultValue::new(
                             transfer.result(),
                         )
-                        .map_err(|_| RunCause::analyze_fault(file!(), line!()))?,
+                        .map_err(|_| RunCause::AnalyzeFault)?,
                     })
                 },
             )

@@ -75,11 +75,6 @@ pub(super) fn plan_predicate_catalog(
 }
 
 impl RunCause {
-    pub(super) fn analyze_fault(file: &'static str, line: u32) -> Self {
-        eprintln!("TEMPDBG analyze fault at {file}:{line}");
-        Self::AnalyzeFault
-    }
-
     #[implements("FR-1012-AC-19")]
     pub(super) fn plan_timed_predicate_catalog(
         &self,

@@ -1174,7 +1174,7 @@ fn value_invariant_items(
             Err(super::settle::read_refusal_cause(&refusal, route_ctx))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::PackageName) => {
-            Err(RunCause::analyze_fault(file!(), line!()))
+            Err(RunCause::AnalyzeFault)
         }
     }
 }

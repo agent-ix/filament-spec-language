@@ -101,7 +101,7 @@ pub(super) fn value_call_items(
     let storage = route_ctx.builder();
     let owner = view
         .value_function(function)
-        .ok_or_else(|| RunCause::analyze_fault(file!(), line!()))?
+        .ok_or(RunCause::AnalyzeFault)?
         .node;
     let owner = &owner;
     let mut items = Vec::new();
@@ -111,7 +111,7 @@ pub(super) fn value_call_items(
         let row = view
             .requirement_items()
             .get(position)
-            .ok_or_else(|| RunCause::analyze_fault(file!(), line!()))?;
+            .ok_or(RunCause::AnalyzeFault)?;
         if row.kind != filament_contract_model::CapabilityKind::ValueValidity {
             return Err(unsupported_requirement_kind_cause());
         }
@@ -132,7 +132,7 @@ pub(super) fn value_call_items(
             )
             .map_err(|stop| super::ctx_stop(route_ctx, stop))?,
         );
-        let wire = fsl_replay::claim_locus_wire(&claim).map_err(|_| RunCause::analyze_fault(file!(), line!()))?;
+        let wire = fsl_replay::claim_locus_wire(&claim).map_err(|_| RunCause::AnalyzeFault)?;
         let named = requirements.named_for(&wire);
         items.push(call_item(
             claim,
@@ -360,7 +360,7 @@ fn settle_admitted_call(
         fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
             super::ctx_stop(&route_ctx, stop)
         }
-        fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => RunCause::analyze_fault(file!(), line!()),
+        fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => RunCause::AnalyzeFault,
     })?;
     let ValueCallItems { items, selections } = value_call_items(
         read,
@@ -413,7 +413,7 @@ pub(super) fn supply_cause(refusal: fsl_package::SourceSupplyRefusal) -> RunCaus
         fsl_package::SourceSupplyRefusal::Native(failure) => super::analyze::dependency_join_cause(
             fsl_package_base::DependencyJoinRefusal::Native(failure),
         ),
-        fsl_package::SourceSupplyRefusal::Incomplete(_) => RunCause::analyze_fault(file!(), line!()),
+        fsl_package::SourceSupplyRefusal::Incomplete(_) => RunCause::AnalyzeFault,
     }
 }
 
@@ -434,7 +434,7 @@ pub(super) fn read_refusal_cause(
                 typed,
             ))),
         },
-        None => RunCause::analyze_fault(file!(), line!()),
+        None => RunCause::AnalyzeFault,
     }
 }
 
@@ -512,7 +512,7 @@ fn settle_source_call(
     for descriptor in settle.engines.registrations() {
         registry
             .register(descriptor.clone())
-            .map_err(|_| RunCause::analyze_fault(file!(), line!()))?;
+            .map_err(|_| RunCause::AnalyzeFault)?;
     }
     let resolved = resolve_call_items(package, members.function(), &items, &registry, ctx);
     let mut provision =
@@ -558,7 +558,7 @@ fn source_call_items(
         .iter()
         .map(|member| fsl_replay::claim_locus_wire(member.occurrence()))
         .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|_| RunCause::analyze_fault(file!(), line!()))?;
+        .map_err(|_| RunCause::AnalyzeFault)?;
     refuse_unknown_claims(&claims, selection, original)?;
     Ok(members
         .members()

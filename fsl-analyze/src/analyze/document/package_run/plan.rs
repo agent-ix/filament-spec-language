@@ -122,7 +122,7 @@ pub(crate) fn settle_plan_step(
         }
         Resolution::Settled(ResolvedItem::Settled { record, .. }) => return Ok(Some(*record)),
         Resolution::Settled(ResolvedItem::SettledClaim { record, .. }) => return Ok(Some(*record)),
-        Resolution::Settled(_) => return Err(AnalyzeDocumentError::FaultAt(file!(), line!()).into()),
+        Resolution::Settled(_) => return Err(AnalyzeDocumentError::Fault.into()),
     };
     if capability_wire(resolved.item.kind) != node.method.kind
         || !capability_applies_to_declaration(resolved.item.kind, family)
@@ -220,7 +220,7 @@ pub(crate) fn settle_plan_step(
         .into_iter()
         .next()
         .map(Some)
-        .ok_or_else(|| AnalyzeDocumentError::FaultAt(file!(), line!()).into())
+        .ok_or_else(|| AnalyzeDocumentError::Fault.into())
 }
 
 impl Route<'_> {
@@ -262,7 +262,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             .nodes
             .iter()
             .find(|node| node.node_id == *declaration)
-            .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+            .ok_or(AnalyzeDocumentError::Fault)?;
         let ordinal = claim.origin().ordinal();
         let function_name = callable
             .and_then(|callable| callable.declaration.as_ref())

@@ -146,7 +146,7 @@ impl NativeMembers {
 ///
 /// # Errors
 ///
-/// [`AnalyzeDocumentError::FaultAt(file!(), line!())`] when a composition's record is missing or
+/// [`AnalyzeDocumentError::Fault`] when a composition's record is missing or
 /// the planner refuses its own declaration.
 #[implements("FR-1044-AC-2", "FR-1044-AC-9", "FR-1044-AC-19", "FSpec-FR-489-AC-15")]
 pub(super) fn settle_natives(
@@ -169,7 +169,7 @@ pub(super) fn settle_natives(
         let mut positions = BTreeMap::new();
         for guarantee in &plan.premises {
             let slot =
-                usize::try_from(guarantee.premise).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+                usize::try_from(guarantee.premise).map_err(|_| AnalyzeDocumentError::Fault)?;
             let Some(position) = position_of(records, guarantee.item) else {
                 continue;
             };
@@ -188,7 +188,7 @@ pub(super) fn settle_natives(
                 slot,
                 NativePremise {
                     request_index: u64::try_from(guarantee.item.get())
-                        .map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?,
+                        .map_err(|_| AnalyzeDocumentError::Fault)?,
                     record,
                     bounds,
                     counterexamples: counterexample_entry(counterexamples, guarantee.item),
@@ -207,9 +207,9 @@ pub(super) fn settle_natives(
         };
         let (result, returned) =
             settle_native(plan.declaration.clone(), premises, run, plan.policy)
-                .map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+                .map_err(|_| AnalyzeDocumentError::Fault)?;
         for (slot, record) in returned {
-            let position = positions.get(&slot).ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+            let position = positions.get(&slot).ok_or(AnalyzeDocumentError::Fault)?;
             records[*position] = record;
         }
         let answer = scope_answered(result.value, result.cause.as_deref())
@@ -228,7 +228,7 @@ pub(super) fn settle_natives(
                     deciding,
                     counterexamples,
                     echoes,
-                    subject.ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?,
+                    subject.ok_or(AnalyzeDocumentError::Fault)?,
                     exec,
                     output,
                     plan,
@@ -236,7 +236,7 @@ pub(super) fn settle_natives(
                 )?
             }
         };
-        let position = position_of(records, *index).ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+        let position = position_of(records, *index).ok_or(AnalyzeDocumentError::Fault)?;
         records[position] = record;
         written.insert(*index, members);
     }
@@ -250,7 +250,7 @@ pub(super) fn settle_natives(
 ///
 /// # Errors
 ///
-/// [`AnalyzeDocumentError::FaultAt(file!(), line!())`] when a certificate has no canonical form.
+/// [`AnalyzeDocumentError::Fault`] when a certificate has no canonical form.
 #[implements("FR-1044-AC-18")]
 pub(super) fn bind_certificates(
     items: &mut [Value],
@@ -266,7 +266,7 @@ pub(super) fn bind_certificates(
             continue;
         };
         let digest = fsl_replay::planner::canonical_digest(certificate)
-            .map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+            .map_err(|_| AnalyzeDocumentError::Fault)?;
         digests.insert(index, digest);
     }
     for item in items.iter_mut() {
@@ -414,9 +414,9 @@ fn native_record(
         cause: Map::new(),
         settlement: Some(result.value.basis()),
     };
-    let claim = plan.claim.as_ref().ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+    let claim = plan.claim.as_ref().ok_or(AnalyzeDocumentError::Fault)?;
     if result.mismatch.is_some() {
-        let exec = exec.ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+        let exec = exec.ok_or(AnalyzeDocumentError::Fault)?;
         use fsl_replay::settle::mismatch::{
             settle_package_declared_mismatch, settle_source_declared_mismatch,
             MismatchSettlementRefusal,
@@ -443,7 +443,7 @@ fn native_record(
         let (record, mismatch) = match issued {
             Ok(issued) => issued,
             Err(MismatchSettlementRefusal::Selection | MismatchSettlementRefusal::Witness) => {
-                return Err(AnalyzeDocumentError::FaultAt(file!(), line!()))
+                return Err(AnalyzeDocumentError::Fault)
             }
             Err(MismatchSettlementRefusal::Retention { original, failure }) => {
                 return Err(super::super::AnalyzeRefusal::InterfaceMismatchRetention {
@@ -479,7 +479,7 @@ fn native_record(
         });
         return Ok((record, members));
     }
-    let wire = result.to_wire().map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+    let wire = result.to_wire().map_err(|_| AnalyzeDocumentError::Fault)?;
     for member in ["discharge", "conditional_on"] {
         if let Some(value) = wire.get(member) {
             let mut value = value.clone();
@@ -493,7 +493,7 @@ fn native_record(
     let record = match result.value {
         PlannerValue::Proved => {
             members.without_basis = true;
-            let certification = result.certification.ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+            let certification = result.certification.ok_or(AnalyzeDocumentError::Fault)?;
             TerminalRecord::proved_by_provider(index, backend, certification)
         }
         PlannerValue::Refuted => {
@@ -504,18 +504,18 @@ fn native_record(
                 .and_then(Value::as_u64)
                 .and_then(|at| usize::try_from(at).ok())
                 .map(RequestIndex::new)
-                .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+                .ok_or(AnalyzeDocumentError::Fault)?;
             let row = records
                 .iter()
                 .find(|record| record.request_index() == selected)
-                .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+                .ok_or(AnalyzeDocumentError::Fault)?;
             let slot = plan
                 .premises
                 .iter()
                 .find(|premise| premise.item == selected)
                 .and_then(|premise| usize::try_from(premise.premise).ok())
-                .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
-            let exec = exec.ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            let exec = exec.ok_or(AnalyzeDocumentError::Fault)?;
             let (record, premise) = match subject.0 {
                 fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
                     package,
@@ -586,13 +586,13 @@ fn native_record(
             let found = counterexamples
                 .iter()
                 .find(|found| found.request_index == premise)
-                .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+                .ok_or(AnalyzeDocumentError::Fault)?;
             let Counterexample::Temporal {
                 counterexample,
                 over,
             } = &found.counterexample
             else {
-                return Err(AnalyzeDocumentError::FaultAt(file!(), line!()));
+                return Err(AnalyzeDocumentError::Fault);
             };
             let copy = ItemCounterexample {
                 request_index: index,
@@ -629,14 +629,14 @@ fn native_record(
                 Some(PlannerCause::Inconclusive(cause)) => copy_inconclusive(cause),
                 _ => None,
             }
-            .ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+            .ok_or(AnalyzeDocumentError::Fault)?;
             TerminalRecord::inconclusive(index, backend, cause)
         }
         PlannerValue::Unsupported | PlannerValue::Incomplete => kept_cause(
             index,
             backend,
             deciding,
-            exec.ok_or(AnalyzeDocumentError::FaultAt(file!(), line!()))?,
+            exec.ok_or(AnalyzeDocumentError::Fault)?,
         )?,
     };
     Ok((record, members))
@@ -735,7 +735,7 @@ fn kept_cause(
 ///
 /// # Errors
 ///
-/// [`AnalyzeDocumentError::FaultAt(file!(), line!())`] when `request` is not a JSON document.
+/// [`AnalyzeDocumentError::Fault`] when `request` is not a JSON document.
 #[implements("FR-1044-AC-18")]
 pub(super) fn bind_run_digest(
     items: &mut [Value],
@@ -753,9 +753,9 @@ pub(super) fn bind_run_digest(
         return Ok(());
     }
     let document: Value =
-        serde_json::from_slice(request).map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+        serde_json::from_slice(request).map_err(|_| AnalyzeDocumentError::Fault)?;
     let digest = fsl_replay::planner::canonical_digest(&document)
-        .map_err(|_| AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
     for item in items.iter_mut().filter(|item| native(item)) {
         item["discharge"]["run"] = json!({"digest": digest});
     }
@@ -769,7 +769,7 @@ impl super::SettledRun {
     ///
     /// # Errors
     ///
-    /// [`AnalyzeDocumentError::FaultAt(file!(), line!())`] when `request` is not a JSON document.
+    /// [`AnalyzeDocumentError::Fault`] when `request` is not a JSON document.
     #[implements("FR-1044-AC-18")]
     pub fn bind_run(&mut self, request: &[u8]) -> Result<(), AnalyzeDocumentError> {
         bind_run_digest(&mut self.items, request)?;

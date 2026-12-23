@@ -26,7 +26,7 @@ pub(super) fn normalize(
     fsl_analyze::analyze::document::AnalyzeDocumentError,
 > {
     let bytes = crate::outcome_format::settled_run_bytes(&run)
-        .map_err(|_| fsl_analyze::analyze::document::AnalyzeDocumentError::FaultAt(file!(), line!()))?;
+        .map_err(|_| fsl_analyze::analyze::document::AnalyzeDocumentError::Fault)?;
     run.document = run
         .read_outcome(&bytes)
         .map_err(outcome_read_error)?

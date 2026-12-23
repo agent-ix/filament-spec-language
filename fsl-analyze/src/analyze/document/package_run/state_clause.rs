@@ -77,10 +77,10 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         let claim = if record.invariant {
             let input = self
                 .input
-                .ok_or(PackageRunError::from(AnalyzeDocumentError::FaultAt(file!(), line!())))?;
+                .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
             let key = self
                 .node_key(declaration)?
-                .ok_or(PackageRunError::from(AnalyzeDocumentError::FaultAt(file!(), line!())))?;
+                .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
             let wanted = self.occurrence_key(key, "claim", ordinal)?;
             let Some(clause) = input.state_clause(wanted.node(), wanted.origin()) else {
                 return Err(pending_requirement_record());
@@ -91,7 +91,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             // row still supplies the exact claim node and occurrence.
             let key = self
                 .node_key(&row.claim)?
-                .ok_or(PackageRunError::from(AnalyzeDocumentError::FaultAt(file!(), line!())))?;
+                .ok_or(PackageRunError::from(AnalyzeDocumentError::Fault))?;
             self.occurrence_key(key, "claim", ordinal)?
         };
         let extent = ExtentClassification::of(&extent);

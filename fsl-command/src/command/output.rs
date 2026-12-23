@@ -1576,7 +1576,7 @@ pub(super) fn cancelled_run_publication(
     let entries = document["requirements"]
         .as_array()
         .cloned()
-        .ok_or_else(|| RunCause::analyze_fault(file!(), line!()))?;
+        .ok_or(RunCause::AnalyzeFault)?;
     let registry = document["registry"].clone();
     let exit_code = Category::most_severe(
         std::iter::once(Category::Incomplete.exit_code()).chain(
