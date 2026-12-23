@@ -388,7 +388,7 @@ pub(super) fn model_input_error(
                 RunCause::NativeStop(stop)
             }
         },
-        _ => RunCause::AnalyzeFault,
+        _ => RunCause::analyze_fault(file!(), line!()),
     }
 }
 

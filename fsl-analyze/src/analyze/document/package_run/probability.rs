@@ -22,7 +22,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         ordinal: u64,
         selection: &ItemSelection,
     ) -> Result<Resolution<()>, PackageRunError> {
-        let fault = || PackageRunError::from(super::AnalyzeDocumentError::Fault);
+        let fault = || PackageRunError::from(super::AnalyzeDocumentError::FaultAt(file!(), line!()));
         let input = self.input.ok_or_else(fault)?;
         let node = input
             .prepare_node_key(
