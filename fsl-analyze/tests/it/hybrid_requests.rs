@@ -3368,6 +3368,84 @@ fn registered_reference_plan_answers_require_whole_dwell_and_initial_scope() {
     );
 }
 
+/// A one-step plan over `Tank`, whose dwell is bounded by the clock `t <=
+/// horizon`. `h' = rate` is declared before `t' = 1`, so the dwell horizon
+/// derivation meets the variable without a bound first.
+fn dwell_scope_request(
+    name: &str,
+    initial: &str,
+    rate: &str,
+    guard: &str,
+    horizon: u32,
+) -> (Workspace, std::path::PathBuf) {
+    let workspace = Workspace::new(&format!("hybrid-plan-scope-{name}"));
+    let source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile p = \"filament.temporal.infinite-trace/v1\";\n\
+         hybrid Tank using p {{\n\
+           initial {{ mode Fill when {{ {initial} and t = 0 }}; }}\n\
+           mode Fill invariant {{ h <= 10 and t <= {horizon} }}\n\
+             flow {{ h' = {rate}; t' = 1; }}\n\
+             transition to Drain when {{ {guard} }} reset {{ h = h and t = t }};\n\
+           mode Drain invariant {{ h >= 0 }} flow {{ h' = 0; t' = 0; }}\n\
+         }}\n\
+         type Lengths = Int[1, 1];\n\
+         synthesis Reach using p grammar Tank domain Lengths\n\
+           satisfies {{ Reach.final.mode = Tank::Mode::Drain }};\n"
+    );
+    workspace.write("unit.native", source.as_bytes());
+    let request = workspace.write(
+        "request.json",
+        json!({"format": "native-run/1", "request": {
+            "models": [],
+            "program": {"source": {"file": "unit.native", "authority": "test",
+                "identity": format!("hybrid-plan-scope-{name}"),
+                "document": "HybridPlan", "formal_revision": 1}},
+            "synthesis": {"declaration": "Reach", "limits": {"max_states": 16}, "dwell_grid": {
+                "type": "rational", "numerator": "1", "denominator": "1"}}
+        }})
+        .to_string()
+        .as_bytes(),
+    );
+    (workspace, request)
+}
+
+/// FR-1021-AC-4: the request deadline elapsing mid-search settles the plan
+/// incomplete with the deadline cause, exit 22, and no schedule or
+/// certificate. The interval-initial candidate takes far longer than the
+/// deadline in any profile.
+#[test]
+#[trace("FR-1021-AC-4")]
+fn a_hybrid_plan_past_its_request_deadline_settles_incomplete_with_that_cause() {
+    let (_workspace, request) = dwell_scope_request(
+        "request-deadline",
+        "h >= 0 and h <= 1",
+        "1",
+        "h = 1",
+        2,
+    );
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
+        providers: vec![Engine::hybrid_reference().expect("the reference provider registers")],
+        cancel: Some(&filament_exact::Cancel::new()),
+        limits: fsl_command::command::RunLimits {
+            deadline_ms: Some(8_000),
+            ..fsl_command::command::RunLimits::default()
+        },
+        ..fsl_command::command::RunRequest::new(&request, &mut crate::analyze_cli_support::Fr290)
+    })
+    .expect("an elapsed request deadline is an incomplete plan outcome");
+    let outcome: Value = serde_json::from_str(&result.value.to_string()).unwrap();
+    assert_eq!(result.exit_code, 22, "{outcome}");
+    assert_eq!(outcome["synthesis"]["status"], "incomplete", "{outcome}");
+    assert_eq!(
+        outcome["synthesis"]["cause"],
+        json!({"type": "cancelled", "source": "deadline"}),
+        "{outcome}"
+    );
+    assert!(outcome["synthesis"]["plan"].is_null(), "{outcome}");
+    assert!(outcome["synthesis"]["certificate"].is_null(), "{outcome}");
+}
+
 /// Far longer than the dwell-bounded cases need: a search that reaches it was
 /// not bounded by its dwell horizon.
 const DWELL_HORIZON_DEADLINE_MS: u64 = 120_000;
@@ -3386,36 +3464,8 @@ fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
             true,
         ),
     ] {
-        let workspace = Workspace::new(&format!("hybrid-plan-scope-{name}"));
         let horizon = if name == "interval-initial" { 0 } else { 1 };
-        let source = format!(
-            "language \"ix:native\" edition \"1-draft\";\n\
-             profile p = \"filament.temporal.infinite-trace/v1\";\n\
-             hybrid Tank using p {{\n\
-               initial {{ mode Fill when {{ {initial} and t = 0 }}; }}\n\
-               mode Fill invariant {{ h <= 10 and t <= {horizon} }}\n\
-                 flow {{ t' = 1; h' = {rate}; }}\n\
-                 transition to Drain when {{ {guard} }} reset {{ h = h and t = t }};\n\
-               mode Drain invariant {{ h >= 0 }} flow {{ h' = 0; t' = 0; }}\n\
-             }}\n\
-             type Lengths = Int[1, 1];\n\
-             synthesis Reach using p grammar Tank domain Lengths\n\
-               satisfies {{ Reach.final.mode = Tank::Mode::Drain }};\n"
-        );
-        workspace.write("unit.native", source.as_bytes());
-        let request = workspace.write(
-            "request.json",
-            json!({"format": "native-run/1", "request": {
-                "models": [],
-                "program": {"source": {"file": "unit.native", "authority": "test",
-                    "identity": format!("hybrid-plan-scope-{name}"),
-                    "document": "HybridPlan", "formal_revision": 1}},
-                "synthesis": {"declaration": "Reach", "limits": {"max_states": 16}, "dwell_grid": {
-                    "type": "rational", "numerator": "1", "denominator": "1"}}
-            }})
-            .to_string()
-            .as_bytes(),
-        );
+        let (_workspace, request) = dwell_scope_request(name, initial, rate, guard, horizon);
         let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
             providers: vec![Engine::hybrid_reference().expect("the reference provider registers")],
             cancel: Some(&filament_exact::Cancel::new()),

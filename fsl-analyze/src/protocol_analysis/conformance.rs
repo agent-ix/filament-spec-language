@@ -2639,7 +2639,7 @@ fn clone_protocol_subjects<'a>(
 
 /// An instance runs on what is left of the item's shared budget, but a stop
 /// reports the limit as the item configured it (FR-126 `ReachedLimit`).
-#[implements("FR-126-AC-33")]
+#[implements("FR-126-AC-26")]
 fn report_configured_limit(
     mut outcome: fsl_replay::ModelCheckOutcome<ProtocolTransition>,
     configured: fsl_replay::ModelCheckLimits,
