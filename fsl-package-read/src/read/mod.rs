@@ -783,6 +783,7 @@ pub fn read_checked_package_v2_at(
                 }
                 Err(stop) => return Err(stopped_stage_failure(stop)),
             };
+            drop(graph);
             let candidate = LibraryPackage {
                 library: identity,
                 imports: Vec::new(),

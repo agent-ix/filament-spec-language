@@ -982,6 +982,7 @@ enum CheckCandidateStop {
 /// one, on `candidate` through `checker` and compare with what the search
 /// found. A limit stopping the checker is the only `Err`: an undefined or
 /// failing checker evaluation is a disagreement with the search's defined one.
+#[implements("FR-1039-AC-2")]
 fn check_candidate(
     checker: &mut impl CandidateEvaluator,
     candidate: &ExactValue,

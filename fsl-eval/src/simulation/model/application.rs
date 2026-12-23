@@ -27,7 +27,7 @@ use super::walk::{
 };
 use super::{contracts, frames, Application, ModelFinding, ModelSimState, ModelSystem, BROKEN};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 
 /// The operation an attempt applies (FR-114): the type that declares it, its
 /// name, and the type of the attempt's receiver.
@@ -1062,7 +1062,18 @@ type AppliedByObservation = BTreeMap<(Vec<u8>, String), BTreeMap<AppliedAt, (App
 pub(crate) struct AppliedMemo {
     applied: Mutex<AppliedByObservation>,
     observations: Mutex<ObservationsByIdentity>,
+    bounded: Mutex<BoundedExpansions>,
 }
+
+/// An expansion's observed state identity, omitted clause and whether it
+/// omits invariants.
+type BoundedAt = (Vec<u8>, String, Option<NodeKey>, bool);
+
+/// The expansions of one run that stopped at the candidate bound. The bound
+/// and the candidates charged toward it are the state's and the selection's
+/// alone, so expanding one again only rebuilds up to the bound to reach the
+/// same stop.
+type BoundedExpansions = BTreeMap<BoundedAt, ExpansionStop>;
 
 /// The synthesized observations of one run, by observed state identity.
 type ObservationsByIdentity = BTreeMap<(Vec<u8>, String), Arc<Observation>>;
@@ -1355,6 +1366,62 @@ impl<'a> ModelSystem<'a> {
     /// state's cuts and findings again.
     pub(crate) fn forget_applications(&self) {
         self.lock_applied().clear();
+        self.forget_bounded_expansions();
+    }
+
+    /// Forget every remembered candidate-bound stop. A stop holds only under
+    /// the settings it was reached with, so each run that changes them
+    /// forgets the earlier ones.
+    pub(super) fn forget_bounded_expansions(&self) {
+        self.lock_bounded().clear();
+    }
+
+    fn lock_bounded(&self) -> std::sync::MutexGuard<'_, BoundedExpansions> {
+        self.applied
+            .bounded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `expand`'s expansion of `state` under the selection, or the stop it
+    /// already reached at the candidate bound in this run. A diagnostic
+    /// budget charges each expansion, so such a run expands every time.
+    ///
+    /// # Errors
+    ///
+    /// The stop of `expand`, or of a cancelled or spent context.
+    #[implements("FR-752-AC-13")]
+    pub(super) fn remembering_bound<T>(
+        &self,
+        state: &ModelSimState,
+        omitted_clause: Option<&NodeKey>,
+        omit_invariants: bool,
+        ctx: &mut EvalContext<'_>,
+        expand: impl FnOnce(&mut EvalContext<'_>) -> Result<T, ExpansionStop>,
+    ) -> Result<T, ExpansionStop> {
+        if self.diagnostic_budget.is_some() {
+            return expand(ctx);
+        }
+        let at = || -> Option<BoundedAt> {
+            let (key, anchor) = self.observed(Cow::Borrowed(state)).identity?;
+            Some((key, anchor, omitted_clause.cloned(), omit_invariants))
+        };
+        // No state is keyed until some expansion of the run has stopped.
+        if !self.lock_bounded().is_empty() {
+            if let Some(stopped) = at().and_then(|at| self.lock_bounded().get(&at).cloned()) {
+                ctx.bounds().poll().map_err(ExpansionStop::from_stop)?;
+                return Err(stopped);
+            }
+        }
+        let expanded = expand(ctx);
+        if let Err(stop) = &expanded {
+            if stop.limit == Some(ExpansionLimit::MaxCandidates) {
+                if let Some(at) = at() {
+                    self.lock_bounded().insert(at, stop.clone());
+                }
+            }
+        }
+        expanded
     }
 
     /// The remembered application `at` of the observed state `identity`.

@@ -788,7 +788,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let bytes_states = bytes_system.initial_states(&bytes_exec).expect("the fixture native initial domain constructs");
         let bytes_state = &bytes_states[0];
         // Read the state's observation once so the letters hold it: the held
-        // storage then denies the capture's own consuming use, not the
+        // storage then denies the capture's own evaluator call, not the
         // observation that precedes it.
         bytes_letters
             .captures(&instance, bytes_state, &mut bytes_exec)

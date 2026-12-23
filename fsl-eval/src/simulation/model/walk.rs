@@ -1875,15 +1875,21 @@ pub(super) fn expand_state(
     enforcement: Option<&Enforcement<'_>>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
-    expand(
-        system,
-        state,
-        enforcement,
-        None,
-        ExpansionSelection::default(),
-        None,
-        ctx,
-    )
+    let run = |ctx: &mut EvalContext<'_>| {
+        expand(
+            system,
+            state,
+            enforcement,
+            None,
+            ExpansionSelection::default(),
+            None,
+            ctx,
+        )
+    };
+    match enforcement {
+        Some(_) => run(ctx),
+        None => system.remembering_bound(state, None, false, ctx, run),
+    }
 }
 
 /// Expand the existing model relation while retaining every satisfying result.
@@ -1914,18 +1920,20 @@ pub(super) fn expand_state_omitting_clause(
     clause: &filament_exact::NodeKey,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
-    expand(
-        system,
-        state,
-        None,
-        None,
-        ExpansionSelection {
-            omitted_clause: Some(clause),
-            ..ExpansionSelection::default()
-        },
-        None,
-        ctx,
-    )
+    system.remembering_bound(state, Some(clause), false, ctx, |ctx| {
+        expand(
+            system,
+            state,
+            None,
+            None,
+            ExpansionSelection {
+                omitted_clause: Some(clause),
+                ..ExpansionSelection::default()
+            },
+            None,
+            ctx,
+        )
+    })
 }
 
 /// A generated-state test view keeps predicate verdicts in its native oracle,
@@ -1937,19 +1945,21 @@ pub(super) fn expand_state_for_test(
     omitted_clause: Option<&filament_exact::NodeKey>,
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelExpansion, ExpansionStop> {
-    expand(
-        system,
-        state,
-        None,
-        None,
-        ExpansionSelection {
-            omitted_clause,
-            omit_invariants: true,
-            ..ExpansionSelection::default()
-        },
-        None,
-        ctx,
-    )
+    system.remembering_bound(state, omitted_clause, true, ctx, |ctx| {
+        expand(
+            system,
+            state,
+            None,
+            None,
+            ExpansionSelection {
+                omitted_clause,
+                omit_invariants: true,
+                ..ExpansionSelection::default()
+            },
+            None,
+            ctx,
+        )
+    })
 }
 
 /// [`expand_state`] with no footprint enforcement, also returning every
