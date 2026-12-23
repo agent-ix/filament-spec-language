@@ -382,45 +382,26 @@ fn register_history_retains_the_first_limit_and_cancellation_on_both_routes() {
     cancelled.cancel(CancelCause::Requested);
     let cancelled = FixtureContext::new().with_cancel(cancelled);
     let stopped = |safety| {
-        let SafetyOutcome::Stopped {
-            cause,
-            limit,
-            stats,
-        } = safety
+        let SafetyOutcome::Stopped { stop, stats } = safety
         else {
             panic!("the refinement stops: {safety:?}");
         };
-        (cause, limit, stats)
+        (stop, stats)
     };
     with_package_history(&world, |input, refinement| {
         for cancel in [&live, cancelled.bounds().cancel()] {
-            let (source_cause, source_limit, source_stats) =
+            let (source_stop, source_stats) =
                 stopped(run_over(&world, None, limits, cancel));
-            let (package_cause, package_limit, package_stats) =
+            let (package_stop, package_stats) =
                 stopped(run_over(&world, Some((input, refinement)), limits, cancel));
             if cancel.cause().is_some() {
-                assert!(matches!(
-                    source_cause,
-                    IncompleteCause::Cancelled {
-                        source: CancelCause::Requested
-                    }
-                ));
-                assert!(matches!(
-                    package_cause,
-                    IncompleteCause::Cancelled {
-                        source: CancelCause::Requested
-                    }
-                ));
-                assert_eq!(source_limit, None);
+                assert_eq!(source_stop.cause, fsl_foundation::stop_record::StopCause::Cancelled);
+                assert_eq!(package_stop, source_stop);
             } else {
-                assert!(matches!(source_cause, IncompleteCause::ResourceExhausted));
-                assert!(matches!(package_cause, IncompleteCause::ResourceExhausted));
-                assert_eq!(
-                    source_limit,
-                    Some(ModelCheckLimit::MaxTransitions.stop_record(1, None))
-                );
+                assert_eq!(source_stop.setting, Some(ModelCheckLimit::MaxTransitions.setting()));
+                assert_eq!(source_stop.bound, Some(1));
+                assert_eq!(package_stop, source_stop);
             }
-            assert_eq!(package_limit, source_limit);
             assert_eq!(package_stats, source_stats);
         }
     });

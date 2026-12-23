@@ -621,20 +621,18 @@ fn each_outcome_settles_its_row_of_the_map() {
             Truth::Unavailable
         )
     );
-    assert_eq!(stopped.limit_reached(), Some(reached));
+    assert!(matches!(stopped.value().incomplete_cause(), Some(IncompleteCause::Stopped { stop }) if stop == &reached));
     assert_eq!(stopped.value().category(), Category::Incomplete);
 
     for source in [CancelCause::Requested, CancelCause::Deadline] {
         let cancelled = settle(ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(source)),
             stats,
         });
         assert!(
-            matches!(cancelled.value().incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual }) if *actual == source)
+            matches!(cancelled.value().incomplete_cause(), Some(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::from(source))
         );
         assert_eq!(cancelled.execution(), Execution::ResourceIncomplete);
-        assert_eq!(cancelled.limit_reached(), None);
     }
 
     let used = [
@@ -673,7 +671,7 @@ fn a_candidate_stop_settles_naming_its_setting() {
         let record = settle(
             &case,
             ModelCheckOutcome::Stopped {
-                stop: reached,
+                stop: Box::new(reached),
                 stats: RunStats::default(),
             },
             &mut output_admission,
@@ -696,7 +694,6 @@ fn a_candidate_stop_settles_naming_its_setting() {
             )
         );
         assert_eq!(record.value().category(), Category::Incomplete);
-        assert_eq!(record.limit_reached(), Some(reached));
         assert_eq!(limit.as_str(), name);
         assert_eq!(limit.setting(), setting);
         assert!(setting != "max_candidates");

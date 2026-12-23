@@ -1142,7 +1142,7 @@ fn a_protocol_product_limit_stops_assumption_decision_incomplete() {
     .expect("the abstract protocol subject is admitted");
     assert!(
         matches!(
-            outcome.safety,
+            &outcome.safety,
             SafetyOutcome::Stopped { stop,
                 ..
             }
@@ -1475,7 +1475,7 @@ fn a_satisfied_ensure_does_not_change_the_assumption_relation() {
         )
         .expect("the abstract protocol subject is admitted");
         assert!(matches!(
-            outcome.safety,
+            &outcome.safety,
             SafetyOutcome::HoldsUncertified { .. }
         ));
         let systems = open_protocol_systems(

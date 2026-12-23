@@ -215,7 +215,7 @@ fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancel);
-    let SafetyOutcome::Stopped { cause, limit, .. } = run_with(
+    let SafetyOutcome::Stopped { stop } = run_with(
         &world,
         ModelCheckLimits::default(),
         None,
@@ -223,13 +223,7 @@ fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
     ) else {
         panic!("the run is cancelled");
     };
-    assert!(matches!(
-        cause,
-        IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        }
-    ));
-    assert_eq!(limit, None);
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::Cancelled);
 }
 
 /// FR-142-AC-7 (TC-547 step 7): the outcome and the counterexample are a

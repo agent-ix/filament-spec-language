@@ -387,10 +387,10 @@ fn stop_cause(
     match stop {
         RuleStop::Stopped(record) => record_cause(&record),
         RuleStop::Kernel(stop) => kernel_cause(stop, exec),
-        RuleStop::NativePolicy(PolicyStateError::Stopped(record))
-        | RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(
-            record,
-        )) => record_cause(&record),
+        RuleStop::NativePolicy(PolicyStateError::Stopped(record)) => record_cause(&record),
+        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(record)) => {
+            record_cause(&record)
+        }
         RuleStop::NativePolicy(PolicyStateError::Automaton(AutomatonError::StateLimit {
             limit,
         })) => {
@@ -513,10 +513,10 @@ fn checker_stop_cause(
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
             Failure::PackageInput(original) => PlanSearchError::PackageInput(original),
             Failure::PackagePolicy(original) => PlanSearchError::PackagePolicy(original),
-            Failure::NativePolicy(PolicyStateError::Stopped(record))
-            | Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(
-                record,
-            )) => {
+            Failure::NativePolicy(PolicyStateError::Stopped(record)) => {
+                return record_cause(&record);
+            }
+            Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(record)) => {
                 return record_cause(&record);
             }
             Failure::Temporal(refusal) => {

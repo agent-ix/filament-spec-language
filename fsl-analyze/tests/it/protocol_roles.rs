@@ -241,7 +241,7 @@ impl World {
         let root = TestRoot::new();
         let mut exec = root.exec();
         settle_protocol_check(
-            outcome,
+            &outcome,
             fsl_replay::ProtocolSettlementRequest {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(

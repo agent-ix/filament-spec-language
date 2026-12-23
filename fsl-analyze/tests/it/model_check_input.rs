@@ -2170,7 +2170,7 @@ fn deadlock_parity_with_terminal_variant(
     assert_eq!(source_check.method(), package_check.method());
     assert_eq!(source_check.depth(), package_check.depth());
     assert_eq!(source_check.limits(), package_check.limits());
-    assert_eq!(source_check.limit_reached(), package_check.limit_reached());
+    assert_eq!(source_check.value().incomplete_cause(), package_check.value().incomplete_cause());
     assert_eq!(
         source_check.counterexample(),
         package_check.counterexample()
