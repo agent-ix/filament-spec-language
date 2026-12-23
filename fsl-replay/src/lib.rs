@@ -1672,7 +1672,7 @@ pub use object_environment::{
 pub use object_reference_witness::{object_reference_witness, ObjectReferenceError};
 pub use request::decoder::{
     decode as decode_replay_request, decode_package_route as decode_replay_request_package_route,
-    to_wire as replay_request_to_wire, ReplayRequestWire,
+    decode_with_owner, to_wire as replay_request_to_wire, ReplayRequestWire,
 };
 pub use request::{
     ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,

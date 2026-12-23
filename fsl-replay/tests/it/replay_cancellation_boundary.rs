@@ -7,8 +7,8 @@ use std::sync::Arc;
 use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::stop_record::StopCause;
 use fsl_replay::{
-    replay, CallSiteUnit, CanonicalAssignment, DependencyInput, QualifiedName, ReplayLimits,
-    ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource, RequestClocks,
+    decode_with_owner, replay, CallSiteUnit, CanonicalAssignment, DependencyInput, QualifiedName,
+    ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource, RequestClocks,
     RequestTargetWire, SourceIdentity, StateEnvironment, WitnessValue,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
@@ -20,7 +20,7 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function p using v(x: Int[0, 9]): Boolean pure { x > 3 }\n";
 
 /// TC-757: a handle cancelled before the call denies replay before evaluation.
-#[trace("TC-757", "FR-100-AC-18")]
+#[trace("TC-757", "FR-100-AC-18", "FR-071-AC-7", "FR-255-AC-8")]
 #[test]
 fn replay_denies_a_pre_cancelled_request_before_evaluation() {
     let source = SourceIdentity::new("agent-ix", "test:replay-cancellation");
@@ -99,7 +99,12 @@ fn replay_denies_a_pre_cancelled_request_before_evaluation() {
             },
         );
         let refusal = replay(fsl_replay::ReplayJob::new(
-            fsl_replay::decode_replay_request(wire.fixture_copy(), ReplayLimits::default()),
+            decode_with_owner(
+                wire.fixture_copy(),
+                ReplayLimits::default(),
+                fixture.bounds(),
+                fixture.storage(),
+            ),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             ReplayLimits::default(),
             &mut ctx,
