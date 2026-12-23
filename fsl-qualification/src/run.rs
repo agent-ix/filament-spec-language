@@ -410,7 +410,7 @@ fn front_end(
             &checked,
         ))));
     }
-    let checked = match prepared.check(defaults, &Cancel::new()) {
+    let checked = match prepared.check(defaults, cancel) {
         Ok(checked) => checked.into_value(),
         Err(failure) => {
             return Ok(Report::Document(Box::new(OutcomeDocument::from_package(
@@ -422,7 +422,7 @@ fn front_end(
         FrontEndLimit::OutputBytes(bytes) => {
             PackageEmissionLimits::default().with_output_bytes(bytes)
         }
-        FrontEndLimit::OutputBytesOneBelowEmitted => one_below_emitted(&checked),
+        FrontEndLimit::OutputBytesOneBelowEmitted => one_below_emitted(&checked, cancel),
         FrontEndLimit::Default | FrontEndLimit::S3Nodes(_) => PackageEmissionLimits::default(),
     };
     let emitted = package(&checked, limits, cancel);
@@ -437,8 +437,8 @@ fn front_end(
 /// bounds (FR-255, FR-277-AC-1). When the unlimited emission or the read-back
 /// fails the limits stay at their defaults, so the case reports that failure.
 #[implements("FR-564-AC-2")]
-fn one_below_emitted(checked: &CheckedUnit) -> PackageEmissionLimits {
-    let Ok(emitted) = package(checked, PackageEmissionLimits::default(), &Cancel::new()) else {
+fn one_below_emitted(checked: &CheckedUnit, cancel: &Cancel) -> PackageEmissionLimits {
+    let Ok(emitted) = package(checked, PackageEmissionLimits::default(), cancel) else {
         return PackageEmissionLimits::default();
     };
     let emitted = emitted.into_value();
