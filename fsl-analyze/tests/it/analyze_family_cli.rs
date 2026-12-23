@@ -886,7 +886,7 @@ fn edf_qpa_default_demand_point_cap_settles_incomplete_through_analyze() {
     assert_eq!(run.exit, 22, "{}", run.document());
     assert_eq!(label(&item), "incomplete", "{item}");
     let cause = &item["record"]["cause"];
-    assert_eq!(cause["kind"], "stopped", "{item}");
+    assert_eq!(cause["kind"], "limit-reached", "{item}");
     assert_eq!(cause["limit"], "max_demand_points", "{item}");
     assert_eq!(cause["value"], 1_048_576, "{item}");
     assert_eq!(cause["setting"], "schedule.max_demand_points", "{item}");
@@ -1635,6 +1635,22 @@ fn native_spill_parity(
                 .flatten()
                 .all(|item| item["accounting"].get("spill_memory_ceiling_bytes").is_none()),
             "the in-memory run records no spill ceiling: {memory}"
+        );
+        // The first item is the claim's state search: the disk run ran it under
+        // the 1024-byte ceiling and its accounting says so; no item carries any
+        // other ceiling.
+        assert_eq!(
+            disk["items"][0]["accounting"]["spill_memory_ceiling_bytes"], 1024,
+            "the disk run's state search retains its spill ceiling: {disk}"
+        );
+        assert!(
+            disk["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item["accounting"].get("spill_memory_ceiling_bytes"))
+                .all(|ceiling| *ceiling == 1024),
+            "an item names the ceiling it ran under: {disk}"
         );
         assert_eq!(without_ceiling(&disk), without_ceiling(&memory));
         disk
