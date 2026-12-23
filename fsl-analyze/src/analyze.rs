@@ -1625,10 +1625,12 @@ impl RouteRoot {
     /// The execution context of the route, which nested work borrows.
     pub fn exec(&self) -> EvalContext<'_> {
         let mut storage = filament_eval::StorageLimits::default();
-        // Deep generated operation-contract types retain intermediate values
-        // while the iterative walk runs; allow headroom above the default
-        // builder budget for those nested inputs.
-        storage.builder_bytes = 40 * 1024 * 1024;
+        // The route builds under the published `storage.builder_bytes` bound:
+        // a bounded expansion reaches its candidate bound before the builder
+        // owner refuses.
+        if let Some(bound) = Setting::StorageBuilderBytes.default_bound() {
+            storage.builder_bytes = bound;
+        }
         fsl_replay_spine::route::route_ctx(&self.bounds, storage)
     }
 }
