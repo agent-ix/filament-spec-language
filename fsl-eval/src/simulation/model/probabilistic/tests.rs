@@ -2210,7 +2210,10 @@ fn a_hand_built_wire_package_with_a_negative_reward_is_refused_naming_its_argume
 #[trace("FR-277-AC-4")]
 #[test]
 fn contract_operation_preserves_a_raw_cancellation_stop() {
-    let source = world::refund();
+    // The unit check refuses the fixture's negative reward, which this test
+    // does not read.
+    let mut source = world::refund();
+    source.body = source.body.replace("n - 3", "n");
     let world = World::new(&source);
     let system = world.system();
     let (declaring, name, _) = system
