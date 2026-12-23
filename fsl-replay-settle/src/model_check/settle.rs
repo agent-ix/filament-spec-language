@@ -204,7 +204,7 @@ pub fn settle_global_conformance(
             Err(ReplayRefusal::Stopped(stop)) => {
                 outcome = ModelCheckOutcome::Stopped {
                     stats: outcome.stats(),
-                    cause: IncompleteCause::Stopped { stop },
+                    cause: replay_stop_cause(stop),
                     limit: None,
                 };
                 Certification::Certified
@@ -2397,9 +2397,19 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
     }
     Ok(match refusal {
         ReplayRefusal::Fault(_) => row_failed(),
-        ReplayRefusal::Stopped(stop) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
+        ReplayRefusal::Stopped(stop) => row_stopped_run(replay_stop_cause(stop), None),
         refusal => row_inconclusive(InconclusiveCause::from(&refusal)),
     })
+}
+
+/// The incomplete cause of a replay stop record: a cancellation or expired
+/// deadline keeps its source (FR-128-AC-20), any other record is the stop.
+#[implements("FR-128-AC-20")]
+fn replay_stop_cause(stop: Box<fsl_foundation::stop_record::StopRecord>) -> IncompleteCause {
+    match stop.cause.cancel_cause() {
+        Some(source) => IncompleteCause::Cancelled { source },
+        None => IncompleteCause::Stopped { stop },
+    }
 }
 
 fn row_replay_stop(stop: filament_exact::Stop) -> Result<Row, ModelCheckSettlementError> {

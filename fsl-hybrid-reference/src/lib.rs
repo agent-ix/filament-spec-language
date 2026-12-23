@@ -80,6 +80,7 @@ impl HybridProvider for ReferenceProvider {
         }
     }
 
+    #[implements("FR-1021-AC-5", "FR-1021-AC-6")]
     fn solve_plan(
         &self,
         request: &HybridPlanSolveRequest<'_>,
@@ -121,7 +122,7 @@ impl HybridProvider for ReferenceProvider {
                 transitions,
             }),
         };
-        if answer.check_exact_certificate(request).is_ok() {
+        if matches!(answer.check_exact_certificate(request), Ok(Ok(()))) {
             answer
         } else {
             HybridPlanAnswer::inconclusive()

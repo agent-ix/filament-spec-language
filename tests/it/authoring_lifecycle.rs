@@ -3,11 +3,9 @@
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::CatalogCoded;
 use filament_spec_language::complete::{
-    self, AuthoringDeclarationIdentity, AuthoringDocument, CheckedCompletion, CheckedSourceSpan,
-    CompletionAnswer, DocumentAnswer, DocumentBinding, DocumentFailure, DocumentPositionRequest,
+    self, AuthoringDocument, CheckedSourceSpan, DocumentAnswer, DocumentBinding, DocumentFailure, DocumentPositionRequest,
     DocumentRequest, DocumentResult, DocumentRevision, DocumentSnapshot, FormatResponse,
-    HyperBindingSlot, NavigationAnswer, PositionAnswer, PositionBinding, PositionProfile,
-    PositionResult, ResolvedDeclarationType, SourceEdit,
+    NavigationAnswer, PositionAnswer, PositionBinding, PositionResult, SourceEdit,
 };
 use fsl_cst::SyntaxLimits;
 use fsl_foundation::{
@@ -24,7 +22,11 @@ use fsl_replay::{CallerLimits, CompileRequest, CompileUnit, ReplayLimits, StageL
 use fsl_replay_base::limits::{default_value_limits, CallerLimitsExt};
 use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_base::test_support::prelude::*;
-use fsl_semantics::check::{builtin_boolean_type_key, builtin_integer_type_key};
+use fsl_semantics::check::{
+    builtin_boolean_type_key, builtin_integer_type_key, AuthoringDeclarationIdentity,
+    CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile,
+    ResolvedDeclarationType,
+};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 use std::sync::Arc;

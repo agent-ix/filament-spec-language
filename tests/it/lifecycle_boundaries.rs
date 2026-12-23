@@ -2,6 +2,8 @@
 //! Caller-owned bounds and cancellation on actual lifecycle operations.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::diagnostic::{LimitExceeded, LimitKind, Locus, RequestKind, StageFailure};
@@ -39,6 +41,17 @@ fn check(
     limits: SpineLimits,
     cancel: &Cancel,
 ) -> Result<CheckedUnit, FrontEndFailure> {
+    check_after_select(parsed, limits, cancel, || {})
+}
+
+/// `check`, calling `after_select` once model selection has finished and the
+/// check proper is about to begin.
+fn check_after_select(
+    parsed: &ParsedUnitSource,
+    limits: SpineLimits,
+    cancel: &Cancel,
+    after_select: impl FnOnce(),
+) -> Result<CheckedUnit, FrontEndFailure> {
     let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let models = spine::select(
@@ -49,6 +62,7 @@ fn check(
         fixture.storage(),
     )?
     .into_value();
+    after_select();
     spine::check(
         parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -222,35 +236,52 @@ fn cancelled(cause: CancelCause) -> Cancel {
     cancel
 }
 
+/// A handle cancelled before the call makes the operation return its cancelled
+/// failure with the handle's own cause, before any checkpoint polls: a trip is
+/// the cause a poll saw, and no poll ran (FR-276-AC-1).
+fn assert_cancelled_before_any_poll<T: std::fmt::Debug>(
+    result: Result<T, FrontEndFailure>,
+    cancel: &Cancel,
+    cause: CancelCause,
+) {
+    assert!(
+        matches!(result, Err(StageFailure::Cancelled(found)) if found == cause),
+        "expected Cancelled({cause:?}) with no output: {result:?}"
+    );
+    assert_eq!(cancel.cause(), Some(cause));
+    assert_eq!(cancel.tripped(), None, "the operation did no work to poll");
+}
+
 #[test]
+#[trace("FR-276-AC-1")]
 fn pre_cancelled_parse_never_returns_recovered_or_partial_forms() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = cancelled(cause);
         let result = parse(UNIT, SpineLimits::default(), &cancel);
-        assert!(matches!(result, Err(StageFailure::Cancelled(found)) if found == cause));
-        assert_eq!(cancel.tripped(), Some(cause));
+        assert_cancelled_before_any_poll(result, &cancel, cause);
     }
 }
 
 #[test]
+#[trace("FR-276-AC-1")]
 fn pre_cancelled_check_never_returns_a_checked_unit() {
     let parsed = parse(UNIT, SpineLimits::default(), &Cancel::new()).expect("source parses");
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = cancelled(cause);
         let result = check(&parsed, SpineLimits::default(), &cancel);
-        assert!(matches!(result, Err(StageFailure::Cancelled(found)) if found == cause));
-        assert_eq!(cancel.tripped(), Some(cause));
+        assert_cancelled_before_any_poll(result, &cancel, cause);
     }
 }
 
 #[test]
+#[trace("FR-276-AC-1")]
 fn pre_cancelled_emission_produces_no_package() {
     let checked = checked();
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = cancelled(cause);
-        let result = spine::package(&checked, PackageEmissionLimits::default(), &cancel);
-        assert!(matches!(result, Err(StageFailure::Cancelled(found)) if found == cause));
-        assert_eq!(cancel.tripped(), Some(cause));
+        let result = spine::package(&checked, PackageEmissionLimits::default(), &cancel)
+            .map(|staged| staged.into_value());
+        assert_cancelled_before_any_poll(result, &cancel, cause);
     }
 }
 
@@ -264,7 +295,7 @@ fn a_deadline_stops_two_hundred_thousand_declarations_without_a_checked_unit() {
         use std::fmt::Write;
         writeln!(text, "enum E{index} {{ A, B }}").expect("String writes are infallible");
     }
-    assert_deadline_stops_check(&text);
+    assert_deadline_stops_check(&text, CheckPoll::First);
 }
 
 #[test]
@@ -282,11 +313,66 @@ fn a_deadline_stops_record_lowering_before_later_enums_are_checked() {
         use std::fmt::Write;
         writeln!(text, "enum E{index} {{ A, B }}").expect("String writes are infallible");
     }
-    assert_deadline_stops_check(&text);
+    assert_deadline_stops_check(&text, CheckPoll::Middle);
 }
 
-/// Check `text` with a caller deadline; cancellation yields no checked unit.
-fn assert_deadline_stops_check(text: &str) {
+/// Which of the check's own cancellation polls the deadline is released at.
+#[derive(Clone, Copy)]
+enum CheckPoll {
+    /// The first poll the check makes after model selection.
+    First,
+    /// The poll halfway through the polls a complete check makes.
+    Middle,
+}
+
+/// A live handle that cancels itself with `Deadline` at its `at`th poll.
+/// `polls` counts every poll made under it.
+struct DeadlineAt {
+    cancel: Cancel,
+    polls: Arc<AtomicUsize>,
+    at: Arc<AtomicUsize>,
+    /// The cell the observer reaches the handle through, held weakly so the
+    /// handle does not own itself.
+    _slot: Arc<OnceLock<Cancel>>,
+}
+
+impl DeadlineAt {
+    fn new() -> Self {
+        let polls = Arc::new(AtomicUsize::new(0));
+        let at = Arc::new(AtomicUsize::new(usize::MAX));
+        let slot = Arc::new(OnceLock::<Cancel>::new());
+        let observed_slot = Arc::downgrade(&slot);
+        let cancel = Cancel::observing({
+            let (polls, at) = (Arc::clone(&polls), Arc::clone(&at));
+            move || {
+                let this_poll = polls.fetch_add(1, Ordering::SeqCst) + 1;
+                if this_poll == at.load(Ordering::SeqCst) {
+                    if let Some(cancel) =
+                        observed_slot.upgrade().and_then(|slot| slot.get().cloned())
+                    {
+                        cancel.cancel(CancelCause::Deadline);
+                    }
+                }
+            }
+        });
+        assert!(slot.set(cancel.clone()).is_ok());
+        Self {
+            cancel,
+            polls,
+            at,
+            _slot: slot,
+        }
+    }
+
+    fn polls(&self) -> usize {
+        self.polls.load(Ordering::SeqCst)
+    }
+}
+
+/// Check `text` under a deadline released at a poll inside the check itself
+/// (FR-276-AC-2): the check returns `Cancelled(Deadline)` and no checked unit,
+/// and a poll saw the cancellation.
+fn assert_deadline_stops_check(text: &str, release: CheckPoll) {
     let source_bytes = u64::try_from(text.len()).expect("input length");
     let mut limits = SpineLimits::default();
     for (setting, bound) in [
@@ -300,14 +386,39 @@ fn assert_deadline_stops_check(text: &str) {
         assert!(limits.set_bound(setting, bound));
     }
     let parsed = parse(text, limits, &Cancel::new()).expect("the declared input provision fits");
-    let cancel = cancelled(CancelCause::Deadline);
-    let result = check(&parsed, limits, &cancel);
+
+    let checks_after_selection = match release {
+        CheckPoll::First => 1,
+        CheckPoll::Middle => {
+            let live = DeadlineAt::new();
+            let mut selected = 0;
+            check_after_select(&parsed, limits, &live.cancel, || selected = live.polls())
+                .expect("the live check completes");
+            let in_check = live.polls() - selected;
+            assert!(
+                in_check >= 2,
+                "a complete check polls repeatedly: {in_check}"
+            );
+            in_check / 2
+        }
+    };
+
+    let deadline = DeadlineAt::new();
+    let result = check_after_select(&parsed, limits, &deadline.cancel, || {
+        deadline
+            .at
+            .store(deadline.polls() + checks_after_selection, Ordering::SeqCst);
+    });
     match result {
         Err(StageFailure::Cancelled(CancelCause::Deadline)) => {}
         Err(other) => panic!("checking did not retain the deadline: {other:?}"),
-        Ok(_) => panic!("checking returned a package after the requested deadline"),
+        Ok(_) => panic!("checking returned a checked unit after the deadline"),
     }
-    assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
+    assert_eq!(deadline.cancel.tripped(), Some(CancelCause::Deadline));
+    assert!(
+        deadline.polls() >= deadline.at.load(Ordering::SeqCst),
+        "the deadline was released at a poll of the check"
+    );
 }
 
 /// FR-255-AC-2 / TC-720 step 2: the five-node function `f` checked with

@@ -61,7 +61,7 @@ fn bounded_authored_pre_and_post_execute_after_sources_are_removed() {
 fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
     let emission = fsl_package::emit(
         &world.package,
-        &fsl_package::EmitRequest::new(EmitLimits::fixture()),
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
     )
     .unwrap();
     let admitted = fsl_package::admit_checked_package(
@@ -362,7 +362,7 @@ fn package_pre_and_post_definedness_violations_replay_with_original_operation_an
 fn package_bound_contracts_preserve_missing_abstraction_provenance() {
     for (typed, population_bound) in [(false, true), (true, false), (true, true)] {
         let object = if typed {
-            "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };"
+            "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 3]; };"
         } else {
             ""
         };
@@ -702,7 +702,7 @@ fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bou
         (true, true, ""),
     ] {
         let object = if typed {
-            "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };"
+            "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 3]; };"
         } else {
             ""
         };
@@ -731,7 +731,7 @@ fn missing_binding_item_results_name_the_original_declaration_and_preserve_a_bou
                 "abstraction A using v {",
                 r#"bound SiblingHistory on Config::siblings [1]
 abstraction A using v {
-type Config::SiblingVersion to "bound::Version" { versionNumber to "number"; };
+type Config::SiblingVersion to "bound::Version" { versionNumber to "number" means Int[0, 3]; };
 population Config::siblings to "bound::history";
 operation Config::SiblingVersion::attemptUpdate to "bound::update" receiver "self" ();"#,
             );
@@ -869,7 +869,7 @@ fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentica
     );
     let foreign = World::with_profiles(config_version(),
         "profile m = \"filament.model.complete/v1\";\n",
-        &format!("{CONFIG_CONTRACT}\npost Bound using v on Config::ConfigVersion::attemptUpdate {{ self.versionNumber >= 0 }}\nabstraction A using v {{\ntype Config::ConfigVersion to \"store::Version\" {{ versionNumber to \"number\"; }};\npopulation Config::config_history to \"store::history\";\noperation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n}}"),
+        &format!("{CONFIG_CONTRACT}\npost Bound using v on Config::ConfigVersion::attemptUpdate {{ self.versionNumber >= 0 }}\nabstraction A using v {{\ntype Config::ConfigVersion to \"store::Version\" {{ versionNumber to \"number\" means Int[0, 3]; }};\npopulation Config::config_history to \"store::history\";\noperation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n}}"),
         &[&[("a", &[("versionNumber", 0)])]],
     );
     let (_, document) = received_document(&original, None, "Low");

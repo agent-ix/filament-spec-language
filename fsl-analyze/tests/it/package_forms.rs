@@ -1267,12 +1267,25 @@ fn package_holds_equals_source_holds_where_undefined() {
             over: &reference,
             captures: &[],
         };
-        let traced_source = source
+        let mut traced_source = source
             .evaluate_holds_traced(&atom, binders, &objects, observation.clone(), &mut exec)
             .expect("the source traced form evaluates");
-        let traced_package = bare
+        let mut traced_package = bare
             .evaluate_holds_traced(&atom, binders, &objects, observation.clone(), &mut exec)
             .expect("the package traced form evaluates");
+        // The stop record's dispatch step count is build-specific (FR-286)
+        // and a bytes-only package has no function table to name a frame's
+        // callee; everything else it records (location, depth, frame count
+        // and call sites) stays compared, with the values, locations and
+        // trail FR-940-AC-6 equates.
+        for traced in [&mut traced_source, &mut traced_package] {
+            if let Some(stop) = traced.evaluation.stop.as_mut() {
+                stop.steps = 0;
+                for frame in &mut stop.frames {
+                    frame.callee = None;
+                }
+            }
+        }
         assert_eq!(
             format!("{traced_package:?}"),
             format!("{traced_source:?}"),
