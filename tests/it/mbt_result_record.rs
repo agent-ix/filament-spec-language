@@ -336,7 +336,7 @@ fn a_defined_false_postcondition_with_no_binding_is_tested() {
 fn a_bound_postcondition_is_unsupported() {
     let clauses = format!(
         "{POST}abstraction A using v {{\n\
-         type Config::ConfigVersion to \"store::Version\" {{ versionNumber to \"number\"; }};\n\
+         type Config::ConfigVersion to \"store::Version\" {{ versionNumber to \"number\" means Int[0, 2]; }};\n\
          population Config::config_history to \"store::history\";\n\
          operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n\
          }}\n"

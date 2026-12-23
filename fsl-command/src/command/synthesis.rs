@@ -1105,6 +1105,11 @@ impl Requested {
                 read_limit(limits, "max_candidates", DEFAULT_MAX_CANDIDATES)?;
                 limits.remove("max_candidates");
             }
+            // A plan request (it names `initial`) has no `max_steps` member.
+            if requested.member.get("initial").is_none() && limits.contains_key("max_steps") {
+                read_limit(limits, "max_steps", DEFAULT_MAX_WORK)?;
+                limits.remove("max_steps");
+            }
         }
         let parsed = super::plan_request::PlanRequest::read(
             &early,

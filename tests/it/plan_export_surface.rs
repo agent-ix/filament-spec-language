@@ -534,11 +534,11 @@ fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
 fn a_bounded_plan_search_names_its_max_steps_limit() {
     let (_, value) = plan(
         &plan_unit("Int[0, 3]", "", "Reach.length >= 3"),
-        json!({"limits": {"max_steps": 1}}),
+        json!({"limits": {"max_states": 1}}),
     );
     assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(value["synthesis"]["cause"]["limit"], "max_steps", "{value}");
-    assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
+    assert_eq!(value["synthesis"]["cause"]["limit"], "max_states", "{value}");
+    assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
 }
 
 /// FR-1012-AC-1, FSpec FR-803-AC-2: a non-safety policy is evaluated on
@@ -1105,11 +1105,11 @@ fn a_rollout_request_uses_bounded_search_step_limits() {
         let synthesis = request["request"]["synthesis"]
             .as_object_mut()
             .expect("synthesis request");
-        synthesis.insert("limits".to_owned(), json!({"max_steps": bound}));
+        synthesis.insert("limits".to_owned(), json!({"max_states": bound}));
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(actual, request);
-        assert_eq!(request["request"]["synthesis"]["limits"]["max_steps"], bound);
+        assert_eq!(request["request"]["synthesis"]["limits"]["max_states"], bound);
         let (exit, value) = run_plan_path(&path);
         let outcome = &value["synthesis"];
         eprintln!(
@@ -1122,9 +1122,9 @@ fn a_rollout_request_uses_bounded_search_step_limits() {
         match outcome["status"].as_str() {
             Some("incomplete") => {
                 assert_eq!(exit, 22, "{value}");
-                assert_eq!(outcome["cause"]["limit"], "max_steps", "{value}");
+                assert_eq!(outcome["cause"]["limit"], "max_states", "{value}");
                 assert_eq!(
-                    outcome["cause"]["setting"], "plan_search.max_steps",
+                    outcome["cause"]["setting"], "plan_search.max_states",
                     "{value}"
                 );
             }
@@ -1142,7 +1142,7 @@ fn a_rollout_request_uses_bounded_search_step_limits() {
             _ => panic!("the rollout either stops on its allowance or completes: {value}"),
         }
         explored.push((
-            outcome["explored"]["work"].as_u64().expect("planner work"),
+            outcome["explored"]["states"].as_u64().expect("planner states"),
             outcome["status"] == "optimal",
         ));
     }
@@ -6090,8 +6090,8 @@ fn a_plan_policy_with_no_admitted_instance_is_inconclusive() {
         "spine-model.semantic-ir.json",
         "spine-initial.json",
         json!({"policy":["SomeTime"], "limits":{
-            "max_states":1, "max_steps":1, "max_certificate_entries":1,
-            "max_check_work":1, "max_state_key_bytes":1
+            "max_states":1, "max_certificate_entries":1,
+            "max_state_key_bytes":1
         }}),
     );
 
@@ -6109,12 +6109,10 @@ fn a_plan_policy_with_no_admitted_instance_is_inconclusive() {
             "certificate":null,
             "certification":null,
             "bound":null,
-            "explored":{"states":0, "work":0, "nan_objectives":0, "undefined_objectives":0},
+            "explored":{"states":0, "nan_objectives":0, "undefined_objectives":0},
             "limits":{
                 "plan_search.max_states":1,
-                "plan_search.max_steps":1,
                 "plan_search.max_certificate_entries":1,
-                "plan_search.max_check_work":1,
                 "plan_search.max_state_key_bytes":1
             },
             "cause":{"type":"no-instance"}
@@ -6398,9 +6396,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         "{value}"
     );
     assert_eq!(outcome["explored"]["states"], 1, "{value}");
-    assert_eq!(outcome["explored"]["work"], 1, "{value}");
     assert!(outcome["plan"].is_null(), "{value}");
-    assert!(value.get("synthesis").is_none(), "{value}");
 }
 
 /// An unbounded result constrained only by a lower bound is refused before
@@ -6597,7 +6593,7 @@ fn a_result_outside_the_producer_vocabulary_refuses_before_planning() {
         NUMERIC_RESULT_PLAN,
         "numeric-result-model.semantic-ir.json",
         "planning-initial.json",
-        json!({"limits":{"max_steps":1}}),
+        json!({"limits":{"max_states":1}}),
     );
     assert_eq!(exit, 20, "{value}");
     assert_eq!(value["code"], "invalid-request", "{value}");
