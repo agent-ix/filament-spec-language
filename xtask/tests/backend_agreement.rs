@@ -1,6 +1,3 @@
-        let outcome = Corpus::new()
-            .run(&provider, &["--limit", "value.value_occurrences=0"])
-            .unwrap();
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-448 agreement over real corpus compilation and reference evaluation.
 
