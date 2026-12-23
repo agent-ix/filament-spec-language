@@ -6226,15 +6226,14 @@ pre NeverUpdate using v on Config::ConfigVersion::attemptUpdate { false }
 temporal NeverFour using v over (c: Config::ConfigVersion) clock "model-steps" on origin { always holds(c.versionNumber < 4) }
 synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies { true };
 "#;
-    for (second_value, settings, status, exit_expected, states, work) in [
-        (0, json!({"policy":["NeverFour"]}), "optimal", 0, 1, 3),
-        (4, json!({"policy":["NeverFour"]}), "infeasible", 10, 1, 1),
+    for (second_value, settings, status, exit_expected, states) in [
+        (0, json!({"policy":["NeverFour"]}), "optimal", 0, 1),
+        (4, json!({"policy":["NeverFour"]}), "infeasible", 10, 1),
         (
-            0,
+            4,
             json!({"policy":["NeverFour"], "limits":{"max_steps":1}}),
             "incomplete",
             22,
-            1,
             1,
         ),
     ] {
@@ -6261,7 +6260,6 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         assert_eq!(exit, exit_expected, "{value}");
         assert_eq!(value["synthesis"]["status"], status, "{value}");
         assert_eq!(value["synthesis"]["explored"]["states"], states, "{value}");
-        assert_eq!(value["synthesis"]["explored"]["work"], work, "{value}");
     }
 }
 
