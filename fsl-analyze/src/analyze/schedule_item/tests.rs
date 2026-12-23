@@ -270,14 +270,14 @@ fn pre_tripped_cancel_settles_incomplete_cancelled() {
     cancel.cancel(CancelCause::Requested);
     let root = crate::test_context::TestRoot::with_cancel(&cancel);
     let exec = root.exec();
-    let stop = schedule
+    let (terminal, _) = schedule
         .settle(evidence(2), &exec)
-        .expect_err("the pre-tripped route must propagate its Stop");
+        .unwrap_or_else(|error| std::panic::panic_any(error))
+        .into_parts();
     assert!(matches!(
-        stop,
-        filament_exact::Stop::Cancelled {
-            cause: CancelCause::Requested
-        }
+        terminal.native_value(),
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 

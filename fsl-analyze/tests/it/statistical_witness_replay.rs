@@ -711,14 +711,14 @@ fn the_provider_entry_keeps_each_items_index_and_settlement() {
     ));
 }
 
-/// A cancelled handle preserves each item's native stop in its request-order
-/// result slot instead of manufacturing a terminal record.
+/// A cancelled handle settles each item incomplete with its cancellation stop,
+/// in its request-order result slot.
 #[trace("TC-761")]
 #[test]
 fn a_cancelled_run_propagates_each_item_stop_in_order() {
     use fsl_analyze::statistical::provider::serve_items;
     use fsl_foundation::RequestIndex;
-    use fsl_replay::settle::UnsettledRefusal;
+    use fsl_replay::{IncompleteCause, TerminalValue};
 
     let world = World::new(&prob_world::service(&p95("Two", 2)));
     let cancel = Cancel::new();
@@ -741,17 +741,18 @@ fn a_cancelled_run_propagates_each_item_stop_in_order() {
         &mut TestRoot::with_cancel(&cancel).exec(),
     );
     assert_eq!(results.len(), 2, "one result slot per input item");
-    for result in &results {
-        let Err(UnsettledRefusal::NativeConstruction(stop)) = result else {
-            panic!("the original cancellation stop must propagate: {result:?}");
+    for (result, index) in results.iter().zip([4, 2]) {
+        let Ok(record) = result else {
+            panic!("a cancellation settles its item: {result:?}");
         };
+        assert_eq!(record.request_index(), RequestIndex::new(index));
         assert!(
             matches!(
-                stop,
-                fsl_eval::simulation::ExpansionFailure::Stopped(record)
-                    if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+                record.value().native_value(),
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
             ),
-            "the request cancellation remains explicit: {stop:?}"
+            "the request cancellation remains explicit: {record:?}"
         );
     }
 }
