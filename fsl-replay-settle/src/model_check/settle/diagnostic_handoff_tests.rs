@@ -245,6 +245,7 @@ fn native_model_terminal_handoff_moves_zero_grant_stream_on_genuine_cancellation
 fn native_model_terminal_handoff_keeps_genuine_verdict_cancellation() {
     let caller = Cancel::new();
     caller.cancel(CancelCause::Requested);
+    assert!(caller.poll(), "the verdict phase observes the cancellation");
     let source = caller.cause().expect("original verdict-phase denial");
     let outcome = ModelCheckOutcome::<ModelTransition>::Stopped {
         stop: crate::settling::cancellation_stop(source),
