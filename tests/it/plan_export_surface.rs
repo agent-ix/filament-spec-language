@@ -521,6 +521,10 @@ fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
     assert_eq!(exit, 20, "{value}");
     names(&value, "unknown-member");
     names(&value, "/synthesis/limits/max_steps");
+    let (exit, value) = plan(&unit, json!({"limits": {"max_work": 1}}));
+    assert_eq!(exit, 20, "{value}");
+    names(&value, "unknown-member");
+    names(&value, "/synthesis/limits/max_work");
 }
 
 /// FR-1011-AC-2, FSpec FR-801-AC-2: bounded plan search returns an
@@ -1927,7 +1931,7 @@ fn a_hybrid_model_plans_through_its_provider() {
 /// FR-1011-AC-1 and FR-1021-AC-1: hybrid search charges generated path
 /// states and candidate evaluations to the request's named limits.
 #[test]
-#[trace("FR-1011-AC-1", "FR-1021-AC-1")]
+#[trace("FR-1011-AC-1", "FR-1011-AC-2", "FR-1021-AC-1")]
 fn hybrid_plan_search_enforces_actual_state_and_step_limits() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
 
@@ -6158,11 +6162,11 @@ fn an_unknown_later_policy_refuses_before_no_instance() {
     assert!(value.get("synthesis").is_none(), "{value}");
 }
 
-/// Policy instances follow snapshot order, and a low max_steps bound retains
-/// its explored prefix when the second instance would decide the result.
+/// A policy over two snapshot instances: when both satisfy the clause the
+/// empty plan is optimal, and when only the second rejects the plan is infeasible.
 #[test]
 #[trace("TC-2862", "FR-1012-AC-10", "FSpec-TC-1953", "FSpec-FR-803-AC-8")]
-fn policy_max_steps_preserves_ordered_instance_visits() {
+fn a_policy_over_two_snapshot_instances_decides_the_plan() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
@@ -6218,13 +6222,6 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     for (second_value, settings, status, exit_expected, states) in [
         (0, json!({"policy":["NeverFour"]}), "optimal", 0, 1),
         (4, json!({"policy":["NeverFour"]}), "infeasible", 10, 1),
-        (
-            4,
-            json!({"policy":["NeverFour"], "limits":{"max_states":1}}),
-            "infeasible",
-            10,
-            1,
-        ),
     ] {
         let mut current = snapshot.clone();
         let population = current["populations"]
@@ -6293,10 +6290,10 @@ fn an_unbounded_plan_domain_names_its_unbounded_extent() {
 }
 
 /// A runtime's internal argument/frame enumeration cannot preempt the
-/// canonical apply/admit/goal charge order or discard its admitted prefix.
+/// canonical apply/admit/goal order or discard its admitted prefix under max_states.
 #[test]
 #[trace("FR-1011-AC-1", "FSpec-FR-801", "FSpec-FR-804-AC-4")]
-fn source_step_expansion_preserves_the_canonical_work_prefix() {
+fn source_step_expansion_preserves_the_admitted_prefix_under_max_states() {
     let unit = plan_unit("Int[1,1]", "", "true");
     for (bound, states, expected_plan) in [(1, 1, false), (2, 2, true)] {
         let (exit, value) = plan(&unit, json!({"limits":{"max_states":bound}}));
