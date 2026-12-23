@@ -295,6 +295,56 @@ fn stored_states_do_not_grow_with_the_constant() {
     assert_eq!(small, count("1000000000000"));
 }
 
+/// FR-239: a cancel already in force when a deadlock-freedom or
+/// time-lock-freedom item builds its search is the `Cancelled` stop, not a
+/// construction refusal.
+#[trace("TC-694")]
+#[test]
+fn a_cancelled_deadlock_freedom_item_stops_cancelled() {
+    let world = rpc(4);
+    let system = world.system();
+    let root = crate::route::TestRoot::new();
+    let timed = TimedSystem::new(&system, "M", &root.exec()).expect("a timed subject");
+    let cancel = Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let cancelled = crate::route::TestRoot::with_cancel(&cancel);
+    for (item, kind) in [
+        (
+            ZoneCheckItem::DeadlockFreedom,
+            ObligationKind::DeadlockFreedom,
+        ),
+        (
+            ZoneCheckItem::TimeLockFreedom,
+            ObligationKind::TimeLockFreedom,
+        ),
+    ] {
+        let outcome = check_timed_model(
+            ZoneCheckRequest {
+                subject: &timed,
+                item,
+                obligation: ItemObligation {
+                    subject: serde_json::Value::String(SUBJECT.to_owned()),
+                    kind,
+                    reductions: fsl_route::reductions::ObligationReductions::default(),
+                },
+                limits: ZoneCheckLimits::default(),
+                reductions: &Reductions::default(),
+            },
+            &mut cancelled.exec(),
+        );
+        assert!(
+            matches!(
+                outcome,
+                Ok(ZoneCheckOutcome::Stopped {
+                    cause: ZoneStop::Cancelled,
+                    ..
+                })
+            ),
+            "a cancelled run stops"
+        );
+    }
+}
+
 /// Part of FR-239-AC-4 (TC-694): `max_symbolic_states` 2 stops naming the
 /// value 2, a cancelled handle stops `Cancelled`, and two runs give equal
 /// outcomes, over `NoLateReply`; `Settles` is
