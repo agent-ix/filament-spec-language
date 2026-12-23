@@ -100,6 +100,7 @@ fn candidate(
     let mut check_exec = check_root.exec();
     let outcome = crate::zone_check::check_task_product(
         &product,
+        fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
         &mut check_exec,
     )
     .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -274,6 +275,7 @@ fn a_readmission_stop_keeps_the_index_native_limit_and_entered_stage() {
         let mut check_exec = check_root.exec();
         let outcome = crate::zone_check::check_task_product(
             &product,
+            fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
             &mut check_exec,
         )
         .unwrap_or_else(|error| std::panic::panic_any(error));

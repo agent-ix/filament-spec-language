@@ -1623,27 +1623,26 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
             fsl_eval::simulation::model::TimedState,
         ) -> Result<Option<T>, Halt>,
     ) -> Result<Option<T>, Halt> {
-        let mut starts = Vec::new();
-        let result = {
-            let ctx = self.ctx();
-            self.timed.visit_initials(
-                |state| {
-                    starts.push(state);
-                    Ok::<(), std::convert::Infallible>(())
-                },
-                &ctx,
-            )
-        };
-        match result {
-            Ok(Ok(())) => {
-                for (index, state) in starts.into_iter().enumerate() {
-                    if let Some(found) = visit(self, index, state)? {
-                        return Ok(Some(found));
-                    }
+        // The visitor takes the run mutably, so the enumeration reads through
+        // its own context over the same bounds and builder ledger.
+        let enumeration = EvalContext::route_root_with_owner(self.bounds, self.builder.clone());
+        let timed = self.timed;
+        let mut index = 0usize;
+        let result = timed.visit_initials(
+            |state| match visit(self, index, state) {
+                Ok(None) => {
+                    index = index
+                        .checked_add(1)
+                        .ok_or_else(|| Err(Halt::from(ZoneCheckRefusal::Fault("initial-index"))))?;
+                    Ok(())
                 }
-                Ok(None)
-            }
-            Ok(Err(never)) => match never {},
+                outcome => Err(outcome),
+            },
+            &enumeration,
+        );
+        match result {
+            Ok(Ok(())) => Ok(None),
+            Ok(Err(outcome)) => outcome,
             Err(TimedStop::Expansion(stop)) if stop.limit.is_none() => {
                 self.poll()?;
                 Err(stop.into())

@@ -62,6 +62,11 @@ pub(super) fn task_product(
         // certificate is `certificate-unchecked`. Request stops retain their
         // original bounded-execution cause.
         let cause = match &report.outcome {
+            // FR-249-AC-12: the reached step bound is `limit-reached`.
+            crate::zone_check::TaskProductSearchOutcome::Stopped {
+                cause: cause @ crate::zone_check::TaskProductSearchStop::Stopped(stop),
+                ..
+            } if cause.reached_step_bound() => Some(super::stop_cause(stop)),
             crate::zone_check::TaskProductSearchOutcome::Stopped {
                 cause: crate::zone_check::TaskProductSearchStop::Stopped(stop),
                 ..

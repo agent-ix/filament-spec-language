@@ -369,44 +369,59 @@ pub(super) fn prepared_item_selected<'a>(
                 use crate::zone_check::TaskProductSearchRefusal as SearchRefusal;
                 use fsl_eval::simulation::model::{TaskProductStateKeyRefusal, TimedStop};
                 use fsl_eval::simulation::ExpansionStop;
-                let mut outcome = match crate::zone_check::check_task_product(&product, &mut exec) {
-                    Ok(outcome) => outcome,
-                    Err(SearchRefusal::Stopped(stop)) => {
-                        crate::zone_check::TaskProductSearchOutcome::Stopped {
-                            cause: crate::zone_check::TaskProductSearchStop::Stopped(stop),
-                            frontier: Vec::new(),
-                            expanded: 0,
-                            transitions: 0,
+                let max_steps = bounds
+                    .get(Setting::TaskProductMaxWork)
+                    .unwrap_or(fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK);
+                let mut outcome =
+                    match crate::zone_check::check_task_product(&product, max_steps, &mut exec) {
+                        Ok(outcome) => outcome,
+                        Err(SearchRefusal::Stopped(stop)) => {
+                            crate::zone_check::TaskProductSearchOutcome::Stopped {
+                                cause: crate::zone_check::TaskProductSearchStop::Stopped(stop),
+                                frontier: Vec::new(),
+                                expanded: 0,
+                                transitions: 0,
+                            }
                         }
-                    }
-                    Err(SearchRefusal::StateKey(TaskProductStateKeyRefusal::Stopped(stop)))
-                    | Err(SearchRefusal::TimedSource(TimedStop::PredicateStopped(stop))) => {
-                        return EngineReport::Refused(Refusal::Incomplete(
-                            fsl_replay::IncompleteCause::KernelStopped(stop),
-                        ));
-                    }
-                    Err(SearchRefusal::TimedSource(TimedStop::Expansion(ExpansionStop {
-                        kernel: Some(stop),
-                        ..
-                    }))) => {
-                        return EngineReport::Refused(Refusal::Incomplete(
-                            fsl_replay::IncompleteCause::KernelStopped(*stop),
-                        ));
-                    }
-                    Err(SearchRefusal::TimedSource(TimedStop::PredicateAllocation {
-                        requested,
-                        location,
-                    })) => return EngineReport::Refused(Refusal::Allocation { requested, location }),
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
-                };
+                        Err(SearchRefusal::StateKey(TaskProductStateKeyRefusal::Stopped(stop)))
+                        | Err(SearchRefusal::TimedSource(TimedStop::PredicateStopped(stop))) => {
+                            return EngineReport::Refused(Refusal::Incomplete(
+                                fsl_replay::IncompleteCause::KernelStopped(stop),
+                            ));
+                        }
+                        Err(SearchRefusal::TimedSource(TimedStop::Expansion(ExpansionStop {
+                            kernel: Some(stop),
+                            ..
+                        }))) => {
+                            return EngineReport::Refused(Refusal::Incomplete(
+                                fsl_replay::IncompleteCause::KernelStopped(*stop),
+                            ));
+                        }
+                        Err(SearchRefusal::TimedSource(TimedStop::PredicateAllocation {
+                            requested,
+                            location,
+                        })) => {
+                            return EngineReport::Refused(Refusal::Allocation {
+                                requested,
+                                location,
+                            })
+                        }
+                        Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    };
                 let proof = match &outcome {
                     crate::zone_check::TaskProductSearchOutcome::Refuted(_)
                     | crate::zone_check::TaskProductSearchOutcome::Stopped {
-                        cause:
-                            crate::zone_check::TaskProductSearchStop::Cancelled(_)
-                            | crate::zone_check::TaskProductSearchStop::Stopped(_),
+                        cause: crate::zone_check::TaskProductSearchStop::Cancelled(_),
                         ..
                     } => TaskProof {
+                        verdict: ProofVerdict::Uncertified,
+                        certificate: None,
+                        native_certificate: None,
+                    },
+                    crate::zone_check::TaskProductSearchOutcome::Stopped {
+                        cause: cause @ crate::zone_check::TaskProductSearchStop::Stopped(_),
+                        ..
+                    } if !cause.reached_step_bound() => TaskProof {
                         verdict: ProofVerdict::Uncertified,
                         certificate: None,
                         native_certificate: None,
@@ -487,14 +502,21 @@ pub(super) fn prepared_item_selected<'a>(
                 if matches!(
                     &report.outcome,
                     crate::zone_check::TaskProductSearchOutcome::Stopped {
-                        cause: crate::zone_check::TaskProductSearchStop::Stopped(_),
+                        cause: cause @ crate::zone_check::TaskProductSearchStop::Stopped(_),
                         ..
-                    }
+                    } if !cause.reached_step_bound()
                 ) {
                     report.proof = Some(proof);
                     return EngineReport::TaskProduct(Box::new(report), None);
                 }
                 let task_search = match &report.outcome {
+                    crate::zone_check::TaskProductSearchOutcome::Stopped {
+                        cause,
+                        frontier,
+                        ..
+                    } if cause.reached_step_bound() => {
+                        task_search_evidence(&product, frontier, &mut exec)
+                    }
                     crate::zone_check::TaskProductSearchOutcome::Stopped {
                         cause:
                             crate::zone_check::TaskProductSearchStop::UnresolvedChoice
@@ -938,7 +960,8 @@ fn task_search_evidence(
             previous = next;
         }
         let node = previous;
-        let (reason, mut dimensions) = match open.stop {
+        let (reason, mut dimensions) = match &open.stop {
+            stop if stop.reached_step_bound() => ("work-limit", vec!["successors"]),
             Stop::UnresolvedChoice => ("unresolved-choice", vec!["demand"]),
             Stop::QueueOverflow => ("unresolved-choice", vec!["queue"]),
             Stop::RegionClosureRequired | Stop::Cancelled(_) | Stop::Stopped(_) => return None,
@@ -1001,6 +1024,18 @@ fn task_search_evidence(
         "edges": edges,
         "frontier": rows,
     });
+    let reached = frontier.iter().find_map(|open| match &open.stop {
+        Stop::Stopped(stop) if open.stop.reached_step_bound() => Some(stop),
+        _ => None,
+    });
+    if let Some(stop) = reached {
+        evidence["limit"] = json!({
+            "type": "limit-reached",
+            "limit": fsl_replay_spine::spine::native_result::wire::stop_limit_name(stop),
+            "value": stop.bound,
+            "setting": stop.setting,
+        });
+    }
     Some(evidence)
 }
 
