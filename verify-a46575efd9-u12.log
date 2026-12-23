@@ -1,0 +1,760 @@
+request=d94c905f9f9b030113984cda53e99728:r5461 output=/tmp/ix-build-1000
+fsl-semantics-check/src/check/lowering.rs:10241:4: warning: function `owned_key` is never used
+warning: `fsl-semantics-check` (lib) generated 1 warning
+fsl-eval/src/simulation/model/sim_state.rs:311:19: warning: method `memoized_key_leased` is never used
+warning: `fsl-eval` (lib) generated 1 warning
+fsl-replay-certificate-check/src/model_check/finite_hyper_replay/checked_body/text.rs:9:56: warning: unused imports: `IeeeFlag`, `RoundingMode`, and `SemanticStop`
+fsl-replay-certificate-check/src/probability_certificate.rs:14:16: warning: private item shadows public glob re-export
+fsl-replay-certificate-check/src/probability_certificate/document/timed/source_action.rs:7:22: warning: unused import: `Cancel`
+fsl-replay-certificate-check/src/certificate/alethe/walks.rs:97:8: warning: struct `Nodes` is never constructed
+fsl-replay-certificate-check/src/certificate/alethe/walks.rs:99:8: warning: struct `NodesFrame` is never constructed
+fsl-replay-certificate-check/src/certificate/alethe/walks.rs:136:15: warning: function `term_nodes` is never used
+warning: `fsl-replay-certificate-check` (lib) generated 6 warnings (run `cargo fix --lib -p fsl-replay-certificate-check` to apply 2 suggestions)
+fsl-replay-settle/src/model_check/step_safety.rs:70:5: warning: missing documentation for a struct field
+fsl-replay-settle/src/model_check/step_safety.rs:74:5: warning: missing documentation for a struct field
+fsl-replay-settle/src/model_check/step_safety.rs:78:5: warning: missing documentation for a struct field
+fsl-replay-settle/src/model_check/step_safety.rs:82:5: warning: missing documentation for a struct field
+warning: `fsl-replay-settle` (lib) generated 4 warnings
+    Checking fsl-replay-clause v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-clause)
+    Checking fsl-replay-outcome v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-outcome)
+    Checking fsl-replay-planner v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-planner)
+fsl-replay-planner/src/planner/declaration.rs:8:61: warning: unused imports: `FairnessGranularity` and `FairnessKind`
+fsl-replay-planner/src/plan_certificate/types.rs:75:15: warning: function `copy_outcome` is never used
+warning: `fsl-replay-planner` (lib) generated 2 warnings (run `cargo fix --lib -p fsl-replay-planner` to apply 1 suggestion)
+    Checking fsl-replay v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay)
+    Checking fsl-monitor v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-monitor)
+    Checking fsl-hybrid-reference v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-hybrid-reference)
+fsl-hybrid-reference/src/model_kernel/captures.rs:9:22: warning: unused import: `Rational`
+fsl-hybrid-reference/src/model_kernel/temporal.rs:39:5: warning: variable does not need to be mutable
+fsl-hybrid-reference/src/model_kernel/resources.rs:15:12: warning: field `0` is never read
+fsl-hybrid-reference/src/model_kernel/resources.rs:18:13: warning: field `0` is never read
+warning: `fsl-hybrid-reference` (lib) generated 4 warnings (run `cargo fix --lib -p fsl-hybrid-reference` to apply 2 suggestions)
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/continuation_tests.rs:4:62: warning: unused import: `storage_stop_at`
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/continuation_tests.rs:374:31: warning: unused variable: `item`: help: if this is intentional, prefix it with an underscore: `_item`
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:620:43: warning: function `item` is never used
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:647:43: warning: function `identifier` is never used
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:660:43: warning: function `node_key` is never used
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:676:43: warning: function `object_reference` is never used
+warning: `fsl-engine-probabilistic` (lib) generated 6 warnings (run `cargo fix --lib -p fsl-engine-probabilistic` to apply 2 suggestions)
+fsl-engine-explicit/src/model_check/check.rs:3320:15: warning: function `parallel_map` is never used
+fsl-engine-explicit/src/model_check/exec.rs:29:15: warning: function `at` is never used
+warning: `fsl-engine-explicit` (lib) generated 2 warnings
+    Checking fsl-analyze v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-analyze)
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:5:5: error[E0432]: unresolved import `crate::exact_probabilistic::SolveControl`
+fsl-analyze/src/analyze/document/admitted.rs:782:42: error[E0425]: cannot find type `NativeJoinCharge` in crate `filament_contract_model`: not found in `filament_contract_model`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:672:45: error[E0425]: cannot find function `charge_refinement_work` in module `crate::exact_probabilistic`: not found in `crate::exact_probabilistic`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:713:49: error[E0425]: cannot find function `charge_refinement_work` in module `crate::exact_probabilistic`: not found in `crate::exact_probabilistic`
+fsl-analyze/src/analyze/exact/long_run/general.rs:101:41: error[E0425]: cannot find function `charge_refinement_work` in module `crate::exact_probabilistic`: not found in `crate::exact_probabilistic`
+fsl-analyze/src/analyze/exact/long_run/general.rs:114:37: error[E0425]: cannot find function `charge_refinement_work` in module `crate::exact_probabilistic`: not found in `crate::exact_probabilistic`
+fsl-analyze/src/analyze/exact/long_run_document.rs:256:20: error[E0425]: cannot find type `EvalContext` in this scope: not found in this scope
+fsl-analyze/src/analyze/exact/long_run_subject.rs:53:12: error[E0425]: cannot find type `ItemExec` in this scope: not found in this scope
+fsl-analyze/src/analyze/exact/long_run_subject.rs:86:54: error[E0425]: cannot find value `storage` in this scope: not found in this scope
+fsl-analyze/src/analyze.rs:1752:39: error[E0425]: cannot find function `default_value_limits` in module `fsl_replay::spine`: not found in `fsl_replay::spine`
+fsl-analyze/src/analyze.rs:2584:51: error[E0425]: cannot find type `CheckedPackageHostAllocationFailed` in crate `filament_contract_model`: not found in `filament_contract_model`
+fsl-analyze/src/analyze.rs:3495:53: error[E0425]: cannot find function `runtime_value_path_equal_with_funding` in module `fsl_foundation::runtime_value_path`: not found in `fsl_foundation::runtime_value_path`
+fsl-analyze/src/analyze/hybrid_item.rs:18:24: warning: unused imports: `Certification`, `HybridSettlement`, `HybridVerdict`, and `IncompleteCause`
+fsl-analyze/src/analyze.rs:118:5: warning: unused imports: `WireParts`, `clock_selections`, `read_package`, `request_and_envelope_model_subject`, and `request_and_envelope`
+fsl-analyze/src/model_check/mod.rs:31:40: warning: unused import: `digitisable`
+fsl-analyze/src/protocol_analysis/item.rs:10:5: warning: unused import: `filament_contract_model::CheckedPackageV2`
+fsl-analyze/src/protocol_analysis/item.rs:15:5: warning: unused import: `fsl_eval::simulation::protocol::ProtocolRefusal`
+fsl-analyze/src/protocol_analysis/item.rs:16:22: warning: unused imports: `BackendId` and `Code`
+fsl-analyze/src/protocol_analysis/item.rs:21:5: warning: unused import: `super::manifest::BACKEND_ID`
+fsl-analyze/src/protocol_analysis/item/native_analysis.rs:48:35: warning: unused import: `AnalyzeRecord`
+fsl-analyze/src/analyze/exact/on_each.rs:608:17: error[E0107]: struct takes 2 lifetime arguments but 1 lifetime argument was supplied: expected 2 lifetime arguments
+fsl-analyze/src/analyze/exact/on_each.rs:636:17: error[E0107]: struct takes 2 lifetime arguments but 1 lifetime argument was supplied: expected 2 lifetime arguments
+fsl-analyze/src/analyze/exact/on_each.rs:679:17: error[E0107]: struct takes 2 lifetime arguments but 1 lifetime argument was supplied: expected 2 lifetime arguments
+fsl-analyze/src/analyze/exact/on_each.rs:693:13: error[E0107]: struct takes 2 lifetime arguments but 1 lifetime argument was supplied: expected 2 lifetime arguments
+fsl-analyze/src/analyze/exact/on_each.rs:874:17: error[E0107]: struct takes 2 lifetime arguments but 1 lifetime argument was supplied: expected 2 lifetime arguments
+fsl-analyze/src/analyze/exact/on_each.rs:922:17: error[E0107]: struct takes 2 lifetime arguments but 1 lifetime argument was supplied: expected 2 lifetime arguments
+fsl-analyze/src/analyze/exact/proof_mdp.rs:39:10: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:77:14: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:171:14: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:204:14: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:286:14: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:433:14: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:494:14: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:560:14: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:616:14: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:710:14: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:852:10: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:881:14: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/exact/proof_mdp.rs:1023:14: error[E0107]: struct takes 1 lifetime argument but 2 lifetime arguments were supplied: expected 1 lifetime argument
+fsl-analyze/src/analyze/derived_item.rs:162:41: error[E0599]: the method `clone` exists for struct `Vec<ProofBound>`, but its trait bounds were not satisfied: method cannot be called on `Vec<ProofBound>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/derived_item.rs:287:19: error[E0308]: mismatched types: expected `TemporalItem`, found `&TemporalItem`
+fsl-analyze/src/analyze/derived_item.rs:302:50: error[E0599]: the method `clone` exists for struct `Vec<ProofBound>`, but its trait bounds were not satisfied: method cannot be called on `Vec<ProofBound>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/derived_item.rs:324:54: error[E0599]: the method `clone` exists for struct `Vec<ProofBound>`, but its trait bounds were not satisfied: method cannot be called on `Vec<ProofBound>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/document/admitted.rs:792:14: error[E0599]: no method named `consumed` found for struct `std::sync::MutexGuard<'_, NativeJoinBudget>` in the current scope: method not found in `std::sync::MutexGuard<'_, NativeJoinBudget>`
+fsl-analyze/src/analyze/document/resolve_item.rs:386:9: error[E0061]: this function takes 7 arguments but 6 arguments were supplied
+fsl-analyze/src/analyze/document/resolve_item.rs:406:13: error[E0061]: this function takes 8 arguments but 7 arguments were supplied
+fsl-analyze/src/analyze/document/resolve_item.rs:412:13: error[E0061]: this function takes 8 arguments but 7 arguments were supplied
+fsl-analyze/src/analyze/document.rs:1844:5: error[E0277]: the trait bound `analyze::request::ClaimItem: Clone` is not satisfied: unsatisfied trait bound
+fsl-analyze/src/analyze/document/composition_item.rs:1240:15: error[E0061]: this function takes 7 arguments but 4 arguments were supplied
+fsl-analyze/src/analyze/document/composition_native.rs:447:71: error[E0599]: no associated function or constant named `from_budget` found for struct `NativeRowError` in the current scope: associated function or constant not found in `NativeRowError`
+fsl-analyze/src/analyze/document/composition_native.rs:584:76: error[E0599]: no associated function or constant named `from_budget` found for struct `NativeRowError` in the current scope: associated function or constant not found in `NativeRowError`
+fsl-analyze/src/analyze/document/held_identity.rs:100:27: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/document/held_identity.rs:101:74: error[E0599]: `filament_exact::Stop` doesn't implement `std::fmt::Display`: method cannot be called on `filament_exact::Stop` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/document/held_identity.rs:127:28: error[E0624]: method `path` is private: private method
+fsl-analyze/src/analyze/document/held_identity.rs:190:14: error[E0599]: no method named `document_value` found for reference `&WireGraph` in the current scope
+fsl-analyze/src/analyze/document/held_identity.rs:294:10: error[E0599]: no method named `document_value` found for reference `&WireGraph` in the current scope
+fsl-analyze/src/analyze/document/held_identity.rs:311:13: error[E0061]: this function takes 6 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/document/held_identity.rs:313:19: error[E0599]: no method named `document_value` found for reference `&WireGraph` in the current scope
+fsl-analyze/src/analyze/document/package_run/schedule.rs:45:42: error[E0061]: this function takes 8 arguments but 7 arguments were supplied
+fsl-analyze/src/analyze/exact/chain_search.rs:728:22: error[E0308]: `?` operator has incompatible types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact/cyclic_admission.rs:103:20: error[E0061]: this function takes 7 arguments but 6 arguments were supplied
+fsl-analyze/src/analyze/exact/cyclic_admission.rs:109:19: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/cyclic_admission.rs:109:69: error[E0277]: `?` couldn't convert the error to `fsl_replay::ProbabilityDocumentError`: the trait `std::convert::From<ClaimSubjectError>` is not implemented for `fsl_replay::ProbabilityDocumentError`
+fsl-analyze/src/analyze/exact/cyclic_admission.rs:143:5: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-analyze/src/analyze/exact/elapsed.rs:447:29: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/elapsed.rs:449:57: error[E0308]: mismatched types: expected `ExactProbabilityGraphError`, found `ClaimSubjectError`
+fsl-analyze/src/analyze/exact/elapsed.rs:621:29: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/elapsed.rs:623:57: error[E0308]: mismatched types: expected `ExactProbabilityGraphError`, found `ClaimSubjectError`
+fsl-analyze/src/analyze/exact/elapsed.rs:656:25: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/elapsed.rs:658:53: error[E0308]: mismatched types: expected `ExactProbabilityGraphError`, found `ClaimSubjectError`
+fsl-analyze/src/analyze/exact/instances.rs:53:19: error[E0063]: missing field `meter` in initializer of `fsl_replay::statistical::SubjectLimits<'_>`: missing `meter`
+fsl-analyze/src/analyze/exact/instances.rs:100:22: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/instances.rs:113:21: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/analyze/exact/instances.rs:176:18: error[E0308]: `match` arms have incompatible types: expected `&ExactProbabilityCertificate`, found `ExactProbabilityCertificate`
+fsl-analyze/src/analyze/exact/instances.rs:267:22: error[E0308]: `match` arms have incompatible types: expected `&ExactProbabilityCertificate`, found `ExactProbabilityCertificate`
+fsl-analyze/src/analyze/exact/instances.rs:331:31: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/instances.rs:331:17: error[E0308]: mismatched types: expected `Result<Option<ProbabilisticBound>, Stop>`, found `Option<_>`
+fsl-analyze/src/analyze/exact/instances.rs:358:29: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&ItemExec<'_>`
+fsl-analyze/src/analyze/exact/instances.rs:492:9: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/instances.rs:542:28: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact/instances.rs:550:39: error[E0308]: mismatched types: expected `&[Option<Rational>]`, found `&Vec<Option<StorageBox<Rational>>>`
+fsl-analyze/src/analyze/exact/instances.rs:594:21: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact/instances.rs:636:10: error[E0061]: this method takes 3 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/instances.rs:642:18: error[E0061]: this method takes 4 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/instances.rs:643:26: error[E0631]: type mismatch in function arguments: expected due to this, found signature defined here
+fsl-analyze/src/analyze/exact/instances.rs:684:36: error[E0308]: mismatched types: expected `ObjectReference`, found `Result<ObjectReference, InternalFault>`
+fsl-analyze/src/analyze/exact/instances.rs:712:27: error[E0308]: mismatched types: expected `ObjectReference`, found `Result<ObjectReference, InternalFault>`
+fsl-analyze/src/analyze/exact/instances.rs:720:21: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&ItemExec<'_>`
+fsl-analyze/src/analyze/exact/instances.rs:737:40: error[E0308]: mismatched types: expected `ObjectReference`, found `Result<ObjectReference, InternalFault>`
+fsl-analyze/src/analyze/exact/instances.rs:766:27: error[E0308]: mismatched types: expected `ObjectReference`, found `Result<ObjectReference, InternalFault>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:68:52: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:78:52: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:222:77: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:257:49: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:257:37: error[E0369]: binary operation `>` cannot be applied to type `StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:349:36: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:349:26: error[E0308]: mismatched types: expected `StorageBox<Rational>`, found `Rational`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:350:32: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:350:22: error[E0308]: mismatched types: expected `StorageBox<Rational>`, found `Rational`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:351:22: error[E0308]: mismatched types: expected `StorageBox<Vec<(Identifier, Value)>>`, found `Vec<_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:370:72: error[E0560]: struct `fsl_engine_probabilistic::exact_probabilistic::ExactProbabilityControls<'_, '_>` has no field named `cancel`: `fsl_engine_probabilistic::exact_probabilistic::ExactProbabilityControls<'_, '_>` does not have this field
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:366:20: error[E0061]: this function takes 5 arguments but 7 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:383:76: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:399:20: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:405:24: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:406:14: error[E0599]: no method named `ok_or` found for enum `std::result::Result<T, E>` in the current scope: method not found in `Result<Option<ProductAction>, WitnessError>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:428:8: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:460:20: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:462:10: error[E0061]: this method takes 3 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:475:18: error[E0061]: this method takes 4 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:476:26: error[E0631]: type mismatch in function arguments: expected due to this, found signature defined here
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:500:38: error[E0308]: mismatched types: expected `&ObjectReference`, found `&Result<ObjectReference, InternalFault>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:505:27: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:510:70: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:517:36: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:522:79: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:526:74: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:560:16: error[E0061]: this function takes 10 arguments but 11 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:599:18: error[E0061]: this method takes 1 argument but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:649:70: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:670:25: error[E0061]: this function takes 2 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:671:19: error[E0599]: no method named `almost_sure_reach_with_work` found for struct `fsl_engine_probabilistic::exact_probabilistic::Graph<'a>` in the current scope
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:710:25: error[E0061]: this function takes 2 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:712:18: error[E0599]: no method named `almost_sure_reach_with_work` found for struct `fsl_engine_probabilistic::exact_probabilistic::Graph<'a>` in the current scope
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:732:18: error[E0061]: this function takes 6 arguments but 7 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:742:13: error[E0308]: mismatched types: expected `ObjectReference`, found `Result<ObjectReference, InternalFault>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:752:20: error[E0061]: this function takes 4 arguments but 6 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:788:9: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:812:9: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:844:9: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:883:17: error[E0308]: `if` and `else` have incompatible types: expected `StorageBox<Rational>`, found `Rational`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:941:19: error[E0063]: missing field `meter` in initializer of `fsl_replay::statistical::SubjectLimits<'_>`: missing `meter`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:956:59: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:977:24: error[E0599]: no method named `admission` found for struct `exact::candidate::CandidateBudget<'a>` in the current scope: method not found in `exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:972:22: error[E0061]: this function takes 4 arguments but 5 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:1014:55: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:1032:17: error[E0061]: this function takes 2 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:1046:52: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:1052:45: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:1056:58: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:1107:13: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general.rs:64:9: error[E0277]: the trait bound `&mut u64: fsl_engine_probabilistic::exact_probabilistic::route::ProbabilityOperations` is not satisfied: the trait `fsl_engine_probabilistic::exact_probabilistic::route::ProbabilityOperations` is not implemented for `&mut u64`
+fsl-analyze/src/analyze/exact/long_run/general.rs:57:12: error[E0061]: this method takes 7 arguments but 10 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general.rs:95:39: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general.rs:111:24: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general.rs:165:19: error[E0063]: missing field `meter` in initializer of `fsl_replay::statistical::SubjectLimits<'_>`: missing `meter`
+fsl-analyze/src/analyze/exact/long_run/general.rs:186:59: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general.rs:209:24: error[E0599]: no method named `admission` found for struct `exact::candidate::CandidateBudget<'a>` in the current scope: method not found in `exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general.rs:204:22: error[E0061]: this function takes 4 arguments but 5 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general.rs:214:26: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general.rs:242:23: error[E0599]: no method named `admission` found for struct `exact::candidate::CandidateBudget<'a>` in the current scope: method not found in `exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run/general.rs:253:52: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general.rs:262:21: error[E0061]: this function takes 2 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/long_run/general.rs:270:30: error[E0061]: this function takes 10 arguments but 11 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general.rs:298:21: error[E0061]: this function takes 2 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/long_run/general.rs:324:26: error[E0061]: this function takes 4 arguments but 6 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run/general.rs:346:9: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general.rs:367:52: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general.rs:429:13: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact/long_run/general.rs:433:45: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact/long_run/general.rs:437:58: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact/long_run/general.rs:464:44: error[E0369]: binary operation `>=` cannot be applied to type `&filament_exact::Rational`
+fsl-analyze/src/analyze/exact/long_run/general.rs:465:43: error[E0369]: binary operation `<=` cannot be applied to type `&filament_exact::Rational`
+fsl-analyze/src/analyze/exact/long_run.rs:74:19: error[E0063]: missing field `meter` in initializer of `fsl_replay::statistical::SubjectLimits<'_>`: missing `meter`
+fsl-analyze/src/analyze/exact/long_run.rs:85:25: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run.rs:87:53: error[E0308]: mismatched types: expected `ExactProbabilityGraphError`, found `ClaimSubjectError`
+fsl-analyze/src/analyze/exact/long_run.rs:93:27: error[E0063]: missing field `state_edge_visits` in initializer of `fsl_replay::ProbabilityDocumentLimits`: missing `state_edge_visits`
+fsl-analyze/src/analyze/exact/long_run.rs:145:39: error[E0599]: no method named `admission` found for struct `exact::candidate::CandidateBudget<'a>` in the current scope: method not found in `exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run.rs:152:13: error[E0277]: the trait bound `&Cancel: ProbabilityOperations` is not satisfied: the trait `fsl_engine_probabilistic::exact_probabilistic::route::ProbabilityOperations` is not implemented for `&filament_exact::Cancel`
+fsl-analyze/src/analyze/exact/long_run.rs:147:15: error[E0061]: this function takes 5 arguments but 6 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run.rs:319:29: error[E0599]: no variant, associated function, or constant named `Cancelled` found for enum `fsl_engine_probabilistic::exact_probabilistic::UnboundedError` in the current scope: variant, associated function, or constant not found in `fsl_engine_probabilistic::exact_probabilistic::UnboundedError`
+fsl-analyze/src/analyze/exact/long_run.rs:349:27: error[E0369]: binary operation `<=` cannot be applied to type `&StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact/long_run.rs:356:27: error[E0369]: binary operation `>=` cannot be applied to type `&StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact/long_run.rs:367:45: error[E0369]: binary operation `>=` cannot be applied to type `StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact/long_run.rs:368:44: error[E0369]: binary operation `<=` cannot be applied to type `StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact/long_run.rs:388:9: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&Ref<'_, EvalContext<'_>>`
+fsl-analyze/src/analyze/exact/long_run.rs:474:13: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&Ref<'_, EvalContext<'_>>`
+fsl-analyze/src/analyze/exact/long_run.rs:490:32: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact/long_run.rs:508:32: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact/long_run.rs:682:44: error[E0369]: binary operation `>=` cannot be applied to type `&StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact/long_run.rs:683:43: error[E0369]: binary operation `<=` cannot be applied to type `&StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact/long_run.rs:721:36: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact/long_run.rs:739:36: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact/long_run.rs:799:15: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run.rs:816:46: error[E0369]: binary operation `<` cannot be applied to type `&StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact/long_run.rs:817:45: error[E0369]: binary operation `>` cannot be applied to type `&StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact/long_run.rs:836:9: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&ItemExec<'_>`
+fsl-analyze/src/analyze/exact/long_run.rs:852:47: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&ItemExec<'_>`
+fsl-analyze/src/analyze/exact/long_run.rs:855:29: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&ItemExec<'_>`
+fsl-analyze/src/analyze/exact/long_run.rs:858:24: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact/long_run.rs:899:28: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run.rs:899:13: error[E0308]: mismatched types: expected `Result<Option<ProductAction>, _>`, found `Option<_>`
+fsl-analyze/src/analyze/exact/long_run.rs:908:39: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&ItemExec<'_>`
+fsl-analyze/src/analyze/exact/long_run.rs:912:61: error[E0308]: mismatched types: expected `&ScheduledIdentity`, found `StorageBox<ScheduledIdentity>`
+fsl-analyze/src/analyze/exact/long_run.rs:960:43: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&ItemExec<'_>`
+fsl-analyze/src/analyze/exact/long_run.rs:996:24: error[E0308]: mismatched types: expected `&[(StateKey, ScheduledIdentity)]`, found `&Vec<(StateKey, StorageBox<_>)>`
+fsl-analyze/src/analyze/exact/long_run.rs:1001:9: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&Ref<'_, EvalContext<'_>>`
+fsl-analyze/src/analyze/exact/long_run.rs:1063:23: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run.rs:1159:21: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run.rs:1158:21: error[E0308]: mismatched types: expected `Result<Option<ProductAction>, _>`, found `Option<_>`
+fsl-analyze/src/analyze/exact/long_run.rs:1182:36: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run.rs:1183:25: error[E0308]: mismatched types: expected `Result<Option<ProductAction>, _>`, found `Option<_>`
+fsl-analyze/src/analyze/exact/long_run.rs:1231:50: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/analyze/exact/long_run.rs:1268:24: error[E0308]: mismatched types: expected `&[(StateKey, ScheduledIdentity)]`, found `&Vec<(StateKey, StorageBox<_>)>`
+fsl-analyze/src/analyze/exact/long_run.rs:1290:36: error[E0599]: no method named `admission` found for mutable reference `&mut exact::candidate::CandidateBudget<'_>` in the current scope: method not found in `&mut exact::candidate::CandidateBudget<'_>`
+fsl-analyze/src/analyze/exact/long_run.rs:1414:40: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run.rs:1415:25: error[E0308]: mismatched types: expected `Result<Option<ProductAction>, _>`, found `Option<_>`
+fsl-analyze/src/analyze/exact/long_run.rs:1421:25: error[E0308]: mismatched types: expected `Result<Option<ProductAction>, _>`, found `Option<_>`
+fsl-analyze/src/analyze/exact/long_run.rs:1421:64: error[E0308]: mismatched types: expected `Result<Option<ProductAction>, _>`, found `Option<_>`
+fsl-analyze/src/analyze/exact/long_run.rs:1424:25: error[E0308]: mismatched types: expected `Result<Option<ProductAction>, _>`, found `Option<_>`
+fsl-analyze/src/analyze/exact/long_run.rs:1447:42: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run.rs:1450:30: error[E0599]: no method named `ok_or` found for enum `std::result::Result<T, E>` in the current scope: method not found in `Result<Option<ProductAction>, WitnessError>`
+fsl-analyze/src/analyze/exact/long_run.rs:1474:46: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run.rs:1477:34: error[E0599]: no method named `ok_or` found for enum `std::result::Result<T, E>` in the current scope: method not found in `Result<Option<ProductAction>, WitnessError>`
+fsl-analyze/src/analyze/exact/long_run.rs:1590:28: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run.rs:1591:13: error[E0308]: mismatched types: expected `Result<Option<ProductAction>, _>`, found `Option<_>`
+fsl-analyze/src/analyze/exact/long_run.rs:1597:13: error[E0308]: mismatched types: expected `Result<Option<ProductAction>, _>`, found `Option<_>`
+fsl-analyze/src/analyze/exact/long_run_subject.rs:68:20: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run_subject.rs:68:71: error[E0277]: `?` couldn't convert the error to `fsl_replay::ProbabilityDocumentError`: the trait `std::convert::From<ClaimSubjectError>` is not implemented for `fsl_replay::ProbabilityDocumentError`
+fsl-analyze/src/analyze/exact/long_run_subject.rs:78:9: error[E0061]: this function takes 4 arguments but 5 arguments were supplied
+fsl-analyze/src/analyze/exact/long_run_subject.rs:85:18: error[E0061]: this function takes 7 arguments but 6 arguments were supplied
+fsl-analyze/src/analyze/exact/measure.rs:60:25: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/measure.rs:62:62: error[E0277]: the trait bound `fsl_replay::ProbabilityDocumentError: std::convert::From<ClaimSubjectError>` is not satisfied: the trait `std::convert::From<ClaimSubjectError>` is not implemented for `fsl_replay::ProbabilityDocumentError`
+fsl-analyze/src/analyze/exact/measure.rs:475:25: error[E0061]: this function takes 8 arguments but 10 arguments were supplied
+fsl-analyze/src/analyze/exact/measure.rs:574:17: error[E0308]: mismatched types: expected `MeasureProbabilityDocument`, found `&MeasureProbabilityDocument`
+fsl-analyze/src/analyze/exact/measure.rs:949:70: error[E0308]: mismatched types: expected `MeasureProbabilityDocument`, found `&MeasureProbabilityDocument`
+fsl-analyze/src/analyze/exact/on_each.rs:81:5: error[E0277]: the trait bound `filament_exact::Rational: Clone` is not satisfied: the trait `Clone` is not implemented for `filament_exact::Rational`
+fsl-analyze/src/analyze/exact/on_each.rs:82:5: error[E0277]: the trait bound `ScheduledIdentity: Clone` is not satisfied: the trait `Clone` is not implemented for `ScheduledIdentity`
+fsl-analyze/src/analyze/exact/on_each.rs:84:5: error[E0277]: the trait bound `filament_exact::Value: Clone` is not satisfied: the trait `Clone` is not implemented for `filament_exact::Value`
+fsl-analyze/src/analyze/exact/on_each.rs:239:48: error[E0061]: this method takes 3 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/on_each.rs:244:18: error[E0061]: this method takes 4 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/on_each.rs:247:10: error[E0277]: a value of type `Vec<filament_exact::ObjectReference>` cannot be built from an iterator over elements of type `Result<ObjectReference, InternalFault>`: value of type `Vec<filament_exact::ObjectReference>` cannot be built from `std::iter::Iterator<Item=Result<ObjectReference, InternalFault>>`
+fsl-analyze/src/analyze/exact/on_each.rs:745:11: error[E0061]: this function takes 4 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/on_each.rs:910:14: error[E0599]: `filament_exact::Rational` is not an iterator: `filament_exact::Rational` is not an iterator
+fsl-analyze/src/analyze/exact/on_each.rs:1022:42: error[E0599]: no method named `clone` found for struct `ScheduledIdentity` in the current scope: method not found in `ScheduledIdentity`
+fsl-analyze/src/analyze/exact/on_each.rs:1024:38: error[E0599]: the method `clone` exists for struct `Vec<filament_exact::Value>`, but its trait bounds were not satisfied: method cannot be called on `Vec<filament_exact::Value>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact/on_each.rs:1103:50: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-analyze/src/analyze/exact/on_each.rs:1105:52: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-analyze/src/analyze/exact/proof_mdp.rs:290:13: error[E0609]: no field `cancel` on type `&mut Cx<'_>`: unknown field
+fsl-analyze/src/analyze/exact/proof_mdp.rs:295:20: error[E0599]: no method named `with_context` found for mutable reference `&mut Cx<'_>` in the current scope
+fsl-analyze/src/analyze/exact/proof_mdp.rs:299:57: error[E0609]: no field `cancel` on type `&mut Cx<'_>`: unknown field
+fsl-analyze/src/analyze/exact/proof_mdp.rs:300:24: error[E0593]: closure is expected to take 2 arguments, but it takes 1 argument: expected closure that takes 2 arguments
+fsl-analyze/src/analyze/exact/proof_mdp.rs:301:13: error[E0061]: this function takes 9 arguments but 8 arguments were supplied
+fsl-analyze/src/analyze/exact/proof_mdp.rs:324:19: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/proof_mdp.rs:324:69: error[E0277]: `?` couldn't convert the error to `fsl_replay::ProbabilityDocumentError`: the trait `std::convert::From<ClaimSubjectError>` is not implemented for `fsl_replay::ProbabilityDocumentError`
+fsl-analyze/src/analyze/exact/proof_mdp.rs:348:16: error[E0599]: no method named `with_context` found for mutable reference `&mut Cx<'_>` in the current scope
+fsl-analyze/src/analyze/exact/proof_mdp.rs:883:19: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/proof_mdp.rs:883:69: error[E0277]: `?` couldn't convert the error to `fsl_replay::ProbabilityDocumentError`: the trait `std::convert::From<ClaimSubjectError>` is not implemented for `fsl_replay::ProbabilityDocumentError`
+fsl-analyze/src/analyze/exact/proof_mdp.rs:893:17: error[E0609]: no field `cancel` on type `&mut Cx<'_>`: unknown field
+fsl-analyze/src/analyze/exact/proof_mdp.rs:912:26: error[E0599]: no method named `with_context` found for mutable reference `&mut Cx<'_>` in the current scope
+fsl-analyze/src/analyze/exact/proof_mdp.rs:928:36: error[E0599]: no method named `with_context` found for mutable reference `&mut Cx<'_>` in the current scope
+fsl-analyze/src/analyze/exact/proof_mdp.rs:949:33: error[E0599]: no method named `with_context` found for mutable reference `&mut Cx<'_>` in the current scope
+fsl-analyze/src/analyze/exact/proof_mdp.rs:981:41: error[E0599]: no method named `with_context` found for mutable reference `&mut Cx<'_>` in the current scope
+fsl-analyze/src/analyze/exact/region_walk.rs:157:28: error[E0283]: type annotations needed: cannot infer type of the type parameter `T` declared on the function `from_str`
+fsl-analyze/src/analyze/exact/region_walk.rs:455:30: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/analyze/exact/region_walk.rs:457:45: error[E0631]: type mismatch in function arguments: expected due to this
+fsl-analyze/src/analyze/exact/region_walk.rs:610:13: error[E0369]: binary operation `==` cannot be applied to type `std::result::Result<std::cmp::Ordering, WalkFailure>`
+fsl-analyze/src/analyze/exact/subject_shape.rs:181:29: error[E0061]: this function takes 1 argument but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/subsystem.rs:274:24: error[E0308]: mismatched types: expected `Rational`, found `&Rational`
+fsl-analyze/src/analyze/exact/subsystem.rs:558:29: error[E0061]: this function takes 7 arguments but 6 arguments were supplied
+fsl-analyze/src/analyze/exact/subsystem.rs:770:9: error[E0308]: mismatched types: expected `Vec<(usize, Rational)>`, found `Vec<(usize, StorageBox<Rational>)>`
+fsl-analyze/src/analyze/exact/subsystem.rs:833:13: error[E0308]: mismatched types: expected `Vec<(usize, Rational)>`, found `Vec<(usize, StorageBox<Rational>)>`
+fsl-analyze/src/analyze/exact/subsystem.rs:870:78: error[E0624]: method `mul` is private: private method
+fsl-analyze/src/analyze/exact/subsystem.rs:876:9: error[E0308]: mismatched types: expected `Vec<(usize, Rational)>`, found `Vec<(usize, StorageBox<Rational>)>`
+fsl-analyze/src/analyze/exact/undefined.rs:84:21: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/undefined.rs:87:39: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/undefined.rs:87:25: error[E0308]: mismatched types: expected `Result<Option<ProbabilisticBound>, Stop>`, found `Option<_>`
+fsl-analyze/src/analyze/exact/undefined.rs:216:13: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/undefined.rs:216:57: error[E0277]: `?` couldn't convert the error to `fsl_replay::ProbabilityWitnessError`: the trait `std::convert::From<ClaimSubjectError>` is not implemented for `fsl_replay::ProbabilityWitnessError`
+fsl-analyze/src/analyze/exact/undefined.rs:232:18: error[E0061]: this method takes 3 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact/undefined.rs:239:22: error[E0061]: this method takes 4 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/undefined.rs:321:17: error[E0061]: this function takes 8 arguments but 10 arguments were supplied
+fsl-analyze/src/analyze/exact/undefined.rs:425:13: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&Ref<'_, EvalContext<'_>>`
+fsl-analyze/src/analyze/exact/undefined.rs:451:51: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&Ref<'_, EvalContext<'_>>`
+fsl-analyze/src/analyze/exact/undefined.rs:464:9: error[E0061]: this function takes 8 arguments but 10 arguments were supplied
+fsl-analyze/src/analyze/exact/undefined.rs:610:17: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact/undefined.rs:668:38: error[E0308]: mismatched types: expected `ScheduledIdentity`, found `StorageBox<ScheduledIdentity>`
+fsl-analyze/src/analyze/exact/undefined.rs:685:81: error[E0599]: the method `clone` exists for struct `Vec<filament_exact::Value>`, but its trait bounds were not satisfied: method cannot be called on `Vec<filament_exact::Value>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact/undefined.rs:759:27: error[E0061]: this function takes 8 arguments but 10 arguments were supplied
+fsl-analyze/src/analyze/exact/undefined.rs:790:26: error[E0308]: mismatched types: expected `ScheduledIdentity`, found `StorageBox<ScheduledIdentity>`
+fsl-analyze/src/analyze/exact/undefined.rs:796:22: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact/undefined.rs:831:17: error[E0308]: mismatched types: expected `Option<ObjectReference>`, found `Option<Result<ObjectReference, _>>`
+fsl-analyze/src/analyze/exact/undefined.rs:852:38: error[E0599]: the method `clone` exists for enum `std::option::Option<filament_exact::Rational>`, but its trait bounds were not satisfied: method cannot be called on `std::option::Option<filament_exact::Rational>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact/undefined.rs:859:56: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact/undefined.rs:859:50: error[E0308]: mismatched types: expected `bool`, found `Result<bool, ExpansionStop>`
+fsl-analyze/src/analyze/exact/undefined.rs:861:30: error[E0277]: a value of type `Vec<filament_exact::Rational>` cannot be built from an iterator over elements of type `&filament_exact::Rational`: value of type `Vec<filament_exact::Rational>` cannot be built from `std::iter::Iterator<Item=&filament_exact::Rational>`
+fsl-analyze/src/analyze/exact/undefined.rs:869:9: error[E0308]: mismatched types: expected `Vec<(StateKey, ScheduledIdentity)>`, found `Vec<(StateKey, StorageBox<_>)>`
+fsl-analyze/src/analyze/exact/undefined.rs:919:9: error[E0061]: this function takes 1 argument but 3 arguments were supplied
+fsl-analyze/src/analyze/exact/undefined.rs:1185:67: error[E0599]: no variant, associated function, or constant named `Stopped` found for enum `AutomatonError` in the current scope: variant, associated function, or constant not found in `AutomatonError`
+fsl-analyze/src/analyze/exact.rs:142:5: error[E0277]: the trait bound `fsl_replay::ExactProbabilityCertificate: Clone` is not satisfied: the trait `Clone` is not implemented for `fsl_replay::ExactProbabilityCertificate`
+fsl-analyze/src/analyze/exact.rs:144:5: error[E0277]: the trait bound `filament_exact::Rational: Clone` is not satisfied: the trait `Clone` is not implemented for `filament_exact::Rational`
+fsl-analyze/src/analyze/exact.rs:341:23: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:348:21: error[E0308]: mismatched types: expected `Result<Option<TerminalStorage<_>>, Stop>`, found `Option<_>`
+fsl-analyze/src/analyze/exact.rs:349:21: error[E0308]: mismatched types: expected `Result<Option<TerminalStorage<_>>, Stop>`, found `Option<_>`
+fsl-analyze/src/analyze/exact.rs:363:23: error[E0308]: arguments to this function are incorrect
+fsl-analyze/src/analyze/exact.rs:372:21: error[E0308]: mismatched types: expected `Result<Option<TerminalStorage<_>>, Stop>`, found `Option<_>`
+fsl-analyze/src/analyze/exact.rs:373:21: error[E0308]: mismatched types: expected `Result<Option<TerminalStorage<_>>, Stop>`, found `Option<_>`
+fsl-analyze/src/analyze/exact.rs:387:23: error[E0308]: arguments to this function are incorrect
+fsl-analyze/src/analyze/exact.rs:396:21: error[E0308]: mismatched types: expected `Result<Option<TerminalStorage<_>>, Stop>`, found `Option<_>`
+fsl-analyze/src/analyze/exact.rs:397:21: error[E0308]: mismatched types: expected `Result<Option<TerminalStorage<_>>, Stop>`, found `Option<_>`
+fsl-analyze/src/analyze/exact.rs:714:26: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:716:58: error[E0308]: mismatched types: expected `ExactProbabilityGraphError`, found `ClaimSubjectError`
+fsl-analyze/src/analyze/exact.rs:736:40: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&ItemExec<'_>`
+fsl-analyze/src/analyze/exact.rs:841:51: error[E0618]: expected function, found `Vec<bool>`
+fsl-analyze/src/analyze/exact.rs:846:51: error[E0618]: expected function, found `Vec<bool>`
+fsl-analyze/src/analyze/exact.rs:906:13: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/analyze/exact.rs:1218:11: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:1256:19: error[E0063]: missing field `meter` in initializer of `fsl_replay::statistical::SubjectLimits<'_>`: missing `meter`
+fsl-analyze/src/analyze/exact.rs:1372:15: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:1424:31: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact.rs:1431:46: error[E0624]: method `div` is private: private method
+fsl-analyze/src/analyze/exact.rs:1420:33: error[E0277]: the trait bound `std::option::Option<_>: Clone` is not satisfied: the trait `Clone` is not implemented for `std::option::Option<_>`
+fsl-analyze/src/analyze/exact.rs:1445:13: error[E0308]: mismatched types: expected `&[Option<StorageBox<Rational>>]`, found `&Vec<Option<Rational>>`
+fsl-analyze/src/analyze/exact.rs:1466:53: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:1466:65: error[E0277]: a value of type `Vec<StorageBox<filament_exact::Rational>>` cannot be built from an iterator over elements of type `Result<StorageBox<Rational>, FhError>`: value of type `Vec<StorageBox<filament_exact::Rational>>` cannot be built from `std::iter::Iterator<Item=Result<StorageBox<Rational>, FhError>>`
+fsl-analyze/src/analyze/exact.rs:1507:40: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:1507:51: error[E0369]: binary operation `<=` cannot be applied to type `Result<StorageBox<Rational>, FhError>`
+fsl-analyze/src/analyze/exact.rs:1511:40: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:1511:51: error[E0369]: binary operation `>=` cannot be applied to type `Result<StorageBox<Rational>, FhError>`
+fsl-analyze/src/analyze/exact.rs:1512:54: error[E0369]: binary operation `>=` cannot be applied to type `StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact.rs:1513:56: error[E0369]: binary operation `<=` cannot be applied to type `StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact.rs:1519:50: error[E0599]: the method `cmp` exists for reference `&&StorageBox<filament_exact::Rational>`, but its trait bounds were not satisfied: method cannot be called on `&&StorageBox<filament_exact::Rational>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:1522:50: error[E0599]: the method `cmp` exists for reference `&&StorageBox<filament_exact::Rational>`, but its trait bounds were not satisfied: method cannot be called on `&&StorageBox<filament_exact::Rational>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:1553:25: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:1555:53: error[E0308]: mismatched types: expected `ExactProbabilityGraphError`, found `ClaimSubjectError`
+fsl-analyze/src/analyze/exact.rs:1702:44: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:1768:60: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:1768:56: error[E0308]: mismatched types: expected `StorageBox<Rational>`, found `Result<StorageBox<Rational>, FhError>`
+fsl-analyze/src/analyze/exact.rs:1889:17: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:1928:31: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact.rs:1936:30: error[E0624]: method `div` is private: private method
+fsl-analyze/src/analyze/exact.rs:1964:45: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:1964:57: error[E0277]: a value of type `Vec<StorageBox<filament_exact::Rational>>` cannot be built from an iterator over elements of type `Result<StorageBox<Rational>, FhError>`: value of type `Vec<StorageBox<filament_exact::Rational>>` cannot be built from `std::iter::Iterator<Item=Result<StorageBox<Rational>, FhError>>`
+fsl-analyze/src/analyze/exact.rs:2294:35: error[E0599]: no method named `clone` found for struct `fsl_replay::TimedProbabilityObjective` in the current scope: method not found in `fsl_replay::TimedProbabilityObjective`
+fsl-analyze/src/analyze/exact.rs:2295:40: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:2320:34: error[E0599]: the method `clone` exists for struct `Vec<(fsl_replay::ProbabilityProductKey, ProbabilisticSchedulerChoice)>`, but its trait bounds were not satisfied: method cannot be called due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:2501:19: error[E0063]: missing field `meter` in initializer of `fsl_replay::statistical::SubjectLimits<'_>`: missing `meter`
+fsl-analyze/src/analyze/exact.rs:2653:81: error[E0369]: binary operation `>=` cannot be applied to type `StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact.rs:2654:80: error[E0369]: binary operation `<=` cannot be applied to type `StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact.rs:2717:48: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:2749:29: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:2751:57: error[E0308]: mismatched types: expected `ExactProbabilityGraphError`, found `ClaimSubjectError`
+fsl-analyze/src/analyze/exact.rs:2762:20: error[E0308]: mismatched types: expected `Rational`, found `&Rational`
+fsl-analyze/src/analyze/exact.rs:2789:19: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:2904:36: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:2910:13: error[E0061]: this function takes 5 arguments but 6 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:2936:53: error[E0308]: mismatched types: expected `ExactProbabilityGraphError`, found `ClaimSubjectError`
+fsl-analyze/src/analyze/exact.rs:2987:17: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:3027:19: error[E0063]: missing field `meter` in initializer of `fsl_replay::statistical::SubjectLimits<'_>`: missing `meter`
+fsl-analyze/src/analyze/exact.rs:3173:19: error[E0061]: this function takes 4 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:3266:64: error[E0599]: the method `clone` exists for struct `Vec<ProofBound>`, but its trait bounds were not satisfied: method cannot be called on `Vec<ProofBound>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:3326:46: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/analyze/exact.rs:3342:46: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/analyze/exact.rs:3510:13: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/analyze/exact.rs:3548:9: error[E0063]: missing field `meter` in initializer of `fsl_replay::statistical::SubjectLimits<'_>`: missing `meter`
+fsl-analyze/src/analyze/exact.rs:3736:29: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:3775:30: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:3778:52: error[E0308]: mismatched types: expected `ExactProbabilityGraphError`, found `ClaimSubjectError`
+fsl-analyze/src/analyze/exact.rs:4068:28: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:4072:26: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:4141:52: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:4141:48: error[E0308]: mismatched types: expected `StorageBox<Rational>`, found `Result<StorageBox<Rational>, FhError>`
+fsl-analyze/src/analyze/exact.rs:4331:50: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact.rs:4331:77: error[E0624]: method `sub` is private: private method
+fsl-analyze/src/analyze/exact.rs:4366:45: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact.rs:4366:72: error[E0624]: method `sub` is private: private method
+fsl-analyze/src/analyze/exact.rs:4437:52: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:4437:48: error[E0308]: mismatched types: expected `StorageBox<Rational>`, found `Result<StorageBox<Rational>, FhError>`
+fsl-analyze/src/analyze/exact.rs:4521:64: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:4525:43: error[E0599]: no method named `min` found for enum `Result<StorageBox<Rational>, FhError>` in the current scope: `std::result::Result<StorageBox<filament_exact::Rational>, fsl_engine_probabilistic::exact_probabilistic::FhError>` is not an iterator
+fsl-analyze/src/analyze/exact.rs:4526:42: error[E0599]: no method named `max` found for enum `Result<StorageBox<Rational>, FhError>` in the current scope: `std::result::Result<StorageBox<filament_exact::Rational>, fsl_engine_probabilistic::exact_probabilistic::FhError>` is not an iterator
+fsl-analyze/src/analyze/exact.rs:4529:11: error[E0308]: `?` operator has incompatible types: expected `Rational`, found `Result<StorageBox<Rational>, FhError>`
+fsl-analyze/src/analyze/exact.rs:4529:29: error[E0308]: `?` operator has incompatible types: expected `Rational`, found `Result<StorageBox<Rational>, FhError>`
+fsl-analyze/src/analyze/exact.rs:4583:52: error[E0369]: binary operation `>=` cannot be applied to type `filament_exact::Rational`
+fsl-analyze/src/analyze/exact.rs:4584:51: error[E0369]: binary operation `<=` cannot be applied to type `filament_exact::Rational`
+fsl-analyze/src/analyze/exact.rs:4587:74: error[E0369]: binary operation `>=` cannot be applied to type `&StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact.rs:4588:73: error[E0369]: binary operation `<=` cannot be applied to type `&StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact.rs:4607:88: error[E0369]: binary operation `>=` cannot be applied to type `&StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact.rs:4608:87: error[E0369]: binary operation `<=` cannot be applied to type `&StorageBox<filament_exact::Rational>`
+fsl-analyze/src/analyze/exact.rs:4619:27: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:4620:27: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:4618:29: error[E0308]: arguments to this function are incorrect
+fsl-analyze/src/analyze/exact.rs:4722:30: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:4725:52: error[E0308]: mismatched types: expected `ExactProbabilityGraphError`, found `ClaimSubjectError`
+fsl-analyze/src/analyze/exact.rs:4844:32: error[E0061]: this function takes 6 arguments but 7 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:4910:23: error[E0061]: this function takes 6 arguments but 7 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:5007:28: error[E0061]: this function takes 6 arguments but 7 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:5016:61: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:5049:85: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact.rs:5049:44: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact.rs:5049:44: error[E0308]: mismatched types: expected `ExactRational`, found `Result<ExactRational, Stop>`
+fsl-analyze/src/analyze/exact.rs:5055:20: error[E0308]: mismatched types: expected `Rational`, found `&Rational`
+fsl-analyze/src/analyze/exact.rs:5154:13: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact.rs:5423:30: error[E0061]: this function takes 9 arguments but 10 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:5436:30: error[E0061]: this function takes 2 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:5448:57: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:5476:73: error[E0599]: the method `cmp` exists for reference `&StorageBox<filament_exact::Rational>`, but its trait bounds were not satisfied: method cannot be called on `&StorageBox<filament_exact::Rational>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:5517:65: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/analyze/exact.rs:5542:14: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:5554:14: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:5568:14: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:5577:9: error[E0308]: mismatched types: expected `Result<Option<ProofBasis>, Stop>`, found `Option<_>`
+fsl-analyze/src/analyze/exact.rs:5584:24: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:5660:28: error[E0308]: mismatched types: expected `Rational`, found `&Rational`
+fsl-analyze/src/analyze/exact.rs:5789:19: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:5860:58: error[E0277]: cannot subtract `&StorageBox<filament_exact::Integer>` from `BigInt`: no implementation for `BigInt - &StorageBox<filament_exact::Integer>`
+fsl-analyze/src/analyze/exact.rs:6005:34: error[E0061]: this function takes 9 arguments but 10 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:6017:25: error[E0061]: this function takes 6 arguments but 7 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:6027:61: error[E0599]: the method `clone` exists for struct `Vec<fsl_replay::ExactProbabilityValue>`, but its trait bounds were not satisfied: method cannot be called on `Vec<fsl_replay::ExactProbabilityValue>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:6206:26: error[E0599]: no method named `clone` found for enum `fsl_replay::ExactProbabilityCertificateCheck` in the current scope: method not found in `fsl_replay::ExactProbabilityCertificateCheck`
+fsl-analyze/src/analyze/exact.rs:6208:32: error[E0599]: no method named `clone` found for enum `fsl_replay::ExactProbabilityCertificateCheck` in the current scope: method not found in `fsl_replay::ExactProbabilityCertificateCheck`
+fsl-analyze/src/analyze/exact.rs:6226:16: error[E0308]: mismatched types: expected `Rational`, found `&Rational`
+fsl-analyze/src/analyze/exact.rs:6298:20: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact.rs:6344:11: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:6432:20: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact.rs:6614:56: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact.rs:6614:83: error[E0624]: method `sub` is private: private method
+fsl-analyze/src/analyze/exact.rs:6640:56: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact.rs:6640:83: error[E0624]: method `sub` is private: private method
+fsl-analyze/src/analyze/exact.rs:6739:9: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/analyze/exact.rs:6748:55: error[E0308]: mismatched types: expected `Rational`, found `&Rational`
+fsl-analyze/src/analyze/exact.rs:6768:23: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact.rs:6768:50: error[E0624]: method `sub` is private: private method
+fsl-analyze/src/analyze/exact.rs:6847:46: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact.rs:6847:36: error[E0308]: mismatched types: expected `StorageBox<Rational>`, found `Rational`
+fsl-analyze/src/analyze/exact.rs:6900:9: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/analyze/exact.rs:6973:77: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact.rs:7029:74: error[E0308]: mismatched types: expected `Vec<(ProductAction, Rational)>`, found `Vec<(ProductAction, StorageBox<_>)>`
+fsl-analyze/src/analyze/exact.rs:7053:58: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact.rs:7053:48: error[E0308]: mismatched types: expected `StorageBox<Rational>`, found `Rational`
+fsl-analyze/src/analyze/exact.rs:7139:34: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact.rs:7130:46: error[E0277]: the trait bound `Vec<_>: Clone` is not satisfied: the trait `Clone` is not implemented for `Vec<_>`
+fsl-analyze/src/analyze/exact.rs:7155:41: error[E0277]: can't compare `ScheduledIdentity` with `StorageBox<ScheduledIdentity>`: no implementation for `ScheduledIdentity == StorageBox<ScheduledIdentity>`
+fsl-analyze/src/analyze/exact.rs:7204:50: error[E0308]: mismatched types: expected `ScheduledIdentity`, found `StorageBox<ScheduledIdentity>`
+fsl-analyze/src/analyze/exact.rs:7206:60: error[E0599]: the method `clone` exists for struct `Vec<filament_exact::Value>`, but its trait bounds were not satisfied: method cannot be called on `Vec<filament_exact::Value>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:7210:46: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact.rs:7262:50: error[E0277]: the trait bound `fsl_replay::ProbabilityWitnessStep: Clone` is not satisfied: the trait `Clone` is not implemented for `fsl_replay::ProbabilityWitnessStep`
+fsl-analyze/src/analyze/exact.rs:7262:37: error[E0277]: the trait bound `fsl_replay::ProbabilityWitnessStep: Clone` is not satisfied: the trait `Clone` is not implemented for `fsl_replay::ProbabilityWitnessStep`
+fsl-analyze/src/analyze/exact.rs:7306:24: error[E0308]: mismatched types: expected `&[(StateKey, ScheduledIdentity)]`, found `&Vec<(StateKey, StorageBox<_>)>`
+fsl-analyze/src/analyze/exact.rs:7311:9: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `&mut EvalContext<'_>`
+fsl-analyze/src/analyze/exact.rs:7394:81: error[E0282]: type annotations needed
+fsl-analyze/src/analyze/exact.rs:7394:27: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:7435:31: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-analyze/src/analyze/exact.rs:7435:17: error[E0308]: mismatched types: expected `Result<Option<ProbabilisticBound>, Stop>`, found `Option<_>`
+fsl-analyze/src/analyze/exact.rs:7637:48: error[E0624]: associated function `from_integer` is private: private associated function
+fsl-analyze/src/analyze/exact.rs:7637:75: error[E0624]: method `sub` is private: private method
+fsl-analyze/src/analyze/exact.rs:7780:57: error[E0308]: mismatched types: expected `StorageBox<Rational>`, found `Rational`
+fsl-analyze/src/analyze/exact.rs:7807:65: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/analyze/exact.rs:7861:83: error[E0599]: the method `clone` exists for struct `Vec<filament_exact::Value>`, but its trait bounds were not satisfied: method cannot be called on `Vec<filament_exact::Value>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:7872:35: error[E0599]: the method `clone` exists for enum `std::option::Option<ScheduledIdentity>`, but its trait bounds were not satisfied: method cannot be called on `std::option::Option<ScheduledIdentity>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:7897:39: error[E0599]: the method `clone` exists for enum `std::option::Option<ScheduledIdentity>`, but its trait bounds were not satisfied: method cannot be called on `std::option::Option<ScheduledIdentity>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze/exact.rs:7929:26: error[E0308]: mismatched types: expected `Rational`, found `StorageBox<Rational>`
+fsl-analyze/src/analyze/exact.rs:8060:10: error[E0061]: this method takes 4 arguments but 2 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:8059:5: error[E0308]: mismatched types: expected `Result<Option<ObjectReference>, _>`, found `Result<Option<Result<_, _>>, _>`
+fsl-analyze/src/analyze/exact.rs:8076:5: error[E0308]: mismatched types: expected `Option<ScheduledIdentity>`, found `Option<StorageBox<ScheduledIdentity>>`
+fsl-analyze/src/analyze/exact.rs:8134:17: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-analyze/src/analyze/exact.rs:8135:14: error[E0599]: no method named `ok_or` found for enum `std::result::Result<T, E>` in the current scope: method not found in `Result<Option<ClockValuation>, Fail>`
+fsl-analyze/src/analyze/invariant_item.rs:56:16: error[E0599]: no method named `name` found for enum `std::option::Option<T>` in the current scope: method not found in `std::option::Option<&CheckedStateClause>`
+fsl-analyze/src/analyze/invariant_item.rs:92:49: error[E0308]: mismatched types: expected `&CheckedStateClause`, found `Option<&CheckedStateClause>`
+fsl-analyze/src/analyze/invariant_item.rs:118:26: error[E0599]: no method named `identity` found for enum `std::option::Option<T>` in the current scope: method not found in `std::option::Option<&CheckedStateClause>`
+fsl-analyze/src/analyze/invariant_item.rs:119:27: error[E0599]: no method named `claim` found for enum `std::option::Option<T>` in the current scope: method not found in `std::option::Option<&CheckedStateClause>`
+fsl-analyze/src/analyze.rs:779:75: error[E0599]: the method `clone` exists for struct `Vec<ProofBound>`, but its trait bounds were not satisfied: method cannot be called on `Vec<ProofBound>` due to unsatisfied trait bounds
+fsl-analyze/src/analyze.rs:1980:47: error[E0599]: no associated function or constant named `read_package_bytes` found for struct `WireGraph` in the current scope: associated function or constant not found in `WireGraph`
+fsl-analyze/src/analyze.rs:2026:47: error[E0599]: no variant, associated function, or constant named `HostAllocationFailed` found for enum `provider::NotAdmitted` in the current scope: variant, associated function, or constant not found in `provider::NotAdmitted`
+fsl-analyze/src/analyze.rs:3030:36: error[E0599]: no variant, associated function, or constant named `Denied` found for enum `ModelKeyError` in the current scope: variant, associated function, or constant not found in `ModelKeyError`
+fsl-analyze/src/analyze.rs:3032:38: error[E0599]: no variant, associated function, or constant named `Cancelled` found for enum `ModelKeyError` in the current scope: variant, associated function, or constant not found in `ModelKeyError`
+fsl-analyze/src/analyze.rs:3504:70: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze.rs:5372:43: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-analyze/src/analyze.rs:5764:17: error[E0277]: `filament_exact::NodeKey` doesn't implement `std::fmt::Display`: `filament_exact::NodeKey` cannot be formatted with the default formatter
+fsl-analyze/src/analyze.rs:5932:23: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-analyze/src/analyze.rs:7316:21: error[E0308]: mismatched types: expected `Box<(StateGraphRecord, _)>`, found `(_, _)`
+fsl-analyze/src/graph_replay_preparation.rs:167:51: error[E0308]: mismatched types: expected `ZoneCertificate<ItemObligation<()>, _>`, found `&ZoneCertificate<ItemObligation<()>, _>`
+fsl-analyze/src/hybrid_plan_adapter.rs:1264:28: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-analyze/src/hybrid_plan_adapter.rs:1265:27: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-analyze/src/hybrid_plan_adapter.rs:1267:37: error[E0277]: `filament_exact::Integer` doesn't implement `std::fmt::Display`: `filament_exact::Integer` cannot be formatted with the default formatter
+fsl-analyze/src/hybrid_plan_adapter.rs:1274:28: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-analyze/src/plan/input.rs:161:40: error[E0061]: this function takes 4 arguments but 2 arguments were supplied
+fsl-analyze/src/plan/input.rs:161:40: error[E0308]: mismatched types: expected `bool`, found `Result<bool, Stop>`
+fsl-analyze/src/plan/input.rs:241:25: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-analyze/src/plan/input.rs:281:67: error[E0308]: mismatched types: expected `Box<ModelCheckInput<'_>>`, found `ModelCheckInput<'_>`
+fsl-analyze/src/plan/input.rs:354:98: error[E0624]: associated function `new` is private: private associated function
+fsl-analyze/src/plan/input.rs:355:43: error[E0624]: associated function `new` is private: private associated function
+fsl-analyze/src/plan/input.rs:375:60: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-analyze/src/plan/input.rs:375:13: error[E0308]: mismatched types: expected opaque type, found `(_, _, _)`
+fsl-analyze/src/plan/input.rs:424:83: error[E0624]: associated function `new` is private: private associated function
+fsl-analyze/src/plan/input.rs:425:35: error[E0624]: associated function `new` is private: private associated function
+fsl-analyze/src/plan/input.rs:437:72: error[E0624]: method `clone` is private: private method
+fsl-analyze/src/protocol_analysis/conformance.rs:1927:25: error[E0599]: no method named `clone` found for struct `TemporalItem` in the current scope: method not found in `TemporalItem`
+fsl-analyze/src/protocol_analysis/conformance.rs:2995:17: error[E0061]: this function takes 2 arguments but 1 argument was supplied
+fsl-analyze/src/protocol_analysis/conformance.rs:3424:26: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-analyze/src/provider.rs:1649:39: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-analyze/src/provider.rs:1650:39: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-analyze/src/provider.rs:1773:9: error[E0277]: the trait bound `filament_exact::Value: Clone` is not satisfied: the trait `Clone` is not implemented for `filament_exact::Value`
+fsl-analyze/src/provider.rs:2485:28: error[E0023]: this pattern has 2 fields, but the corresponding tuple variant has 3 fields: expected 3 fields, found 2
+fsl-analyze/src/provider.rs:2493:28: error[E0023]: this pattern has 2 fields, but the corresponding tuple variant has 3 fields: expected 3 fields, found 2
+fsl-analyze/src/provider.rs:2494:53: error[E0023]: this pattern has 2 fields, but the corresponding tuple variant has 3 fields: expected 3 fields, found 2
+fsl-analyze/src/transfer_adapter.rs:861:17: error[E0308]: mismatched types: types differ in mutability
+fsl-analyze/src/transfer_adapter.rs:922:17: error[E0308]: mismatched types: expected `&Exec<'_>`, found `&mut Exec<'_>`
+fsl-analyze/src/transfer_adapter.rs:943:25: error[E0308]: mismatched types: expected `&Exec<'_>`, found `&mut Exec<'_>`
+fsl-analyze/src/zone_check.rs:92:33: error[E0369]: binary operation `==` cannot be applied to type `std::option::Option<Vec<PlaceConstraint>>`
+fsl-analyze/src/analyze/exact/candidate.rs:5:5: warning: unused import: `crate::exact_probabilistic::route::ProbabilityFunding`
+fsl-analyze/src/analyze/clause_item.rs:1992:13: warning: unused variable: `fault`: help: if this is intentional, prefix it with an underscore: `_fault`
+fsl-analyze/src/analyze/document/package_run.rs:4469:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/document.rs:4197:9: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/exact/measure.rs:1056:24: error: lifetime may not live long enough: argument requires that `'1` must outlive `'2`
+fsl-analyze/src/analyze/exact/measure.rs:1340:26: error: lifetime may not live long enough: argument requires that `'1` must outlive `'2`
+fsl-analyze/src/analyze/exact/proof_document.rs:1094:9: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/exact.rs:4182:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/exact.rs:5889:5: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/finite_hyper_item.rs:53:5: error[E0621]: explicit lifetime required in the type of `item`: lifetime `'a` required
+fsl-analyze/src/analyze/finite_hyper_item.rs:53:5: error[E0621]: explicit lifetime required in the type of `form`: lifetime `'a` required
+fsl-analyze/src/analyze/package_hyper.rs:338:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/refinement_item.rs:198:13: warning: unused variable: `proof_bounds`: help: if this is intentional, prefix it with an underscore: `_proof_bounds`
+fsl-analyze/src/analyze/schedule_item.rs:148:17: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/simulation_item.rs:514:13: warning: unused variable: `depth`: help: if this is intentional, prefix it with an underscore: `_depth`
+fsl-analyze/src/analyze/state_graph_item.rs:272:14: warning: unused variable: `subject`: help: if this is intentional, prefix it with an underscore: `_subject`
+fsl-analyze/src/analyze/state_graph_item.rs:1650:5: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze.rs:1071:76: error[E0507]: cannot move out of `item` as enum variant `SelectionStopped` which is behind a shared reference
+fsl-analyze/src/protocol_analysis/conformance.rs:1022:20: error[E0502]: cannot borrow `*exec` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-analyze/src/protocol_analysis/conformance.rs:757:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/provider.rs:2989:13: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/exact.rs:8036:46: error[E0433]: cannot find type `Fail` in this scope: use of undeclared type `Fail`
+fsl-analyze/src/analyze/exact.rs:8039:46: error[E0433]: cannot find type `Fail` in this scope: use of undeclared type `Fail`
+warning: `fsl-analyze` (lib) generated 23 warnings
+error: could not compile `fsl-analyze` (lib) due to 500 previous errors; 23 warnings emitted
+    Checking filament-spec-language v0.3.1 (/home/peter/dev/worktrees/bx-verify)
+    Checking fsl-probability-check v0.1.0 (/home/peter/dev/worktrees/bx-verify/tools/fsl-probability-check)
+fsl-replay-outcome/src/outcome.rs:7341:9: warning: unused import: `fsl_foundation::diagnostic::Locus`
+fsl-replay-outcome/src/outcome/record_wire_tests/read_proof_cap.rs:6:76: warning: unused import: `TerminalRecordSettlement`
+fsl-replay-outcome/src/outcome/record_wire_tests/retention.rs:8:5: warning: unused import: `fsl_replay_settle::settle::settlement::TerminalRecordSettlement`
+warning: `fsl-replay-outcome` (lib test) generated 3 warnings (run `cargo fix --lib -p fsl-replay-outcome --tests` to apply 3 suggestions)
+fsl-replay-clause/src/spine/clause/tests/call_site.rs:27:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/call_site_owners.rs:19:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/execute_clause.rs:20:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/frame_replay.rs:28:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/ordered_end_positions.rs:13:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests.rs:2470:50: error[E0063]: missing field `cancel` in initializer of `trace_subject::TraceSubjectClauseRequest`: missing `cancel`
+fsl-replay-clause/src/spine/clause/tests/clause_set.rs:94:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/clause_set.rs:315:9: warning: unused variable: `raises`: help: if this is intentional, prefix it with an underscore: `_raises`
+fsl-replay-clause/src/spine/clause/tests/consequent_events.rs:753:13: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:489:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal/wire.rs:303:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal/wire.rs:569:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal/wire.rs:592:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4032:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4108:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4150:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4700:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/witness.rs:3072:10: warning: unused variable: `wire`: help: if this is intentional, prefix it with an underscore: `_wire`
+warning: `fsl-replay-clause` (lib test) generated 17 warnings
+error: could not compile `fsl-replay-clause` (lib test) due to 1 previous error; 17 warnings emitted
+fsl-replay-engine/src/execute/tests/application_claim.rs:7:22: warning: unused imports: `Origin` and `Role`
+fsl-replay-engine/src/execute/tests/application_claim.rs:8:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/composite.rs:9:5: warning: unused imports: `AttemptedCount` and `SuppliedEvent`
+fsl-replay-engine/src/execute/tests/composite.rs:16:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/composite_parity.rs:5:22: warning: unused imports: `Integer` and `LimitKind`
+fsl-replay-engine/src/execute/tests/composite_parity.rs:18:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/native_scalar.rs:13:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/object_environment.rs:21:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/supplied.rs:18:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/union.rs:20:5: warning: unused import: `default_run`
+fsl-replay-engine/src/execute/tests.rs:2272:38: warning: unused import: `Integer`
+fsl-replay-engine/src/execute/tests.rs:2280:9: warning: unused import: `fsl_foundation::QualifiedName`
+fsl-replay-engine/src/execute/tests.rs:2460:9: warning: unused import: `fsl_foundation::QualifiedName`
+fsl-replay-engine/src/execute/tests.rs:2645:9: warning: unused import: `fsl_foundation::QualifiedName`
+fsl-replay-engine/src/execute/tests/value_parity_identity.rs:161:9: warning: unused variable: `parameter`: help: if this is intentional, prefix it with an underscore: `_parameter`
+fsl-replay-engine/src/protocol_analysis/arena.rs:689:13: warning: variable does not need to be mutable
+fsl-replay-engine/src/protocol_analysis/recording.rs:423:8: warning: associated function `from_test_parts` is never used
+fsl-replay-engine/src/../../fsl-replay-base/src/result/result_fixtures.rs:16:8: warning: function `value_limits` is never used
+warning: `fsl-replay-engine` (lib test) generated 18 warnings (run `cargo fix --lib -p fsl-replay-engine --tests` to apply 16 suggestions)
+warning: `fsl-eval` (lib test) generated 1 warning (1 duplicate)
+    Checking smt-proof-consumer v0.1.0 (/home/peter/dev/worktrees/bx-verify/tests/fixtures/smt-proof-consumer)
+warning: `fsl-hybrid-reference` (lib test) generated 4 warnings (4 duplicates)
+    Checking hyper-query-consumer v0.1.0 (/home/peter/dev/worktrees/bx-verify/tests/fixtures/hyper-query-consumer)
+    Checking checked-closure-consumer v0.1.0 (/home/peter/dev/worktrees/bx-verify/tests/fixtures/checked-closure-consumer)
+fsl-replay-planner/src/planner/ag1_tests.rs:665:62: warning: unused import: `TerminalValue`
+fsl-replay-planner/src/planner/composition_tests.rs:25:76: warning: unused imports: `ProofBasis` and `TerminalValue`
+warning: `fsl-replay-planner` (lib test) generated 4 warnings (2 duplicates) (run `cargo fix --lib -p fsl-replay-planner --tests` to apply 2 suggestions)
+fsl-replay-settle/tests/it/../../../fsl-package/tests/support/composition_input.rs:77:5: warning: variants `CyclicSelected`, `CyclicMultiSelected`, `AcyclicPrefixSelected`, `InterfaceCyclic`, `UnusedSupply`, and `StepBounded` are never constructed
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:38:18: warning: constant `CONTRACT` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:122:15: warning: function `document_with_ranged_parameter` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:213:15: warning: function `declarations_with_model_profile` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:270:15: warning: function `owned_package` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:288:15: warning: function `package_with_profiles` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:302:15: warning: function `timed_package` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:319:15: warning: function `bounded_package_with_clauses` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:344:15: warning: function `mixed_package_with_clauses` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:383:15: warning: function `clause_text_on` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:391:15: warning: function `package_with_activated_clause` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:413:15: warning: function `package_with_clauses` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:422:15: warning: function `package_with_clauses_mode` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:450:19: warning: methods `len` and `iter` are never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:544:18: warning: constant `ZERO` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:583:15: warning: function `reference` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:611:15: warning: function `value` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:633:19: warning: struct `Letters` is never constructed
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:666:15: warning: function `package_from_text` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:671:15: warning: function `package_from_text_with_mode` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:689:15: warning: function `symmetric_document` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/letters.rs:5:17: warning: type alias `Reads` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/letters.rs:12:15: warning: function `unread` is never used
+warning: `fsl-replay-settle` (test "it") generated 23 warnings
+fsl-replay-settle/src/call_replay_context.rs:366:26: warning: unused import: `Cancel`
+fsl-replay-settle/src/model_check/step_safety/decision_tests.rs:10:5: warning: unused imports: `CounterexampleKind`, `RefinementFailure`, and `TemporalCounterexample`
+fsl-replay-settle/src/model_check/settle.rs:2781:39: warning: unused imports: `Integer` and `Rational`
+fsl-replay-settle/src/settle/protocol_analysis/wire_tests.rs:29:25: warning: unused imports: `ProtocolAnalysisKind`, `ProtocolInconclusiveCause`, and `ProtocolSettlementEntry`
+fsl-replay-settle/src/settle/plugin/replay_result_tests.rs:42:32: warning: unused variable: `original`: help: if this is intentional, prefix it with an underscore: `_original`
+fsl-replay-settle/src/settle/zone_check.rs:783:13: warning: variable does not need to be mutable
+fsl-replay-settle/src/settle/zone_check.rs:840:13: warning: variable does not need to be mutable
+fsl-replay-settle/src/settle/protocol_analysis/tests.rs:803:4: warning: function `assert_publication_denial` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:38:18: warning: constant `CONTRACT` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:122:15: warning: function `document_with_ranged_parameter` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:180:15: warning: function `unit_text` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:186:15: warning: function `unit_text_in` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:202:4: warning: function `declarations` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:207:15: warning: function `declarations_in` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:213:15: warning: function `declarations_with_model_profile` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:252:15: warning: function `package` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:257:15: warning: function `package_with_mode` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:270:15: warning: function `owned_package` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:302:15: warning: function `timed_package` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:319:15: warning: function `bounded_package_with_clauses` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:344:15: warning: function `mixed_package_with_clauses` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:376:15: warning: function `clause_text` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:383:15: warning: function `clause_text_on` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:391:15: warning: function `package_with_activated_clause` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:413:15: warning: function `package_with_clauses` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:422:15: warning: function `package_with_clauses_mode` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:450:19: warning: methods `len` and `iter` are never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:533:18: warning: constant `UNLIMITED` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:544:18: warning: constant `ZERO` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:611:15: warning: function `value` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:633:19: warning: struct `Letters` is never constructed
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:666:15: warning: function `package_from_text` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:671:15: warning: function `package_from_text_with_mode` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:689:15: warning: function `symmetric_document` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/letters.rs:5:17: warning: type alias `Reads` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/letters.rs:12:15: warning: function `unread` is never used
+warning: `fsl-replay-settle` (lib test) generated 40 warnings (4 duplicates) (run `cargo fix --lib -p fsl-replay-settle --tests` to apply 7 suggestions)
+fsl-replay-certificate-check/src/certificate/timed_explore.rs:591:29: warning: unused imports: `AtomicUsize` and `Ordering`
+fsl-replay-certificate-check/src/certificate/timed_explore.rs:592:21: warning: unused imports: `Arc` and `OnceLock`
+fsl-replay-certificate-check/src/hybrid_replay/tests/quantifier_tests.rs:7:5: warning: unused import: `std::cmp::Ordering`
+fsl-replay-certificate-check/src/hybrid_replay.rs:63:27: warning: unused import: `ratio_of`
+fsl-replay-certificate-check/src/probability_certificate/document/refutation.rs:1668:9: warning: unused import: `filament_exact::CancelCause`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/source_action.rs:259:39: warning: unused import: `ObjectId`
+fsl-replay-certificate-check/src/probability_certificate/region_key.rs:1013:47: warning: unused imports: `ObjectId` and `ObjectReference`
+fsl-replay-certificate-check/src/lib.rs:250:5: warning: unused import: `model_check::replay::materialize_recording_read_json_with_ordinary_items`
+fsl-replay-certificate-check/src/lib.rs:265:5: warning: unused import: `request::decoder::to_wire as replay_request_to_wire`
+fsl-replay-certificate-check/src/certificate/plan/checker.rs:850:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/instances.rs:6466:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/activation.rs:305:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/activation.rs:455:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1418:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1524:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1750:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2004:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2161:13: warning: unused variable: `source`: help: if this is intentional, prefix it with an underscore: `_source`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2304:13: warning: unused variable: `source`: help: if this is intentional, prefix it with an underscore: `_source`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/given.rs:1970:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:860:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:981:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1106:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1204:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1329:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1461:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1553:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1770:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:695:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:938:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1130:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1308:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1504:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1603:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1732:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1854:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:52:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:126:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:1351:43: warning: unused variable: `timed`: help: if this is intentional, prefix it with an underscore: `_timed`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:1441:43: warning: unused variable: `timed`: help: if this is intentional, prefix it with an underscore: `_timed`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:2534:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/fair_elapsed.rs:192:22: warning: field `0` is never read
+fsl-replay-certificate-check/src/exec_fixture.rs:83:15: warning: function `fixture_integer` is never used
+fsl-replay-certificate-check/src/exec_fixture.rs:103:15: warning: function `copy_integer` is never used
+fsl-replay-certificate-check/src/probability_certificate/check.rs:520:9: warning: unused boxed `fsl_foundation::stop_record::StopRecord` that must be used
+warning: `fsl-replay-certificate-check` (lib test) generated 46 warnings (1 duplicate) (run `cargo fix --lib -p fsl-replay-certificate-check --tests` to apply 41 suggestions)
+    Checking fsl-replay-spine v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-replay-spine)
+fsl-replay-spine/src/spine/call/execution_tests.rs:28:5: warning: unused import: `fsl_replay_base::limits::CallerLimitsExt as _`
+fsl-replay-spine/src/spine/run_value/canonical/conversion_stack_tests.rs:5:80: warning: unused import: `ValueLimits`
+fsl-replay-spine/src/lib.rs:101:5: warning: unused import: `bounds::ReplayLimits`
+fsl-replay-spine/src/lib.rs:105:5: warning: unused import: `limits::spine_limits::StageLimits`
+fsl-replay-spine/src/lib.rs:133:5: warning: unused import: `limits::CallerLimits`
+fsl-replay-spine/src/spine/filament_fences/tests.rs:141:70: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&Cancel`
+fsl-replay-spine/src/spine/filament_fences/tests.rs:157:5: error[E0061]: this function takes 7 arguments but 5 arguments were supplied
+fsl-replay-spine/src/spine/filament_fences/tests.rs:459:18: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-replay-spine/src/spine/filament_fences/tests.rs:462:9: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-replay-spine/src/spine/filament_fences/tests.rs:519:22: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-replay-spine/src/spine/filament_fences/tests.rs:1014:30: error[E0599]: no associated function or constant named `observing` found for struct `filament_exact::Cancel` in the current scope: associated function or constant not found in `filament_exact::Cancel`
+fsl-replay-spine/src/spine/call/tests.rs:200:9: warning: unused variable: `storage`: help: if this is intentional, prefix it with an underscore: `_storage`
+fsl-replay-spine/src/spine/call/tests.rs:622:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:107:20: warning: unused variable: `request`: help: if this is intentional, prefix it with an underscore: `_request`
+fsl-replay-spine/src/spine/call/execution_tests.rs:299:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:475:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:680:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:795:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:834:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:1664:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:1716:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:1774:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:1832:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:1898:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/run_value/accounting_tests.rs:45:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-replay-spine/src/spine/reference_codec_tests.rs:440:9: warning: variable does not need to be mutable
+fsl-replay-spine/src/spine/reference_codec_tests.rs:1146:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+warning: `fsl-replay-spine` (lib test) generated 21 warnings
+error: could not compile `fsl-replay-spine` (lib test) due to 6 previous errors; 21 warnings emitted
+warning: `fsl-engine-probabilistic` (lib test) generated 2 warnings (2 duplicates)
+warning: `fsl-engine-explicit` (lib test) generated 1 warning (1 duplicate)
+ix-build: IB_COMMAND_EXIT request=d94c905f9f9b030113984cda53e99728:r5461 limit=policy.success_exit_code=0 measured=101 (command exit status) killed=pgid:4095272/cargo

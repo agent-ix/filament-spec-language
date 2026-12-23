@@ -1,0 +1,297 @@
+request=d94c905f9f9b030113984cda53e99728:r5566 output=/tmp/ix-build-1000
+    Checking fsl-foundation v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-foundation)
+    Checking fsl-cst v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-cst)
+    Checking fsl-forms v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-forms)
+    Checking fsl-semantics-value v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics-value)
+    Checking fsl-semantics-model v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics-model)
+    Checking fsl-semantics-library v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics-library)
+    Checking fsl-semantics-check v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics-check)
+fsl-semantics-check/src/check/lowering.rs:10241:4: warning: function `owned_key` is never used
+warning: `fsl-semantics-check` (lib) generated 1 warning
+    Checking fsl-semantics v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics)
+    Checking fsl-package-base v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-base)
+    Checking fsl-package-read v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-read)
+fsl-package-read/src/reader_protocol_projection.rs:8423:9: warning: variable does not need to be mutable
+warning: `fsl-package-read` (lib) generated 1 warning (run `cargo fix --lib -p fsl-package-read` to apply 1 suggestion)
+    Checking fsl-eval-kernel v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-eval-kernel)
+    Checking fsl-eval v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-eval)
+fsl-eval/src/simulation/model/sim_state.rs:311:19: warning: method `memoized_key_leased` is never used
+warning: `fsl-eval` (lib) generated 1 warning
+    Checking fsl-route v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-route)
+    Checking fsl-package-write v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-write)
+    Checking fsl-replay-base v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-replay-base)
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:23:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:24:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+error: could not compile `fsl-replay-base` (lib) due to 2 previous errors
+    Checking fsl-package v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-package)
+    Checking fsl-source v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-source)
+    Checking fsl-model-intake v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-model-intake)
+    Checking fsl-jit v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-jit)
+    Checking fsl-definitional-reference v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-definitional-reference)
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:147:13: error[E0433]: cannot find type `Arc` in this scope: use of undeclared type `Arc`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:148:20: error[E0433]: cannot find type `Arc` in this scope: use of undeclared type `Arc`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:164:13: error[E0433]: cannot find type `Arc` in this scope: use of undeclared type `Arc`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:97:26: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:97:47: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:109:24: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:109:45: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:136:46: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:138:20: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:139:26: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:139:47: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:140:32: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:141:24: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:141:45: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:155:27: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:157:24: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:157:45: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:180:30: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:180:51: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:184:28: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:184:49: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:193:30: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:193:51: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:197:28: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:197:49: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:214:26: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:214:47: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:216:10: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:219:24: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/read_proof_cap/tests.rs:219:45: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention/retention_fixtures.rs:11:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/proof_result/retention/retention_fixtures.rs:12:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/proof_result/retention.rs:541:35: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:545:39: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:546:38: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:547:27: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:549:46: error[E0308]: mismatched types: expected `*const TerminalValue`, found `&RetainedOutput<TerminalValue>`
+fsl-replay-base/src/proof_result/retention.rs:573:14: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:575:27: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:582:14: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:584:27: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:588:44: error[E0308]: mismatched types: expected `RetainedOutput<TerminalValue>`, found `TerminalValue`
+fsl-replay-base/src/proof_result/retention.rs:597:14: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:609:27: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:629:18: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:640:61: error[E0308]: mismatched types: expected `Arc<RetainedOutput<IncompleteCause>>`, found `Arc<IncompleteCause>`
+fsl-replay-base/src/proof_result/retention.rs:641:14: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:645:27: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:662:14: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:672:27: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:690:14: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:700:14: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:713:52: error[E0308]: mismatched types: expected `RetainedOutput<TerminalValue>`, found `TerminalValue`
+fsl-replay-base/src/proof_result/retention.rs:714:27: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:734:18: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:740:26: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:761:18: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:772:37: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:777:18: error[E0599]: no method named `admit_output_materialization` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:780:69: error[E0308]: mismatched types: expected `&Arc<RetainedOutput<TerminalValue>>`, found `&Arc<TerminalValue>`
+fsl-replay-base/src/proof_result/retention.rs:782:42: error[E0308]: mismatched types: expected `&Arc<TerminalValue>`, found `&Arc<RetainedOutput<TerminalValue>>`
+fsl-replay-base/src/proof_result/retention.rs:786:50: error[E0308]: mismatched types: expected `&Arc<RetainedOutput<TerminalValue>>`, found `&Arc<TerminalValue>`
+fsl-replay-base/src/proof_result/retention.rs:790:18: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:802:37: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:819:18: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/proof_result/retention.rs:825:31: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/retention.rs:834:24: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/tests.rs:40:71: error[E0308]: mismatched types: expected `&Arc<RetainedOutput<_>>`, found `&Arc<RefinementTraceSettlement>`
+fsl-replay-base/src/proof_result/tests.rs:42:40: error[E0308]: mismatched types: expected `&Arc<RetainedOutput<_>>`, found `&Arc<RefinementTraceSettlement>`
+fsl-replay-base/src/proof_result/tests.rs:55:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/proof_result/tests.rs:56:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/proof_result/tests.rs:59:9: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-replay-base/src/proof_result/tests.rs:67:22: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/tests.rs:72:9: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-replay-base/src/proof_result/tests.rs:76:33: error[E0599]: no variant named `OutputBytes` found for enum `fsl_foundation::budget::OutputAdmissionFailure`: variant not found in `fsl_foundation::budget::OutputAdmissionFailure`
+fsl-replay-base/src/proof_result/tests.rs:85:22: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/tests.rs:289:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/proof_result/tests.rs:290:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/proof_result/tests.rs:295:26: error[E0599]: no method named `admit_output_materialization` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/diagnostic_transport_tests.rs:388:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/proof_result/diagnostic_transport_tests.rs:389:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/proof_result/diagnostic_transport_tests.rs:391:11: error[E0599]: no method named `admit_output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/diagnostic_transport_tests.rs:392:24: error[E0599]: no method named `admit_output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/proof_result/diagnostic_transport_tests.rs:395:33: error[E0599]: no variant named `OutputBytes` found for enum `fsl_foundation::budget::OutputAdmissionFailure`: variant not found in `fsl_foundation::budget::OutputAdmissionFailure`
+fsl-replay-base/src/proof_result/diagnostic_transport_tests.rs:401:22: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/result/identity_admission.rs:256:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/identity_admission.rs:257:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/identity_admission.rs:259:24: error[E0061]: this function takes 4 arguments but 5 arguments were supplied
+fsl-replay-base/src/result/identity_admission.rs:260:17: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-replay-base/src/result/identity_admission.rs:261:28: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/result/identity_admission.rs:263:23: error[E0599]: no method named `work_units` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/result/identity_admission.rs:265:13: error[E0061]: this function takes 4 arguments but 5 arguments were supplied
+fsl-replay-base/src/result/identity_admission.rs:272:18: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-replay-base/src/result/identity_admission.rs:273:25: error[E0061]: this function takes 4 arguments but 5 arguments were supplied
+fsl-replay-base/src/result/identity_admission.rs:282:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-replay-base/src/result/identity_admission.rs:286:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/identity_admission.rs:287:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/identity_admission.rs:290:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-replay-base/src/result/wire/witness_record.rs:815:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/wire/witness_record.rs:816:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/wire.rs:682:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/wire.rs:683:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/wire.rs:822:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/wire.rs:823:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/wire.rs:850:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/wire.rs:851:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/wire.rs:866:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/wire.rs:867:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result/wire.rs:880:69: error[E0599]: no variant named `Work` found for enum `fsl_foundation::budget::OutputAdmissionFailure`: variant not found in `fsl_foundation::budget::OutputAdmissionFailure`
+fsl-replay-base/src/result.rs:2007:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result.rs:2008:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/result.rs:2014:65: error[E0599]: no variant named `OutputBytes` found for enum `fsl_foundation::budget::OutputAdmissionFailure`: variant not found in `fsl_foundation::budget::OutputAdmissionFailure`
+fsl-replay-base/src/result.rs:2017:26: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/model_check/state_graph.rs:609:26: error[E0433]: cannot find type `OutputAdmission` in this scope: use of undeclared type `OutputAdmission`
+fsl-replay-base/src/model_check/state_graph.rs:610:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/state_graph.rs:611:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/state_graph.rs:619:10: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/model_check/state_graph.rs:629:13: error[E0308]: mismatched types: expected `RetainedOutput<IncompleteCause>`, found `IncompleteCause`
+fsl-replay-base/src/model_check/state_graph.rs:635:23: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/model_check/state_graph.rs:648:10: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/model_check/state_graph.rs:668:31: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/model_check/state_graph.rs:676:26: error[E0433]: cannot find type `OutputAdmission` in this scope: use of undeclared type `OutputAdmission`
+fsl-replay-base/src/model_check/state_graph.rs:677:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/state_graph.rs:678:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/state_graph.rs:698:44: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/model_check/state_graph.rs:731:26: error[E0433]: cannot find type `OutputAdmission` in this scope: use of undeclared type `OutputAdmission`
+fsl-replay-base/src/model_check/state_graph.rs:732:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/state_graph.rs:733:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/state_graph.rs:739:10: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/model_check/state_graph.rs:749:42: error[E0308]: mismatched types: expected `RetainedOutput<IncompleteCause>`, found `IncompleteCause`
+fsl-replay-base/src/model_check/state_graph.rs:754:10: error[E0061]: this method takes 2 arguments but 1 argument was supplied
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:444:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:445:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:579:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:580:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:582:16: error[E0599]: no method named `admit_work` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:593:55: error[E0599]: no variant named `Work` found for enum `fsl_foundation::budget::OutputAdmissionFailure`: variant not found in `fsl_foundation::budget::OutputAdmissionFailure`
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:859:33: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:861:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:862:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:864:15: error[E0599]: no method named `admit_output_materialization` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:869:26: error[E0599]: no method named `output_bytes` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:871:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:872:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:874:15: error[E0599]: no method named `admit_output_materialization` found for struct `fsl_foundation::budget::OutputAdmission` in the current scope: method not found in `fsl_foundation::budget::OutputAdmission`
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:876:143: error[E0599]: no variant named `OutputBytes` found for enum `fsl_foundation::budget::OutputAdmissionFailure`: variant not found in `fsl_foundation::budget::OutputAdmissionFailure`
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:879:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:880:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-replay-base/src/model_check/subject_identity/settlement_scope.rs:884:55: error[E0599]: no variant named `Work` found for enum `fsl_foundation::budget::OutputAdmissionFailure`: variant not found in `fsl_foundation::budget::OutputAdmissionFailure`
+fsl-replay-base/src/proof_result/retention.rs:603:13: error[E0433]: cannot find type `OutputAdmissionFailure` in this scope: use of undeclared type `OutputAdmissionFailure`
+fsl-replay-base/src/proof_result/retention.rs:675:13: error[E0433]: cannot find type `OutputAdmissionFailure` in this scope: use of undeclared type `OutputAdmissionFailure`
+fsl-replay-base/src/result/identity_admission.rs:292:17: error[E0433]: cannot find type `OutputAdmissionFailure` in this scope: use of undeclared type `OutputAdmissionFailure`
+fsl-replay-base/src/model_check/state_graph.rs:700:31: error[E0433]: cannot find type `OutputAdmissionFailure` in this scope: use of undeclared type `OutputAdmissionFailure`
+fsl-replay-base/src/model_check/state_graph.rs:660:13: error[E0433]: cannot find type `OutputAdmissionFailure` in this scope: use of undeclared type `OutputAdmissionFailure`
+error: could not compile `fsl-replay-base` (lib test) due to 156 previous errors
+fsl-package-write/src/emit/tests/bare_world.rs:16:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/child_composite.rs:165:10: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-package-write/src/emit/tests/equality_budget.rs:25:19: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/equality_budget.rs:35:20: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-package-write/src/emit/tests/equality_budget.rs:52:25: error[E0061]: this method takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/equality_budget.rs:55:19: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-package-write/src/emit/tests/equality_budget.rs:64:64: error[E0061]: this method takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/equality_budget.rs:64:38: error[E0599]: no variant, associated function, or constant named `Exhausted` found for enum `fsl_package_read::equality_file::EqualityDecisionFailure` in the current scope: variant, associated function, or constant not found in `fsl_package_read::equality_file::EqualityDecisionFailure`
+fsl-package-write/src/emit/tests/equality_budget.rs:82:22: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/equality_budget.rs:88:19: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/hyper_clause.rs:1033:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/hyper_clause.rs:1036:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/identity_budget.rs:61:18: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/identity_budget.rs:152:24: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/identity_budget.rs:209:20: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-package-write/src/emit/tests/identity_budget.rs:216:18: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/identity_budget.rs:241:23: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/probabilistic.rs:755:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/probabilistic/delay_reward/input_preparation.rs:21:22: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/probabilistic/delay_reward/timed_owner.rs:414:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/probabilistic/delay_reward/timed_owner.rs:415:19: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/probabilistic/delay_reward.rs:976:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/probabilistic/delay_reward.rs:1226:17: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/probabilistic/delay_reward.rs:1953:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/protocol_locations.rs:1395:24: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/protocol_locations.rs:1415:17: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/protocol_locations.rs:1426:24: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/protocol_view.rs:184:25: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/reachability.rs:304:14: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-package-write/src/emit/tests/receiver_frames.rs:505:10: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-package-write/src/emit/tests/imported_operation_clauses.rs:788:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/imported_operation_clauses.rs:790:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/selected_model_rows.rs:498:10: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-package-write/src/emit/tests/selected_model_rows.rs:558:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_enum_carrier.rs:39:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_enum_carrier.rs:93:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_enum_carrier.rs:115:17: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_enum_carrier.rs:172:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_enum_carrier.rs:303:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_objects/dispatch.rs:95:22: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_objects.rs:1278:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_objects.rs:1449:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_objects.rs:2426:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_record_rows.rs:302:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_record_rows.rs:387:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_record_rows.rs:509:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_tuple_rows.rs:47:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_union_rows.rs:26:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/source_union_rows.rs:61:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/step_identity_equality.rs:93:9: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-package-write/src/emit/tests/step_identity_equality.rs:459:22: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/step_identity_equality.rs:461:19: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/temporal_interval_sources.rs:263:30: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/temporal_interval_sources.rs:264:28: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/temporal_interval_sources.rs:457:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/temporal_interval_sources.rs:459:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/temporal_package_route.rs:215:14: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-package-write/src/emit/tests/temporal_package_route.rs:1034:18: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/temporal_package_route.rs:1047:17: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/temporal_package_route.rs:1061:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/temporal_package_route.rs:1080:18: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-package-write/src/emit/tests/timed_source.rs:399:10: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-package-write/src/emit/tests/timed_source.rs:680:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/timed_source.rs:1073:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/variant_types.rs:539:24: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-package-write/src/emit/tests/variant_types.rs:771:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/variant_types.rs:833:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/variant_types.rs:948:16: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/variant_types.rs:959:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/variant_types.rs:1025:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/variant_types.rs:1089:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/variant_types.rs:1115:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests.rs:3872:26: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests.rs:3878:24: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/bare/world_agreement_tests.rs:102:22: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/bare/world_agreement_tests.rs:104:20: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/bare/world_agreement_tests.rs:219:10: error[E0599]: no method named `world_with_native_budget` found for struct `BarePackage<'p>` in the current scope: method not found in `BarePackage<'_>`
+fsl-package-write/src/reader_tests/bare/world_agreement_tests.rs:224:14: error[E0599]: no method named `world_with_native_budget` found for struct `BarePackage<'p>` in the current scope: method not found in `BarePackage<'_>`
+fsl-package-write/src/reader_tests/bare/world_agreement_tests.rs:234:14: error[E0599]: no method named `world_with_native_budget` found for struct `BarePackage<'p>` in the current scope: method not found in `BarePackage<'_>`
+fsl-package-write/src/reader_tests/bare/observation/prepared_tests.rs:98:9: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/bare/observation/prepared_tests.rs:100:20: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/bare/observation/prepared_tests.rs:500:14: error[E0599]: no method named `read_dense_model_data` found for struct `BareWorld` in the current scope
+fsl-package-write/src/reader_tests/occurrence_source.rs:46:13: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-package-write/src/reader_tests/bare_units.rs:194:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/bare_units.rs:196:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/bare_units.rs:421:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/bare_units.rs:423:26: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/bare_units.rs:429:24: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/source_enum_catalog.rs:218:24: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/location_tests.rs:37:17: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/location_tests.rs:99:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/reader_tests/equality_precheck_tests.rs:31:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-package-write/src/emit/tests/native_row_budget.rs:136:9: warning: variable does not need to be mutable
+warning: `fsl-package-write` (lib test) generated 1 warning
+error: could not compile `fsl-package-write` (lib test) due to 92 previous errors; 1 warning emitted
+    Checking arch-lint v0.1.0 (/home/peter/dev/worktrees/bx-verify/tools/arch-lint)
+fsl-package-read/src/source_model_availability/dependencies/tests.rs:24:16: error[E0425]: cannot find type `NativeJoinBudget` in this scope: not found in this scope
+fsl-package-read/src/source_model_availability/key_index_tests.rs:80:16: error[E0425]: cannot find type `NativeJoinBudget` in this scope: not found in this scope
+fsl-package-read/src/source_model_availability/dependencies/tests.rs:35:20: error[E0433]: cannot find type `NativeJoinBudget` in this scope: use of undeclared type `NativeJoinBudget`
+fsl-package-read/src/source_model_availability/dependencies/tests.rs:58:24: error[E0433]: cannot find type `NativeJoinBudget` in this scope: use of undeclared type `NativeJoinBudget`
+fsl-package-read/src/source_model_availability/dependencies/tests.rs:82:21: error[E0433]: cannot find type `NativeJoinBudget` in this scope: use of undeclared type `NativeJoinBudget`
+fsl-package-read/src/source_model_availability/dependencies/tests.rs:85:21: error[E0433]: cannot find type `NativeJoinBudget` in this scope: use of undeclared type `NativeJoinBudget`
+fsl-package-read/src/source_model_availability/dependencies/tests.rs:102:24: error[E0433]: cannot find type `NativeJoinBudget` in this scope: use of undeclared type `NativeJoinBudget`
+fsl-package-read/src/source_model_availability/key_index_tests.rs:8:18: error[E0433]: cannot find type `NativeJoinBudget` in this scope: use of undeclared type `NativeJoinBudget`
+fsl-package-read/src/source_model_availability/key_index_tests.rs:96:21: error[E0433]: cannot find type `NativeJoinBudget` in this scope: use of undeclared type `NativeJoinBudget`
+fsl-package-read/src/source_model_availability/key_index_tests.rs:100:17: error[E0433]: cannot find type `NativeJoinBudget` in this scope: use of undeclared type `NativeJoinBudget`
+fsl-package-read/src/source_model_availability/key_index_tests.rs:103:17: error[E0433]: cannot find type `NativeJoinBudget` in this scope: use of undeclared type `NativeJoinBudget`
+fsl-package-read/src/source_model_availability/key_index_tests.rs:121:20: error[E0433]: cannot find type `NativeJoinBudget` in this scope: use of undeclared type `NativeJoinBudget`
+warning: `fsl-package-read` (lib test) generated 1 warning (1 duplicate)
+error: could not compile `fsl-package-read` (lib test) due to 12 previous errors; 1 warning emitted
+    Checking qsl3300-drop-profile v0.0.0 (/home/peter/dev/worktrees/bx-verify/tools/qsl3300-drop-profile)
+ix-build: IB_COMMAND_EXIT request=d94c905f9f9b030113984cda53e99728:r5566 limit=policy.success_exit_code=0 measured=101 (command exit status) killed=pgid:191440/cargo

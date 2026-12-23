@@ -1,0 +1,246 @@
+request=d94c905f9f9b030113984cda53e99728:r5590 output=/tmp/ix-build-1000
+    Checking fsl-semantics-check v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics-check)
+fsl-semantics-check/src/check/lowering.rs:10241:4: warning: function `owned_key` is never used
+warning: `fsl-semantics-check` (lib) generated 1 warning
+    Checking fsl-semantics v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics)
+    Checking fsl-package-base v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-base)
+    Checking fsl-package-read v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-read)
+    Checking fsl-eval v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-eval)
+fsl-eval/src/simulation/model/sim_state.rs:311:19: warning: method `memoized_key_leased` is never used
+warning: `fsl-eval` (lib) generated 1 warning
+    Checking fsl-route v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-route)
+    Checking fsl-package-write v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-write)
+    Checking fsl-replay-base v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-replay-base)
+fsl-replay-base/src/proof_result/state_graph_record.rs:62:19: warning: associated function `shared_stop_bytes` is never used
+warning: `fsl-replay-base` (lib) generated 1 warning
+    Checking fsl-package v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-package)
+    Checking fsl-engine-kernel v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-engine-kernel)
+    Checking fsl-model-intake v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-model-intake)
+    Checking fsl-replay-spine v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-replay-spine)
+    Checking fsl-replay-certificate-check v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-certificate-check)
+fsl-replay-certificate-check/src/certificate/product.rs:21:5: warning: unused import: `fsl_foundation::budget::OutputAdmissionFailure`
+fsl-replay-certificate-check/src/model_check/finite_hyper_replay/checked_body/text.rs:9:56: warning: unused imports: `IeeeFlag`, `RoundingMode`, and `SemanticStop`
+fsl-replay-certificate-check/src/probability_certificate.rs:14:16: warning: private item shadows public glob re-export
+fsl-replay-certificate-check/src/probability_certificate/document/timed/source_action.rs:7:22: warning: unused import: `Cancel`
+fsl-replay-certificate-check/src/execute/refusal/catalog.rs:120:18: error[E0599]: no variant, associated function, or constant named `BudgetUnavailable` found for enum `PendingClauseForm` in the current scope: variant, associated function, or constant not found in `PendingClauseForm`
+warning: `fsl-replay-certificate-check` (lib) generated 4 warnings
+error: could not compile `fsl-replay-certificate-check` (lib) due to 1 previous error; 4 warnings emitted
+    Checking fsl-engine-zone v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-engine-zone)
+    Checking fsl-engine-explicit v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-engine-explicit)
+fsl-engine-explicit/src/model_check/check.rs:3320:15: warning: function `parallel_map` is never used
+fsl-engine-explicit/src/model_check/exec.rs:29:15: warning: function `at` is never used
+warning: `fsl-engine-explicit` (lib) generated 2 warnings
+    Checking fsl-engine-plan v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-engine-plan)
+    Checking fsl-engine-probabilistic v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-engine-probabilistic)
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/continuation_tests.rs:4:62: warning: unused import: `storage_stop_at`
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/continuation_tests.rs:374:31: warning: unused variable: `item`: help: if this is intentional, prefix it with an underscore: `_item`
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:620:43: warning: function `item` is never used
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:647:43: warning: function `identifier` is never used
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:660:43: warning: function `node_key` is never used
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:676:43: warning: function `object_reference` is never used
+warning: `fsl-engine-probabilistic` (lib) generated 6 warnings (run `cargo fix --lib -p fsl-engine-probabilistic` to apply 2 suggestions)
+    Checking fsl-engine-statistical v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-engine-statistical)
+    Checking fsl-jit v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-jit)
+    Checking fsl-definitional-reference v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-definitional-reference)
+fsl-engine-zone/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:32:5: error[E0433]: cannot find module or crate `fsl_replay_spine` in this scope: use of unresolved module or unlinked crate `fsl_replay_spine`
+fsl-engine-zone/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:662:20: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-engine-zone/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:663:9: error[E0308]: mismatched types: expected `ContextSourcePreparedCheckRefusal<_>`, found `SourcePreparedCheckRefusal<_>`
+fsl-engine-zone/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:666:9: error[E0308]: mismatched types: expected `ContextSourcePreparedCheckRefusal<_>`, found `SourcePreparedCheckRefusal<_>`
+error: could not compile `fsl-engine-zone` (lib test) due to 4 previous errors
+fsl-eval/src/simulation/model/input/dense_limits_tests.rs:224:59: error[E0599]: no method named `native_join_budget` found for struct `V2ReadLimits` in the current scope: method not found in `V2ReadLimits`
+fsl-eval/src/simulation/model/input/dense_limits_tests.rs:264:63: error[E0599]: no method named `native_join_budget` found for struct `V2ReadLimits` in the current scope: method not found in `V2ReadLimits`
+fsl-eval/src/simulation/model/input/dense_limits_tests.rs:341:51: error[E0599]: no method named `native_join_budget` found for struct `V2ReadLimits` in the current scope: method not found in `V2ReadLimits`
+fsl-eval/src/simulation/model/input/dense_limits_tests.rs:564:63: error[E0599]: no method named `native_join_budget` found for struct `V2ReadLimits` in the current scope: method not found in `V2ReadLimits`
+fsl-eval/src/value/expression/bare.rs:4235:21: error[E0599]: no method named `native_join_budget` found for struct `V2ReadLimits` in the current scope: method not found in `V2ReadLimits`
+error: could not compile `fsl-eval` (lib test) due to 5 previous errors
+fsl-eval/tests/it/model_simulation/model_based_preparation/declaring_context.rs:275:53: error[E0308]: mismatched types: expected `Arc<ReferenceExecution>`, found `Arc<Mutex<NativeJoinBudget>>`
+fsl-eval/tests/it/model_simulation/model_based_preparation/declaring_context.rs:301:60: error[E0308]: mismatched types: expected `&Arc<ReferenceExecution>`, found `&Arc<Mutex<NativeJoinBudget>>`
+fsl-eval/tests/it/model_simulation/model_based_preparation/declaring_context.rs:308:13: error[E0308]: mismatched types: expected `&Arc<ReferenceExecution>`, found `&Arc<Mutex<NativeJoinBudget>>`
+fsl-eval/tests/it/model_simulation/model_based_preparation.rs:104:18: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-eval/tests/it/model_simulation/model_based_preparation.rs:107:10: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-eval/tests/it/model_simulation/model_based_preparation.rs:109:17: error[E0061]: this function takes 7 arguments but 6 arguments were supplied
+fsl-eval/tests/it/model_simulation/model_based_preparation.rs:119:56: error[E0308]: mismatched types: expected `&Arc<ReferenceExecution>`, found `&Arc<Mutex<NativeJoinBudget>>`
+fsl-eval/tests/it/model_simulation/model_based_preparation.rs:126:9: error[E0308]: mismatched types: expected `&Arc<ReferenceExecution>`, found `&Arc<Mutex<NativeJoinBudget>>`
+fsl-eval/tests/it/model_simulation/model_based_preparation.rs:355:60: error[E0308]: mismatched types: expected `&Arc<ReferenceExecution>`, found `&Arc<Mutex<NativeJoinBudget>>`
+fsl-eval/tests/it/model_simulation/model_based_preparation.rs:380:53: error[E0308]: mismatched types: expected `Arc<ReferenceExecution>`, found `Arc<Mutex<NativeJoinBudget>>`
+fsl-eval/tests/it/source_object_probabilistic/input_preparation.rs:37:10: error[E0599]: no method named `native_join_budget` found for struct `fsl_package_read::V2ReadLimits` in the current scope: method not found in `fsl_package_read::V2ReadLimits`
+fsl-eval/tests/it/source_object_probabilistic/input_preparation.rs:89:10: error[E0599]: no method named `source_model_inputs_with_native_budget` found for reference `&fsl_package_read::BarePackage<'_>` in the current scope
+fsl-eval/tests/it/source_object_probabilistic/input_preparation.rs:90:15: error[E0277]: the size for values of type `[SourceModelInput]` cannot be known at compilation time: doesn't have a size known at compile-time
+fsl-eval/tests/it/source_object_probabilistic/input_preparation.rs:108:89: error[E0599]: no associated function or constant named `of` found for struct `InputPreparation<'a>` in the current scope: associated function or constant not found in `InputPreparation<'_>`
+fsl-eval/tests/it/source_object_probabilistic/input_preparation.rs:124:18: error[E0599]: no method named `source_model_inputs_with_native_budget` found for reference `&fsl_package_read::BarePackage<'_>` in the current scope
+fsl-eval/tests/it/source_object_probabilistic/input_preparation.rs:167:18: error[E0599]: no method named `source_model_inputs_with_native_budget` found for reference `&fsl_package_read::BarePackage<'_>` in the current scope
+fsl-eval/tests/it/source_object_probabilistic/input_preparation.rs:173:22: error[E0599]: no method named `source_model_inputs_with_native_budget` found for reference `&fsl_package_read::BarePackage<'_>` in the current scope
+error: could not compile `fsl-eval` (test "it_model") due to 17 previous errors
+fsl-eval/tests/it/type_invariants/package_route.rs:12:68: error[E0432]: unresolved import `fsl_package::NativeJoinBudget`: no `NativeJoinBudget` in the root
+fsl-eval/tests/it/tc235_business_meaning_runtime.rs:1987:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/tc235_business_meaning_runtime.rs:1988:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/tc235_business_meaning_runtime.rs:2088:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/tc235_business_meaning_runtime.rs:2089:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/type_invariants/package_route/frame_lookup.rs:28:40: error[E0599]: no associated function or constant named `of_with_native_budget` found for struct `PackageModelInput<'p>` in the current scope: associated function or constant not found in `PackageModelInput<'_>`
+fsl-eval/tests/it/type_invariants/package_route.rs:150:36: error[E0599]: no associated function or constant named `of` found for struct `PackageModelInput<'p>` in the current scope: associated function or constant not found in `PackageModelInput<'_>`
+fsl-eval/tests/it/type_invariants/package_route.rs:581:32: error[E0599]: no associated function or constant named `of_with_native_budget` found for struct `PackageModelInput<'p>` in the current scope: associated function or constant not found in `PackageModelInput<'_>`
+fsl-eval/tests/it/type_invariants/package_route.rs:589:43: error[E0599]: no associated function or constant named `of` found for struct `PackageModelInput<'p>` in the current scope: associated function or constant not found in `PackageModelInput<'_>`
+fsl-eval/tests/it/type_invariants.rs:54:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/type_invariants.rs:55:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+error: could not compile `fsl-eval` (test "it_qualification") due to 11 previous errors
+fsl-semantics-check/src/check/model_conformance.rs:274:35: warning: unused import: `NormalizationChargePoint`
+fsl-semantics-check/src/check/state_model.rs:1008:76: error[E0277]: `state_model::Checked` doesn't implement `Debug`: `state_model::Checked` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+fsl-semantics-check/src/check/timed_model/reading/tests.rs:69:26: error[E0308]: mismatched types: expected `Result<Known, u64>`, found `Result<Option<Known>, Unfolded>`
+fsl-semantics-check/src/check/timed_model/reading/tests.rs:96:30: error[E0308]: mismatched types: expected `Result<Known, u64>`, found `Result<Option<Known>, Unfolded>`
+warning: `fsl-semantics-check` (lib test) generated 1 warning
+error: could not compile `fsl-semantics-check` (lib test) due to 3 previous errors; 1 warning emitted
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:191:36: error[E0433]: cannot find `NativeJoinBudget` in `fsl_package`: could not find `NativeJoinBudget` in `fsl_package`
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:194:38: error[E0433]: cannot find `NativeJoinBudget` in `fsl_package`: could not find `NativeJoinBudget` in `fsl_package`
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:205:41: error[E0433]: cannot find `NativeJoinBudget` in `fsl_package`: could not find `NativeJoinBudget` in `fsl_package`
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:224:36: error[E0433]: cannot find `NativeJoinBudget` in `fsl_package`: could not find `NativeJoinBudget` in `fsl_package`
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1511:43: error[E0433]: cannot find `NativeJoinBudget` in `fsl_package`: could not find `NativeJoinBudget` in `fsl_package`
+fsl-eval/tests/it/clause_read_paths.rs:310:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/clause_read_paths.rs:311:13: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:192:5: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:195:11: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:206:23: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:226:23: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1047:66: error[E0599]: no method named `native_join_budget` found for struct `V2ReadLimits` in the current scope: method not found in `V2ReadLimits`
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1048:22: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1051:10: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1133:70: error[E0599]: no method named `native_join_budget` found for struct `V2ReadLimits` in the current scope: method not found in `V2ReadLimits`
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1134:9: error[E0061]: this function takes 6 arguments but 7 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1146:70: error[E0599]: no method named `native_join_budget` found for struct `V2ReadLimits` in the current scope: method not found in `V2ReadLimits`
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1148:10: error[E0061]: this method takes 4 arguments but 3 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1178:67: error[E0599]: no method named `native_join_budget` found for struct `V2ReadLimits` in the current scope: method not found in `V2ReadLimits`
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1180:9: error[E0061]: this function takes 6 arguments but 7 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1381:66: error[E0599]: no method named `native_join_budget` found for struct `V2ReadLimits` in the current scope: method not found in `V2ReadLimits`
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1382:22: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1385:10: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1401:27: error[E0061]: this function takes 6 arguments but 7 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1491:66: error[E0599]: no method named `native_join_budget` found for struct `V2ReadLimits` in the current scope: method not found in `V2ReadLimits`
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1492:22: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1495:10: error[E0061]: this method takes 3 arguments but 2 arguments were supplied
+fsl-eval/tests/it/ieee_ordering_route_parity.rs:1513:30: error[E0061]: this method takes 4 arguments but 3 arguments were supplied
+error: could not compile `fsl-eval` (test "it") due to 28 previous errors
+fsl-eval/tests/it/protocol_slots/acceptance/bare_slots.rs:144:10: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:2251:10: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:2263:10: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:2757:28: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:2941:28: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:3030:28: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:3361:32: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:3407:28: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:3536:28: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:3583:28: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:3681:28: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:3760:28: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:3810:28: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:3844:28: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+fsl-eval/tests/it/protocol_slots/acceptance.rs:5228:34: error[E0061]: this method takes 2 arguments but 0 arguments were supplied
+error: could not compile `fsl-eval` (test "it_protocol") due to 15 previous errors
+fsl-eval/tests/it/timed_subject/clock_size.rs:42:31: error[E0433]: cannot find `NativeJoinBudget` in `fsl_package`: could not find `NativeJoinBudget` in `fsl_package`
+fsl-eval/tests/it/timed_subject/clock_size.rs:285:31: error[E0433]: cannot find `NativeJoinBudget` in `fsl_package`: could not find `NativeJoinBudget` in `fsl_package`
+fsl-eval/tests/it/timed_subject/clock_size.rs:566:31: error[E0433]: cannot find `NativeJoinBudget` in `fsl_package`: could not find `NativeJoinBudget` in `fsl_package`
+fsl-eval/tests/it/timed_subject.rs:1520:31: error[E0433]: cannot find `NativeJoinBudget` in `fsl_package`: could not find `NativeJoinBudget` in `fsl_package`
+fsl-eval/tests/it/timed_subject.rs:1628:31: error[E0433]: cannot find `NativeJoinBudget` in `fsl_package`: could not find `NativeJoinBudget` in `fsl_package`
+fsl-eval/tests/it/timed_subject/imported_queries.rs:21:31: error[E0433]: cannot find `NativeJoinBudget` in `fsl_package`: could not find `NativeJoinBudget` in `fsl_package`
+fsl-eval/tests/it/finite_window.rs:802:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:803:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:991:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:992:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:1131:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:1132:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:1249:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:1250:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:1434:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:1435:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:1593:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:1594:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:1643:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:1644:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:2044:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:2045:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:2105:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:2106:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:2453:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/finite_window.rs:2454:9: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/temporal_laws.rs:46:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/temporal_laws.rs:47:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/temporal_stream.rs:31:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/temporal_stream.rs:32:17: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/temporal_stream.rs:372:25: error[E0560]: struct `OutputAdmissionLimits` has no field named `work_units`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/temporal_stream.rs:373:25: error[E0560]: struct `OutputAdmissionLimits` has no field named `output_bytes`: `OutputAdmissionLimits` does not have this field
+fsl-eval/tests/it/timed_subject/clock_size.rs:38:69: error[E0599]: no associated function or constant named `of` found for struct `PackageModelInput<'p>` in the current scope: associated function or constant not found in `PackageModelInput<'_>`
+fsl-eval/tests/it/timed_subject/clock_size.rs:281:69: error[E0599]: no associated function or constant named `of` found for struct `PackageModelInput<'p>` in the current scope: associated function or constant not found in `PackageModelInput<'_>`
+fsl-eval/tests/it/timed_subject/clock_size.rs:562:69: error[E0599]: no associated function or constant named `of` found for struct `PackageModelInput<'p>` in the current scope: associated function or constant not found in `PackageModelInput<'_>`
+fsl-eval/tests/it/timed_subject.rs:1516:21: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-eval/tests/it/timed_subject.rs:1624:21: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-eval/tests/it/timed_subject/imported_queries.rs:17:69: error[E0599]: no associated function or constant named `of` found for struct `PackageModelInput<'p>` in the current scope: associated function or constant not found in `PackageModelInput<'_>`
+error: could not compile `fsl-eval` (test "it_temporal") due to 38 previous errors
+fsl-replay-certificate-check/src/../../tests/support/refinement_cas.rs:30:5: error[E0432]: unresolved import `fsl_package`: use of unresolved module or unlinked crate `fsl_package`
+fsl-replay-certificate-check/src/certificate/plan/checker.rs:845:43: warning: unused import: `Integer`
+fsl-replay-certificate-check/src/certificate/settlement/reference_resource_tests.rs:7:43: warning: unused import: `Integer`
+fsl-replay-certificate-check/src/certificate/timed_explore.rs:591:29: warning: unused imports: `AtomicUsize` and `Ordering`
+fsl-replay-certificate-check/src/certificate/timed_explore.rs:592:21: warning: unused imports: `Arc` and `OnceLock`
+fsl-replay-certificate-check/src/certificate/zone.rs:2249:9: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-certificate-check/src/hybrid_replay/tests/quantifier_tests.rs:7:5: warning: unused import: `std::cmp::Ordering`
+fsl-replay-certificate-check/src/hybrid_replay.rs:63:27: warning: unused import: `ratio_of`
+fsl-replay-certificate-check/src/probability_certificate/document/refutation.rs:1668:9: warning: unused import: `filament_exact::CancelCause`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/source_action.rs:259:39: warning: unused import: `ObjectId`
+fsl-replay-certificate-check/src/probability_certificate/region_key.rs:1013:47: warning: unused imports: `ObjectId` and `ObjectReference`
+fsl-replay-certificate-check/src/lib.rs:250:5: warning: unused import: `model_check::replay::materialize_recording_read_json_with_ordinary_items`
+fsl-replay-certificate-check/src/lib.rs:265:5: warning: unused import: `request::decoder::to_wire as replay_request_to_wire`
+fsl-replay-certificate-check/src/certificate/plan/checker.rs:851:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/model_check/finite_hyper_replay/checked_body/hyper/tests.rs:229:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/instances.rs:6466:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/activation.rs:305:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/activation.rs:455:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1418:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1524:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1750:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2004:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2161:13: warning: unused variable: `source`: help: if this is intentional, prefix it with an underscore: `_source`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2304:13: warning: unused variable: `source`: help: if this is intentional, prefix it with an underscore: `_source`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/given.rs:1970:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:860:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:981:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1106:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1204:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1329:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1461:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1553:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1770:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:695:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:938:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1130:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1308:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1504:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1603:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1732:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1854:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:53:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:127:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:1358:43: warning: unused variable: `timed`: help: if this is intentional, prefix it with an underscore: `_timed`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:1448:43: warning: unused variable: `timed`: help: if this is intentional, prefix it with an underscore: `_timed`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:2541:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/../../tests/support/refinement_cas.rs:50:46: error[E0433]: cannot find module or crate `fsl_package` in this scope: use of unresolved module or unlinked crate `fsl_package`
+warning: `fsl-replay-certificate-check` (lib test) generated 47 warnings (2 duplicates)
+error: could not compile `fsl-replay-certificate-check` (lib test) due to 3 previous errors; 47 warnings emitted
+warning: `fsl-engine-probabilistic` (lib test) generated 2 warnings (2 duplicates)
+fsl-engine-explicit/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:32:5: error[E0433]: cannot find module or crate `fsl_replay_spine` in this scope: use of unresolved module or unlinked crate `fsl_replay_spine`
+fsl-engine-explicit/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:662:20: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-engine-explicit/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:663:9: error[E0308]: mismatched types: expected `ContextSourcePreparedCheckRefusal<_>`, found `SourcePreparedCheckRefusal<_>`
+fsl-engine-explicit/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:666:9: error[E0308]: mismatched types: expected `ContextSourcePreparedCheckRefusal<_>`, found `SourcePreparedCheckRefusal<_>`
+error: could not compile `fsl-engine-explicit` (lib test) due to 4 previous errors
+fsl-replay-spine/src/spine/call/lookup_driver_fixtures.rs:79:9: error[E0432]: unresolved imports `fsl_semantics::model::population::admit_binding_bounded`, `fsl_semantics::model::population::BoundedAdmissionOutcome`: no `admit_binding_bounded` in `model::population`, no `BoundedAdmissionOutcome` in `model::population`
+fsl-replay-spine/src/spine/call/execution_tests.rs:28:5: warning: unused import: `fsl_replay_base::limits::CallerLimitsExt as _`
+fsl-replay-spine/src/lib.rs:101:5: warning: unused import: `bounds::ReplayLimits`
+fsl-replay-spine/src/lib.rs:105:5: warning: unused import: `limits::spine_limits::StageLimits`
+fsl-replay-spine/src/lib.rs:133:5: warning: unused import: `limits::CallerLimits`
+fsl-replay-spine/src/spine/filament_fences/tests.rs:141:70: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&Cancel`
+fsl-replay-spine/src/spine/filament_fences/tests.rs:157:5: error[E0061]: this function takes 7 arguments but 5 arguments were supplied
+fsl-replay-spine/src/spine/filament_fences/tests.rs:459:18: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-replay-spine/src/spine/filament_fences/tests.rs:462:9: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-replay-spine/src/spine/filament_fences/tests.rs:519:22: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-replay-spine/src/spine/run_value/fixture.rs:25:9: warning: variable does not need to be mutable
+fsl-replay-spine/src/spine/reference_codec_tests.rs:438:9: warning: variable does not need to be mutable
+warning: `fsl-replay-spine` (lib test) generated 6 warnings
+error: could not compile `fsl-replay-spine` (lib test) due to 6 previous errors; 6 warnings emitted
+    Checking qsl3300-drop-profile v0.0.0 (/home/peter/dev/worktrees/bx-verify/tools/qsl3300-drop-profile)
+ix-build: IB_COMMAND_EXIT request=d94c905f9f9b030113984cda53e99728:r5590 limit=policy.success_exit_code=0 measured=101 (command exit status) killed=pgid:312243/cargo

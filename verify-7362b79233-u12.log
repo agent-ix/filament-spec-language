@@ -1,0 +1,38 @@
+request=d94c905f9f9b030113984cda53e99728:r5541 output=/tmp/ix-build-1000
+    Updating git repository `https://github.com/agent-ix/filament-contract-ir`
+    Updating git repository `https://github.com/agent-ix/filament-semantic-value`
+    Checking filament-semantic-value v0.1.6 (https://github.com/agent-ix/filament-semantic-value?branch=track%2Fbounded-exec#e1c2b861)
+   Compiling fsl-foundation v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-foundation)
+    Checking filament-checked v0.1.7 (https://github.com/agent-ix/filament-eval?rev=8374e2d44548ef2bfb0132a535cdc437f8d05519#8374e2d4)
+    Checking fsl-cst v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-cst)
+    Checking filament-contract-model v0.1.3 (https://github.com/agent-ix/filament-contract-ir?branch=track%2Fbounded-exec#8a42ae08)
+    Checking fsl-forms v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-forms)
+    Checking fsl-semantics-value v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics-value)
+    Checking fsl-semantics-model v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics-model)
+    Checking fsl-semantics-library v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics-library)
+    Checking fsl-semantics-check v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics-check)
+fsl-semantics-check/src/check/lowering.rs:10241:4: warning: function `owned_key` is never used
+warning: `fsl-semantics-check` (lib) generated 1 warning
+    Checking fsl-semantics v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics)
+    Checking fsl-package-base v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-base)
+    Checking fsl-package-read v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-read)
+    Checking filament-eval v0.1.7 (https://github.com/agent-ix/filament-eval?rev=8374e2d44548ef2bfb0132a535cdc437f8d05519#8374e2d4)
+    Checking fsl-eval-kernel v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-eval-kernel)
+    Checking fsl-eval v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-eval)
+fsl-eval/src/simulation/model/sim_state.rs:311:19: warning: method `memoized_key_leased` is never used
+warning: `fsl-eval` (lib) generated 1 warning
+    Checking fsl-route v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-route)
+    Checking fsl-package-write v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-write)
+    Checking fsl-replay-base v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-replay-base)
+fsl-replay-base/src/test_support.rs:119:30: error[E0599]: no associated function or constant named `observing` found for struct `filament_exact::Cancel` in the current scope: associated function or constant not found in `filament_exact::Cancel`
+error: could not compile `fsl-replay-base` (lib) due to 1 previous error
+    Checking fsl-package v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-package)
+    Checking fsl-source v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-source)
+    Checking fsl-model-intake v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-model-intake)
+    Checking fsl-jit v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-jit)
+    Checking fsv-failing-allocator v0.0.0 (https://github.com/agent-ix/filament-semantic-value?branch=track%2Fbounded-exec#e1c2b861)
+    Checking fsl-definitional-reference v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-definitional-reference)
+    Checking filament-eval-corpus v0.1.7 (https://github.com/agent-ix/filament-eval?rev=8374e2d44548ef2bfb0132a535cdc437f8d05519#8374e2d4)
+error: could not compile `fsl-replay-base` (lib test) due to 1 previous error
+    Checking qsl3300-drop-profile v0.0.0 (/home/peter/dev/worktrees/bx-verify/tools/qsl3300-drop-profile)
+ix-build: IB_COMMAND_EXIT request=d94c905f9f9b030113984cda53e99728:r5541 limit=policy.success_exit_code=0 measured=101 (command exit status) killed=pgid:106223/cargo

@@ -1,0 +1,27 @@
+request=d94c905f9f9b030113984cda53e99728:r5733 output=/tmp/ix-build-1000
+    Checking fsl-semantics-check v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics-check)
+fsl-semantics-check/src/check/lowering.rs:10241:4: warning: function `owned_key` is never used
+warning: `fsl-semantics-check` (lib) generated 1 warning
+    Checking fsl-semantics v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-semantics)
+    Checking fsl-package-base v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-base)
+    Checking fsl-route v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-route)
+    Checking fsl-model-intake v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-model-intake)
+    Checking fsl-definitional-reference v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-definitional-reference)
+    Checking fsl-package-read v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-read)
+    Checking qsl3300-drop-profile v0.0.0 (/home/peter/dev/worktrees/bx-verify/tools/qsl3300-drop-profile)
+    Checking fsl-eval v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-eval)
+    Checking fsl-package-write v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-package-write)
+    Checking fsl-package v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-package)
+fsl-eval/src/simulation/model/sim_state.rs:311:19: warning: method `memoized_key_leased` is never used
+warning: `fsl-eval` (lib) generated 1 warning
+    Checking fsl-replay-base v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-replay-base)
+    Checking fsl-jit v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-jit)
+fsl-replay-base/src/limits/spine_limits.rs:7:5: warning: unused import: `filament_exact::ValueLimits`
+fsl-replay-base/src/result/wire/witness_record.rs:517:36: error[E0599]: no method named `node` found for struct `filament_exact::NodeKey` in the current scope
+fsl-replay-base/src/result/wire/witness_record.rs:517:54: error[E0599]: no method named `node` found for reference `&filament_exact::NodeKey` in the current scope
+warning: `fsl-replay-base` (lib) generated 1 warning
+error: could not compile `fsl-replay-base` (lib) due to 2 previous errors; 1 warning emitted
+warning: build failed, waiting for other jobs to finish...
+warning: `fsl-replay-base` (lib test) generated 1 warning (1 duplicate)
+error: could not compile `fsl-replay-base` (lib test) due to 2 previous errors; 1 warning emitted
+ix-build: IB_COMMAND_EXIT request=d94c905f9f9b030113984cda53e99728:r5733 limit=policy.success_exit_code=0 measured=101 (command exit status) killed=pgid:807291/cargo

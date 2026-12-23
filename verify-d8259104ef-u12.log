@@ -1,0 +1,622 @@
+request=d94c905f9f9b030113984cda53e99728:r5547 output=/tmp/ix-build-1000
+fsl-semantics-check/src/check/lowering.rs:10241:4: warning: function `owned_key` is never used
+warning: `fsl-semantics-check` (lib) generated 1 warning
+fsl-eval/src/simulation/model/sim_state.rs:311:19: warning: method `memoized_key_leased` is never used
+warning: `fsl-eval` (lib) generated 1 warning
+fsl-replay-certificate-check/src/model_check/finite_hyper_replay/checked_body/text.rs:9:56: warning: unused imports: `IeeeFlag`, `RoundingMode`, and `SemanticStop`
+fsl-replay-certificate-check/src/probability_certificate.rs:14:16: warning: private item shadows public glob re-export
+fsl-replay-certificate-check/src/probability_certificate/document/timed/source_action.rs:7:22: warning: unused import: `Cancel`
+fsl-replay-certificate-check/src/certificate/alethe/walks.rs:97:8: warning: struct `Nodes` is never constructed
+fsl-replay-certificate-check/src/certificate/alethe/walks.rs:99:8: warning: struct `NodesFrame` is never constructed
+fsl-replay-certificate-check/src/certificate/alethe/walks.rs:136:15: warning: function `term_nodes` is never used
+warning: `fsl-replay-certificate-check` (lib) generated 6 warnings (run `cargo fix --lib -p fsl-replay-certificate-check` to apply 2 suggestions)
+fsl-replay-settle/src/model_check/step_safety.rs:70:5: warning: missing documentation for a struct field
+fsl-replay-settle/src/model_check/step_safety.rs:74:5: warning: missing documentation for a struct field
+fsl-replay-settle/src/model_check/step_safety.rs:78:5: warning: missing documentation for a struct field
+fsl-replay-settle/src/model_check/step_safety.rs:82:5: warning: missing documentation for a struct field
+warning: `fsl-replay-settle` (lib) generated 4 warnings
+fsl-replay-planner/src/planner/declaration.rs:8:61: warning: unused imports: `FairnessGranularity` and `FairnessKind`
+fsl-replay-planner/src/plan_certificate/types.rs:75:15: warning: function `copy_outcome` is never used
+warning: `fsl-replay-planner` (lib) generated 2 warnings (run `cargo fix --lib -p fsl-replay-planner` to apply 1 suggestion)
+fsl-hybrid-reference/src/model_kernel/captures.rs:9:22: warning: unused import: `Rational`
+fsl-hybrid-reference/src/model_kernel/temporal.rs:39:5: warning: variable does not need to be mutable
+fsl-hybrid-reference/src/model_kernel/resources.rs:15:12: warning: field `0` is never read
+fsl-hybrid-reference/src/model_kernel/resources.rs:18:13: warning: field `0` is never read
+warning: `fsl-hybrid-reference` (lib) generated 4 warnings (run `cargo fix --lib -p fsl-hybrid-reference` to apply 2 suggestions)
+fsl-engine-explicit/src/model_check/check.rs:3320:15: warning: function `parallel_map` is never used
+fsl-engine-explicit/src/model_check/exec.rs:29:15: warning: function `at` is never used
+warning: `fsl-engine-explicit` (lib) generated 2 warnings
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/continuation_tests.rs:4:62: warning: unused import: `storage_stop_at`
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/continuation_tests.rs:374:31: warning: unused variable: `item`: help: if this is intentional, prefix it with an underscore: `_item`
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:620:43: warning: function `item` is never used
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:647:43: warning: function `identifier` is never used
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:660:43: warning: function `node_key` is never used
+fsl-engine-probabilistic/src/exact_probabilistic/item.rs:676:43: warning: function `object_reference` is never used
+warning: `fsl-engine-probabilistic` (lib) generated 6 warnings (run `cargo fix --lib -p fsl-engine-probabilistic` to apply 2 suggestions)
+fsl-analyze/src/analyze/document/package_run.rs:54:5: warning: unused import: `TemporalItem`
+fsl-analyze/src/analyze/exact/on_each.rs:51:13: warning: unused imports: `copy_scheduled_identity` and `copy_values`
+fsl-analyze/src/analyze/exact.rs:88:5: warning: unused import: `num_bigint::BigInt`
+fsl-analyze/src/analyze/hybrid_item.rs:18:24: warning: unused imports: `Certification`, `HybridSettlement`, `HybridVerdict`, and `IncompleteCause`
+fsl-analyze/src/analyze.rs:118:5: warning: unused imports: `WireParts`, `clock_selections`, `read_package`, `request_and_envelope_model_subject`, and `request_and_envelope`
+fsl-analyze/src/model_check/mod.rs:31:40: warning: unused import: `digitisable`
+fsl-analyze/src/protocol_analysis/item.rs:10:5: warning: unused import: `filament_contract_model::CheckedPackageV2`
+fsl-analyze/src/protocol_analysis/item.rs:15:5: warning: unused import: `fsl_eval::simulation::protocol::ProtocolRefusal`
+fsl-analyze/src/protocol_analysis/item.rs:16:22: warning: unused imports: `BackendId` and `Code`
+fsl-analyze/src/protocol_analysis/item.rs:21:5: warning: unused import: `super::manifest::BACKEND_ID`
+fsl-analyze/src/protocol_analysis/item/native_analysis.rs:48:35: warning: unused import: `AnalyzeRecord`
+fsl-analyze/src/analyze/exact.rs:17:5: warning: unused import: `crate::exact_probabilistic::route::ProbabilityFunding`
+fsl-analyze/src/analyze/clause_item.rs:1997:13: warning: unused variable: `fault`: help: if this is intentional, prefix it with an underscore: `_fault`
+fsl-analyze/src/analyze/clause_item.rs:2292:21: warning: unreachable pattern: no value can reach this
+fsl-analyze/src/analyze/document/package_run/plan.rs:96:9: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/document/package_run.rs:4483:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/document.rs:4207:9: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:236:5: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:843:5: warning: value assigned to `exec` is never read
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:1027:9: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/exact/long_run/general.rs:466:5: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-analyze/src/analyze/exact/measure.rs:924:9: warning: unused variable: `limits`: help: try ignoring the field: `limits: _`
+fsl-analyze/src/analyze/exact/proof_document.rs:1084:9: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/exact/subsystem.rs:679:5: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/exact/subsystem.rs:785:5: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/exact/undefined.rs:369:21: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/exact/undefined.rs:369:21: warning: unused variable: `storage`: help: if this is intentional, prefix it with an underscore: `_storage`
+fsl-analyze/src/analyze/exact.rs:2701:9: warning: unused variable: `policy_budget`: help: if this is intentional, prefix it with an underscore: `_policy_budget`
+fsl-analyze/src/analyze/exact.rs:4350:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/exact.rs:4428:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/exact.rs:4510:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/exact.rs:4984:21: warning: value assigned to `start` is never read: this value is reassigned later and never used
+fsl-analyze/src/analyze/exact.rs:6228:5: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/exact.rs:6391:9: warning: unreachable pattern: no value can reach this
+fsl-analyze/src/analyze/exact.rs:6619:5: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/exact.rs:6897:5: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/exact.rs:7429:9: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/exact.rs:7522:24: warning: unused variable: `threshold`: help: if this is intentional, prefix it with an underscore: `_threshold`
+fsl-analyze/src/analyze/exact.rs:8047:37: warning: unused variable: `action`: help: if this is intentional, prefix it with an underscore: `_action`
+fsl-analyze/src/analyze/exact.rs:8286:5: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/package_hyper.rs:338:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/refinement_item.rs:198:13: warning: unused variable: `proof_bounds`: help: if this is intentional, prefix it with an underscore: `_proof_bounds`
+fsl-analyze/src/analyze/request.rs:942:13: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/request.rs:1472:9: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/request.rs:1850:17: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/schedule_item.rs:148:17: warning: variable does not need to be mutable
+fsl-analyze/src/analyze/simulation_item.rs:514:13: warning: unused variable: `depth`: help: if this is intentional, prefix it with an underscore: `_depth`
+fsl-analyze/src/analyze/state_graph_item.rs:272:14: warning: unused variable: `subject`: help: if this is intentional, prefix it with an underscore: `_subject`
+fsl-analyze/src/analyze/state_graph_item.rs:1690:5: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/protocol_analysis/conformance.rs:2934:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-analyze/src/analyze/document.rs:4766:5: warning: type `RequestItemWireError` is more private than the item `analyze::document::<impl analyze::request::ClaimItem>::request_item_wire`: method `analyze::document::<impl analyze::request::ClaimItem>::request_item_wire` is reachable at visibility `pub`
+fsl-analyze/src/analyze/document/package_run/operation_contract.rs:368:1: warning: type `PackageInputError` is more private than the item `operation_contract::simulation_extents`: function `operation_contract::simulation_extents` is reachable at visibility `pub`
+fsl-analyze/src/lib.rs:66:9: warning: type `ClaimSubjectError` is more private than the item `exact::claim_subject::claim_binding`: function `exact::claim_subject::claim_binding` is reachable at visibility `pub`
+fsl-analyze/src/protocol_analysis/conformance.rs:3918:1: warning: trait `PublicationFunds` is more private than the item `recording_output_funded`: function `recording_output_funded` is reachable at visibility `pub(crate)`
+fsl-analyze/src/analyze.rs:4684:16: warning: field `storage` is never read
+fsl-analyze/src/analyze/clause_item.rs:2060:5: warning: variant `Borrowed` is never constructed
+fsl-analyze/src/analyze/document/composition_item.rs:135:16: warning: field `declared_mismatch` is never read
+fsl-analyze/src/analyze/document/held_identity.rs:273:15: warning: function `structuralize` is never used
+fsl-analyze/src/analyze/exact.rs:3823:5: warning: field `policy_budget` is never read
+fsl-analyze/src/analyze/exact/candidate.rs:80:19: warning: method `stop_error` is never used
+fsl-analyze/src/analyze/exact/subject_shape.rs:156:5: warning: field `storage_bytes` is never read
+fsl-analyze/src/analyze/protocol_item.rs:85:15: warning: function `model_subject_replay_route` is never used
+fsl-analyze/src/analyze/schedule_item.rs:54:17: warning: enum `ClosedFormRetentionError` is never used
+fsl-analyze/src/analyze/task_product_item.rs:270:16: warning: field `temporal_counterexample` is never read
+fsl-analyze/src/analyze/simulation_item.rs:153:5: warning: variants `IncompleteProjectionAllocation` and `IncompleteProjectionCapacity` are never constructed
+fsl-analyze/src/model_check/smt.rs:33:5: warning: field `subject` is never read
+fsl-analyze/src/analyze/derived_item.rs:169:56: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/digital_item.rs:67:13: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/document/package_run/operation_contract.rs:268:50: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/exact/timed_route.rs:183:36: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/exact/long_run/general.rs:164:32: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/exact/long_run/general/conditional.rs:1033:32: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/exact/measure_document.rs:129:62: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/exact/reset_long_run.rs:474:36: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/finite_hyper_item.rs:48:23: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/finite_hyper_item.rs:51:20: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/finite_hyper_item.rs:135:68: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/hyper_route.rs:75:20: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/hyper_route.rs:791:20: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/protocol_item.rs:414:13: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/refinement_item.rs:105:20: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/state_graph_item.rs:125:56: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/state_graph_item.rs:1069:41: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/timed_item.rs:76:13: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/analyze/timed_item.rs:518:20: warning: call to `.clone()` on a reference in this situation does nothing
+fsl-analyze/src/protocol_analysis/conformance.rs:2291:20: warning: call to `.clone()` on a reference in this situation does nothing
+warning: `fsl-analyze` (lib) generated 86 warnings (run `cargo fix --lib -p fsl-analyze` to apply 65 suggestions)
+fsl-inspect/src/query.rs:323:4: warning: function `inspect_failure` is never used
+warning: `fsl-inspect` (lib) generated 1 warning
+    Checking fsl-export v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-export)
+fsl-export/src/evidence/replay.rs:7:34: warning: unused imports: `SemanticStop` and `Stop`
+fsl-export/src/evidence/replay.rs:59:5: warning: variant `NoSuccessorKey` is never constructed
+fsl-export/src/lower.rs:42:16: warning: field `stop` is never read
+warning: `fsl-export` (lib) generated 3 warnings (run `cargo fix --lib -p fsl-export` to apply 1 suggestion)
+    Checking fsl-command v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-command)
+fsl-command/src/replay_request.rs:26:5: error[E0252]: the name `node_key_to_json` is defined multiple times: `node_key_to_json` reimported here
+fsl-command/src/command/clause.rs:229:32: error[E0425]: cannot find function `call_accounting` in module `super`: not found in `super`
+fsl-command/src/command/package_run.rs:695:42: error[E0425]: cannot find function `call_accounting` in module `super`: not found in `super`
+fsl-command/src/command/package_run.rs:2247:22: error[E0425]: cannot find value `route` in this scope: not found in this scope
+fsl-command/src/command/package_run.rs:2321:10: error[E0425]: cannot find value `route` in this scope: not found in this scope
+fsl-command/src/command/generate.rs:17:30: warning: unused import: `CancelCause`
+fsl-command/src/command/hybrid_plan_synthesis.rs:5:35: warning: unused import: `Integer`
+fsl-command/src/command/limits.rs:21:65: warning: unused import: `VALUE_SETTINGS`
+fsl-command/src/evidence_attachment.rs:11:22: warning: unused import: `Cancel`
+fsl-command/src/replay_request.rs:16:51: warning: unused import: `node_key_to_text`
+fsl-command/src/replay_request.rs:26:5: warning: unused import: `fsl_foundation::node_wire::node_key_to_json`
+fsl-command/src/command/analyze/input_refusal.rs:60:46: error[E0308]: mismatched types: expected `PackageCompositionRefusal`, found `&Box<PackageCompositionRefusal>`
+fsl-command/src/command/cause.rs:157:60: error[E0277]: the trait bound `Box<ModelBasedTestError>: CatalogCoded` is not satisfied: the trait `CatalogCoded` is not implemented for `Box<ModelBasedTestError>`
+fsl-command/src/command/clause.rs:229:56: error[E0609]: no field `accounting` on type `&command::wire::ClauseRun`: unknown field
+fsl-command/src/command/hybrid_plan_synthesis.rs:320:14: error[E0277]: the trait bound `DecimalText: serde::Serialize` is not satisfied: the trait `checked_handoff::_::_serde::Serialize` is not implemented for `DecimalText`, required by a bound introduced by this call
+fsl-command/src/command/hybrid_plan_synthesis.rs:335:20: error[E0277]: the trait bound `DecimalText: serde::Serialize` is not satisfied: the trait `checked_handoff::_::_serde::Serialize` is not implemented for `DecimalText`, required by a bound introduced by this call
+fsl-command/src/command/hybrid_plan_synthesis.rs:487:55: error[E0277]: the trait bound `DecimalText: serde::Serialize` is not satisfied: the trait `checked_handoff::_::_serde::Serialize` is not implemented for `DecimalText`, required by a bound introduced by this call
+fsl-command/src/command/items.rs:716:25: error[E0061]: this function takes 8 arguments but 7 arguments were supplied
+fsl-command/src/command/model_based_test.rs:874:13: error[E0560]: struct `RequestLimits` has no field named `accounting`: `RequestLimits` does not have this field
+fsl-command/src/command/output/plan.rs:78:39: error[E0277]: `?` couldn't convert the error to `PlanDetailsError`: the trait `std::convert::From<serde_json::Error>` is not implemented for `PlanDetailsError`
+fsl-command/src/command/output.rs:396:13: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-command/src/command/output.rs:396:40: error[E0277]: `?` couldn't convert the error to `serde_json::Error`: the trait `std::convert::From<PlanDetailsError>` is not implemented for `serde_json::Error`
+fsl-command/src/command/overrides.rs:410:9: error[E0026]: struct `RequestOverrides` does not have a field named `value_limits`: struct `RequestOverrides` does not have this field
+fsl-command/src/command/package_run/frame.rs:29:43: error[E0609]: no field `accounting` on type `&StateWork`: unknown field
+fsl-command/src/command/package_run/model_test.rs:46:19: error[E0599]: no method named `accounting_over` found for reference `&RequestOverrides<'_>` in the current scope: method not found in `&RequestOverrides<'_>`
+fsl-command/src/command/package_run/model_test.rs:323:16: error[E0061]: this function takes 1 argument but 2 arguments were supplied
+fsl-command/src/command/package_run/plan.rs:169:85: error[E0277]: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`
+fsl-command/src/command/package_run/plan.rs:169:84: error[E0277]: expected an `FnOnce(filament_exact::Stop)` closure, found `EvalContext<'_>`: expected an `FnOnce(filament_exact::Stop)` closure, found `EvalContext<'_>`
+fsl-command/src/command/package_run.rs:695:19: error[E0599]: no method named `accounting_over` found for reference `&RequestOverrides<'_>` in the current scope: method not found in `&RequestOverrides<'_>`
+fsl-command/src/command/package_run.rs:695:66: error[E0609]: no field `accounting` on type `&command::wire::ClauseRun`: unknown field
+fsl-command/src/command/package_run.rs:2607:18: error[E0061]: this function takes 2 arguments but 1 argument was supplied
+fsl-command/src/command/plan/outcome.rs:377:13: error[E0061]: this function takes 3 arguments but 4 arguments were supplied
+fsl-command/src/command/plan.rs:680:71: error[E0277]: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`
+fsl-command/src/command/request_shape.rs:542:9: error[E0080]: index out of bounds: the length is 13 but the index is 13: evaluation of `command::request_shape::REPLAY` failed here
+fsl-command/src/command/plan_synthesis.rs:285:9: error[E0063]: missing field `value_limits` in initializer of `RequestLimits`: missing `value_limits`
+fsl-command/src/command/plan_synthesis.rs:605:9: error[E0063]: missing field `value_limits` in initializer of `RequestLimits`: missing `value_limits`
+fsl-command/src/command/plan_synthesis.rs:638:86: error[E0277]: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`
+fsl-command/src/command/plan_synthesis.rs:641:53: error[E0308]: mismatched types: expected `&mut EvalContext<'_>`, found `EvalContext<'_>`
+fsl-command/src/command/plan_synthesis.rs:642:90: error[E0277]: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`
+fsl-command/src/command/plan_synthesis.rs:694:13: error[E0308]: mismatched types: expected `&mut EvalContext<'_>`, found `EvalContext<'_>`
+fsl-command/src/command/plan_synthesis.rs:735:25: error[E0277]: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`
+fsl-command/src/command/plan_synthesis.rs:751:81: error[E0277]: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`: expected an `Fn(filament_exact::Stop)` closure, found `EvalContext<'_>`
+fsl-command/src/command/plan_synthesis.rs:754:64: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `EvalContext<'_>`
+fsl-command/src/command/plan_synthesis.rs:982:71: error[E0308]: mismatched types: expected `Stop`, found `&Stop`
+fsl-command/src/command/plan_synthesis.rs:984:41: error[E0308]: mismatched types: expected `Stop`, found `&Stop`
+fsl-command/src/command/plan_synthesis.rs:987:75: error[E0308]: mismatched types: expected `CancelCause`, found `&CancelCause`
+fsl-command/src/command/plan_synthesis.rs:1269:56: error[E0277]: `?` couldn't convert the error to `command::RunCause`: the trait `std::convert::From<PlanRenderError>` is not implemented for `command::RunCause`
+fsl-command/src/command/plan_synthesis.rs:1272:28: error[E0277]: a value of type `std::result::Result<_, PlanRenderError>` cannot be built from an iterator over elements of type `std::result::Result<(std::string::String, serde_json::Value), command::RunCause>`: value of type `std::result::Result<_, PlanRenderError>` cannot be built from `std::iter::Iterator<Item=std::result::Result<(std::string::String, serde_json::Value), command::RunCause>>`
+fsl-command/src/command/settle.rs:432:62: error[E0599]: no variant, associated function, or constant named `HostAllocationFailed` found for enum `PackageAdmissionReaderFailure` in the current scope: variant, associated function, or constant not found in `PackageAdmissionReaderFailure`
+fsl-command/src/command/settle.rs:434:59: error[E0599]: no variant, associated function, or constant named `HostAllocationFailed` found for enum `AnalyzeRefusal` in the current scope: variant, associated function, or constant not found in `AnalyzeRefusal`
+fsl-command/src/command/synthesis.rs:1141:5: error[E0063]: missing field `value_limits` in initializer of `RequestLimits`: missing `value_limits`
+fsl-command/src/command/synthesis.rs:1174:19: error[E0599]: no method named `accounting_over` found for reference `&RequestOverrides<'_>` in the current scope: method not found in `&RequestOverrides<'_>`
+fsl-command/src/command/synthesis.rs:1629:37: error[E0061]: this function takes 10 arguments but 9 arguments were supplied
+fsl-command/src/command/transfer.rs:317:27: error[E0308]: mismatched types: expected `String`, found `NodeKey`
+fsl-command/src/command.rs:2291:55: error[E0277]: the trait bound `Box<ModelBasedTestError>: CatalogCoded` is not satisfied: the trait `CatalogCoded` is not implemented for `Box<ModelBasedTestError>`
+fsl-command/src/command.rs:2292:63: error[E0277]: the trait bound `Box<ModelBasedTestError>: CatalogCoded` is not satisfied: the trait `CatalogCoded` is not implemented for `Box<ModelBasedTestError>`
+fsl-command/src/command.rs:2293:24: error[E0308]: arguments to this method are incorrect
+fsl-command/src/command.rs:2297:60: error[E0599]: no method named `category` found for struct `CatalogCode` in the current scope: method not found in `CatalogCode`
+fsl-command/src/command.rs:2304:40: error[E0308]: mismatched types: expected `Map<String, Value>`, found `BTreeMap<&str, String>`
+fsl-command/src/command.rs:6959:9: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-command/src/command.rs:6959:41: error[E0277]: `?` couldn't convert the error to `command::RunCause`: the trait `std::convert::From<DecodeError>` is not implemented for `command::RunCause`
+fsl-command/src/command.rs:7799:18: error[E0308]: mismatched types: expected `SettledRun`, found `OutputAdmission`
+fsl-command/src/command.rs:7793:26: error[E0061]: this function takes 8 arguments but 7 arguments were supplied
+fsl-command/src/command.rs:7843:14: error[E0308]: `?` operator has incompatible types: expected `ExecutionBackendChoice`, found `SettledRun`
+fsl-command/src/command.rs:7844:14: error[E0308]: mismatched types: expected `SettledRun`, found `OutputAdmission`
+fsl-command/src/command.rs:7838:22: error[E0061]: this function takes 8 arguments but 7 arguments were supplied
+fsl-command/src/command/plan_synthesis.rs:33:5: warning: unused import: `fsl_replay_base::limits::ValueLimitsExt`
+fsl-command/src/command/analyze.rs:641:9: warning: unused variable: `route_ctx`: help: if this is intentional, prefix it with an underscore: `_route_ctx`
+fsl-command/src/command/analyze.rs:679:9: warning: unused variable: `route_ctx`: help: if this is intentional, prefix it with an underscore: `_route_ctx`
+fsl-command/src/command/analyze.rs:803:9: warning: unreachable pattern: no value can reach this
+fsl-command/src/command/analyze.rs:806:9: warning: unreachable pattern: no value can reach this
+fsl-command/src/command/hybrid_plan_synthesis.rs:393:5: warning: unused variable: `ctx`: help: if this is intentional, prefix it with an underscore: `_ctx`
+fsl-command/src/command/model_based_test.rs:382:13: warning: unreachable pattern: no value can reach this
+fsl-command/src/command/model_based_test.rs:717:9: warning: unused variable: `bounds`: help: if this is intentional, prefix it with an underscore: `_bounds`
+fsl-command/src/command/model_based_test.rs:718:9: warning: unused variable: `storage`: help: if this is intentional, prefix it with an underscore: `_storage`
+fsl-command/src/command/output/run_report.rs:12:5: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-command/src/command/package_run/plan.rs:38:9: warning: unused variable: `route_ctx`: help: if this is intentional, prefix it with an underscore: `_route_ctx`
+fsl-command/src/command/package_run.rs:888:9: warning: variable does not need to be mutable
+fsl-command/src/command/package_run.rs:853:10: warning: unused variable: `name`: help: if this is intentional, prefix it with an underscore: `_name`
+fsl-command/src/command/package_run.rs:853:16: warning: unused variable: `trace`: help: if this is intentional, prefix it with an underscore: `_trace`
+fsl-command/src/command/package_run.rs:853:23: warning: unused variable: `over`: help: if this is intentional, prefix it with an underscore: `_over`
+fsl-command/src/command/package_run.rs:853:29: warning: unused variable: `ledger`: help: if this is intentional, prefix it with an underscore: `_ledger`
+fsl-command/src/command/package_run.rs:2363:9: warning: unused variable: `cancel`: help: try ignoring the field: `cancel: _`
+fsl-command/src/command/plan_synthesis.rs:161:11: error[E0004]: non-exhaustive patterns: `PlanObjectiveError::Stopped(_)` not covered: pattern `PlanObjectiveError::Stopped(_)` not covered
+fsl-command/src/command/replay.rs:257:9: warning: unused variable: `cancelled`: help: if this is intentional, prefix it with an underscore: `_cancelled`
+fsl-command/src/command/settle.rs:95:9: warning: unused variable: `bounds`: help: if this is intentional, prefix it with an underscore: `_bounds`
+fsl-command/src/command/settle.rs:96:9: warning: unused variable: `storage`: help: if this is intentional, prefix it with an underscore: `_storage`
+fsl-command/src/command/wire/model_based_test_result.rs:178:11: error[E0004]: non-exhaustive patterns: `&model_based_test_result::Counterexample::ContractWire(_)` not covered: pattern `&model_based_test_result::Counterexample::ContractWire(_)` not covered
+fsl-command/src/command.rs:7224:9: warning: variable does not need to be mutable
+fsl-command/src/replay_request.rs:605:5: warning: unused variable: `input_bytes`: help: if this is intentional, prefix it with an underscore: `_input_bytes`
+fsl-command/src/replay_request.rs:1216:21: warning: unreachable pattern: no value can reach this
+warning: `fsl-command` (lib) generated 29 warnings
+error: could not compile `fsl-command` (lib) due to 65 previous errors; 29 warnings emitted
+    Checking facade-contract-consumer v0.1.0 (/home/peter/dev/worktrees/bx-verify/tests/fixtures/facade-contract-consumer)
+tests/fixtures/facade-contract-consumer/tests/it/main.rs:982:22: error[E0308]: arguments to this function are incorrect
+error: could not compile `facade-contract-consumer` (test "it") due to 1 previous error
+fsl-command/src/checked_handoff.rs:1173:9: error[E0432]: unresolved import `filament_contract_model::CheckedPackageHostAllocationFailed`: no `CheckedPackageHostAllocationFailed` in the root
+fsl-command/src/command/handoff.rs:667:27: error[E0432]: unresolved imports `filament_contract_model::CheckedPackageBudgetIncomplete`, `filament_contract_model::CheckedPackageHostAllocationFailed`, `filament_contract_model::CheckedPackageReadExhausted`, `filament_contract_model::PackageReadDeniedCharge`, `filament_contract_model::PackageReadResource`: no `CheckedPackageBudgetIncomplete` in the root, no `CheckedPackageHostAllocationFailed` in the root, no `CheckedPackageReadExhausted` in the root, no `PackageReadDeniedCharge` in the root, no `PackageReadResource` in the root
+fsl-command/src/command.rs:8486:39: error[E0432]: unresolved import `filament_contract_model::CheckedPackageHostAllocationFailed`: no `CheckedPackageHostAllocationFailed` in the root
+fsl-command/src/command/plan_request.rs:727:62: error[E0432]: unresolved import `super::PlanRequestError`: no `PlanRequestError` in `command::plan_request`
+fsl-command/src/command/handoff.rs:950:42: error[E0433]: cannot find `NativeJoinChargeKind` in `filament_contract_model`: could not find `NativeJoinChargeKind` in `filament_contract_model`
+fsl-command/src/command/handoff.rs:959:42: error[E0433]: cannot find `NativeJoinChargeKind` in `filament_contract_model`: could not find `NativeJoinChargeKind` in `filament_contract_model`
+fsl-command/src/command/handoff.rs:975:42: error[E0433]: cannot find `NativeJoinChargeKind` in `filament_contract_model`: could not find `NativeJoinChargeKind` in `filament_contract_model`
+fsl-command/src/command/handoff.rs:976:42: error[E0433]: cannot find `NativeJoinChargeKind` in `filament_contract_model`: could not find `NativeJoinChargeKind` in `filament_contract_model`
+fsl-command/src/command/handoff.rs:990:42: error[E0433]: cannot find `NativeJoinChargeKind` in `filament_contract_model`: could not find `NativeJoinChargeKind` in `filament_contract_model`
+fsl-command/src/command/handoff.rs:993:42: error[E0433]: cannot find `NativeJoinChargeKind` in `filament_contract_model`: could not find `NativeJoinChargeKind` in `filament_contract_model`
+fsl-command/src/command/analyze.rs:956:69: error[E0423]: cannot find function, tuple struct or tuple variant `ProbabilisticReadFault` in crate `fsl_package`
+fsl-command/src/command/handoff.rs:849:44: error[E0425]: cannot find type `NativeJoinCharge` in crate `filament_contract_model`: not found in `filament_contract_model`
+fsl-command/src/command/handoff.rs:850:42: error[E0425]: cannot find type `NativeJoinDeniedCharge` in crate `filament_contract_model`: not found in `filament_contract_model`
+fsl-command/src/command/handoff.rs:855:44: error[E0425]: cannot find type `NativeJoinCharge` in crate `filament_contract_model`: not found in `filament_contract_model`
+fsl-command/src/command/output.rs:2842:21: error[E0423]: cannot find function, tuple struct or tuple variant `OriginalAnalyzeDocument` in module `super`: help: use struct literal syntax instead: `super::OriginalAnalyzeDocument { value: val, _lease: val }`
+fsl-command/src/command/output.rs:2856:32: error[E0423]: cannot find function, tuple struct or tuple variant `OriginalAnalyzeDocument` in module `super`: help: use struct literal syntax instead: `super::OriginalAnalyzeDocument { value: val, _lease: val }`
+fsl-command/src/replay_request.rs:1747:31: error[E0425]: cannot find function `leaf_node` in module `super`: not found in `super`
+fsl-command/src/command/synthesis.rs:2059:9: warning: unused import: `ascending`
+fsl-command/src/checked_handoff/corpus.rs:1035:17: error[E0560]: struct `CheckedPackageRefusal` has no field named `code`: field does not exist
+fsl-command/src/checked_handoff/corpus.rs:1036:17: error[E0560]: struct `CheckedPackageRefusal` has no field named `loci`: field does not exist
+fsl-command/src/checked_handoff/corpus.rs:1037:17: error[E0560]: struct `CheckedPackageRefusal` has no field named `cause`: field does not exist
+fsl-command/src/checked_handoff/corpus.rs:1038:17: error[E0560]: struct `CheckedPackageRefusal` has no field named `locus`: field does not exist
+fsl-command/src/checked_handoff/corpus.rs:1039:17: error[E0560]: struct `CheckedPackageRefusal` has no field named `contract_version`: field does not exist
+fsl-command/src/checked_handoff/corpus.rs:1040:17: error[E0560]: struct `CheckedPackageRefusal` has no field named `document_pointer`: field does not exist
+fsl-command/src/checked_handoff/corpus.rs:1041:17: error[E0560]: struct `CheckedPackageRefusal` has no field named `extension_detail`: field does not exist
+fsl-command/src/checked_handoff/corpus.rs:1042:17: error[E0560]: struct `CheckedPackageRefusal` has no field named `protocol_detail`: field does not exist
+fsl-command/src/checked_handoff/corpus.rs:1043:17: error[E0560]: struct `CheckedPackageRefusal` has no field named `type_argument_detail`: field does not exist
+fsl-command/src/checked_handoff/corpus.rs:1044:17: error[E0560]: struct `CheckedPackageRefusal` has no field named `selected_function_name`: field does not exist
+fsl-command/src/checked_handoff/corpus.rs:1045:17: error[E0560]: struct `CheckedPackageRefusal` has no field named `clause_occurrence`: field does not exist
+fsl-command/src/checked_handoff/corpus.rs:1103:22: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-command/src/checked_handoff/inventory.rs:424:28: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/checked_handoff/inventory.rs:470:25: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-command/src/checked_handoff/inventory.rs:498:24: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-command/src/checked_handoff/inventory.rs:517:24: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-command/src/checked_handoff/inventory.rs:530:24: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-command/src/checked_handoff/selection/await_tests.rs:56:23: error[E0063]: missing field `native_join` in initializer of `CheckedHandoffRequest`: missing `native_join`
+fsl-command/src/checked_handoff/selection/await_tests.rs:94:9: error[E0061]: this function takes 2 arguments but 4 arguments were supplied
+fsl-command/src/checked_handoff.rs:1158:53: error[E0308]: mismatched types: expected `&Arc<Emission>`, found `&Emission`
+fsl-command/src/checked_handoff.rs:1153:13: error[E0308]: mismatched types: expected `&Arc<Emission>`, found `&Emission`
+fsl-command/src/checked_handoff.rs:1182:13: error[E0560]: struct `CheckedPackageRefusal` has no field named `code`: field does not exist
+fsl-command/src/checked_handoff.rs:1183:13: error[E0560]: struct `CheckedPackageRefusal` has no field named `loci`: field does not exist
+fsl-command/src/checked_handoff.rs:1184:13: error[E0560]: struct `CheckedPackageRefusal` has no field named `cause`: field does not exist
+fsl-command/src/checked_handoff.rs:1185:13: error[E0560]: struct `CheckedPackageRefusal` has no field named `locus`: field does not exist
+fsl-command/src/checked_handoff.rs:1186:13: error[E0560]: struct `CheckedPackageRefusal` has no field named `contract_version`: field does not exist
+fsl-command/src/checked_handoff.rs:1187:13: error[E0560]: struct `CheckedPackageRefusal` has no field named `document_pointer`: field does not exist
+fsl-command/src/checked_handoff.rs:1188:13: error[E0560]: struct `CheckedPackageRefusal` has no field named `extension_detail`: field does not exist
+fsl-command/src/checked_handoff.rs:1189:13: error[E0560]: struct `CheckedPackageRefusal` has no field named `protocol_detail`: field does not exist
+fsl-command/src/checked_handoff.rs:1190:13: error[E0560]: struct `CheckedPackageRefusal` has no field named `type_argument_detail`: field does not exist
+fsl-command/src/checked_handoff.rs:1191:13: error[E0560]: struct `CheckedPackageRefusal` has no field named `selected_function_name`: field does not exist
+fsl-command/src/checked_handoff.rs:1192:13: error[E0560]: struct `CheckedPackageRefusal` has no field named `clause_occurrence`: field does not exist
+fsl-command/src/checked_handoff.rs:1200:33: error[E0599]: no variant, associated function, or constant named `ReaderHostAllocationFailed` found for enum `checked_handoff::Error` in the current scope: variant, associated function, or constant not found in `checked_handoff::Error`
+fsl-command/src/command/analyze.rs:151:56: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&Exec<'_>`
+fsl-command/src/command/analyze.rs:851:56: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&Exec<'_>`
+fsl-command/src/command/analyze.rs:901:43: error[E0433]: cannot find type `BareSelectionFailure` in this scope: use of undeclared type `BareSelectionFailure`
+fsl-command/src/command/analyze.rs:925:56: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&Exec<'_>`
+fsl-command/src/command/analyze.rs:997:56: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&Exec<'_>`
+fsl-command/src/command/analyze.rs:1093:59: error[E0599]: no method named `clone` found for struct `PackageClauseForm` in the current scope: method not found in `PackageClauseForm`
+fsl-command/src/command/analyze.rs:1093:17: error[E0061]: this function takes 5 arguments but 3 arguments were supplied
+fsl-command/src/command/analyze.rs:1094:23: error[E0061]: this function takes 5 arguments but 3 arguments were supplied
+fsl-command/src/command/analyze/execution/composition_authoring_tests.rs:219:101: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-command/src/command/analyze/execution/composition_authoring_tests.rs:347:53: error[E0599]: no method named `composition_consumed_for_authoring` found for struct `AdmittedAnalyze<'a, E>` in the current scope: method not found in `AdmittedAnalyze<'_, command::RunCause>`
+fsl-command/src/command/analyze/execution/composition_authoring_tests.rs:367:51: error[E0599]: no method named `composition_consumed_for_authoring` found for struct `AdmittedAnalyze<'a, E>` in the current scope: method not found in `AdmittedAnalyze<'_, command::RunCause>`
+fsl-command/src/command/analyze/execution/composition_authoring_tests.rs:394:22: error[E0599]: no method named `composition_consumed_for_authoring` found for struct `AdmittedAnalyze<'a, E>` in the current scope: method not found in `AdmittedAnalyze<'_, command::RunCause>`
+fsl-command/src/command/analyze/execution/composition_authoring_tests.rs:422:22: error[E0599]: no method named `native_limit` found for reference `&std::boxed::Box<CompositionSettlementRefusal>` in the current scope: method not found in `&std::boxed::Box<CompositionSettlementRefusal>`
+fsl-command/src/command/analyze/execution/composition_authoring_tests.rs:429:26: error[E0599]: no method named `composition_consumed_for_authoring` found for struct `AdmittedAnalyze<'a, E>` in the current scope: method not found in `AdmittedAnalyze<'_, command::RunCause>`
+fsl-command/src/command/cause.rs:157:60: error[E0277]: the trait bound `std::boxed::Box<ModelBasedTestError>: CatalogCoded` is not satisfied: the trait `CatalogCoded` is not implemented for `std::boxed::Box<ModelBasedTestError>`
+fsl-command/src/command/export/evidence.rs:335:17: error[E0308]: mismatched types: expected `&RouteDeadline<'_>`, found `&{closure@evidence.rs:335:18}`
+fsl-command/src/command/export/evidence.rs:823:34: error[E0061]: this method takes 1 argument but 0 arguments were supplied
+fsl-command/src/command/export/evidence.rs:823:49: error[E0599]: no method named `is_some` found for enum `std::result::Result<T, E>` in the current scope
+fsl-command/src/command/export.rs:994:17: error[E0308]: mismatched types: expected `&RouteDeadline<'_>`, found `&{closure@export.rs:994:18}`
+fsl-command/src/command/handoff.rs:730:30: error[E0599]: no variant, associated function, or constant named `BudgetIncomplete` found for enum `PackageAdmissionReaderFailure` in the current scope: variant, associated function, or constant not found in `PackageAdmissionReaderFailure`
+fsl-command/src/command/handoff.rs:745:30: error[E0599]: no variant, associated function, or constant named `Exhausted` found for enum `PackageAdmissionReaderFailure` in the current scope: variant, associated function, or constant not found in `PackageAdmissionReaderFailure`
+fsl-command/src/command/handoff.rs:760:30: error[E0599]: no variant, associated function, or constant named `HostAllocationFailed` found for enum `PackageAdmissionReaderFailure` in the current scope: variant, associated function, or constant not found in `PackageAdmissionReaderFailure`
+fsl-command/src/command/handoff.rs:781:59: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-command/src/command/handoff.rs:786:63: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-command/src/command/handoff.rs:906:45: error[E0599]: no method named `consumed` found for struct `NativeJoinBudget` in the current scope: method not found in `NativeJoinBudget`
+fsl-command/src/command/handoff.rs:909:26: error[E0599]: no method named `first_unpaid` found for struct `NativeJoinBudget` in the current scope: method not found in `NativeJoinBudget`
+fsl-command/src/command/handoff.rs:924:37: error[E0599]: no method named `consumed` found for struct `NativeJoinBudget` in the current scope: method not found in `NativeJoinBudget`
+fsl-command/src/command/handoff.rs:925:38: error[E0599]: no method named `consumed` found for struct `NativeJoinBudget` in the current scope: method not found in `NativeJoinBudget`
+fsl-command/src/command/handoff.rs:994:76: error[E0599]: no variant, associated function, or constant named `ExhaustedStorage` found for enum `ExactTypeProjectionErrorCode` in the current scope: variant, associated function, or constant not found in `ExactTypeProjectionErrorCode`
+fsl-command/src/command/handoff.rs:998:35: error[E0609]: no field `denied` on type `&ExactTypeProjectionError`: unknown field
+fsl-command/src/command/handoff.rs:1000:28: error[E0609]: no field `configured_bound` on type `&ExactTypeProjectionError`: unknown field
+fsl-command/src/command/handoff.rs:1010:28: error[E0609]: no field `work` on type `&ExactTypeProjectionError`: unknown field
+fsl-command/src/command/items.rs:1619:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/items.rs:1667:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/items.rs:1788:23: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/items.rs:1819:29: error[E0308]: arguments to this function are incorrect
+fsl-command/src/command/items.rs:1833:33: error[E0599]: no method named `consumed` found for struct `NativeJoinBudget` in the current scope: method not found in `NativeJoinBudget`
+fsl-command/src/command/items.rs:1835:33: error[E0599]: no method named `first_unpaid` found for struct `NativeJoinBudget` in the current scope: method not found in `NativeJoinBudget`
+fsl-command/src/command/items.rs:1840:25: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/items.rs:1848:33: error[E0599]: no method named `consumed` found for struct `NativeJoinBudget` in the current scope: method not found in `NativeJoinBudget`
+fsl-command/src/command/items.rs:1876:52: error[E0533]: expected value, found struct variant `InputPreparationStop::Cancelled`: not a value
+fsl-command/src/command/items.rs:1879:21: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/items.rs:1894:21: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/model_based_test.rs:874:13: error[E0560]: struct `overrides::RequestLimits` has no field named `accounting`: `overrides::RequestLimits` does not have this field
+fsl-command/src/command/model_based_test.rs:1531:61: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/command/model_based_test.rs:1531:71: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/command/output.rs:1718:46: error[E0063]: missing field `work_units` in initializer of `OutputAdmissionLimits`: missing `work_units`
+fsl-command/src/command/output.rs:1890:22: error[E0061]: this function takes 8 arguments but 6 arguments were supplied
+fsl-command/src/command/output.rs:1961:9: error[E0061]: this function takes 8 arguments but 6 arguments were supplied
+fsl-command/src/command/output.rs:2051:38: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/command/output.rs:2061:55: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/command/output.rs:2062:55: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/command/output.rs:2059:22: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-command/src/command/output.rs:2068:26: error[E0599]: no method named `code` found for enum `std::option::Option<T>` in the current scope: method not found in `std::option::Option<RefusalRecord>`
+fsl-command/src/command/output.rs:2069:28: error[E0599]: no method named `fields` found for enum `std::option::Option<T>` in the current scope: method not found in `std::option::Option<RefusalRecord>`
+fsl-command/src/command/output.rs:2081:42: error[E0599]: `filament_exact::NodeKey` doesn't implement `std::fmt::Display`: method cannot be called on `filament_exact::NodeKey` due to unsatisfied trait bounds
+fsl-command/src/command/output.rs:2082:42: error[E0599]: `filament_exact::NodeKey` doesn't implement `std::fmt::Display`: method cannot be called on `filament_exact::NodeKey` due to unsatisfied trait bounds
+fsl-command/src/command/output.rs:2177:34: error[E0063]: missing field `work_units` in initializer of `OutputAdmissionLimits`: missing `work_units`
+fsl-command/src/command/output.rs:2217:18: error[E0308]: mismatched types: expected `SettledRun`, found `OutputAdmission`
+fsl-command/src/command/output.rs:2211:22: error[E0061]: this function takes 8 arguments but 6 arguments were supplied
+fsl-command/src/command/overrides.rs:410:9: error[E0026]: struct `command::RequestOverrides` does not have a field named `value_limits`: struct `command::RequestOverrides` does not have this field
+fsl-command/src/command/package_run/model_test.rs:46:19: error[E0599]: no method named `accounting_over` found for reference `&command::RequestOverrides<'_>` in the current scope: method not found in `&command::RequestOverrides<'_>`
+fsl-command/src/command/package_run.rs:695:19: error[E0599]: no method named `accounting_over` found for reference `&command::RequestOverrides<'_>` in the current scope: method not found in `&command::RequestOverrides<'_>`
+fsl-command/src/command/plan_request.rs:753:29: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/plan_request.rs:777:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/plan_request.rs:910:21: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/plan_request.rs:937:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/plan_request.rs:979:13: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/plan_request.rs:996:23: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/plan_request.rs:1018:22: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/plan_request.rs:1028:28: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/plan_request.rs:1045:23: error[E0061]: this function takes 4 arguments but 3 arguments were supplied
+fsl-command/src/command/plan_synthesis.rs:285:9: error[E0063]: missing field `value_limits` in initializer of `overrides::RequestLimits`: missing `value_limits`
+fsl-command/src/command/plan_synthesis.rs:605:9: error[E0063]: missing field `value_limits` in initializer of `overrides::RequestLimits`: missing `value_limits`
+fsl-command/src/command/plan_synthesis.rs:1760:35: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/command/plan_synthesis.rs:1777:35: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/command/plan_synthesis.rs:1778:35: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/command/plan_synthesis.rs:1803:13: error[E0277]: can't compare `serde_json::Value` with `NodeWireText`: no implementation for `serde_json::Value == NodeWireText`
+fsl-command/src/command/plan_synthesis.rs:1804:13: error[E0277]: can't compare `serde_json::Value` with `NodeWireText`: no implementation for `serde_json::Value == NodeWireText`
+fsl-command/src/command/plan_synthesis.rs:1859:17: error[E0308]: mismatched types: expected `PlanRenderError`, found `RunCause`
+fsl-command/src/command/synthesis.rs:1141:5: error[E0063]: missing field `value_limits` in initializer of `overrides::RequestLimits`: missing `value_limits`
+fsl-command/src/command/synthesis.rs:1174:19: error[E0599]: no method named `accounting_over` found for reference `&command::RequestOverrides<'_>` in the current scope: method not found in `&command::RequestOverrides<'_>`
+fsl-command/src/command/synthesis.rs:2078:26: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/command/synthesis.rs:2165:13: error[E0063]: missing field `max_work` in initializer of `SearchLimits`: missing `max_work`
+fsl-command/src/command/synthesis.rs:2246:9: error[E0308]: mismatched types: expected `i64`, found `i128`
+fsl-command/src/command/synthesis.rs:2294:36: error[E0061]: this function takes 1 argument but 2 arguments were supplied
+fsl-command/src/command/synthesis.rs:2512:19: error[E0061]: this function takes 1 argument but 2 arguments were supplied
+fsl-command/src/command/synthesis.rs:2535:23: error[E0061]: this function takes 7 arguments but 5 arguments were supplied
+fsl-command/src/command.rs:2291:55: error[E0277]: the trait bound `std::boxed::Box<ModelBasedTestError>: CatalogCoded` is not satisfied: the trait `CatalogCoded` is not implemented for `std::boxed::Box<ModelBasedTestError>`
+fsl-command/src/command.rs:2292:63: error[E0277]: the trait bound `std::boxed::Box<ModelBasedTestError>: CatalogCoded` is not satisfied: the trait `CatalogCoded` is not implemented for `std::boxed::Box<ModelBasedTestError>`
+fsl-command/src/command.rs:8177:24: error[E0061]: this function takes 3 arguments but 2 arguments were supplied
+fsl-command/src/command.rs:8289:13: error[E0308]: mismatched types: expected `Result<RunCause, Stop>`, found `RunCause`
+fsl-command/src/command.rs:8291:26: error[E0599]: no method named `code` found for enum `std::result::Result<T, E>` in the current scope: method not found in `std::result::Result<command::RunCause, filament_exact::Stop>`
+fsl-command/src/command.rs:8294:13: error[E0308]: mismatched types: expected `RunCause`, found `Result<RunCause, Stop>`
+fsl-command/src/command.rs:8307:19: error[E0599]: no method named `category` found for enum `std::result::Result<T, E>` in the current scope: method not found in `std::result::Result<command::RunCause, filament_exact::Stop>`
+fsl-command/src/command.rs:8312:13: error[E0308]: mismatched types: expected `Result<RunCause, Stop>`, found `RunCause`
+fsl-command/src/command.rs:8528:70: error[E0599]: no variant, associated function, or constant named `HostAllocationFailed` found for enum `CheckedPackageDispatchResult` in the current scope: variant, associated function, or constant not found in `CheckedPackageDispatchResult`
+fsl-command/src/replay_leaf_tests.rs:7:5: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-command/src/replay_leaf_tests.rs:38:18: error[E0433]: cannot find type `CancelCause` in this scope: use of undeclared type `CancelCause`
+fsl-command/src/replay_leaf_tests.rs:58:13: error[E0560]: struct `replay_request::LeafRead<'_>` has no field named `cancel`: `replay_request::LeafRead<'_>` does not have this field
+fsl-command/src/replay_leaf_tests.rs:78:19: error[E0433]: cannot find type `CancelCause` in this scope: use of undeclared type `CancelCause`
+fsl-command/src/replay_leaf_tests.rs:147:40: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/replay_leaf_tests.rs:154:17: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-command/src/replay_leaf_tests.rs:316:19: error[E0433]: cannot find type `CancelCause` in this scope: use of undeclared type `CancelCause`
+fsl-command/src/replay_leaf_tests.rs:339:64: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-command/src/replay_leaf_tests.rs:359:92: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-command/src/replay_leaf_tests.rs:359:126: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-command/src/replay_leaf_tests.rs:363:89: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-command/src/replay_leaf_tests.rs:363:120: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-command/src/replay_leaf_tests.rs:381:163: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-command/src/replay_leaf_tests.rs:389:151: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-command/src/replay_leaf_tests.rs:389:185: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-command/src/replay_request.rs:1660:44: error[E0624]: associated function `new` is private: private associated function
+fsl-command/src/replay_request.rs:1667:21: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-command/src/replay_request.rs:1785:29: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-command/src/replay_request.rs:1799:34: error[E0599]: the method `to_string` exists for reference `&filament_exact::Integer`, but its trait bounds were not satisfied
+fsl-command/src/command/analyze/input_refusal.rs:453:13: warning: unused variable: `route_ctx`: help: if this is intentional, prefix it with an underscore: `_route_ctx`
+fsl-command/src/command/plan_synthesis.rs:1585:89: error[E0382]: use of moved value: `stop`: value used here after move
+fsl-command/src/replay_leaf_tests.rs:322:24: error[E0433]: cannot find type `CancelCause` in this scope: use of undeclared type `CancelCause`
+fsl-command/src/replay_leaf_tests.rs:92:108: error[E0433]: cannot find type `CancelCause` in this scope: use of undeclared type `CancelCause`
+fsl-command/src/replay_leaf_tests.rs:41:104: error[E0433]: cannot find type `CancelCause` in this scope: use of undeclared type `CancelCause`
+warning: `fsl-command` (lib test) generated 29 warnings (27 duplicates)
+error: could not compile `fsl-command` (lib test) due to 224 previous errors; 29 warnings emitted
+    Checking fsl-replay-clause v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-clause)
+fsl-replay-clause/src/spine/clause/tests/call_site.rs:27:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/call_site_owners.rs:19:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/execute_clause.rs:20:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/frame_replay.rs:28:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/ordered_end_positions.rs:13:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests.rs:2470:50: error[E0063]: missing field `cancel` in initializer of `trace_subject::TraceSubjectClauseRequest`: missing `cancel`
+fsl-replay-clause/src/spine/clause/tests/clause_set.rs:94:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/clause_set.rs:315:9: warning: unused variable: `raises`: help: if this is intentional, prefix it with an underscore: `_raises`
+fsl-replay-clause/src/spine/clause/tests/consequent_events.rs:753:13: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:489:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal/wire.rs:303:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal/wire.rs:569:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal/wire.rs:592:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4069:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4145:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4187:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4737:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/witness.rs:2352:9: warning: unused variable: `implication`: help: if this is intentional, prefix it with an underscore: `_implication`
+fsl-replay-clause/src/spine/clause/tests/witness.rs:3118:16: warning: unused variable: `envelope`: help: if this is intentional, prefix it with an underscore: `_envelope`
+fsl-replay-clause/src/spine/clause/tests/witness.rs:4144:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+warning: `fsl-replay-clause` (lib test) generated 19 warnings
+error: could not compile `fsl-replay-clause` (lib test) due to 1 previous error; 19 warnings emitted
+    Checking fsl-replay-engine v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-engine)
+fsl-replay-engine/src/execute/tests.rs:20:50: error[E0432]: unresolved import `crate::replay_execution::UNLIMITED`: no `UNLIMITED` in `replay_execution`
+fsl-replay-engine/src/execute/tests/application_claim.rs:7:22: warning: unused imports: `Origin` and `Role`
+fsl-replay-engine/src/execute/tests/application_claim.rs:8:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/composite.rs:9:5: warning: unused imports: `AttemptedCount` and `SuppliedEvent`
+fsl-replay-engine/src/execute/tests/composite.rs:16:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/composite_parity.rs:5:22: warning: unused imports: `Integer` and `LimitKind`
+fsl-replay-engine/src/execute/tests/composite_parity.rs:18:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/native_scalar.rs:13:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/object_environment.rs:21:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/supplied.rs:18:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/union.rs:20:5: warning: unused import: `default_run`
+fsl-replay-engine/src/execute/tests.rs:2272:38: warning: unused import: `Integer`
+fsl-replay-engine/src/execute/tests.rs:2280:9: warning: unused import: `fsl_foundation::QualifiedName`
+fsl-replay-engine/src/execute/tests.rs:2460:9: warning: unused import: `fsl_foundation::QualifiedName`
+fsl-replay-engine/src/execute/tests.rs:2645:9: warning: unused import: `fsl_foundation::QualifiedName`
+fsl-replay-engine/src/execute/tests/value_parity_identity.rs:161:9: warning: unused variable: `parameter`: help: if this is intentional, prefix it with an underscore: `_parameter`
+fsl-replay-engine/src/protocol_analysis/arena.rs:689:13: warning: variable does not need to be mutable
+warning: `fsl-replay-engine` (lib test) generated 16 warnings
+error: could not compile `fsl-replay-engine` (lib test) due to 1 previous error; 16 warnings emitted
+fsl-replay-outcome/src/outcome.rs:7347:9: warning: unused import: `fsl_foundation::diagnostic::Locus`
+fsl-replay-outcome/src/outcome/record_wire_tests/read_proof_cap.rs:6:76: warning: unused import: `TerminalRecordSettlement`
+fsl-replay-outcome/src/outcome/record_wire_tests/retention.rs:8:5: warning: unused import: `fsl_replay_settle::settle::settlement::TerminalRecordSettlement`
+warning: `fsl-replay-outcome` (lib test) generated 3 warnings (run `cargo fix --lib -p fsl-replay-outcome --tests` to apply 3 suggestions)
+    Checking fsl-eval v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-eval)
+fsl-eval/src/simulation/model/input/dense_limits_tests.rs:188:9: error[E0560]: struct `TraceInputRequest<'_, '_>` has no field named `budget`: `TraceInputRequest<'_, '_>` does not have this field
+fsl-eval/src/simulation/model/input/source_models/task_lookup_tests.rs:217:17: error[E0560]: struct `TraceInputRequest<'_, '_>` has no field named `budget`: `TraceInputRequest<'_, '_>` does not have this field
+fsl-eval/src/simulation/model/input/source_models/timed_availability_tests.rs:124:13: error[E0560]: struct `TraceInputRequest<'_, '_>` has no field named `budget`: `TraceInputRequest<'_, '_>` does not have this field
+fsl-eval/src/simulation/model/input/dense_data.rs:27:9: warning: unused import: `filament_contract_model::CheckedTraversalBudget`
+warning: `fsl-eval` (lib test) generated 1 warning
+error: could not compile `fsl-eval` (lib test) due to 3 previous errors; 1 warning emitted
+fsl-export/src/evidence/replay/snapshot_tests.rs:510:18: error[E0061]: this function takes 8 arguments but 9 arguments were supplied
+fsl-export/src/map.rs:1284:52: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `EvalContext<'_>`
+fsl-export/src/map.rs:1289:17: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `EvalContext<'_>`
+fsl-export/src/evidence/replay/snapshot_tests.rs:17:9: warning: variable does not need to be mutable
+warning: `fsl-export` (lib test) generated 2 warnings (1 duplicate)
+error: could not compile `fsl-export` (lib test) due to 3 previous errors; 2 warnings emitted
+    Checking fsl-inspect v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-inspect)
+fsl-inspect/src/query_tests.rs:67:5: error[E0308]: mismatched types: expected `Result<ViewResult, InspectFailure<_>>`, found `Result<ViewResult, QueryFailure>`
+fsl-inspect/src/query_tests.rs:150:14: error[E0599]: no method named `expect` found for struct `std::vec::Vec<u8>` in the current scope: method not found in `std::vec::Vec<u8>`
+fsl-inspect/src/query_tests.rs:364:17: error[E0308]: mismatched types: expected `QueryFailure`, found `InspectFailure<_>`
+fsl-inspect/src/result_views.rs:190:5: error[E0061]: this function takes 6 arguments but 8 arguments were supplied
+fsl-inspect/src/result_views.rs:190:5: error[E0308]: mismatched types: expected `Result<Staged<View<'_>>, InspectFailure>`, found `Result<Staged<View<'_, _, _, _>>, _>`
+error: could not compile `fsl-inspect` (lib test) due to 5 previous errors
+warning: `fsl-hybrid-reference` (lib test) generated 4 warnings (4 duplicates)
+fsl-replay-planner/src/planner/ag1_tests.rs:665:62: warning: unused import: `TerminalValue`
+fsl-replay-planner/src/planner/composition_tests.rs:25:76: warning: unused imports: `ProofBasis` and `TerminalValue`
+warning: `fsl-replay-planner` (lib test) generated 4 warnings (2 duplicates) (run `cargo fix --lib -p fsl-replay-planner --tests` to apply 2 suggestions)
+fsl-replay-settle/tests/it/../../../fsl-package/tests/support/composition_input.rs:77:5: warning: variants `CyclicSelected`, `CyclicMultiSelected`, `AcyclicPrefixSelected`, `InterfaceCyclic`, `UnusedSupply`, and `StepBounded` are never constructed
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:38:18: warning: constant `CONTRACT` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:122:15: warning: function `document_with_ranged_parameter` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:213:15: warning: function `declarations_with_model_profile` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:270:15: warning: function `owned_package` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:288:15: warning: function `package_with_profiles` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:302:15: warning: function `timed_package` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:319:15: warning: function `bounded_package_with_clauses` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:344:15: warning: function `mixed_package_with_clauses` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:383:15: warning: function `clause_text_on` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:391:15: warning: function `package_with_activated_clause` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:413:15: warning: function `package_with_clauses` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:422:15: warning: function `package_with_clauses_mode` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:451:19: warning: associated items `from_package`, `len`, and `iter` are never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:549:18: warning: constant `ZERO` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:588:15: warning: function `reference` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:616:15: warning: function `value` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:638:19: warning: struct `Letters` is never constructed
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:671:15: warning: function `package_from_text` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:676:15: warning: function `package_from_text_with_mode` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:694:15: warning: function `symmetric_document` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/letters.rs:5:17: warning: type alias `Reads` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/letters.rs:12:15: warning: function `unread` is never used
+warning: `fsl-replay-settle` (test "it") generated 23 warnings
+fsl-replay-settle/src/call_replay_context.rs:366:26: warning: unused import: `Cancel`
+fsl-replay-settle/src/model_check/step_safety/decision_tests.rs:10:5: warning: unused imports: `CounterexampleKind`, `RefinementFailure`, and `TemporalCounterexample`
+fsl-replay-settle/src/model_check/settle.rs:2781:39: warning: unused imports: `Integer` and `Rational`
+fsl-replay-settle/src/settle/protocol_analysis/wire_tests.rs:29:25: warning: unused imports: `ProtocolAnalysisKind`, `ProtocolInconclusiveCause`, and `ProtocolSettlementEntry`
+fsl-replay-settle/src/settle/plugin/replay_result_tests.rs:42:32: warning: unused variable: `original`: help: if this is intentional, prefix it with an underscore: `_original`
+fsl-replay-settle/src/settle/zone_check.rs:783:13: warning: variable does not need to be mutable
+fsl-replay-settle/src/settle/zone_check.rs:840:13: warning: variable does not need to be mutable
+fsl-replay-settle/src/settle/protocol_analysis/tests.rs:803:4: warning: function `assert_publication_denial` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:38:18: warning: constant `CONTRACT` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:122:15: warning: function `document_with_ranged_parameter` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:180:15: warning: function `unit_text` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:186:15: warning: function `unit_text_in` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:202:4: warning: function `declarations` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:207:15: warning: function `declarations_in` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:213:15: warning: function `declarations_with_model_profile` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:252:15: warning: function `package` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:257:15: warning: function `package_with_mode` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:270:15: warning: function `owned_package` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:302:15: warning: function `timed_package` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:319:15: warning: function `bounded_package_with_clauses` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:344:15: warning: function `mixed_package_with_clauses` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:376:15: warning: function `clause_text` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:383:15: warning: function `clause_text_on` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:391:15: warning: function `package_with_activated_clause` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:413:15: warning: function `package_with_clauses` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:422:15: warning: function `package_with_clauses_mode` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:451:19: warning: associated items `from_package`, `len`, and `iter` are never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:538:18: warning: constant `UNLIMITED` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:549:18: warning: constant `ZERO` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:616:15: warning: function `value` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:638:19: warning: struct `Letters` is never constructed
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:671:15: warning: function `package_from_text` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:676:15: warning: function `package_from_text_with_mode` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:694:15: warning: function `symmetric_document` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/letters.rs:5:17: warning: type alias `Reads` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/letters.rs:12:15: warning: function `unread` is never used
+warning: `fsl-replay-settle` (lib test) generated 40 warnings (4 duplicates) (run `cargo fix --lib -p fsl-replay-settle --tests` to apply 7 suggestions)
+    Checking fsl-replay-certificate-check v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-certificate-check)
+fsl-replay-certificate-check/src/certificate/plan/checker.rs:845:43: warning: unused import: `Integer`
+fsl-replay-certificate-check/src/certificate/settlement/reference_resource_tests.rs:7:43: warning: unused import: `Integer`
+fsl-replay-certificate-check/src/certificate/timed_explore.rs:591:29: warning: unused imports: `AtomicUsize` and `Ordering`
+fsl-replay-certificate-check/src/certificate/timed_explore.rs:592:21: warning: unused imports: `Arc` and `OnceLock`
+fsl-replay-certificate-check/src/certificate/zone.rs:2249:9: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-certificate-check/src/hybrid_replay/tests/quantifier_tests.rs:7:5: warning: unused import: `std::cmp::Ordering`
+fsl-replay-certificate-check/src/hybrid_replay.rs:63:27: warning: unused import: `ratio_of`
+fsl-replay-certificate-check/src/probability_certificate/document/refutation.rs:1668:9: warning: unused import: `filament_exact::CancelCause`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/source_action.rs:259:39: warning: unused import: `ObjectId`
+fsl-replay-certificate-check/src/probability_certificate/region_key.rs:1013:47: warning: unused imports: `ObjectId` and `ObjectReference`
+fsl-replay-certificate-check/src/lib.rs:250:5: warning: unused import: `model_check::replay::materialize_recording_read_json_with_ordinary_items`
+fsl-replay-certificate-check/src/lib.rs:265:5: warning: unused import: `request::decoder::to_wire as replay_request_to_wire`
+fsl-replay-certificate-check/src/refinement/clock_enabled.rs:655:22: error[E0308]: mismatched types: expected `StorageBudget`, found `&StorageBudget`
+fsl-replay-certificate-check/src/certificate/plan/checker.rs:851:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/instances.rs:6466:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/activation.rs:305:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/activation.rs:455:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1418:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1524:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1750:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2004:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2161:13: warning: unused variable: `source`: help: if this is intentional, prefix it with an underscore: `_source`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2304:13: warning: unused variable: `source`: help: if this is intentional, prefix it with an underscore: `_source`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/given.rs:1970:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:860:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:981:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1106:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1204:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1329:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1461:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1553:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1770:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:695:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:938:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1130:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1308:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1504:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1603:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1732:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1854:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:53:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:127:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:1358:43: warning: unused variable: `timed`: help: if this is intentional, prefix it with an underscore: `_timed`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:1448:43: warning: unused variable: `timed`: help: if this is intentional, prefix it with an underscore: `_timed`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:2541:9: warning: variable does not need to be mutable
+warning: `fsl-replay-certificate-check` (lib test) generated 45 warnings (1 duplicate)
+error: could not compile `fsl-replay-certificate-check` (lib test) due to 1 previous error; 45 warnings emitted
+warning: `fsl-engine-probabilistic` (lib test) generated 2 warnings (2 duplicates)
+warning: `fsl-engine-explicit` (lib test) generated 1 warning (1 duplicate)
+    Checking fsl-replay-spine v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-replay-spine)
+fsl-replay-spine/src/spine/call/execution_tests.rs:28:5: warning: unused import: `fsl_replay_base::limits::CallerLimitsExt as _`
+fsl-replay-spine/src/spine/run_value/canonical/conversion_stack_tests.rs:5:80: warning: unused import: `ValueLimits`
+fsl-replay-spine/src/lib.rs:101:5: warning: unused import: `bounds::ReplayLimits`
+fsl-replay-spine/src/lib.rs:105:5: warning: unused import: `limits::spine_limits::StageLimits`
+fsl-replay-spine/src/lib.rs:133:5: warning: unused import: `limits::CallerLimits`
+fsl-replay-spine/src/spine/filament_fences/tests.rs:141:70: error[E0308]: mismatched types: expected `&EvalContext<'_>`, found `&Cancel`
+fsl-replay-spine/src/spine/filament_fences/tests.rs:157:5: error[E0061]: this function takes 7 arguments but 5 arguments were supplied
+fsl-replay-spine/src/spine/filament_fences/tests.rs:459:18: error[E0061]: this function takes 5 arguments but 4 arguments were supplied
+fsl-replay-spine/src/spine/filament_fences/tests.rs:462:9: error[E0061]: this function takes 6 arguments but 5 arguments were supplied
+fsl-replay-spine/src/spine/filament_fences/tests.rs:519:22: error[E0061]: this function takes 3 arguments but 1 argument was supplied
+fsl-replay-spine/src/spine/call/tests.rs:200:9: warning: unused variable: `storage`: help: if this is intentional, prefix it with an underscore: `_storage`
+fsl-replay-spine/src/spine/call/tests.rs:622:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:107:20: warning: unused variable: `request`: help: if this is intentional, prefix it with an underscore: `_request`
+fsl-replay-spine/src/spine/call/execution_tests.rs:299:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:475:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:680:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:795:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:834:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:1664:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:1716:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:1774:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:1832:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/call/execution_tests.rs:1898:9: warning: unused variable: `exec`: help: if this is intentional, prefix it with an underscore: `_exec`
+fsl-replay-spine/src/spine/run_value/accounting_tests.rs:45:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+fsl-replay-spine/src/spine/reference_codec_tests.rs:440:9: warning: variable does not need to be mutable
+fsl-replay-spine/src/spine/reference_codec_tests.rs:1146:9: warning: unused variable: `cancel`: help: if this is intentional, prefix it with an underscore: `_cancel`
+warning: `fsl-replay-spine` (lib test) generated 21 warnings
+error: could not compile `fsl-replay-spine` (lib test) due to 5 previous errors; 21 warnings emitted
+warning: unused dependency `fsl-analyze`
+  --> tests/fixtures/facade-contract-consumer/Cargo.toml:13:1
+   |
+13 | fsl-analyze = { path = "../../../fsl-analyze" }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `fsl-analyze`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `facade-contract-consumer` (manifest) generated 1 warning
+ix-build: IB_COMMAND_EXIT request=d94c905f9f9b030113984cda53e99728:r5547 limit=policy.success_exit_code=0 measured=101 (command exit status) killed=pgid:128094/cargo

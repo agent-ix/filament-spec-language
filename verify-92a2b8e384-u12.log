@@ -1,0 +1,576 @@
+request=d94c905f9f9b030113984cda53e99728:r5644 output=/tmp/ix-build-1000
+fsl-semantics-check/src/check/lowering.rs:10241:4: warning: function `owned_key` is never used
+warning: `fsl-semantics-check` (lib) generated 1 warning
+fsl-eval/src/simulation/model/sim_state.rs:311:19: warning: method `memoized_key_leased` is never used
+warning: `fsl-eval` (lib) generated 1 warning
+fsl-replay-base/src/limits/spine_limits.rs:7:5: warning: unused import: `filament_exact::ValueLimits`
+fsl-replay-base/src/proof_result/state_graph_record.rs:62:19: warning: associated function `shared_stop_bytes` is never used
+warning: `fsl-replay-base` (lib) generated 2 warnings (run `cargo fix --lib -p fsl-replay-base` to apply 1 suggestion)
+    Checking fsl-replay-spine v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-replay-spine)
+fsl-replay-spine/src/spine/lifecycle.rs:477:1: warning: missing documentation for a function
+warning: `fsl-replay-spine` (lib) generated 1 warning
+    Checking fsl-replay-certificate-check v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-certificate-check)
+fsl-replay-certificate-check/src/certificate/product.rs:21:5: warning: unused import: `fsl_foundation::budget::OutputAdmissionFailure`
+fsl-replay-certificate-check/src/model_check/finite_hyper_replay/checked_body/text.rs:9:56: warning: unused imports: `IeeeFlag`, `RoundingMode`, and `SemanticStop`
+fsl-replay-certificate-check/src/probability_certificate.rs:14:16: warning: private item shadows public glob re-export
+fsl-replay-certificate-check/src/probability_certificate/document/timed/source_action.rs:7:22: warning: unused import: `Cancel`
+fsl-replay-certificate-check/src/certificate/alethe/walks.rs:97:8: warning: struct `Nodes` is never constructed
+fsl-replay-certificate-check/src/certificate/alethe/walks.rs:99:8: warning: struct `NodesFrame` is never constructed
+fsl-replay-certificate-check/src/certificate/alethe/walks.rs:136:15: warning: function `term_nodes` is never used
+warning: `fsl-replay-certificate-check` (lib) generated 7 warnings (run `cargo fix --lib -p fsl-replay-certificate-check` to apply 3 suggestions)
+    Checking fsl-replay-engine v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-engine)
+fsl-replay-engine/src/execute.rs:839:5: warning: unused variable: `output_owner`: help: if this is intentional, prefix it with an underscore: `_output_owner`
+fsl-replay-engine/src/execute.rs:1228:5: warning: unused variable: `output_owner`: help: if this is intentional, prefix it with an underscore: `_output_owner`
+fsl-replay-engine/src/package_finite_subject.rs:365:54: warning: unused variable: `shared`: help: if this is intentional, prefix it with an underscore: `_shared`
+warning: `fsl-replay-engine` (lib) generated 3 warnings (run `cargo fix --lib -p fsl-replay-engine` to apply 3 suggestions)
+    Checking fsl-engine-protocol v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-engine-protocol)
+    Checking fsl-engine-arms v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-engine-arms)
+    Checking fsl-replay-settle v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-settle)
+fsl-replay-settle/src/model_check/hyper_settle.rs:28:47: warning: unused import: `OutputAdmissionFailure`
+fsl-replay-settle/src/model_check/refinement_settle.rs:35:47: warning: unused import: `OutputAdmissionFailure`
+fsl-replay-settle/src/model_check/settle.rs:30:31: warning: unused import: `OutputAdmissionFailure`
+fsl-replay-settle/src/model_check/existential_settle.rs:365:5: warning: unused variable: `output_owner`: help: if this is intentional, prefix it with an underscore: `_output_owner`
+fsl-replay-settle/src/model_check/refinement_settle.rs:459:5: warning: unused variable: `output_owner`: help: if this is intentional, prefix it with an underscore: `_output_owner`
+fsl-replay-settle/src/model_check/refinement_settle.rs:683:5: warning: unused variable: `output_owner`: help: if this is intentional, prefix it with an underscore: `_output_owner`
+fsl-replay-settle/src/model_check/settle.rs:951:17: warning: unused variable: `output_owner`: help: if this is intentional, prefix it with an underscore: `_output_owner`
+fsl-replay-settle/src/model_check/settle.rs:1317:5: warning: unused variable: `output_owner`: help: if this is intentional, prefix it with an underscore: `_output_owner`
+fsl-replay-settle/src/model_check/settle.rs:1406:17: warning: unused variable: `output_owner`: help: if this is intentional, prefix it with an underscore: `_output_owner`
+fsl-replay-settle/src/model_check/settle.rs:1670:17: warning: unused variable: `output_owner`: help: if this is intentional, prefix it with an underscore: `_output_owner`
+fsl-replay-settle/src/model_check/refinement_settle.rs:140:19: warning: associated function `retained_bytes` is never used
+fsl-replay-settle/src/settling.rs:201:15: warning: function `stop_cause` is never used
+fsl-replay-settle/src/settling.rs:335:15: warning: function `stopped_record` is never used
+fsl-replay-settle/src/model_check/step_safety.rs:73:5: warning: missing documentation for a struct field
+fsl-replay-settle/src/model_check/step_safety.rs:77:5: warning: missing documentation for a struct field
+fsl-replay-settle/src/model_check/step_safety.rs:81:5: warning: missing documentation for a struct field
+fsl-replay-settle/src/model_check/step_safety.rs:85:5: warning: missing documentation for a struct field
+warning: `fsl-replay-settle` (lib) generated 17 warnings (run `cargo fix --lib -p fsl-replay-settle` to apply 10 suggestions)
+    Checking fsl-replay-clause v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-clause)
+fsl-replay-clause/src/spine/clause/temporal/package_window.rs:51:54: warning: unused variable: `budget`: help: if this is intentional, prefix it with an underscore: `_budget`
+warning: `fsl-replay-clause` (lib) generated 1 warning (run `cargo fix --lib -p fsl-replay-clause` to apply 1 suggestion)
+    Checking fsl-replay-outcome v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-outcome)
+    Checking fsl-replay-planner v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay-planner)
+fsl-replay-planner/src/planner/declaration.rs:8:61: warning: unused imports: `FairnessGranularity` and `FairnessKind`
+fsl-replay-planner/src/plan_certificate/types.rs:75:15: warning: function `copy_outcome` is never used
+warning: `fsl-replay-planner` (lib) generated 2 warnings (run `cargo fix --lib -p fsl-replay-planner` to apply 1 suggestion)
+    Checking fsl-replay v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-replay)
+    Checking fsl-monitor v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-monitor)
+    Checking fsl-hybrid-reference v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-hybrid-reference)
+fsl-hybrid-reference/src/model_kernel/captures.rs:9:22: warning: unused import: `Rational`
+fsl-hybrid-reference/src/model_kernel/temporal.rs:39:5: warning: variable does not need to be mutable
+fsl-hybrid-reference/src/model_kernel/resources.rs:15:12: warning: field `0` is never read
+fsl-hybrid-reference/src/model_kernel/resources.rs:18:13: warning: field `0` is never read
+warning: `fsl-hybrid-reference` (lib) generated 4 warnings (run `cargo fix --lib -p fsl-hybrid-reference` to apply 2 suggestions)
+    Checking fsl-engine-probabilistic v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-engine-probabilistic)
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/continuation_tests.rs:4:62: warning: unused import: `storage_stop_at`
+fsl-engine-probabilistic/src/exact_probabilistic/reset_long_run.rs:15:22: warning: unused import: `Cancel`
+fsl-engine-probabilistic/src/exact_probabilistic/digital/observer_tests.rs:27:19: error[E0107]: struct takes 5 lifetime arguments but 4 lifetime arguments were supplied: expected 5 lifetime arguments
+fsl-engine-probabilistic/src/exact_probabilistic/digital/observer_tests.rs:52:19: error[E0107]: struct takes 5 lifetime arguments but 4 lifetime arguments were supplied: expected 5 lifetime arguments
+fsl-engine-probabilistic/src/exact_probabilistic/digital/complete_policy_tests.rs:427:19: error[E0107]: struct takes 5 lifetime arguments but 4 lifetime arguments were supplied: expected 5 lifetime arguments
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3250:19: error[E0053]: method `digital_key_with_delay` has an incompatible type for trait: expected `filament_exact::Rational`, found `StorageBox<filament_exact::Rational>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital/complete_policy_tests.rs:74:14: error[E0107]: struct takes 5 lifetime arguments but 4 lifetime arguments were supplied: expected 5 lifetime arguments
+fsl-engine-probabilistic/src/exact_probabilistic/digital/complete_policy_tests.rs:90:14: error[E0107]: struct takes 5 lifetime arguments but 4 lifetime arguments were supplied: expected 5 lifetime arguments
+fsl-engine-probabilistic/src/exact_probabilistic/build.rs:132:28: error[E0599]: no method named `cancel` found for mutable reference `&'borrow mut <N as route::ProbabilityOperations>::Admission<'borrow, 'ctx>` in the current scope: method not found in `&'borrow mut <N as route::ProbabilityOperations>::Admission<'borrow, 'ctx>`
+fsl-engine-probabilistic/src/exact_probabilistic/build.rs:134:30: error[E0599]: no method named `item_mut` found for mutable reference `&'borrow mut <N as route::ProbabilityOperations>::Admission<'borrow, 'ctx>` in the current scope: method not found in `&'borrow mut <N as route::ProbabilityOperations>::Admission<'borrow, 'ctx>`
+fsl-engine-probabilistic/src/exact_probabilistic/build.rs:137:79: error[E0599]: no method named `item` found for mutable reference `&'borrow mut <N as route::ProbabilityOperations>::Admission<'borrow, 'ctx>` in the current scope: method not found in `&'borrow mut <N as route::ProbabilityOperations>::Admission<'borrow, 'ctx>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital/class_race.rs:235:22: error[E0615]: attempted to take value of method `item` on type `&mut digital::Builder<'_, '_, '_, '_, '_, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/grid.rs:79:34: error[E0308]: mismatched types: expected `BuildError`, found `ProbabilityDocumentError`
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/grid.rs:174:20: error[E0308]: mismatched types: expected `BuildError`, found `ProbabilityDocumentError`
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/funded_source.rs:128:22: error[E0282]: type annotations needed: cannot infer type
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/funded_source.rs:462:76: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `ItemRef<'_, '_, '_, N>`
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region.rs:797:45: error[E0615]: attempted to take value of method `caller_admission` on type `&mut digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/source_admission_tests.rs:227:41: error[E0308]: mismatched types: types differ in mutability
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/source_admission_tests.rs:329:37: error[E0308]: mismatched types: types differ in mutability
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/source_admission_tests.rs:394:37: error[E0308]: mismatched types: types differ in mutability
+fsl-engine-probabilistic/src/exact_probabilistic/digital/funded_keys.rs:20:14: error[E0615]: attempted to take value of method `caller_admission` on type `&digital::Builder<'_, '_, '_, '_, '_, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital/funded_keys.rs:388:22: error[E0615]: attempted to take value of method `item` on type `&mut digital::Builder<'_, '_, '_, '_, '_, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital/funded_keys.rs:392:22: error[E0615]: attempted to take value of method `item` on type `&mut digital::Builder<'_, '_, '_, '_, '_, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital/funded_keys.rs:395:63: error[E0308]: mismatched types: types differ in mutability
+fsl-engine-probabilistic/src/exact_probabilistic/digital/funded_keys.rs:465:55: error[E0308]: mismatched types: types differ in mutability
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:823:43: error[E0599]: no method named `item` found for reference `&ShapeSource<'_, '_, '_>` in the current scope: field, not a method
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3120:14: error[E0599]: no method named `deref` found for reference `&AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3124:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3128:14: error[E0599]: no method named `deref` found for reference `&AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3132:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3136:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3143:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3150:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3157:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3164:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3172:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3185:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3196:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3208:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3215:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3222:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3229:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3243:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3254:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3269:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3281:14: error[E0599]: no method named `deref_mut` found for mutable reference `&mut AdmissionOwner<'borrow, 'ctx, N>` in the current scope
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3481:24: error[E0599]: no variant, associated function, or constant named `FundedBorrowed` found for enum `digital::ItemOwner<'borrow, 'ctx, N>` in the current scope: variant, associated function, or constant not found in `digital::ItemOwner<'_, '_, _>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3482:30: error[E0599]: no variant, associated function, or constant named `FundedBorrowed` found for enum `ItemRefKind<'a, 'borrow, 'ctx, N>` in the current scope: variant, associated function, or constant not found in `ItemRefKind<'_, '_, '_, _>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3493:24: error[E0599]: no variant, associated function, or constant named `FundedBorrowed` found for enum `digital::ItemOwner<'borrow, 'ctx, N>` in the current scope: variant, associated function, or constant not found in `digital::ItemOwner<'_, '_, _>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3494:33: error[E0599]: no variant, associated function, or constant named `FundedBorrowed` found for enum `ItemRefMutKind<'a, 'borrow, 'ctx, N>` in the current scope: variant, associated function, or constant not found in `ItemRefMutKind<'_, '_, '_, _>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:4146:14: error[E0615]: attempted to take value of method `item` on type `&digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:4604:14: error[E0615]: attempted to take value of method `item` on type `&digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:7436:22: error[E0615]: attempted to take value of method `item` on type `&mut digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:7912:9: error[E0061]: this function takes 7 arguments but 6 arguments were supplied
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:8150:22: error[E0615]: attempted to take value of method `item` on type `&mut digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:9311:69: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `ItemRef<'_, '_, '_, N>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:9375:37: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `ItemRef<'_, '_, '_, N>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:9377:41: error[E0308]: mismatched types: expected `&ItemExec<'_>`, found `ItemRef<'_, '_, '_, N>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:9726:14: error[E0615]: attempted to take value of method `item` on type `&digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_prefix_tests.rs:54:64: error[E0308]: mismatched types: expected `AdmissionOwner<'_, '_, _>`, found associated type
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_prefix_tests.rs:107:60: error[E0308]: mismatched types: expected `AdmissionOwner<'_, '_, _>`, found associated type
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_prefix_tests.rs:161:60: error[E0308]: mismatched types: expected `AdmissionOwner<'_, '_, _>`, found associated type
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_prefix_tests.rs:216:60: error[E0308]: mismatched types: expected `AdmissionOwner<'_, '_, _>`, found associated type
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_prefix_tests.rs:364:9: error[E0308]: mismatched types: expected `AdmissionOwner<'_, '_, _>`, found associated type
+fsl-engine-probabilistic/src/exact_probabilistic/digital_receipt_tests.rs:213:13: error[E0308]: mismatched types: expected `AdmissionOwner<'_, '_, _>`, found associated type
+fsl-engine-probabilistic/src/exact_probabilistic/digital/current_ready_tests.rs:97:68: error[E0308]: mismatched types: expected `AdmissionOwner<'_, '_, _>`, found associated type
+fsl-engine-probabilistic/src/exact_probabilistic/digital/current_ready_tests.rs:324:64: error[E0308]: mismatched types: expected `AdmissionOwner<'_, '_, _>`, found associated type
+fsl-engine-probabilistic/src/exact_probabilistic/digital/potential_enabled_tests.rs:341:68: error[E0308]: mismatched types: expected `AdmissionOwner<'_, '_, _>`, found associated type
+fsl-engine-probabilistic/src/exact_probabilistic/digital/complete_policy_tests.rs:197:13: error[E0308]: mismatched types: expected `AdmissionOwner<'_, '_, _>`, found associated type
+fsl-engine-probabilistic/src/exact_probabilistic/reset_long_run/expand.rs:120:9: error[E0560]: struct `reset_long_run::Admission<'_, '_>` has no field named `item`: `reset_long_run::Admission<'_, '_>` does not have this field
+fsl-engine-probabilistic/src/exact_probabilistic/reset_long_run/expand.rs:123:23: error[E0615]: attempted to take value of method `item` on type `reset_long_run::Admission<'_, '_>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/reset_long_run/expand.rs:124:22: error[E0615]: attempted to take value of method `item` on type `reset_long_run::Admission<'_, '_>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/reset_long_run/expand.rs:125:29: error[E0615]: attempted to take value of method `item` on type `reset_long_run::Admission<'_, '_>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/reset_long_run.rs:919:14: error[E0615]: attempted to take value of method `item` on type `&mut reset_long_run::Admission<'_, '_>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic.rs:243:45: error[E0308]: mismatched types: types differ in mutability
+fsl-engine-probabilistic/src/exact_probabilistic/reset_long_run.rs:25:20: warning: unused import: `ProbabilityFunding`
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/law_cell_tests.rs:38:23: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_work_tests.rs:64:58: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_work_tests.rs:110:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_work_tests.rs:111:15: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_work_tests.rs:112:21: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_work_tests.rs:200:5: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/given_eligible_map_tests.rs:122:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/given_eligible_map_tests.rs:123:15: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/given_eligible_map_tests.rs:124:21: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/given_eligible_map_tests.rs:131:58: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/given_eligible_map_tests.rs:192:21: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/given_eligible_map_tests.rs:193:21: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/given_eligible_map_tests.rs:201:21: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/given_eligible_map_tests.rs:202:21: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/given_eligible_map_tests.rs:203:21: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/workload_tests.rs:51:37: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/free_retention_tests.rs:104:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/free_retention_tests.rs:105:15: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/free_retention_tests.rs:106:21: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/free_retention_tests.rs:113:58: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/free_retention_tests.rs:203:20: error[E0502]: cannot borrow `*funded` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/free_retention_tests.rs:257:20: error[E0502]: cannot borrow `*funded` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/free_retention_tests.rs:307:9: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/free_retention_tests.rs:308:9: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/free_retention_tests.rs:310:49: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/free_retention_tests.rs:326:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/free_retention_tests.rs:334:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/locks_tests.rs:90:20: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/locks_tests.rs:111:9: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/locks_tests.rs:137:9: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/locks_tests.rs:166:9: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/locks_tests.rs:179:16: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/continuation_tests.rs:388:24: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/continuation_tests.rs:374:31: warning: unused variable: `item`: help: if this is intentional, prefix it with an underscore: `_item`
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:154:19: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:204:18: error[E0382]: borrow of partially moved value: `funded`: value borrowed here after partial move
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:205:45: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:329:20: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:353:13: error[E0502]: cannot borrow `short` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:362:9: error[E0502]: cannot borrow `*tripped.item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:363:9: error[E0502]: cannot borrow `*tripped.item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:371:20: error[E0502]: cannot borrow `tripped` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:405:20: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:444:13: error[E0502]: cannot borrow `short` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:477:20: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:506:20: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:570:20: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:609:19: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:668:18: error[E0382]: borrow of partially moved value: `setup`: value borrowed here after partial move
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:688:9: error[E0382]: borrow of partially moved value: `tight`: value borrowed here after partial move
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:692:45: error[E0382]: borrow of moved value: `item`: value borrowed here after move
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:945:49: error[E0502]: cannot borrow `*exact.item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:997:21: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:999:24: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:1045:13: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:1115:20: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:1149:9: error[E0502]: cannot borrow `first` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/scenario_tests.rs:1181:16: error[E0502]: cannot borrow `second` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/potential_law_tests.rs:53:19: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/potential_law_tests.rs:60:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/potential_law_tests.rs:61:18: error[E0499]: cannot borrow `*item` as mutable more than once at a time: second mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/potential_law_tests.rs:108:18: error[E0382]: borrow of partially moved value: `setup`: value borrowed here after partial move
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/potential_law_tests.rs:121:9: error[E0382]: borrow of partially moved value: `tight`: value borrowed here after partial move
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/potential_law_tests.rs:125:45: error[E0382]: borrow of moved value: `item`: value borrowed here after move
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/potential_law_tests.rs:682:9: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/potential_law_tests.rs:702:32: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/potential_law_tests.rs:711:25: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/potential_law_tests.rs:745:20: error[E0502]: cannot borrow `exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/observation_index_tests.rs:59:22: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/observation_index_tests.rs:82:13: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/observation_index_tests.rs:130:16: error[E0502]: cannot borrow `*limited` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/observation_index_tests.rs:166:20: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:55:58: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:105:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:106:15: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:107:21: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:200:17: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:234:16: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:243:16: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:254:16: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:292:9: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:333:9: error[E0502]: cannot borrow `*limited` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:361:16: error[E0502]: cannot borrow `*short` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:376:16: error[E0502]: cannot borrow `*exact` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run/source/planner_buffer_tests.rs:390:9: error[E0502]: cannot borrow `*none` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run.rs:125:33: error[E0500]: closure requires unique access to `*admission` but it is already borrowed: closure construction occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run_tests.rs:139:16: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run_tests.rs:214:13: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/long_run_tests.rs:226:9: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:123:88: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:128:17: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:148:16: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:152:9: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:156:42: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:160:20: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:162:16: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:164:22: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:167:50: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:186:16: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:190:9: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:193:5: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/solve_tests.rs:195:50: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/source_region_tests.rs:88:19: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/source_traversal_tests.rs:80:13: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/source_traversal_tests.rs:180:9: error[E0502]: cannot borrow `*none` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region/source_traversal_tests.rs:192:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/funded_keys.rs:91:23: error[E0716]: temporary value dropped while borrowed: creates a temporary value which is freed while still in use
+fsl-engine-probabilistic/src/exact_probabilistic/digital/funded_keys.rs:116:33: error[E0596]: cannot borrow `*self` as mutable, as it is behind a `&` reference: `self` is a `&` reference, so it cannot be borrowed as mutable
+fsl-engine-probabilistic/src/exact_probabilistic/digital/funded_keys.rs:448:9: error[E0502]: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:179:9: error[E0499]: cannot borrow `*admission` as mutable more than once at a time: second mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:187:64: error[E0499]: cannot borrow `*admission` as mutable more than once at a time: second mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:330:19: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:353:15: error[E0596]: cannot borrow `builder` as mutable, as it is not declared as mutable: cannot borrow as mutable
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_collections_tests.rs:155:13: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_collections_tests.rs:363:41: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_collections_tests.rs:364:27: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_collections_tests.rs:365:21: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_collections_tests.rs:379:22: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_collections_tests.rs:395:13: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3586:18: error[E0502]: cannot borrow `self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:4827:39: error[E0502]: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:4874:35: error[E0502]: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:4892:9: error[E0502]: cannot borrow `self.locals` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:4920:36: error[E0502]: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:5304:25: error[E0502]: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:5308:69: error[E0502]: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:5397:17: error[E0502]: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:5804:58: error[E0502]: cannot borrow `self.nodes` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:5806:9: error[E0502]: cannot borrow `self.pending_keys` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:5810:9: error[E0502]: cannot borrow `self.index` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:5826:68: error[E0502]: cannot borrow `self.queue` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:5888:13: error[E0506]: cannot assign to `self.largest_key_bytes` because it is borrowed: `self.largest_key_bytes` is assigned to here but it was already borrowed
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:5895:9: error[E0502]: cannot borrow `self.pending_keys` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:6371:9: error[E0502]: cannot borrow `self.pending_keys` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:6382:62: error[E0502]: cannot borrow `self.time_locked` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:6436:66: error[E0502]: cannot borrow `self.omitted` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:6472:21: error[E0502]: cannot borrow `self.observed_goals` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:6478:62: error[E0502]: cannot borrow `self.edges` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:6489:62: error[E0502]: cannot borrow `self.zero_delay` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:6492:9: error[E0502]: cannot borrow `self.pending_keys` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:7334:62: error[E0502]: cannot borrow `self.time_locked` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:7647:9: error[E0502]: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:7828:34: error[E0502]: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:8964:24: error[E0502]: cannot borrow `*self` as mutable because it is also borrowed as immutable: mutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/source_prefix_tests.rs:291:18: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital_receipt_tests.rs:71:38: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital_receipt_tests.rs:72:46: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital_receipt_tests.rs:72:67: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital_receipt_tests.rs:127:38: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/potential_enabled_tests.rs:90:18: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/potential_enabled_tests.rs:101:18: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/potential_enabled_tests.rs:125:76: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/potential_enabled_tests.rs:196:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/potential_enabled_tests.rs:196:36: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/potential_enabled_tests.rs:224:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/potential_enabled_tests.rs:281:18: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/dynamic_chain_tests.rs:132:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/dynamic_chain_tests.rs:133:14: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/digital/complete_policy_tests.rs:714:20: error[E0502]: cannot borrow `*item` as immutable because it is also borrowed as mutable: immutable borrow occurs here
+fsl-engine-probabilistic/src/exact_probabilistic/reset_long_run.rs:149:9: error: lifetime may not live long enough: method was supposed to return data with lifetime `'2` but it is returning data with lifetime `'1`
+fsl-engine-probabilistic/src/exact_probabilistic/reset_long_run.rs:149:9: error: lifetime may not live long enough: method was supposed to return data with lifetime `'2` but it is returning data with lifetime `'3`
+warning: `fsl-engine-probabilistic` (lib) generated 4 warnings
+error: could not compile `fsl-engine-probabilistic` (lib) due to 233 previous errors; 4 warnings emitted
+fsl-engine-explicit/src/model_check/check.rs:3320:15: warning: function `parallel_map` is never used
+fsl-engine-explicit/src/model_check/exec.rs:29:15: warning: function `at` is never used
+warning: `fsl-engine-explicit` (lib) generated 2 warnings
+    Checking filament-spec-language v0.3.1 (/home/peter/dev/worktrees/bx-verify)
+    Checking fsl-probability-check v0.1.0 (/home/peter/dev/worktrees/bx-verify/tools/fsl-probability-check)
+    Checking fsl-replay-base v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-replay-base)
+fsl-replay-base/src/outcome/call_site_refusal.rs:523:43: error[E0433]: cannot find `Code` in the crate root: could not find `Code` in the crate root
+fsl-replay-base/src/proof_result/tests.rs:69:9: error[E0308]: mismatched types: expected `RetainedOutput<IncompleteCause>`, found `IncompleteCause`
+warning: `fsl-replay-base` (lib test) generated 1 warning (1 duplicate)
+error: could not compile `fsl-replay-base` (lib test) due to 2 previous errors; 1 warning emitted
+fsl-replay-clause/src/spine/clause/tests/call_site.rs:27:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/call_site_owners.rs:19:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/execute_clause.rs:20:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/frame_replay.rs:28:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests/ordered_end_positions.rs:13:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-clause/src/spine/clause/tests.rs:2485:50: error[E0063]: missing field `cancel` in initializer of `trace_subject::TraceSubjectClauseRequest`: missing `cancel`
+fsl-replay-clause/src/spine/clause/tests/clause_paths.rs:340:13: error[E0308]: mismatched types: expected `Box<CompileRefusal>`, found `ComposeFailure`
+fsl-replay-clause/src/spine/clause/tests/layers/equality.rs:124:12: error[E0308]: mismatched types: expected `Result<ComposedUnit, ComposeFailure>`, found `Result<ComposedUnit, Box<_>>`
+fsl-replay-clause/src/spine/clause/tests/layers.rs:66:12: error[E0308]: mismatched types: expected `Result<ComposedUnit, ComposeFailure>`, found `Result<ComposedUnit, Box<_>>`
+fsl-replay-clause/src/spine/clause/tests/model_gate.rs:104:12: error[E0308]: mismatched types: expected `Result<ComposedUnit, ComposeFailure>`, found `Result<ComposedUnit, Box<_>>`
+fsl-replay-clause/src/spine/clause/tests/model_gate.rs:317:12: error[E0308]: mismatched types: expected `Result<ComposedUnit, ComposeFailure>`, found `Result<ComposedUnit, Box<_>>`
+fsl-replay-clause/src/spine/clause/tests/refinement.rs:129:13: error[E0308]: mismatched types: expected `Box<CompileRefusal>`, found `ComposeFailure`
+fsl-replay-clause/src/spine/clause/tests/refinement.rs:187:13: error[E0308]: mismatched types: expected `Box<CompileRefusal>`, found `ComposeFailure`
+fsl-replay-clause/src/spine/clause/tests/refinement.rs:219:13: error[E0308]: mismatched types: expected `Box<CompileRefusal>`, found `ComposeFailure`
+fsl-replay-clause/src/spine/clause/tests/refinement.rs:269:13: error[E0308]: mismatched types: expected `Box<CompileRefusal>`, found `ComposeFailure`
+fsl-replay-clause/src/spine/clause/tests/refinement.rs:294:13: error[E0308]: mismatched types: expected `Box<CompileRefusal>`, found `ComposeFailure`
+fsl-replay-clause/src/spine/clause/tests/clause_set.rs:94:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/clause_set.rs:312:9: warning: unused variable: `raises`: help: if this is intentional, prefix it with an underscore: `_raises`
+fsl-replay-clause/src/spine/clause/tests/consequent_events.rs:738:13: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:489:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal/wire.rs:303:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal/wire.rs:569:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal/wire.rs:592:9: warning: variable does not need to be mutable
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4069:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4145:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4187:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/temporal.rs:4737:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+fsl-replay-clause/src/spine/clause/tests/witness.rs:2302:9: warning: unused variable: `implication`: help: if this is intentional, prefix it with an underscore: `_implication`
+fsl-replay-clause/src/spine/clause/tests/witness.rs:3053:16: warning: unused variable: `envelope`: help: if this is intentional, prefix it with an underscore: `_envelope`
+fsl-replay-clause/src/spine/clause/tests/witness.rs:4039:9: warning: unused variable: `fixture`: help: if this is intentional, prefix it with an underscore: `_fixture`
+warning: `fsl-replay-clause` (lib test) generated 20 warnings (1 duplicate)
+error: could not compile `fsl-replay-clause` (lib test) due to 11 previous errors; 20 warnings emitted
+fsl-replay-engine/src/execute/tests/application_claim.rs:7:22: warning: unused imports: `Origin` and `Role`
+fsl-replay-engine/src/execute/tests/application_claim.rs:8:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/composite.rs:9:5: warning: unused imports: `AttemptedCount` and `SuppliedEvent`
+fsl-replay-engine/src/execute/tests/composite.rs:16:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/composite_parity.rs:5:22: warning: unused imports: `Integer` and `LimitKind`
+fsl-replay-engine/src/execute/tests/composite_parity.rs:18:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/native_scalar.rs:13:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/object_environment.rs:21:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/supplied.rs:18:5: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-engine/src/execute/tests/union.rs:20:5: warning: unused import: `default_run`
+fsl-replay-engine/src/execute/tests.rs:2259:38: warning: unused import: `Integer`
+fsl-replay-engine/src/execute/tests.rs:2267:9: warning: unused import: `fsl_foundation::QualifiedName`
+fsl-replay-engine/src/execute/tests.rs:2447:9: warning: unused import: `fsl_foundation::QualifiedName`
+fsl-replay-engine/src/execute/tests.rs:2632:9: warning: unused import: `fsl_foundation::QualifiedName`
+fsl-replay-engine/src/execute/tests/value_parity_identity.rs:159:9: warning: unused variable: `parameter`: help: if this is intentional, prefix it with an underscore: `_parameter`
+fsl-replay-engine/src/protocol_analysis/recording.rs:423:8: warning: associated function `from_test_parts` is never used
+fsl-replay-engine/src/../../tests/support/../../fsl-replay-spine/src/spine/composition_fixture.rs:36:13: warning: field `0` is never read
+fsl-replay-engine/src/../../tests/support/../../fsl-replay-spine/src/spine/composition_fixture.rs:38:15: warning: field `0` is never read
+fsl-replay-engine/src/../../tests/support/../../fsl-replay-spine/src/spine/composition_fixture.rs:40:13: warning: field `0` is never read
+fsl-replay-engine/src/../../tests/support/../../fsl-replay-spine/src/spine/composition_fixture.rs:42:11: warning: field `0` is never read
+fsl-replay-engine/src/../../fsl-replay-base/src/result/result_fixtures.rs:16:8: warning: function `value_limits` is never used
+warning: `fsl-replay-engine` (lib test) generated 24 warnings (3 duplicates) (run `cargo fix --lib -p fsl-replay-engine --tests` to apply 15 suggestions)
+fsl-replay-outcome/src/outcome.rs:7528:9: warning: unused import: `fsl_foundation::diagnostic::Locus`
+fsl-replay-outcome/src/../../tests/support/../../fsl-replay-spine/src/spine/composition_fixture.rs:36:13: warning: field `0` is never read
+fsl-replay-outcome/src/../../tests/support/../../fsl-replay-spine/src/spine/composition_fixture.rs:38:15: warning: field `0` is never read
+fsl-replay-outcome/src/../../tests/support/../../fsl-replay-spine/src/spine/composition_fixture.rs:40:13: warning: field `0` is never read
+fsl-replay-outcome/src/../../tests/support/../../fsl-replay-spine/src/spine/composition_fixture.rs:42:11: warning: field `0` is never read
+warning: `fsl-replay-outcome` (lib test) generated 5 warnings (run `cargo fix --lib -p fsl-replay-outcome --tests` to apply 1 suggestion)
+    Checking fsl-engine-zone v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-engine-zone)
+fsl-engine-zone/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:31:5: error[E0433]: cannot find module or crate `fsl_replay_spine` in this scope: use of unresolved module or unlinked crate `fsl_replay_spine`
+error: could not compile `fsl-engine-zone` (lib test) due to 1 previous error
+warning: `fsl-eval` (lib test) generated 1 warning (1 duplicate)
+fsl-semantics-check/src/check/model_conformance.rs:274:35: warning: unused import: `NormalizationChargePoint`
+warning: `fsl-semantics-check` (lib test) generated 1 warning (run `cargo fix --lib -p fsl-semantics-check --tests` to apply 1 suggestion)
+fsl-eval/tests/it/protocol_retry_bound.rs:929:9: warning: variable does not need to be mutable
+fsl-eval/tests/it/protocol_retry_bound.rs:781:13: warning: field `0` is never read
+fsl-eval/tests/it/protocol_retry_bound.rs:782:15: warning: field `0` is never read
+fsl-eval/tests/it/protocol_retry_bound.rs:783:14: warning: field `0` is never read
+fsl-eval/tests/it/protocol_retry_bound.rs:784:15: warning: field `0` is never read
+warning: `fsl-eval` (test "it_protocol") generated 5 warnings (run `cargo fix --test "it_protocol" -p fsl-eval` to apply 1 suggestion)
+fsl-semantics/tests/it/../support/kernel.rs:52:15: warning: function `node_key` is never used
+fsl-semantics/tests/it/../support/kernel.rs:60:15: warning: function `interval` is never used
+fsl-semantics/tests/it/../support/kernel.rs:64:15: warning: function `rational` is never used
+fsl-semantics/tests/it/../support/kernel.rs:68:15: warning: function `whole` is never used
+fsl-semantics/tests/it/../support/kernel.rs:72:15: warning: function `option_type` is never used
+fsl-semantics/tests/it/../support/kernel.rs:76:15: warning: function `collection_type` is never used
+fsl-semantics/tests/it/../support/kernel.rs:97:15: warning: function `assemble` is never used
+fsl-semantics/tests/it/../support/kernel.rs:115:15: warning: function `assemble_units` is never used
+fsl-semantics/tests/it/../support/kernel.rs:136:15: warning: function `normalize_with_meter` is never used
+fsl-semantics/tests/it/../support/kernel.rs:151:15: warning: function `read_domain_package` is never used
+fsl-semantics/tests/it/../support/kernel.rs:163:15: warning: function `admit_units` is never used
+fsl-semantics/tests/it/../support/kernel.rs:178:15: warning: function `variant_id` is never used
+fsl-semantics/tests/it/../support/kernel.rs:182:15: warning: function `enum_member` is never used
+fsl-semantics/tests/it/../support/kernel.rs:186:15: warning: function `decimal` is never used
+fsl-semantics/tests/it/../support/kernel.rs:196:15: warning: function `integer_text` is never used
+fsl-semantics/tests/it/../support/kernel.rs:201:15: warning: function `parse_integer` is never used
+fsl-semantics/tests/it/../support/kernel.rs:206:15: warning: function `rational_text` is never used
+fsl-semantics/tests/it/../support/kernel.rs:215:15: warning: function `boxed` is never used
+fsl-semantics/tests/it/../support/kernel.rs:220:15: warning: function `type_copy` is never used
+fsl-semantics/tests/it/../support/kernel.rs:225:15: warning: function `environment_copy` is never used
+fsl-semantics/tests/it/../support/kernel.rs:238:15: warning: function `same_value` is never used
+fsl-semantics/tests/it/../support/kernel.rs:246:15: warning: function `same_values` is never used
+fsl-semantics/tests/it/../support/kernel.rs:252:15: warning: function `same_outcome` is never used
+fsl-semantics/tests/it/../support/kernel.rs:265:15: warning: function `value_text` is never used
+fsl-semantics/tests/it/../support/kernel.rs:297:15: warning: function `outcome_text` is never used
+warning: `fsl-semantics` (test "it_model") generated 25 warnings
+    Checking fsl-foundation v0.1.0 (/home/peter/dev/worktrees/bx-verify/fsl-foundation)
+fsl-foundation/src/diagnostic/stage.rs:486:9: error[E0369]: binary operation `==` cannot be applied to type `std::result::Result<stage::tests::Cause, stage::Stopped>`: std::result::Result<stage::tests::Cause, stage::Stopped>, std::result::Result<stage::tests::Cause, stage::Stopped>
+error: could not compile `fsl-foundation` (lib test) due to 1 previous error
+    Checking smt-proof-consumer v0.1.0 (/home/peter/dev/worktrees/bx-verify/tests/fixtures/smt-proof-consumer)
+    Checking hyper-query-consumer v0.1.0 (/home/peter/dev/worktrees/bx-verify/tests/fixtures/hyper-query-consumer)
+warning: `fsl-hybrid-reference` (lib test) generated 4 warnings (4 duplicates)
+fsl-monitor/src/monitor_plan.rs:679:7: error: cannot find attribute `trace` in this scope
+error: could not compile `fsl-monitor` (lib test) due to 1 previous error
+    Checking checked-closure-consumer v0.1.0 (/home/peter/dev/worktrees/bx-verify/tests/fixtures/checked-closure-consumer)
+fsl-replay-planner/src/planner/ag1_tests.rs:665:62: warning: unused import: `TerminalValue`
+fsl-replay-planner/src/planner/composition_tests.rs:25:76: warning: unused imports: `ProofBasis` and `TerminalValue`
+warning: `fsl-replay-planner` (lib test) generated 4 warnings (2 duplicates) (run `cargo fix --lib -p fsl-replay-planner --tests` to apply 2 suggestions)
+fsl-replay-settle/tests/it/../../../fsl-package/tests/support/composition_input.rs:77:5: warning: variants `CyclicSelected`, `CyclicMultiSelected`, `AcyclicPrefixSelected`, `InterfaceCyclic`, `UnusedSupply`, and `StepBounded` are never constructed
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:38:18: warning: constant `CONTRACT` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:122:15: warning: function `document_with_ranged_parameter` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:213:15: warning: function `declarations_with_model_profile` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:270:15: warning: function `owned_package` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:288:15: warning: function `package_with_profiles` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:302:15: warning: function `timed_package` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:319:15: warning: function `bounded_package_with_clauses` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:344:15: warning: function `mixed_package_with_clauses` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:383:15: warning: function `clause_text_on` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:391:15: warning: function `package_with_activated_clause` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:413:15: warning: function `package_with_clauses` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:422:15: warning: function `package_with_clauses_mode` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:451:19: warning: associated items `from_package`, `len`, and `iter` are never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:549:18: warning: constant `ZERO` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:588:15: warning: function `reference` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:616:15: warning: function `value` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:638:19: warning: struct `Letters` is never constructed
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:671:15: warning: function `package_from_text` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:676:15: warning: function `package_from_text_with_mode` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/counter.rs:694:15: warning: function `symmetric_document` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/letters.rs:5:17: warning: type alias `Reads` is never used
+fsl-replay-settle/tests/it/../../../fsl-analyze/tests/support/letters.rs:12:15: warning: function `unread` is never used
+warning: `fsl-replay-settle` (test "it") generated 23 warnings
+fsl-replay-settle/src/call_replay_context.rs:363:26: warning: unused import: `Cancel`
+fsl-replay-settle/src/model_check/step_safety/decision_tests.rs:10:5: warning: unused imports: `CounterexampleKind`, `RefinementFailure`, and `TemporalCounterexample`
+fsl-replay-settle/src/model_check/step_safety.rs:511:13: warning: variable does not need to be mutable
+fsl-replay-settle/src/model_check/step_safety/decision_tests/initial_replay.rs:301:17: warning: variable does not need to be mutable
+fsl-replay-settle/src/model_check/hyper_settle.rs:1703:13: warning: variable does not need to be mutable
+fsl-replay-settle/src/settle/zone_check.rs:807:13: warning: variable does not need to be mutable
+fsl-replay-settle/src/settle/zone_check.rs:866:13: warning: variable does not need to be mutable
+fsl-replay-settle/src/../../fsl-replay-spine/src/spine/composition_fixture.rs:36:13: warning: field `0` is never read
+fsl-replay-settle/src/../../fsl-replay-spine/src/spine/composition_fixture.rs:38:15: warning: field `0` is never read
+fsl-replay-settle/src/../../fsl-replay-spine/src/spine/composition_fixture.rs:40:13: warning: field `0` is never read
+fsl-replay-settle/src/../../fsl-replay-spine/src/spine/composition_fixture.rs:42:11: warning: field `0` is never read
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:38:18: warning: constant `CONTRACT` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:122:15: warning: function `document_with_ranged_parameter` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:180:15: warning: function `unit_text` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:186:15: warning: function `unit_text_in` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:202:4: warning: function `declarations` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:207:15: warning: function `declarations_in` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:213:15: warning: function `declarations_with_model_profile` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:252:15: warning: function `package` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:257:15: warning: function `package_with_mode` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:270:15: warning: function `owned_package` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:302:15: warning: function `timed_package` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:319:15: warning: function `bounded_package_with_clauses` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:344:15: warning: function `mixed_package_with_clauses` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:376:15: warning: function `clause_text` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:383:15: warning: function `clause_text_on` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:391:15: warning: function `package_with_activated_clause` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:413:15: warning: function `package_with_clauses` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:422:15: warning: function `package_with_clauses_mode` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:451:19: warning: associated items `from_package`, `len`, and `iter` are never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:538:18: warning: constant `UNLIMITED` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:549:18: warning: constant `ZERO` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:616:15: warning: function `value` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:638:19: warning: struct `Letters` is never constructed
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:671:15: warning: function `package_from_text` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:676:15: warning: function `package_from_text_with_mode` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/counter.rs:694:15: warning: function `symmetric_document` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/letters.rs:5:17: warning: type alias `Reads` is never used
+fsl-replay-settle/src/../../fsl-analyze/tests/support/letters.rs:12:15: warning: function `unread` is never used
+warning: `fsl-replay-settle` (lib test) generated 54 warnings (15 duplicates) (run `cargo fix --lib -p fsl-replay-settle --tests` to apply 7 suggestions)
+fsl-replay-certificate-check/src/certificate/plan/checker.rs:845:43: warning: unused import: `Integer`
+fsl-replay-certificate-check/src/certificate/settlement/reference_resource_tests.rs:7:43: warning: unused import: `Integer`
+fsl-replay-certificate-check/src/certificate/timed_explore.rs:591:29: warning: unused imports: `AtomicUsize` and `Ordering`
+fsl-replay-certificate-check/src/certificate/timed_explore.rs:592:21: warning: unused imports: `Arc` and `OnceLock`
+fsl-replay-certificate-check/src/certificate/zone.rs:2249:9: warning: unused import: `fsl_replay_base::test_support::prelude::*`
+fsl-replay-certificate-check/src/hybrid_replay/tests/quantifier_tests.rs:7:5: warning: unused import: `std::cmp::Ordering`
+fsl-replay-certificate-check/src/hybrid_replay.rs:63:27: warning: unused import: `ratio_of`
+fsl-replay-certificate-check/src/probability_certificate/document/refutation.rs:1668:9: warning: unused import: `filament_exact::CancelCause`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/source_action.rs:259:39: warning: unused import: `ObjectId`
+fsl-replay-certificate-check/src/probability_certificate/region_key.rs:1013:47: warning: unused imports: `ObjectId` and `ObjectReference`
+fsl-replay-certificate-check/src/lib.rs:250:5: warning: unused import: `model_check::replay::materialize_recording_read_json_with_ordinary_items`
+fsl-replay-certificate-check/src/lib.rs:265:5: warning: unused import: `request::decoder::to_wire as replay_request_to_wire`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:409:11: error[E0061]: this function takes 2 arguments but 3 arguments were supplied
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:411:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:426:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:429:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:432:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:711:20: error[E0061]: this function takes 2 arguments but 3 arguments were supplied
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:713:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:728:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:735:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:738:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:1105:20: error[E0061]: this function takes 2 arguments but 3 arguments were supplied
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:1107:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:1122:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:1125:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:1128:13: error[E0308]: mismatched types: expected `SourcePreparedCheckRefusal<EmitRefusal>`, found `ContextSourcePreparedCheckRefusal<_>`
+fsl-replay-certificate-check/src/certificate/plan/checker.rs:851:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/model_check/finite_hyper_replay/checked_body/hyper/tests.rs:229:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/instances.rs:6466:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/activation.rs:305:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/activation.rs:455:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1418:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1524:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:1750:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2004:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2161:13: warning: unused variable: `source`: help: if this is intentional, prefix it with an underscore: `_source`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/conditional.rs:2304:13: warning: unused variable: `source`: help: if this is intentional, prefix it with an underscore: `_source`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/given.rs:1970:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:860:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:981:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1106:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1204:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1329:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1461:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1553:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/plans.rs:1770:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:695:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:938:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1130:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1308:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1504:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1603:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1732:13: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/workload.rs:1854:17: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:53:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:127:9: warning: variable does not need to be mutable
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:1353:43: warning: unused variable: `timed`: help: if this is intentional, prefix it with an underscore: `_timed`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:1443:43: warning: unused variable: `timed`: help: if this is intentional, prefix it with an underscore: `_timed`
+fsl-replay-certificate-check/src/probability_certificate/document/timed/elapsed/elapsed_region/long_run/tests.rs:2531:9: warning: variable does not need to be mutable
+warning: `fsl-replay-certificate-check` (lib test) generated 47 warnings (2 duplicates)
+error: could not compile `fsl-replay-certificate-check` (lib test) due to 15 previous errors; 47 warnings emitted
+fsl-engine-probabilistic/src/exact_probabilistic/build.rs:456:77: error[E0308]: mismatched types: expected `Option<(StorageBox<Rational>, _, _)>`, found `&ItemExec<'_>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital/class_race.rs:235:22: error[E0615]: attempted to take value of method `item` on type `&mut exact_probabilistic::digital::Builder<'_, '_, '_, '_, '_, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/elapsed_region.rs:797:45: error[E0615]: attempted to take value of method `caller_admission` on type `&mut exact_probabilistic::digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital/funded_keys.rs:20:14: error[E0615]: attempted to take value of method `caller_admission` on type `&exact_probabilistic::digital::Builder<'_, '_, '_, '_, '_, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital/funded_keys.rs:388:22: error[E0615]: attempted to take value of method `item` on type `&mut exact_probabilistic::digital::Builder<'_, '_, '_, '_, '_, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital/funded_keys.rs:392:22: error[E0615]: attempted to take value of method `item` on type `&mut exact_probabilistic::digital::Builder<'_, '_, '_, '_, '_, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3481:24: error[E0599]: no variant, associated function, or constant named `FundedBorrowed` found for enum `exact_probabilistic::digital::ItemOwner<'borrow, 'ctx, N>` in the current scope: variant, associated function, or constant not found in `exact_probabilistic::digital::ItemOwner<'_, '_, _>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:3493:24: error[E0599]: no variant, associated function, or constant named `FundedBorrowed` found for enum `exact_probabilistic::digital::ItemOwner<'borrow, 'ctx, N>` in the current scope: variant, associated function, or constant not found in `exact_probabilistic::digital::ItemOwner<'_, '_, _>`
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:4146:14: error[E0615]: attempted to take value of method `item` on type `&exact_probabilistic::digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:4604:14: error[E0615]: attempted to take value of method `item` on type `&exact_probabilistic::digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:7436:22: error[E0615]: attempted to take value of method `item` on type `&mut exact_probabilistic::digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:8150:22: error[E0615]: attempted to take value of method `item` on type `&mut exact_probabilistic::digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+fsl-engine-probabilistic/src/exact_probabilistic/digital.rs:9726:14: error[E0615]: attempted to take value of method `item` on type `&exact_probabilistic::digital::Builder<'r, 'a, 'c, 'borrow, 'ctx, N>`: method, not a field
+warning: `fsl-engine-probabilistic` (lib test) generated 4 warnings (4 duplicates)
+error: could not compile `fsl-engine-probabilistic` (lib test) due to 234 previous errors; 4 warnings emitted
+    Checking fsl-engine-explicit v0.3.1 (/home/peter/dev/worktrees/bx-verify/fsl-engine-explicit)
+fsl-engine-explicit/src/../../fsl-analyze/tests/support/timed_world/inputs.rs:31:5: error[E0433]: cannot find module or crate `fsl_replay_spine` in this scope: use of unresolved module or unlinked crate `fsl_replay_spine`
+error: could not compile `fsl-engine-explicit` (lib test) due to 1 previous error
+fsl-replay-spine/src/spine/call/execution_tests.rs:28:5: warning: unused import: `fsl_replay_base::limits::CallerLimitsExt as _`
+fsl-replay-spine/src/lib.rs:101:5: warning: unused import: `bounds::ReplayLimits`
+fsl-replay-spine/src/lib.rs:105:5: warning: unused import: `limits::spine_limits::StageLimits`
+fsl-replay-spine/src/lib.rs:133:5: warning: unused import: `limits::CallerLimits`
+fsl-replay-spine/src/spine/wide_integer_tests.rs:30:5: error[E0308]: mismatched types: expected `Result<ComposedUnit, ComposeFailure>`, found `Result<ComposedUnit, Box<_>>`
+fsl-replay-spine/src/spine/run_value/fixture.rs:25:9: warning: variable does not need to be mutable
+fsl-replay-spine/src/spine/reference_codec_tests.rs:438:9: warning: variable does not need to be mutable
+warning: `fsl-replay-spine` (lib test) generated 6 warnings
+error: could not compile `fsl-replay-spine` (lib test) due to 1 previous error; 6 warnings emitted
+ix-build: IB_COMMAND_EXIT request=d94c905f9f9b030113984cda53e99728:r5644 limit=policy.success_exit_code=0 measured=101 (command exit status) killed=pgid:536094/cargo
