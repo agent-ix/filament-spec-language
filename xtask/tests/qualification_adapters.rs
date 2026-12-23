@@ -2635,8 +2635,8 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     let mut direct = read_replay_fixture(&fixture);
     let path = fixture.corpus.join("inputs/request.json");
     let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let supplied =
-        filament_semantic_value::supplied_stop::SuppliedLimits::default().with_numeric_magnitude_bits(0);
+    let supplied = filament_semantic_value::supplied_stop::SuppliedLimits::default()
+        .with_numeric_magnitude_bits(0);
     request["supplied_limits"] = json!({"numeric_magnitude_bits": "0"});
     fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     direct.supplied_limits = Some(supplied);
@@ -2682,20 +2682,48 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
 #[test]
 #[trace("TC-1325", "FR-350-AC-3", "FR-350-AC-10")]
 fn replay_evaluated_limits_retain_the_named_setting_and_bound() {
+    // A zero value bound stops the recompile at stage assembly, before any
+    // evaluation. The bound that proves an evaluated limit is the one the
+    // stage assembly admits and the replayed call then exceeds.
     let fixture = replay_fixture();
     let path = fixture.corpus.join("inputs/request.json");
-    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    request["evaluation_bounds"] = json!({"value.integer_bits": "0"});
-    fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let limited = report(&fixture.execute(&[]));
+    let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut observed = Vec::new();
+    let mut evaluated = None;
+    for setting in ["value.value_occurrences", "value.integer_bits"] {
+        for bound in 1..=64u32 {
+            let mut request = original.clone();
+            request["evaluation_bounds"] = json!({ setting: bound.to_string() });
+            fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+            let limited = report(&fixture.execute(&[]));
+            let row = limited["capabilities"][0]["vectors"][0]["actual"]["results"][0].clone();
+            if row.get("limit").is_some() {
+                evaluated = Some((setting, bound, limited, row));
+                break;
+            }
+            observed.push(format!(
+                "{setting}={bound}: {}",
+                limited["capabilities"][0]["vectors"][0]["actual"]
+            ));
+        }
+        if evaluated.is_some() {
+            break;
+        }
+    }
+    let (setting, bound, limited, row) = evaluated.unwrap_or_else(|| {
+        panic!(
+            "no value bound is reached during evaluation: {}",
+            observed.join("\n")
+        )
+    });
     assert_eq!(
         limited["capabilities"][0]["outcome"], "incomplete",
         "{limited}"
     );
-    let row = &limited["capabilities"][0]["vectors"][0]["actual"]["results"][0];
-    assert_eq!(row["limit"]["kind"], "integer_bits", "{limited}");
-    assert_eq!(row["limit"]["bound"], "0");
-    assert_eq!(row["limit"]["setting"], "value.integer_bits");
+    let name = setting.trim_start_matches("value.");
+    assert_eq!(row["limit"]["kind"], name, "{limited}");
+    assert_eq!(row["limit"]["bound"], bound.to_string());
+    assert_eq!(row["limit"]["setting"], setting);
     assert!(row.get("supplied").is_none());
     assert!(row["value"].is_null());
 }

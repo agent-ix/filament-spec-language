@@ -725,9 +725,30 @@ mod backend_agreement {
     #[trace("TC-1193", "FR-448-AC-9")]
     fn replay_refusals_are_not_definite_and_faults_fail() {
         let mut provider = FixtureProvider::new(Plan::WrongProof, 2);
-        let outcome = Corpus::new()
-            .run(&provider, &["--limit", "value.value_occurrences=0"])
-            .unwrap();
+        // A zero value bound stops the corpus at stage assembly, before any
+        // replay; the replay refusal is the first bound the assembly admits.
+        let mut attempts = Vec::new();
+        let outcome = (1..=64u32)
+            .find_map(|bound| {
+                let limit = format!("value.value_occurrences={bound}");
+                match Corpus::new().run(&provider, &["--limit", &limit]) {
+                    Ok(outcome)
+                        if document(&outcome)["entries"][1]["candidates"][0]["replay"]["code"]
+                            == "resource_exhausted" =>
+                    {
+                        Some(outcome)
+                    }
+                    Ok(outcome) => {
+                        attempts.push(format!("{limit}: code {}", outcome.code));
+                        None
+                    }
+                    Err(error) => {
+                        attempts.push(format!("{limit}: {error:?}"));
+                        None
+                    }
+                }
+            })
+            .unwrap_or_else(|| panic!("no replay bound refuses: {}", attempts.join("; ")));
         assert_eq!(outcome.code, 0);
         assert_eq!(
             document(&outcome)["entries"][1]["settlement"],

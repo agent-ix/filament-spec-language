@@ -272,9 +272,32 @@ fn first_difference(pointer: &str, actual: &Value, expected: &Value) -> Option<S
             None
         }
         (left, right) if left == right => None,
+        (Value::String(left), Value::String(right)) => {
+            match (
+                serde_json::from_str::<Value>(left),
+                serde_json::from_str::<Value>(right),
+            ) {
+                (Ok(left), Ok(right)) => {
+                    first_difference(&format!("{pointer}(json)"), &left, &right)
+                }
+                _ => Some(format!("{pointer}: text differs")),
+            }
+        }
+        (Value::Array(left), Value::Array(right)) if left.len() == right.len() => left
+            .iter()
+            .zip(right)
+            .enumerate()
+            .find_map(|(index, (left, right))| {
+                first_difference(&format!("{pointer}/{index}"), left, right)
+            }),
         (left, right) => {
-            let abbreviate = |value: &Value| value.to_string().chars().take(300).collect::<String>();
-            Some(format!("{pointer}: actual {} expected {}", abbreviate(left), abbreviate(right)))
+            let abbreviate =
+                |value: &Value| value.to_string().chars().take(300).collect::<String>();
+            Some(format!(
+                "{pointer}: actual {} expected {}",
+                abbreviate(left),
+                abbreviate(right)
+            ))
         }
     }
 }
