@@ -165,6 +165,7 @@ pub(super) fn finish(
 /// The halt of an admission `refusal`: a caller's bound, storage or
 /// cancellation that stopped the admission ends the check stopped (FR-339-AC-6),
 /// any other refusal is the request's fault.
+#[implements("FR-339-AC-6")]
 pub(super) fn admission_halt(refusal: ClosureRefusal) -> Halt {
     match refusal {
         ClosureRefusal::Admission(failure) => match *failure {

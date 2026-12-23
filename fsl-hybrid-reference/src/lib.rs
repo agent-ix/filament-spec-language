@@ -80,6 +80,7 @@ impl HybridProvider for ReferenceProvider {
         }
     }
 
+    #[implements("FR-1021-AC-5", "FR-1021-AC-6")]
     fn solve_plan(
         &self,
         request: &HybridPlanSolveRequest<'_>,

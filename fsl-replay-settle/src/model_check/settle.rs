@@ -2404,6 +2404,7 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
 
 /// The incomplete cause of a replay stop record: a cancellation or expired
 /// deadline keeps its source (FR-128-AC-20), any other record is the stop.
+#[implements("FR-128-AC-20")]
 fn replay_stop_cause(stop: Box<fsl_foundation::stop_record::StopRecord>) -> IncompleteCause {
     match stop.cause.cancel_cause() {
         Some(source) => IncompleteCause::Cancelled { source },

@@ -95,6 +95,7 @@ impl StopCause {
     /// deadline. It is the inverse of `StopCause::from(CancelCause)`; every
     /// other cause is a bound.
     #[must_use]
+    #[implements("FR-128-AC-20")]
     pub const fn cancel_cause(self) -> Option<CancelCause> {
         match self {
             Self::Cancelled => Some(CancelCause::Requested),
