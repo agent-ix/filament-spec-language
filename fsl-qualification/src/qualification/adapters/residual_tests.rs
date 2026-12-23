@@ -77,7 +77,7 @@ impl NativeAnalysis for Host {
             path,
             limits,
             caller,
-            self,
+            &mut Host::default(),
             Vec::new(),
             &ProviderOptions::default(),
             cancel,
@@ -103,7 +103,7 @@ impl NativeAnalysis for Host {
             path,
             limits,
             caller,
-            self,
+            &mut Host::default(),
             Vec::new(),
             &ProviderOptions::default(),
             cancel,
@@ -118,13 +118,14 @@ impl NativeAnalysis for Host {
         overrides: &command::RequestOverrides<'_>,
         cancel: &fsl_replay::Cancel,
     ) -> Result<command::RunResult, Box<command::RunError>> {
-        command::run(&fsl_command::command::RunRequest {
+        let mut negotiate = Host::default();
+        command::run(&mut fsl_command::command::RunRequest {
             limits,
             overrides: *overrides,
             providers: Vec::new(),
             options: ProviderOptions::default(),
             cancel: Some(cancel),
-            ..fsl_command::command::RunRequest::new(path, self)
+            ..fsl_command::command::RunRequest::new(path, &mut negotiate)
         })
     }
 }

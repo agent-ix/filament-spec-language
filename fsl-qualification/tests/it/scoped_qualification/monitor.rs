@@ -31,7 +31,7 @@ impl Negotiate for RefuseItems {
         ),
         filament_exact::Stop,
     > {
-        (fsl_route::routing::RouteDisposition::InvalidRequest, None)
+        Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None))
     }
 }
 
@@ -62,11 +62,12 @@ impl NativeAnalysis for Host {
         if let Some(cause) = self.1 {
             cancel.cancel(cause);
         }
-        fsl_command::command::run(&fsl_command::command::RunRequest {
+        let mut negotiate = RefuseItems;
+        fsl_command::command::run(&mut fsl_command::command::RunRequest {
             limits,
             overrides: *overrides,
             cancel: Some(cancel),
-            ..fsl_command::command::RunRequest::new(path, &RefuseItems)
+            ..fsl_command::command::RunRequest::new(path, &mut negotiate)
         })
     }
 }

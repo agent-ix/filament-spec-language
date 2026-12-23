@@ -427,13 +427,14 @@ mod tests {
             cancel: &fsl_replay::Cancel,
         ) -> Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>> {
             self.0.set(self.0.get() + 1);
-            fsl_command::command::run(&fsl_command::command::RunRequest {
+            let mut negotiate = RefuseItems;
+            fsl_command::command::run(&mut fsl_command::command::RunRequest {
                 limits,
                 overrides: *overrides,
                 providers: Vec::new(),
                 options: fsl_analyze::provider::ProviderOptions::default(),
                 cancel: Some(cancel),
-                ..fsl_command::command::RunRequest::new(path, &RefuseItems)
+                ..fsl_command::command::RunRequest::new(path, &mut negotiate)
             })
         }
     }

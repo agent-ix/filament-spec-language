@@ -186,7 +186,7 @@ mod tests {
                 path,
                 limits,
                 caller,
-                &Refuse,
+                &mut Refuse,
                 Vec::new(),
                 &fsl_analyze::provider::ProviderOptions::default(),
                 cancel,
