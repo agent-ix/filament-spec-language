@@ -2174,10 +2174,11 @@ fn a_conflict_outside_the_over_type_refuses_nothing() {
         .written_reference(declared, instance, exec.bounds(), exec.builder())
         .expect("bounded written reference")
         .expect("the key is admitted");
-    assert!(
-        format!("{:?}", written.object_type()).contains(&ident("Cat")),
-        "{written:?}"
-    );
+    let admitted_type = written
+        .object_type()
+        .to_debug_text(exec.bounds(), exec.builder())
+        .expect("the admitted type's spelling fits");
+    assert!(admitted_type.contains(&ident("Cat")), "{admitted_type:?}");
     // Not row 7: the encoding refuses two populations listing one key under
     // `constant-name`, as for `TWO_POPULATIONS`.
     check_smt_temporal(&[(case, Some("ConstantName"))]);

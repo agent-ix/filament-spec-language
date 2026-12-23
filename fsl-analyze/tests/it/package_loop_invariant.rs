@@ -233,6 +233,7 @@ fn literal_loop_invariant_source_evaluator_needs_no_value_allowance() {
             .expect("literal evaluates");
         assert!(matches!(evaluated.outcome,
             filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(filament_exact::Value::Boolean(value)))
-                if value == (invariant == "true")));
+                if value == (invariant == "true")),
+            "{invariant}: {:?}", evaluated.outcome);
     }
 }

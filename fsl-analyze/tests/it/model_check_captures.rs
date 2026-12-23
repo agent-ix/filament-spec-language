@@ -687,7 +687,14 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             fixture.bounds(),
             fixture.storage(),
         )
-        .expect("the package model input");
+        .expect("the package model input")
+        .with_reference_budget(
+            std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                fixture.bounds(),
+                fixture.storage(),
+            )),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
         let mut bytes = world.subject(&["c"]);
         bytes.simulation.input = input.input();
         assert!(bytes.simulation.source_package().is_none());
