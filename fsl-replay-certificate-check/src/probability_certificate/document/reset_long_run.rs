@@ -3739,17 +3739,6 @@ mod tests {
         Box::leak(Box::new(ProbabilityCheck::start(bounds)))
     }
 
-    /// The record of a visit refused by a zero bound.
-    fn exhausted_visit_record() -> Box<fsl_foundation::stop_record::StopRecord> {
-        let mut limits = limits();
-        limits.state_edge_visits = 0;
-        let cancel = Cancel::new();
-        match check_for(&limits, &cancel).visit() {
-            Err(ProbabilityDocumentError::Stopped(record)) => record,
-            other => panic!("a zero bound refuses the first visit: {other:?}"),
-        }
-    }
-
     fn limits() -> ProbabilityDocumentLimits {
         super::super::tests::limits()
     }
@@ -4337,25 +4326,28 @@ mod tests {
         };
         assert_eq!(std::ptr::from_ref(actual.as_ref()), original);
 
-        let record = exhausted_visit_record();
+        // The evaluation's own record is carried: its cause, setting, bound
+        // and need, never a count of this check's.
+        let carried = fsl_foundation::stop_record::StopRecord::from_kernel(
+            filament_exact::Stop::ValueLimit {
+                limit: filament_exact::LimitKind::ValueOccurrences,
+                bound: 0,
+                needed: filament_exact::Needed::Exact(1),
+            },
+            "probability.population",
+        )
+        .expect("value limit records");
         assert!(matches!(
             worker_failure(
-                ProbabilityAdmissionFailure::Evaluation(
-                    fsl_foundation::stop_record::StopRecord::from_kernel(
-                        filament_exact::Stop::ValueLimit {
-                            limit: filament_exact::LimitKind::ValueOccurrences,
-                            bound: 0,
-                            needed: filament_exact::Needed::Exact(1),
-                        },
-                        "probability.population",
-                    )
-                    .expect("value limit records"),
-                ),
+                ProbabilityAdmissionFailure::Evaluation(carried.clone()),
                 &cancel,
                 meter,
             ),
             ProbabilityDocumentError::Stopped(actual)
-                if actual.setting == record.setting && actual.bound == record.bound
+                if actual.cause == carried.cause
+                    && actual.setting == carried.setting
+                    && actual.bound == Some(0)
+                    && actual.needed == carried.needed
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();

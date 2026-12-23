@@ -414,6 +414,7 @@ fn with_bare_text_note(document: &mut Value) {
 fn restore_state_object_types(
     bare: &BarePackage<'_>,
     documents: &Documents,
+    admission_bounds: &filament_exact::Bounds,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<(), fsl_package::BareStateObjectFailure> {
@@ -430,7 +431,7 @@ fn restore_state_object_types(
         ),
         &documents.packages,
         ModelNormalizationLimits::default(),
-        bounds,
+        admission_bounds,
         storage,
     )
     .map_err(fsl_package::BareStateObjectFailure::Admission)?;
@@ -471,8 +472,9 @@ fn the_state_object_types_preserve_the_callers_cancellation_stop() {
     with_bare(&documents, |bare| {
         let bounds = route::cancelled(CancelCause::Requested);
         let storage = route::builder(route::STORAGE_BYTES);
-        let failure = restore_state_object_types(bare, &documents, &bounds, &storage)
-            .expect_err("a tripped handle stops the read");
+        let failure =
+            restore_state_object_types(bare, &documents, &route::bounds(), &bounds, &storage)
+                .expect_err("a tripped handle stops the read");
         assert!(
             matches!(
                 &failure,
@@ -500,12 +502,14 @@ fn the_state_object_types_hold_the_invocations_storage_owner() {
             bare,
             &documents,
             &bounds,
+            &bounds,
             &sufficient_storage,
         )
         .is_ok());
         let empty_storage = route::builder(0);
-        let failure = restore_state_object_types(bare, &documents, &bounds, &empty_storage)
-            .expect_err("an empty owner stops the restoration");
+        let failure =
+            restore_state_object_types(bare, &documents, &bounds, &bounds, &empty_storage)
+                .expect_err("an empty owner stops the restoration");
         assert!(
             matches!(
                 &failure,

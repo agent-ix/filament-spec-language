@@ -91,7 +91,8 @@ fn native_guarded_query_uses_original_spent_prefix_and_cancel_owner() {
     cancel.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
         physical_expansion(&frame, &timed, &mut budget),
-        Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        Err(Error::Stopped(record))
+        if record.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(
         *budget.storage, spent,
@@ -339,7 +340,8 @@ fn general_actual_ready_frame_retains_original_spent_prefix_and_cancellation() {
             cancel.cancel(filament_exact::CancelCause::Deadline);
             assert!(matches!(
                 Frame::at_point(timed, &actual, &[2], 1, &mut budget),
-                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+                Err(Error::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Deadline
             ));
             assert_eq!(*budget.storage, prefix);
         },
