@@ -2639,7 +2639,7 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     let supplied =
         filament_semantic_value::supplied_stop::SuppliedLimits::default().with_numeric_magnitude_bits(0);
-    request["supplied_limits"] = json!({"numeric_magnitude_bits": 0});
+    request["supplied_limits"] = json!({"numeric_magnitude_bits": "0"});
     fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     direct.supplied_limits = Some(supplied);
     let mut owner = fixture_output_owner();
