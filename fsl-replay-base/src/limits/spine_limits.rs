@@ -469,6 +469,18 @@ impl StageLimits {
     }
 }
 
+/// Settings the compile requests take but a replay request's `stage_limits`
+/// refuses as unknown members (FSpec FR-323-AC-8): the owner storage settings
+/// and the projected-node admission. [`StageLimits::with_named`] stays open to
+/// them for compile requests.
+pub const REPLAY_REQUEST_REFUSED: [Setting; 5] = [
+    Setting::OutputProjectedNodes,
+    Setting::StorageCheckerBytes,
+    Setting::StorageCacheBytes,
+    Setting::StorageSessionBytes,
+    Setting::StorageBuilderBytes,
+];
+
 /// Internal operations on [`StageLimits`] used by higher replay layers.
 #[doc(hidden)]
 pub trait StageLimitsExt: Sized {
@@ -491,6 +503,9 @@ impl StageLimitsExt for StageLimits {
         entries
             .into_iter()
             .try_fold(Self::default(), |limits, (name, bound)| {
+                if Setting::from_name(&name).is_some_and(|setting| REPLAY_REQUEST_REFUSED.contains(&setting)) {
+                    return Err(StageLimitNameRefusal { name });
+                }
                 if let Some(
                     setting @ (Setting::CertificateCheckMaxCertificateEdges
                     | Setting::CertificateCheckMaxCertificateBytes

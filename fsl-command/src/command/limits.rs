@@ -879,17 +879,19 @@ mod tests {
     #[trace("TC-721", "FR-255-AC-24", "FR-255-AC-60")]
     #[test]
     fn the_replay_command_and_request_take_the_same_stage_settings() {
+        use fsl_replay_base::limits::spine_limits::StageLimitsExt;
         let replay = CommandLimits::replay();
         let mut mismatched = Vec::new();
         for &setting in Setting::ALL {
             if REMOVED_COUNTERS.contains(&setting) {
                 continue;
             }
-            let on_request_stage = fsl_replay::StageLimits::default()
-                .with_named(setting.name(), 1)
-                .is_ok()
-                && !VALUE_SETTINGS.contains(&setting)
-                && !crate::replay_request::REFUSED_STAGE_LIMITS.contains(&setting.name());
+            let on_request_stage = <fsl_replay::StageLimits as StageLimitsExt>::decode(
+                BTreeMap::from([(setting.name().to_owned(), 1)]),
+                false,
+            )
+            .is_ok()
+                && !VALUE_SETTINGS.contains(&setting);
             let expected = on_request_stage
                 || matches!(
                     setting,

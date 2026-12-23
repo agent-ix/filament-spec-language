@@ -197,27 +197,14 @@ pub fn read_corpus_declared_domain(
     result.map_err(|error: LeafFailure| error.located(pointer))
 }
 
-/// Settings the compile requests take but a replay request's `stage_limits`
-/// refuses: the replay wire names exactly the settings it executes (FSpec
-/// FR-323-AC-8), never the owner storage or projected-node admission.
-pub(crate) const REFUSED_STAGE_LIMITS: [&str; 5] = [
-    "output.projected_nodes",
-    "storage.checker_bytes",
-    "storage.cache_bytes",
-    "storage.session_bytes",
-    "storage.builder_bytes",
-];
-
-/// Admit one `stage_limits` entry by the names the replay executes.
+/// Admit one `stage_limits` entry by the names a replay request carries,
+/// refusing as `StageLimits::decode` does.
 #[implements("FSpec-FR-323-AC-8")]
 fn admit_stage_limit(setting: &str, bound: u64, pointer: &str) -> Result<(), RequestDefect> {
-    if REFUSED_STAGE_LIMITS.contains(&setting) {
-        return Err(RequestDefect::new(pointer, "not a replay stage limit"));
-    }
-    fsl_replay::StageLimits::default()
-        .with_named(setting, bound)
+    use fsl_replay_base::limits::spine_limits::StageLimitsExt as _;
+    fsl_replay::StageLimits::decode(BTreeMap::from([(setting.to_owned(), bound)]), false)
         .map(drop)
-        .map_err(|error| RequestDefect::new(pointer, error.to_string()))
+        .map_err(|refusal| RequestDefect::new(pointer, refusal.to_string()))
 }
 
 /// FSpec FR-336's common top-level replay request members, in the order a
@@ -1690,10 +1677,17 @@ mod tests {
     #[trace("FSpec-FR-323-AC-8", "FR-255-AC-24")]
     #[test]
     fn storage_and_projection_settings_are_no_replay_stage_limit() {
-        for name in super::REFUSED_STAGE_LIMITS {
+        for setting in fsl_replay_base::limits::spine_limits::REPLAY_REQUEST_REFUSED {
+            let name = setting.name();
             let pointer = format!("/stage_limits/{name}");
             let defect = admit_stage_limit(name, 1, &pointer).unwrap_err();
             assert_eq!(defect.pointer(), pointer);
+            assert_eq!(
+                defect.to_string(),
+                format!(
+                    "invalid_runtime_input/unknown-member: `{name}` is not a stage limit a request carries at \"{pointer}\""
+                )
+            );
         }
         assert!(admit_stage_limit("s1.tokens", 1, "/stage_limits/s1.tokens").is_ok());
     }
