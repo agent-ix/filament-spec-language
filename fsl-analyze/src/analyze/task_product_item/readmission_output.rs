@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Projection borrows the request's existing output owner after replay stopped.
 
-use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_eval::context::EvalContext;
 use fsl_replay::{CauseCodecError, OutcomeDiagnostic, OutcomeItemError};
 use fsl_replay_base::proof_result::RetainedOutput;
@@ -40,9 +40,15 @@ pub(in super::super) fn readmission_diagnostic(
     if let Some(bound) = stop.bound {
         details.insert("limit".to_owned(), serde_json::Value::from(bound));
     }
+    // The native catalog spells a resource stop by its record cause; a
+    // cancellation has its own code.
+    let (code, cause) = match stop.cause {
+        StopCause::Cancelled => ("cancelled", "caller-cancelled"),
+        other => ("resource_exhausted", other.as_str()),
+    };
     Ok(OutcomeDiagnostic::new(
-        Some("insufficient-next-charge"),
-        "resource_exhausted",
+        Some(cause),
+        code,
         None,
         "Task counterexample readmission stopped at its original bound",
     )

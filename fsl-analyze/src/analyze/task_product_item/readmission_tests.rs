@@ -31,7 +31,7 @@ fn bound_stop() -> StopRecord {
 
 fn assert_stop_diagnostic(diagnostic: &serde_json::Value) {
     assert_eq!(diagnostic["code"], "resource_exhausted");
-    assert_eq!(diagnostic["cause"], "insufficient-next-charge");
+    assert_eq!(diagnostic["cause"], "search-limit");
     let row = filament_specification::NATIVE_DIAGNOSTICS
         .lines()
         .find(|line| line.starts_with("| `resource_exhausted` |"))
