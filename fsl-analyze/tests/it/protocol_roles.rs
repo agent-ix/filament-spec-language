@@ -3133,7 +3133,10 @@ fn a_conformance_counterexample_replays_under_the_runs_instance_budget() {
     );
     let refused = replay(None, ReplayLimits::default())
         .expect_err("the fourth activation exceeds the published instance bound of 3");
-    assert_eq!(refused.code().to_string(), "invalid_runtime_input");
+    assert_eq!(
+        refused.code().to_string(),
+        "invalid_runtime_input/invalid-value"
+    );
     assert_eq!(refused.cause(), "invalid-value");
     assert_eq!(refused.position(), Some(3));
     let refused = replay(Some(5), ReplayLimits::default().with_input_bytes(1))

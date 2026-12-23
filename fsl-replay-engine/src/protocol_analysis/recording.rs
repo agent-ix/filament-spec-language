@@ -827,6 +827,16 @@ impl RecordingRefusal {
         }
     }
 
+    /// A refusal for an observation record over `observation.input_bytes`.
+    pub(super) fn input_bytes_exceeded(detail: impl Into<String>) -> Self {
+        let mut refusal = Self::limit("observation-input-bytes", detail);
+        refusal.native_catalog = Some(CatalogCode::new(
+            "stage_limit_exceeded",
+            "input-bytes-exceeded",
+        ));
+        refusal
+    }
+
     pub(super) fn clause_limit_failure(limit: fsl_foundation::diagnostic::LimitExceeded) -> Self {
         let mut refusal = Self::limit("required-temporal-form", String::new());
         refusal.native_catalog = Some(limit.catalog_code());
