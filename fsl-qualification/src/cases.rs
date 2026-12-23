@@ -130,7 +130,7 @@ const COUNTER_MONITOR_VALUE_LIMIT: Input = input(
 profile v = "filament.value.complete/v1";
 profile t0 = "filament.temporal.infinite-trace/v1";
 model M = "test/counter";
-function pairFits using v(x: Integer): Boolean pure { size(sequence[x, x]) = 2 }
+function pairFits using v(x: Integer): Boolean pure { let s: Sequence<Integer>[2, 2] = sequence[x, x] in size(s) = 2 }
 temporal P using t0 over (c: M::Counter) clock "model-steps" on origin { always holds(pairFits(c.value)) }
 "#,
 );
@@ -804,7 +804,7 @@ mod differential_route_tests {
     use crate::matrix::{
         AnalyzeInput, Cancellation, CaseInput, EngineItem, Input, MatrixCell, OutcomeKind, Verb,
     };
-    use crate::{run_case, Report};
+    use crate::{lifecycle_matrix, run_case, Report};
     use filament_exact::{Bounds, Cancel, Stop};
     use filament_semantic_value::catalog::Category;
     use fsl_analyze::analyze::DeadlineSupply;
@@ -1083,5 +1083,26 @@ mod differential_route_tests {
             })
             .collect();
         assert_eq!(report.disagreements, 0, "generated findings: {findings:?}");
+    }
+
+    /// The package and monitor cells check and emit under one cancel owner and
+    /// one set of limits.
+    #[test]
+    fn package_and_monitor_cells_keep_one_cancel_owner() {
+        for cell in lifecycle_matrix() {
+            let MatrixCell::Case(case) = cell else { continue };
+            let pinned = matches!(
+                (case.verb, case.kind),
+                (Verb::Package, OutcomeKind::Success | OutcomeKind::Incomplete)
+                    | (Verb::Monitor, OutcomeKind::Incomplete)
+            );
+            if !pinned {
+                continue;
+            }
+            let name = format!("{}/{}", case.verb.name(), case.kind.name());
+            let outcome = run_case(case).unwrap_or_else(|error| panic!("{name}: {error}"));
+            assert_eq!(outcome.category(), case.expected_category, "{name}");
+            assert_eq!(outcome.exit_code(), case.expected_exit, "{name}");
+        }
     }
 }
