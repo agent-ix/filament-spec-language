@@ -980,9 +980,19 @@ pub fn run<W: super::SourceWriter>(
 /// (value limits and cancellation handle) replace `request.call.accounting`,
 /// `request.call.storage` and `request.cancel`, and every storage charge goes
 /// to its storage ledger, so the caller can project the outcome against the
-/// same ledger afterwards. No second owner is created. A stop at that ledger
-/// during source preparation is an incomplete outcome, and a stop raised by
-/// the evaluator carries its call stack and build-specific step count.
+/// same ledger afterwards. No second owner is created.
+///
+/// A stop reaches the caller in one of three forms, so handle all of them:
+///
+/// - `Ok` with [`CallOutcome::Incomplete`]: a value bound, or a storage bound
+///   met during source preparation or evaluation. A record from the evaluator
+///   carries its call stack and build-specific step count.
+/// - `Err` with [`RunRefusal::Stopped`] and a record: a storage bound met while
+///   admitting arguments or projecting the result.
+/// - `Err` with [`RunRefusal::Cancelled`] and no record: the handle was
+///   cancelled or its deadline passed. The interpreter reports a cancellation
+///   during evaluation this way (FR-100-AC-12); a compiled backend that
+///   observes it may return an `Incomplete` record instead.
 #[implements("FR-100-AC-27", "FR-255-AC-1")]
 pub fn run_with_exec<W: super::SourceWriter>(
     request: RunRequest<'_>,
@@ -997,10 +1007,12 @@ pub fn run_with_exec<W: super::SourceWriter>(
     )
 }
 
-/// [`run_with_exec`], stopping before the evaluator dispatch `stop_at` names,
-/// as a cancellation of `stop_at.cause` observed there would (the local
-/// `--stop-at-step N` diagnostic).
+/// [`run_with_exec`], stopping before the evaluator dispatch `stop_at` names
+/// with cause `stop_at.cause` (the local `--stop-at-step N` diagnostic).
 ///
+/// The injected stop is an [`CallOutcome::Incomplete`] record. It is not a real
+/// cancellation: that one returns [`RunRefusal::Cancelled`] with no record on
+/// the interpreter. Every other stop takes one of [`run_with_exec`]'s forms.
 /// Repeating the same step under the same build, input and bounds reproduces
 /// the same stopped record; a step past the last dispatch never stops the run.
 /// The caller's cancellation handle is not touched. The step count is
