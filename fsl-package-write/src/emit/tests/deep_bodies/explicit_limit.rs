@@ -516,9 +516,13 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
                 package.checker_record().semantic_graph().nodes().count(),
                 edges,
             );
+            let emit_limits = crate::EmitLimits::new(limits.bytes).with_use_location_limits(
+                fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
+                limits.storage,
+            );
             let emission = crate::emit(
                 &package,
-                &crate::EmitRequest::new(crate::EmitLimits::new(limits.bytes)),
+                &crate::EmitRequest::new(emit_limits),
             )
             .unwrap_or_else(|failure| {
                 panic!("{family:?}: emission failed with code {:?}", failure.code())
