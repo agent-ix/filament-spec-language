@@ -105,7 +105,7 @@ fn native_caller_descriptor_is_not_selected_beside_a_genuine_function() {
     fixture.file(
         "call",
         "inputs/call.json",
-        br#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#,
+        br#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"value_limits":{}}"#,
     );
     std::fs::write(
         fixture.corpus.join("inputs/i11-descriptor.json"),

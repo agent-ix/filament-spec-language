@@ -54,7 +54,7 @@ fn decimal_parity_fixture() -> TempDir {
     .expect("decimal source");
     fs::write(
         directory.path().join("call.json"),
-        r#"{"function":"half","arguments":[],"accounting":{}}"#,
+        r#"{"function":"half","arguments":[],"value_limits":{}}"#,
     )
     .expect("decimal call");
     let corpus = serde_json::json!({
@@ -1298,7 +1298,7 @@ fn native_request_parity_orders_arguments_excludes_clauses_and_reports_bad_input
         if !native {
             write(
                 "prefix.json",
-                &json!({"function":"digits", "arguments":[{"kind":"integer","decimal":"1"}], "accounting":{}}),
+                &json!({"function":"digits", "arguments":[{"kind":"integer","decimal":"1"}], "value_limits":{}}),
             );
             selected["vectors"][0]["input"]["files"] = json!([{"kind":"source", "path":"unit.native"}, {"kind":"call", "path":"prefix.json"}]);
         }

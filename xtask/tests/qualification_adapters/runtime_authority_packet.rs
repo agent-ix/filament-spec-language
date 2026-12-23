@@ -257,7 +257,7 @@ fn owner_fixtures_are_not_selected_beside_a_genuine_function_parity_call() {
     fs::write(fixture.corpus.join("function.native"),"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction inc using v(x: Int[0,9]): Int[0,10] pure { x + 1 }\n").unwrap();
     fs::write(
         fixture.corpus.join("call.json"),
-        br#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#,
+        br#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"value_limits":{}}"#,
     )
     .unwrap();
     let mut corpus = fixture.value.clone();
