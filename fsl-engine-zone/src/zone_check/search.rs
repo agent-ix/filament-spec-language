@@ -562,20 +562,32 @@ impl From<ZoneCheckRefusal> for Halt {
 }
 
 impl From<ExpansionStop> for Halt {
+    /// FR-239: a cancel observed while a state or value is being constructed
+    /// is the same cancelled stop as one observed between search steps. No
+    /// run is at hand here, so the stop carries no counts.
     fn from(stop: ExpansionStop) -> Self {
+        if matches!(stop.kernel.as_deref(), Some(Stop::Cancelled { .. })) {
+            return Self::Outcome(Box::new(Searched::Stopped {
+                cause: ZoneStop::Cancelled,
+                stats: ZoneStats::default(),
+            }));
+        }
         Self::Refusal(stop.into())
     }
 }
 
 impl From<Stop> for Halt {
     fn from(stop: Stop) -> Self {
-        Self::Refusal(ExpansionStop::from(stop).into())
+        ExpansionStop::from(stop).into()
     }
 }
 
 impl From<TimedClaimError> for Halt {
     fn from(error: TimedClaimError) -> Self {
-        Self::Refusal(timed_claim(error))
+        match error {
+            TimedClaimError::Stopped(stop) => stop.into(),
+            error => Self::Refusal(timed_claim(error)),
+        }
     }
 }
 
@@ -795,15 +807,34 @@ pub fn check_timed_model<S: Clone>(
                 .map_err(timed_claim)?,
             None => Vec::new(),
         };
-        let mut run = Run::new(
+        let mut run = match Run::new(
             request.subject,
             judged,
             window,
             &automaton_constants,
             request.limits,
             ctx,
-        )
-        .map_err(refusal_of)?;
+        ) {
+            Ok(run) => run,
+            // A cancel observed while the run is built stops the run, as one
+            // that fires in the search does.
+            Err(Halt::Outcome(searched))
+                if matches!(
+                    *searched,
+                    Searched::Stopped {
+                        cause: ZoneStop::Cancelled,
+                        ..
+                    }
+                ) =>
+            {
+                let _ = fold.push(InstanceVerdict::RunStop {
+                    outcome: PlanEnd::Stopped(ZoneStop::Cancelled),
+                    cancel: true,
+                });
+                break;
+            }
+            Err(halt) => return Err(refusal_of(halt)),
+        };
         run.live = live;
         run.group = plan.group.clone();
         run.reduced = symmetric;
@@ -1324,8 +1355,7 @@ impl<'r, 's, 'a, 'b> Run<'r, 's, 'a, 'b> {
         }
         let pieces = match (&window, timed.tick_period()) {
             (Some(window), None) => window
-                .pieces(timed.places().len(), ctx.bounds(), ctx.builder())
-                .map_err(timed_claim)?,
+                .pieces(timed.places().len(), ctx.bounds(), ctx.builder())?,
             _ => vec![(
                 Vec::new(),
                 Numbers::under(ctx.bounds(), ctx.builder()).zero()?,

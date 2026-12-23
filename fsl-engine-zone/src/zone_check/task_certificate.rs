@@ -47,24 +47,6 @@ pub fn no_release_task_product_certificate(
     limits: super::ZoneCheckLimits,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<StoredZoneCertificate<OccurrenceKey>>, super::ZoneCheckRefusal> {
-    source_closure_certificate(product, obligation, limits, ctx).map_err(|refusal| match refusal {
-        // FR-239: a cancel observed while the source is being constructed is
-        // the same cancelled stop as one observed between search steps.
-        super::ZoneCheckRefusal::NativeConstruction(stop)
-            if matches!(stop.kernel.as_deref(), Some(Stop::Cancelled { .. })) =>
-        {
-            super::ZoneCheckRefusal::Stopped(super::ZoneStop::Cancelled)
-        }
-        refusal => refusal,
-    })
-}
-
-fn source_closure_certificate(
-    product: &TaskProductSystem<'_, '_>,
-    obligation: OccurrenceKey,
-    limits: super::ZoneCheckLimits,
-    ctx: &mut EvalContext<'_>,
-) -> Result<Option<StoredZoneCertificate<OccurrenceKey>>, super::ZoneCheckRefusal> {
     use super::search::{Halt, Judged, Run, Searched};
     let settled = |halt: Halt| match halt {
         Halt::Outcome(searched) => Ok(*searched),
