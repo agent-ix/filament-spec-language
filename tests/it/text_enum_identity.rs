@@ -591,7 +591,7 @@ fn t08_ordering_follows_ordered_declarations_only() {
 
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-6")]
 #[test]
-fn enum_accounting_exact_bounds_and_named_denials() {
+fn enum_comparison_charges_no_value_counter_and_denies_by_cancellation() {
     const LIMITS: ValueLimits = ValueLimits {
         integer_bits: 0,
         decimal_digits: 0,

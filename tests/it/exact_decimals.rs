@@ -359,6 +359,10 @@ fn d09_exact_bound_succeeds_and_each_named_denial_is_incomplete() {
     assert_eq!(pair(result.value()).0, (33, 2));
     // The retained result `(33, 2)` needs `bits(33) = 6` bits and two
     // digits; the expanded dividend `100` is workspace, not a measured value.
+    // The result has lift 0, so its size is exactly 6 bits and the intended
+    // stop is `Exact(6)`; filament-exact `admit_retention` reports
+    // `bits + 3 * lift` as `AtLeast` even at lift 0 (tracked in IR-1765), and
+    // this assertion keeps what the product does.
     let narrow_bits = ValueLimits {
         integer_bits: 5,
         ..D09
@@ -498,6 +502,10 @@ const D13: ValueLimits = ValueLimits {
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-2", "FSpec-FR-140-AC-6")]
 #[test]
 fn d13_discarded_zero_digits_are_not_a_rounding_step() {
+    // TC-185 D13 (filament-specification) still states the earlier bound 9
+    // needing 10; value-accounting V1 measures the retained operand
+    // `bits(150) = 8` and V2 leaves the product workspace. The TC-185
+    // correction is a separate spec PR.
     let (a, b) = (dec(150, 2), dec(2, 0));
     for mode in [RoundingMode::TowardZero, RoundingMode::Exact] {
         let decimal_type = target(-9, 9, 0, mode);
@@ -673,12 +681,25 @@ fn d19_membership_at_the_largest_scale_never_materializes_the_lift() {
         scale_expansion: u64::from(u32::MAX),
         ..fixture_limits()
     };
-    assert!(in_domain_with(
-        bounded,
-        &decimal_type,
-        &dec(0, 0),
-    ));
-    assert!(!in_domain_with(bounded, &decimal_type, &dec(1, 0)));
+    // Known product defect, tracked in IR-1765: filament-exact
+    // `retain_funded` builds `10^(2^32 - 1)` for the zero coefficient, so
+    // this stays red. A small workspace makes it fail in milliseconds
+    // instead of after the 256 MiB workspace is exhausted.
+    let small = |decimal: &Decimal| {
+        let bounds = Bounds::new(bounded, Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Workspace, 1 << 16);
+        matches!(
+            evaluate_decimal(
+                DecimalOperation::Round(decimal),
+                &decimal_type,
+                &bounds,
+                &storage
+            ),
+            Outcome::Completed(_)
+        )
+    };
+    assert!(small(&dec(0, 0)));
+    assert!(!small(&dec(1, 0)));
 }
 
 /// Value limits of D20/D21 with the text and unit counters at zero.
@@ -709,11 +730,14 @@ fn order_less(left: &Decimal, right: &Decimal, limits: ValueLimits) -> Outcome<b
 
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-1", "FSpec-FR-140-AC-6")]
 #[test]
-fn d20_decimal_ordering_stops_when_aligned_coefficients_exceed_value_bounds() {
+fn d20_decimal_ordering_measures_the_retained_representation_and_the_scale_shift() {
     // The retained coefficients are measured as spelled (`bits(15) = 4`), and
     // the alignment itself is bounded by the scale shift (one here), so the
     // aligned `20` is never measured against `integer_bits`.
     let (left, right) = (dec(15, 1), dec(2, 0));
+    // TC-185 D20 (filament-specification) still states the earlier measure,
+    // where the aligned right coefficient is charged; value-accounting V1/V2
+    // make it workspace. The TC-185 correction is a separate spec PR.
     assert_eq!(
         order_less(&left, &right, ordering_limits(4, 2, 1)),
         Outcome::Completed(true)
@@ -741,7 +765,9 @@ fn d20_decimal_ordering_stops_when_aligned_coefficients_exceed_value_bounds() {
 fn d21_decimal_ordering_measures_the_retained_representation() {
     let (left, right) = (dec(100, 2), dec(2, 0));
     // `(100, 2)` is measured as retained: `bits(100) = 7`, three digits and a
-    // scale shift of two, not as its normalized `(1, 0)`.
+    // scale shift of two, not as its normalized `(1, 0)`. TC-185 D21
+    // (filament-specification) still carries the earlier 9/8 numbers; its
+    // correction is a separate spec PR.
     assert_eq!(
         order_less(&left, &right, ordering_limits(7, 3, 2)),
         Outcome::Completed(true)
@@ -799,8 +825,9 @@ fn comparison_decides_extreme_scales_by_sign_and_aligned_magnitude() {
             "{right:?} vs {left:?}"
         );
     }
-    // Alignment is bounded by its shift before any comparison: at the
-    // default `scale_expansion` the extreme scale stops with the exact shift.
+    // Alignment is bounded by its shift before any comparison: under a
+    // `scale_expansion` of 16,777,216 (the fixture bound; the published
+    // default is 4096) the extreme scale stops with the exact shift.
     assert_eq!(
         order_less(
             &dec(1, u32::MAX),
@@ -829,8 +856,9 @@ const TIGHT: ValueLimits = ValueLimits {
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-6")]
 #[test]
 fn working_scales_above_the_target_never_materialize_the_excess_power() {
-    // The shift to the target is bounded by `scale_expansion` first: the
-    // default stops with the exact shift before any power is formed.
+    // The shift to the target is bounded by `scale_expansion` first: a bound
+    // of 1<<16 (this helper's bound; the published default is 4096) stops
+    // with the exact shift before any power is formed.
     assert_eq!(
         run(
             DecimalOperation::Round(&dec(1, u32::MAX)),
@@ -932,6 +960,12 @@ fn unit_product(scale: u64, limits: ValueLimits) -> Outcome<DecimalResult> {
 #[trace("FSpec-TC-185", "FSpec-FR-140-AC-6")]
 #[test]
 fn d22_result_retention_stops_at_the_target_scale_value_bound() {
+    // TC-185 D22 (filament-specification) still states bound 3323 and that
+    // neither stop materializes 10^1000; the result is measured at its own
+    // 3322 bits (a separate spec PR corrects the row). Known product
+    // deviation, tracked in IR-1765: the 3321 stop below is raised in
+    // filament-exact `check_result` after `retain_funded` has already built
+    // 10^1000, which TC-185 D22 forbids.
     let result = completed(unit_product(1000, retain_limits(3322, 1001, 1000)));
     let representation = result.value().representation();
     assert_eq!(representation.scale(), 1000);
