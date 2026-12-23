@@ -50,17 +50,13 @@ fn add(directory: &Path, requirements: bool) -> PathBuf {
     )
 }
 
-fn linked(request: RunRequest<'_>, choice: Choice) -> Result<RunResult, Box<RunError>> {
-    let cancel: &'static Cancel = Box::leak(Box::new(request.cancel.cloned().unwrap_or_default()));
-    let selection: &'static _ = Box::leak(Box::new(command::preflight_execution(
-        choice,
-        request.path,
-        request.limits,
-        cancel,
-    )?));
+fn linked(mut request: RunRequest<'_>, choice: Choice) -> Result<RunResult, Box<RunError>> {
+    let cancel = request.cancel.cloned().unwrap_or_default();
+    let selection = command::preflight_execution(choice, request.path, request.limits, &cancel)?;
     command::run(&mut RunRequest {
+        negotiate: &mut *request.negotiate,
         execution: Some(selection.execution()),
-        cancel: Some(cancel),
+        cancel: Some(&cancel),
         ..request
     })
 }

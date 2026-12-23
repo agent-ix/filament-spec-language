@@ -107,7 +107,7 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
                 None,
             );
         }
-        (fsl_route::routing::RouteDisposition::InvalidRequest, None)
+        Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None))
     }
 }
 
@@ -139,7 +139,7 @@ impl fsl_qualification::qualify::NativeAnalysis for Host {
             path,
             limits,
             caller,
-            &Refuse,
+            &mut Refuse,
             engines,
             &fsl_analyze::provider::ProviderOptions::default(),
             cancel,
