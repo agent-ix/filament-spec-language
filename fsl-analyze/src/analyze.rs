@@ -7051,8 +7051,9 @@ fn protocol_retention_refusal(error: NativeModelRetention<ProtocolTransition>) -
 }
 
 /// The incomplete cause of a stopped context: a deadline is `TimedOut`, a
-/// cancel is `Cancelled`, and every bound stop is `ResourceExhausted`. None of
-/// them is a verdict.
+/// cancel is `Cancelled`, a search limit of an EN-6 or retained-state setting
+/// is `LimitReached` naming it (FSpec FR-418-AC-20), and every other bound
+/// stop is `ResourceExhausted`. None of them is a verdict.
 pub(crate) fn stop_cause(record: &fsl_foundation::stop_record::StopRecord) -> IncompleteCause {
     use fsl_foundation::stop_record::StopCause;
     match record.cause {
@@ -7060,6 +7061,18 @@ pub(crate) fn stop_cause(record: &fsl_foundation::stop_record::StopRecord) -> In
         StopCause::Cancelled => IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Requested,
         },
+        StopCause::SearchLimit => record
+            .setting
+            .and_then(Setting::from_name)
+            .and_then(fsl_replay::ModelCheckLimit::from_setting)
+            .zip(record.bound)
+            .map_or(IncompleteCause::ResourceExhausted, |(limit, value)| {
+                IncompleteCause::LimitReached {
+                    limit,
+                    value,
+                    required: None,
+                }
+            }),
         _ => IncompleteCause::ResourceExhausted,
     }
 }
