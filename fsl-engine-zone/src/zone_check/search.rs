@@ -589,6 +589,12 @@ impl From<TimedClaimError> for Halt {
     fn from(error: TimedClaimError) -> Self {
         match error {
             TimedClaimError::Stopped(stop) => stop.into(),
+            TimedClaimError::Automaton(AutomatonError::Cancelled(_)) => {
+                Self::Outcome(Box::new(Searched::Stopped {
+                    cause: ZoneStop::Cancelled,
+                    stats: ZoneStats::default(),
+                }))
+            }
             error => Self::Refusal(timed_claim(error)),
         }
     }
@@ -598,6 +604,9 @@ impl From<TimedClaimError> for Halt {
 /// the kernel stop it ended on.
 pub(super) fn timed_claim(error: TimedClaimError) -> ZoneCheckRefusal {
     match error {
+        TimedClaimError::Automaton(AutomatonError::Cancelled(_)) => {
+            ZoneCheckRefusal::Stopped(ZoneStop::Cancelled)
+        }
         TimedClaimError::Automaton(error) => ZoneCheckRefusal::Automaton(error),
         TimedClaimError::Stopped(stop) => refusal_of_stop(stop),
     }
@@ -3849,7 +3858,7 @@ fn flat_window(
     let period = period
         .map(|period| period.checked_copy(ctx.bounds(), ctx.builder()))
         .transpose()
-        .map_err(|stop| ZoneCheckRefusal::from(ExpansionStop::from(stop)))?;
+        .map_err(refusal_of_stop)?;
     match WindowClaim::new(
         formula,
         instances,
