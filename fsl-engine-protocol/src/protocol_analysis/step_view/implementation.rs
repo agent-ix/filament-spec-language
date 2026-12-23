@@ -22,7 +22,7 @@ use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKi
 
 use fsl_engine_kernel::model_check::refinement_protocol_system::AbstractProtocolSystem;
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::{ExpansionStop, StateKey, StateKeyError, StateKeyMap};
+use fsl_eval::simulation::{ExpansionFailure, StateKey, StateKeyError, StateKeyMap};
 use fsl_replay_base::certificate::simulation::vocabulary::ProtocolCandidate;
 use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames;
 use fsl_replay_base::refinement::vocabulary::ProtocolAssumptionFairness;
@@ -179,7 +179,8 @@ fn explore<E>(
 fn keyed(error: StateKeyError) -> StepViewRefusal {
     match error {
         StateKeyError::Encoding(refusal) => StepViewRefusal::Encoding(refusal),
-        StateKeyError::Stopped(stop) => StepViewRefusal::Stopped(ExpansionStop::from_stop(stop)),
+        StateKeyError::Stopped(stop) => StepViewRefusal::Stopped(ExpansionFailure::Stopped(stop)),
+        StateKeyError::NotAStop(_) => StepViewRefusal::Fault,
     }
 }
 

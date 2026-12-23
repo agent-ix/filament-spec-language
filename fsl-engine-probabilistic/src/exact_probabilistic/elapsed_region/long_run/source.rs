@@ -453,8 +453,8 @@ impl From<TimedStop> for Error {
     }
 }
 
-impl From<fsl_eval::simulation::ExpansionStop> for Error {
-    fn from(value: fsl_eval::simulation::ExpansionStop) -> Self {
+impl From<fsl_eval::simulation::ExpansionFailure> for Error {
+    fn from(value: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::Timed(TimedStop::Expansion(value))
     }
 }

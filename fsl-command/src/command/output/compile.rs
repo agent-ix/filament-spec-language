@@ -3,6 +3,7 @@
 
 use super::{clock_selection_refusal, replay_unknown_edition_details, types};
 use crate::command::{replay::ReplayFailure, SpineFailure};
+use filament_semantic_value::catalog::CatalogCoded;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -17,7 +18,8 @@ fn emission_fields(
     }
     Some(
         refusal
-            .fields()?
+            .limit()?
+            .catalog_fields()?
             .into_iter()
             .map(|(name, value)| (name.to_owned(), value.into()))
             .collect(),
@@ -207,9 +209,9 @@ mod tests {
             "kind":"logical-storage-exceeded", "bound":"9", "actual":"11",
             "setting":"emit.use_location_storage"
         });
-        let reached = dependency(Some(emit())).causes()[0].limit.unwrap();
-        assert_eq!(reached.name, "emit.use_location_storage");
-        assert_eq!(reached.bound, 9);
+        let reached = dependency(Some(emit())).causes()[0].stop.clone().unwrap();
+        assert_eq!(reached.setting, Some("emit.use_location_storage"));
+        assert_eq!(reached.bound, Some(9));
         let check = |cause| {
             let operation = if matches!(cause, RunCause::Replay(_)) {
                 Operation::Replay

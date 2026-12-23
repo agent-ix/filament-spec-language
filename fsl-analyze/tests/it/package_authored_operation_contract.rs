@@ -70,20 +70,12 @@ fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
         V2ReadLimits::fixture(),
     )
     .unwrap();
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .unwrap();
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .unwrap();
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .unwrap();
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .unwrap();
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let bare = BarePackage::new(&admitted)
@@ -96,11 +88,14 @@ fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
             &witness_storage,
         )
         .unwrap();
-    let owner =
-        PackageModelInput::of_bounded(
-            &bare, &world.documents.packages, Default::default(), witness_bounds, &witness_storage,
-        )
-            .unwrap();
+    let owner = PackageModelInput::of_bounded(
+        &bare,
+        &world.documents.packages,
+        Default::default(),
+        witness_bounds,
+        &witness_storage,
+    )
+    .unwrap();
     run(&owner);
 }
 
@@ -137,11 +132,9 @@ fn native_invariant_issuer_keeps_scope_on_source_and_package_routes() {
             },
             SubjectPackage::Package(package_owner),
         ] {
-            let mut subject = fsl_replay::checked_subject(
-                &world.subject(&["a"]).simulation,
-                Vec::new(),
-            )
-            .expect("the original native subject");
+            let mut subject =
+                fsl_replay::checked_subject(&world.subject(&["a"]).simulation, Vec::new())
+                    .expect("the original native subject");
             subject.package = package;
             let request = ContractReplayRequest {
                 subject,
@@ -256,7 +249,10 @@ fn result_with_replay<'a>(
         Some(owner) => {
             subject.input = owner.input();
             fsl_analyze::contract_check::select_package_contract(
-                owner, &claim, ctx.bounds(), ctx.builder(),
+                owner,
+                &claim,
+                ctx.bounds(),
+                ctx.builder(),
             )
         }
         None => fsl_replay::contract_check::select_contract(&world.package, &claim, ctx.route()),
@@ -271,15 +267,11 @@ fn result_with_replay<'a>(
         abstract_subject: None,
         max_cases: None,
     };
-    let outcome = check_contract(
-        request,
-        &mut ctx,
-        |request, candidate, wire, ctx| {
-            verify(request, candidate, ctx);
-            fsl_replay::contract_check::replay_contract_counterexample(request, candidate, ctx)
-                .map(|result| result.map(|reproduced| ((), wire(reproduced.counterexample(), ctx))))
-        },
-    );
+    let outcome = check_contract(request, &mut ctx, |request, candidate, wire, ctx| {
+        verify(request, candidate, ctx);
+        fsl_replay::contract_check::replay_contract_counterexample(request, candidate, ctx)
+            .map(|result| result.map(|reproduced| ((), wire(reproduced.counterexample(), ctx))))
+    });
     let outcome = match outcome {
         Err(fsl_analyze::contract_check::ContractRefusal::Unsupported(form, reason)) => {
             return json!({"result":"unsupported", "form":form.as_str(), "reason":reason.as_str()});
@@ -300,7 +292,10 @@ fn received_document<'a>(
     world: &'a World,
     owner: Option<&'a PackageModelInput<'a>>,
     name: &str,
-) -> (Value, fsl_replay::contract_check::ContractCounterexampleDocument) {
+) -> (
+    Value,
+    fsl_replay::contract_check::ContractCounterexampleDocument,
+) {
     let mut document = None;
     let value = result_with_replay(world, owner, name, |request, candidate, ctx| {
         let mut subject = world.subject(&["a"]).simulation;
@@ -308,11 +303,16 @@ fn received_document<'a>(
             Some(owner) => {
                 subject.input = owner.input();
                 fsl_analyze::contract_check::select_package_contract(
-                    owner, &request.claim, ctx.bounds(), ctx.builder(),
+                    owner,
+                    &request.claim,
+                    ctx.bounds(),
+                    ctx.builder(),
                 )
             }
             None => fsl_replay::contract_check::select_contract(
-                &world.package, &request.claim, ctx.route(),
+                &world.package,
+                &request.claim,
+                ctx.route(),
             ),
         }
         .expect("the genuine selection fits the route limits")
@@ -334,7 +334,10 @@ fn received_document<'a>(
         );
     });
     let document = document.expect("the checked violation produced a counterexample");
-    assert_eq!(serde_json::to_value(&document).unwrap(), value["counterexample"]);
+    assert_eq!(
+        serde_json::to_value(&document).unwrap(),
+        value["counterexample"]
+    );
     (value, document)
 }
 
@@ -388,13 +391,17 @@ fn package_bound_contracts_preserve_missing_abstraction_provenance() {
             clause.claim().clone(),
         );
         let fixture = FixtureContext::new();
-        let source = fsl_replay::contract_check::select_contract(
-            &world.package, &claim, &fixture.exec(),
-        ).expect("the source selection fits fixture limits");
+        let source =
+            fsl_replay::contract_check::select_contract(&world.package, &claim, &fixture.exec())
+                .expect("the source selection fits fixture limits");
         with_owner(&world, |owner| {
             let package = fsl_analyze::contract_check::select_package_contract(
-                owner, &claim, fixture.bounds(), fixture.storage(),
-            ).expect("the package selection fits fixture limits");
+                owner,
+                &claim,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("the package selection fits fixture limits");
             if typed && population_bound {
                 assert_eq!(package.as_ref().unwrap(), source.as_ref().unwrap());
                 assert!(source.as_ref().unwrap().bound());
@@ -444,7 +451,10 @@ fn package_contract_selector_refuses_a_real_other_package_claim() {
         let fixture = FixtureContext::new();
         assert!(matches!(
             fsl_analyze::contract_check::select_package_contract(
-                owner, &claim, fixture.bounds(), fixture.storage(),
+                owner,
+                &claim,
+                fixture.bounds(),
+                fixture.storage(),
             ),
             Ok(Err(fsl_replay::contract_check::ContractSelection::NoForm))
         ));
@@ -477,22 +487,30 @@ fn package_replay_recomputes_a_preserved_invariant_instead_of_trusting_a_forged_
             result_with_replay(&world, Some(owner), "Low", |request, honest, ctx| {
                 assert!(
                     matches!(
-                        fsl_replay::contract_check::replay_contract_counterexample(request, honest, ctx),
+                        fsl_replay::contract_check::replay_contract_counterexample(
+                            request, honest, ctx
+                        ),
                         Ok(Some(_))
                     ),
                     "the genuine package violation is a positive replay control"
                 );
                 let copy_value = |value: &filament_exact::Value| {
-                    value.checked_copy(ctx.bounds(), ctx.builder())
+                    value
+                        .checked_copy(ctx.bounds(), ctx.builder())
                         .expect("the admitted fixture value copies within the route bounds")
                 };
-                assert!(honest.undefined.is_none(), "the original invariant is false");
+                assert!(
+                    honest.undefined.is_none(),
+                    "the original invariant is false"
+                );
                 let forged = fsl_replay::contract_check::ContractCounterexample {
                     obligation: honest.obligation,
                     violated: claim.clone(),
                     bound: honest.bound,
-                    executions: honest.executions.iter().map(|execution| {
-                        fsl_replay::contract_check::ContractExecution {
+                    executions: honest
+                        .executions
+                        .iter()
+                        .map(|execution| fsl_replay::contract_check::ContractExecution {
                             operation: execution.operation.clone(),
                             transition: execution.transition.clone(),
                             subject: execution.subject.as_ref().map(|subject| {
@@ -520,17 +538,19 @@ fn package_replay_recomputes_a_preserved_invariant_instead_of_trusting_a_forged_
                             }),
                             context: execution.context.clone(),
                             abstract_arguments: execution.abstract_arguments.as_ref().map(
-                                |(declaration, values)| (
-                                    declaration.clone(),
-                                    values.iter().map(&copy_value).collect(),
-                                ),
+                                |(declaration, values)| {
+                                    (
+                                        declaration.clone(),
+                                        values.iter().map(&copy_value).collect(),
+                                    )
+                                },
                             ),
                             pre_state: execution.pre_state.clone(),
                             arguments: execution.arguments.iter().map(&copy_value).collect(),
                             result: execution.result.as_ref().map(&copy_value),
                             post_state: execution.post_state.clone(),
-                        }
-                    }).collect(),
+                        })
+                        .collect(),
                     undefined: None,
                 };
                 let request = fsl_replay::contract_check::ContractReplayRequest {
@@ -538,8 +558,12 @@ fn package_replay_recomputes_a_preserved_invariant_instead_of_trusting_a_forged_
                         package: request.subject.package,
                         binding: request.subject.binding.clone(),
                         limits: request.subject.limits,
-                        proof_bounds: request.subject.proof_bounds.iter()
-                            .map(FixtureCheckedCopy::fixture_copy).collect(),
+                        proof_bounds: request
+                            .subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
                         reference_budget: request.subject.reference_budget.clone(),
                     },
                     claim: claim.clone(),
@@ -615,17 +639,19 @@ fn authored_requests_authenticate_the_full_selection_before_check_and_received_r
                     clause.claim().clone(),
                 );
                 match owner {
-                    Some(owner) => {
-                        fsl_analyze::contract_check::select_package_contract(
-                            owner, &occurrence, fixture.bounds(), fixture.storage(),
-                        )
-                    }
+                    Some(owner) => fsl_analyze::contract_check::select_package_contract(
+                        owner,
+                        &occurrence,
+                        fixture.bounds(),
+                        fixture.storage(),
+                    ),
                     None => fsl_engine_kernel::contract_selection::select_contract(
                         &world.package,
                         &occurrence,
                         fixture.bounds(),
                         fixture.storage(),
-                    ),
+                    )
+                    .map_err(fsl_eval::simulation::ExpansionFailure::from),
                 }
                 .expect("the original selection fits fixture bounds")
                 .unwrap()
@@ -664,11 +690,9 @@ fn authored_requests_authenticate_the_full_selection_before_check_and_received_r
                 };
                 assert!(
                     matches!(
-                        check_contract::<()>(
-                            request(),
-                            &mut ctx,
-                            |_, _, _, _| panic!("mixed selection is refused before replay")
-                        ),
+                        check_contract::<()>(request(), &mut ctx, |_, _, _, _| panic!(
+                            "mixed selection is refused before replay"
+                        )),
                         Err(ContractRefusal::Admission)
                     ),
                     "the complete authored selection is authenticated before deciding"
@@ -887,7 +911,10 @@ fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentica
     let fixture = FixtureContext::new();
     let foreign_claim = || {
         fsl_engine_kernel::contract_selection::select_contract(
-            &foreign.package, &occurrence, fixture.bounds(), fixture.storage(),
+            &foreign.package,
+            &occurrence,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the foreign selection fits fixture bounds")
         .unwrap()
@@ -948,11 +975,9 @@ fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentica
                 };
                 assert!(
                     matches!(
-                        check_contract::<()>(
-                            request(),
-                            &mut ctx,
-                            |_, _, _, _| panic!("foreign owner never reaches replay")
-                        ),
+                        check_contract::<()>(request(), &mut ctx, |_, _, _, _| panic!(
+                            "foreign owner never reaches replay"
+                        )),
                         Err(ContractRefusal::Admission)
                     ),
                     "source owner identity is checked before a bound refusal"

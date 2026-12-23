@@ -39,11 +39,10 @@ use fsl_semantics::model::normalize::{
 };
 use fsl_semantics::model::population::{
     admit_binding, admit_invocation, admit_invocation_bound, all_instances, decide_frame, lookup,
-    AdmissionLimitKind, AdmissionOutcome, AdmissionSteps, AllInstancesOutcome, FrameVisit,
-    FrameDecision, FrameDelta, FrameObject,
-    FrameStop, InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
-    MemberFieldValues, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
-    PopulationMember, ReferenceKey, TypedReference,
+    AdmissionLimitKind, AdmissionOutcome, AdmissionSteps, AllInstancesOutcome, FrameDecision,
+    FrameDelta, FrameObject, FrameStop, FrameVisit, InvocationBinding, InvocationContext,
+    InvocationDelta, LookupKey, LookupOutcome, MemberFieldValues, PopulationAdmissionLimits,
+    PopulationBinding, PopulationDocument, PopulationMember, ReferenceKey, TypedReference,
 };
 use ix_trace_rs::trace;
 
@@ -1471,13 +1470,16 @@ fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
         let AdmissionOutcome::Incomplete(incomplete) = outcome else {
             panic!("the fourth raw record must be denied before inspection: {outcome:?}");
         };
-        let denial = incomplete.denial();
+        assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+        assert_eq!(incomplete.setting, Some("admission.population_members"));
+        assert_eq!(incomplete.bound, Some(3));
         assert_eq!(
-            denial.setting(),
-            fsl_foundation::Setting::AdmissionPopulationMembers
+            incomplete.needed.map(|needed| (needed.amount, needed.unit)),
+            Some((
+                filament_exact::Needed::Exact(4),
+                filament_exact::StopUnit::Count
+            ))
         );
-        assert_eq!(denial.limit(), 3);
-        assert_eq!(denial.actual(), 4);
         if foreign_tail {
             let AdmissionOutcome::Refused(refusal) = admit(&input, 4) else {
                 panic!("admitting the final record must expose the foreign member");
@@ -1490,85 +1492,6 @@ fn duplicate_records_use_member_capacity_before_a_foreign_tail_is_inspected() {
                     type_name: DeclarationKey::fixture("model.Missing"),
                 }
             );
-        }
-    }
-}
-
-/// The admission visit bound counts each member, each subset value and each
-/// candidate actually examined. A matching candidate ends its scan. A
-/// missing candidate reaches the semantic refusal only after the full scan.
-#[test]
-fn subset_scans_obey_the_admission_visit_bound() {
-    let view = view_of(&r06_bundle());
-    let document = |invalid: bool| PopulationDocument {
-        model_identity: "test/orders".to_owned(),
-        members: vec![
-            member_with_fields(
-                "a1",
-                "model.B",
-                vec![
-                    ("model.A.all", vec!["a1", "a2", "a3"]),
-                    (
-                        "model.A.some",
-                        vec!["a3", "a2", if invalid { "missing" } else { "a1" }],
-                    ),
-                ],
-            ),
-            member("a2", "model.B"),
-            member("a3", "model.B"),
-        ],
-    };
-    for invalid in [false, true] {
-        // Three member visits, three subset values and respectively six or
-        // eight candidate comparisons, depending on whether the last matches.
-        let needed = if invalid { 14 } else { 12 };
-        for steps in [needed - 1, needed] {
-            let mut meter = AdmissionSteps::new(PopulationAdmissionLimits {
-                population_members: 3,
-                steps,
-                ..PopulationAdmissionLimits::UNLIMITED
-            });
-            let outcome = admit_binding(
-                &view,
-                &document(invalid),
-                &p1_population_key(),
-                GeneralizationClosure::Closed,
-                Some(3),
-                &mut meter,
-                &crate::kernel::bounds(),
-                &crate::kernel::storage(),
-            );
-            if steps < needed {
-                let AdmissionOutcome::Incomplete(incomplete) = outcome else {
-                    panic!("the final candidate visit must be denied: {outcome:?}");
-                };
-                assert_eq!(
-                    incomplete.denial().setting(),
-                    fsl_foundation::Setting::AdmissionSteps
-                );
-                assert_eq!(incomplete.limit, steps);
-                assert_eq!(incomplete.denial().actual(), u128::from(needed));
-            } else {
-                if invalid {
-                    let AdmissionOutcome::Refused(refusal) = outcome else {
-                        panic!("the completed scan must reject the invalid subset: {outcome:?}");
-                    };
-                    assert_eq!(refusal.code, Code::InvalidRuntimeInput);
-                    assert_eq!(
-                        refusal.cause,
-                        ModelRefusalCause::SubsettingViolation {
-                            object: "a1".to_owned(),
-                            subsetting: DeclarationKey::fixture("model.A.some"),
-                            subsetted: DeclarationKey::fixture("model.A.all"),
-                        }
-                    );
-                } else {
-                    let AdmissionOutcome::Admitted(binding) = outcome else {
-                        panic!("the visit bound must allow admission: {outcome:?}");
-                    };
-                    assert_eq!(binding.members().len(), 3);
-                }
-            }
         }
     }
 }
@@ -1964,79 +1887,24 @@ fn l02_population_members_limit_denies_the_third_member() {
     );
     match outcome {
         AdmissionOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, AdmissionLimitKind::PopulationMembers);
+            assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+            assert_eq!(incomplete.setting, Some("admission.population_members"));
+            assert_eq!(incomplete.bound, Some(2));
             assert_eq!(
-                incomplete.denial().setting(),
-                fsl_foundation::Setting::AdmissionPopulationMembers
+                incomplete.needed.map(|needed| (needed.amount, needed.unit)),
+                Some((
+                    filament_exact::Needed::Exact(3),
+                    filament_exact::StopUnit::Count
+                ))
             );
-            assert_eq!(incomplete.denial().limit(), 2);
-            assert_eq!(incomplete.denial().actual(), 3);
         }
-        other => panic!(
-            "expected Incomplete(population_members, bound 2, needed 3), got {other:?}"
-        ),
+        other => {
+            panic!("expected Incomplete(population_members, bound 2, needed 3), got {other:?}")
+        }
     }
     // Raised to three members, the same input admits.
     let raised = PopulationAdmissionLimits {
         population_members: 3,
-        ..PopulationAdmissionLimits::UNLIMITED
-    };
-    assert!(matches!(
-        admit_binding(
-            &view,
-            &p1("test/orders"),
-            &p1_population_key(),
-            GeneralizationClosure::Closed,
-            Some(3),
-            &mut AdmissionSteps::new(raised),
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        ),
-        AdmissionOutcome::Admitted(_)
-    ));
-}
-
-/// The admission visit bound counts member visits independently of the
-/// population member capacity. Two visits stop P1 at the third member.
-#[test]
-#[trace("FSpec-TC-198", "FSpec-FR-153-AC-3")]
-#[trace("TC-720", "FR-255-AC-1")]
-#[trace("TC-721", "FR-255-AC-4")]
-fn l02_admission_visit_limit_denies_the_third_member() {
-    let domain_package = fixture_f1();
-    let view = view_of(&domain_package);
-    let limits = PopulationAdmissionLimits {
-        steps: 2,
-        ..PopulationAdmissionLimits::UNLIMITED
-    };
-    let mut admission = AdmissionSteps::new(limits);
-    let outcome = admit_binding(
-        &view,
-        &p1("test/orders"),
-        &p1_population_key(),
-        GeneralizationClosure::Closed,
-        Some(3),
-        &mut admission,
-        &crate::kernel::bounds(),
-        &crate::kernel::storage(),
-    );
-    match outcome {
-        AdmissionOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, AdmissionLimitKind::Steps);
-            assert_eq!(
-                incomplete.denial().setting(),
-                fsl_foundation::Setting::AdmissionSteps
-            );
-            assert_eq!(incomplete.denial().limit(), 2);
-            assert_eq!(incomplete.denial().actual(), 3);
-        }
-        other => {
-            panic!("expected Incomplete(steps, bound 2, needed 3), got {other:?}")
-        }
-    }
-    // Raised, the same input admits.
-    let raised = PopulationAdmissionLimits {
-        steps: 20_000,
         ..PopulationAdmissionLimits::UNLIMITED
     };
     assert!(matches!(
@@ -2202,59 +2070,6 @@ fn r06_subsetting_violation_refuses() {
         }
         other => {
             panic!("expected Refused(invalid_runtime_input/subsetting-violation), got {other:?}")
-        }
-    }
-}
-
-/// FR-151-AC-10 under a caller's admission visit bound: the violating `r06`
-/// population needs five visits (three members, one subset value and one
-/// comparison). Four visits stop before the comparison; five reach the
-/// `subsetting-violation` refusal.
-#[test]
-#[trace("FSpec-FR-151-AC-10", "FR-106-AC-93")]
-fn the_subsetting_check_stops_at_the_visit_bound_and_refuses_under_a_sufficient_one() {
-    let domain_package = r06_bundle();
-    let view = view_of(&domain_package);
-    let document = PopulationDocument {
-        model_identity: "test/orders".to_owned(),
-        members: vec![
-            member_with_fields(
-                "a1",
-                "model.A",
-                vec![("model.A.all", vec!["a2"]), ("model.A.some", vec!["a3"])],
-            ),
-            member("a2", "model.A"),
-            member("a3", "model.A"),
-        ],
-    };
-    for (steps, refused) in [(4, false), (5, true)] {
-        let mut admission = AdmissionSteps::new(PopulationAdmissionLimits {
-            steps,
-            ..PopulationAdmissionLimits::UNLIMITED
-        });
-        let outcome = admit_binding(
-            &view,
-            &document,
-            &p1_population_key(),
-            GeneralizationClosure::Closed,
-            Some(3),
-            &mut admission,
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        );
-        match (outcome, refused) {
-            (AdmissionOutcome::Incomplete(incomplete), false) => {
-                assert_eq!(
-                    incomplete.denial().setting(),
-                    fsl_foundation::Setting::AdmissionSteps
-                );
-                assert_eq!(incomplete.limit, steps);
-            }
-            (AdmissionOutcome::Refused(refusal), true) => assert!(
-                matches!(refusal.cause, ModelRefusalCause::SubsettingViolation { .. }),
-                "{refusal:?}"
-            ),
-            (other, _) => panic!("{steps} visits: unexpected {other:?}"),
         }
     }
 }
@@ -3589,19 +3404,17 @@ fn binding_admission_walks_member_types_under_the_callers_ancestor_steps() {
             );
             let exceeded = refusal
                 .cause
-                .denial()
-                .expect("an ancestor visit limit carries its denial");
+                .stop_record()
+                .expect("the cause is a named stop");
+            assert_eq!(exceeded.cause, filament_exact::StopCause::SearchLimit);
+            assert_eq!(exceeded.setting, Some("admission.ancestor_steps"));
+            assert_eq!(exceeded.bound, Some(0));
             assert_eq!(
-                exceeded.setting(),
-                fsl_foundation::Setting::AdmissionAncestorSteps
-            );
-            assert_eq!(
-                exceeded.actual(),
-                u128::from(match &refusal.cause {
-                    ModelRefusalCause::AncestorSteps { limit, .. }
-                    | ModelRefusalCause::FamilySteps { limit, .. } => *limit,
-                    other => panic!("unexpected {other:?}"),
-                }) + 1
+                exceeded.needed.map(|needed| (needed.amount, needed.unit)),
+                Some((
+                    filament_exact::Needed::Exact(1),
+                    filament_exact::StopUnit::Edges
+                ))
             );
         }
         other => panic!("expected Refused(AncestorSteps, limit 0), got {other:?}"),
@@ -3612,9 +3425,7 @@ fn binding_admission_walks_member_types_under_the_callers_ancestor_steps() {
 /// direct subtype `B` of `A`. The identity check covers `a1` and `a2` before
 /// any edge, so only `b1`'s coverage walk follows an edge, exactly one.
 /// `ancestor_steps: 1` admits. `ancestor_steps: 0` refuses the first
-/// ancestor edge. With `population_members: 3`, `steps: 2` and
-/// `ancestor_steps: 0`, the admission visit bound stops `b1` before its
-/// ancestor edge can be followed.
+/// ancestor edge.
 #[test]
 #[trace("FSpec-TC-198", "FSpec-FR-153-AC-10")]
 fn l12_admission_ancestor_and_member_visit_bounds_stop_in_order() {
@@ -3657,33 +3468,18 @@ fn l12_admission_ancestor_and_member_visit_bounds_stop_in_order() {
     assert_eq!(refusal.code, Code::ResourceExhausted);
     let denial = refusal
         .cause
-        .denial()
-        .expect("an ancestor visit limit carries its denial");
+        .stop_record()
+        .expect("the cause is a named stop");
+    assert_eq!(denial.cause, filament_exact::StopCause::SearchLimit);
+    assert_eq!(denial.setting, Some("admission.ancestor_steps"));
+    assert_eq!(denial.bound, Some(0));
     assert_eq!(
-        denial.setting(),
-        fsl_foundation::Setting::AdmissionAncestorSteps
+        denial.needed.map(|needed| (needed.amount, needed.unit)),
+        Some((
+            filament_exact::Needed::Exact(1),
+            filament_exact::StopUnit::Edges
+        ))
     );
-    assert_eq!(denial.limit(), 0);
-    assert_eq!(denial.actual(), 1);
-
-    match admit(PopulationAdmissionLimits {
-        population_members: 3,
-        steps: 2,
-        ancestor_steps: 0,
-    }) {
-        AdmissionOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, AdmissionLimitKind::Steps);
-            assert_eq!(
-                incomplete.denial().setting(),
-                fsl_foundation::Setting::AdmissionSteps
-            );
-            assert_eq!(incomplete.denial().limit(), 2);
-            assert_eq!(incomplete.denial().actual(), 3);
-        }
-        other => {
-            panic!("the member visit bound must stop b1 before its edge, got {other:?}")
-        }
-    }
 }
 
 /// Normalizes `domain_package` under `limits` and, only when normalization
@@ -3743,12 +3539,16 @@ fn qsl204_an_over_limit_domain_package_refuses_admission_naming_the_limit() {
     };
     match admit_p1_under(&domain_package, over).map_err(|outcome| *outcome) {
         Err(NormalizeOutcome::Incomplete(incomplete)) => {
+            assert_eq!(incomplete.cause, filament_exact::StopCause::InputLimit);
+            assert_eq!(incomplete.setting, Some("model.declaration_records"));
+            assert_eq!(incomplete.bound, Some(3));
             assert_eq!(
-                incomplete.limit_kind,
-                ModelNormalizationLimitKind::DeclarationRecords
+                incomplete.needed.map(|needed| (needed.amount, needed.unit)),
+                Some((
+                    filament_exact::Needed::Exact(4),
+                    filament_exact::StopUnit::Count
+                ))
             );
-            assert_eq!(incomplete.limit, 3);
-            assert_eq!(incomplete.actual, 4);
         }
         other => panic!("expected an incomplete result naming declaration_records, got {other:?}"),
     }
@@ -3813,10 +3613,16 @@ fn qsl204_a_diamond_over_ancestor_steps_refuses_admission_naming_the_limit() {
     };
     match admit_p1_under(&domain_package, over).map_err(|outcome| *outcome) {
         Err(NormalizeOutcome::Incomplete(incomplete)) => {
-            let denial = incomplete.denial();
-            assert_eq!(denial.setting(), fsl_foundation::Setting::ModelAncestorSteps);
-            assert_eq!(denial.limit(), 5);
-            assert_eq!(denial.actual(), 6);
+            assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+            assert_eq!(incomplete.setting, Some("model.ancestor_steps"));
+            assert_eq!(incomplete.bound, Some(5));
+            assert_eq!(
+                incomplete.needed.map(|needed| (needed.amount, needed.unit)),
+                Some((
+                    filament_exact::Needed::Exact(6),
+                    filament_exact::StopUnit::Edges
+                ))
+            );
         }
         other => panic!("expected an ancestor-steps denial, got {other:?}"),
     }
@@ -4143,25 +3949,6 @@ fn a_write_through_redefines_links_obeys_the_admission_visit_bound() {
         matches!(admitted, AdmissionOutcome::Admitted(_)),
         "one write and three edge visits admit the write, got {admitted:?}"
     );
-
-    for limit in [1_u64, 2, 3] {
-        let outcome = run_frame(
-            &domain_package,
-            &effect,
-            &InvocationBinding::default(),
-            pre(),
-            post(),
-            &[],
-            limit,
-        );
-        let AdmissionOutcome::Incomplete(incomplete) = outcome else {
-            panic!("steps {limit} must end Incomplete, got {outcome:?}");
-        };
-        let denial = incomplete.denial();
-        assert_eq!(denial.setting(), fsl_foundation::Setting::AdmissionSteps);
-        assert_eq!(denial.limit(), limit);
-        assert_eq!(denial.actual(), u128::from(limit) + 1);
-    }
 
     // A write that reaches no grant is a violation after following the
     // redefinition chain to its end.

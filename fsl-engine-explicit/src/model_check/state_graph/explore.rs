@@ -42,7 +42,7 @@ use fsl_eval::simulation::model::{
     guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ConstraintValue, ExpansionStop, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
+    ConstraintValue, ExpansionFailure, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
     TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
@@ -73,6 +73,7 @@ use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
 use crate::model_check::FingerprintOptions;
 use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Setting;
 use fsl_replay_base::model_check::fingerprint::fingerprint;
 use fsl_replay_base::model_check::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
@@ -108,7 +109,7 @@ fn por_c3_freshness_preflight<'a>(
 /// Why keying one initial state failed.
 enum Keying {
     /// Canonicalising it stopped.
-    Stop(ExpansionStop),
+    Stop(ExpansionFailure),
     /// Its key has no encoding.
     Refused(ModelCheckRefusal),
 }
@@ -301,13 +302,11 @@ impl RetainedModelState {
         system: &ModelSystem<'_>,
         state: ModelSimState,
         ctx: &EvalContext<'_>,
-    ) -> Result<Self, ExpansionStop> {
-        Ok(
-            match TransitionSystem::packed_state(system, &state, ctx)? {
-                Some(packed) => Self::Packed(packed),
-                None => Self::Original(Box::new(state)),
-            },
-        )
+    ) -> Result<Self, ExpansionFailure> {
+        Ok(match TransitionSystem::packed_state(system, &state, ctx)? {
+            Some(packed) => Self::Packed(packed),
+            None => Self::Original(Box::new(state)),
+        })
     }
 
     #[implements("FR-101-AC-21")]
@@ -315,19 +314,14 @@ impl RetainedModelState {
         self,
         system: &ModelSystem<'_>,
         ctx: &EvalContext<'_>,
-    ) -> Result<ModelSimState, ExpansionStop> {
+    ) -> Result<ModelSimState, ExpansionFailure> {
         match self {
             Self::Packed(payload) => TransitionSystem::restore_packed_state(system, &payload, ctx)
                 .unwrap_or_else(|| {
-                    Err(ExpansionStop {
-                        allocation_requested: None,
-                        cause: CatalogCode::new(
-                            "runtime_invariant",
-                            "established-invariant-broken",
-                        ),
-                        limit: None,
-                        kernel: None,
-                    })
+                    Err(ExpansionFailure::fault(CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    )))
                 }),
             Self::Original(state) => Ok(*state),
         }
@@ -418,10 +412,11 @@ impl StateReplay {
 
 /// The refusal of a replay step that stopped: a kernel stop is carried
 /// unchanged, any other stop breaks the replay's `invariant`.
-fn replay_refusal(stop: ExpansionStop, invariant: &'static str) -> ModelCheckRefusal {
-    match stop.into_kernel_stop() {
-        Ok(stop) => stopped_refusal(stop),
-        Err(_) => fault(invariant),
+fn replay_refusal(stop: ExpansionFailure, invariant: &'static str) -> ModelCheckRefusal {
+    if stop.stop_record().is_some() || stop.allocation_requested().is_some() {
+        ModelCheckRefusal::StateUnobservable(stop)
+    } else {
+        fault(invariant)
     }
 }
 
@@ -612,14 +607,7 @@ impl Exploration<'_, '_, '_> {
                         }
                     };
                     let node = walk
-                        .insert(
-                            retained,
-                            key.clone(),
-                            digest.clone(),
-                            0,
-                            None,
-                            index,
-                        )
+                        .insert(retained, key.clone(), digest.clone(), 0, None, index)
                         .map_err(ModelCheckRefusal::SpillStorage)?;
                     known
                         .insert(
@@ -733,7 +721,7 @@ impl Exploration<'_, '_, '_> {
                 Ok(ConstraintValue::Undefined { cause, .. }) => {
                     let locus = match self.system.state_clause_locus(name, ctx) {
                         Ok(locus) => locus,
-                        Err(stop) => return kernel_halt(stop, ctx).map(Err),
+                        Err(stop) => return Ok(Err(Halt::Stopped(stop))),
                     };
                     walk.graph
                         .open
@@ -752,10 +740,9 @@ impl Exploration<'_, '_, '_> {
                     return Ok(Ok(()));
                 }
                 Ok(ConstraintValue::FamilyIncomplete(cause)) => {
-                    return Ok(Err(Halt {
-                        cause: IncompleteCause::FamilySemanticIncomplete(cause),
-                        limit: None,
-                    }));
+                    return Ok(Err(Halt::Incomplete(
+                        IncompleteCause::FamilySemanticIncomplete(cause),
+                    )));
                 }
                 Err(stop) => return expansion_stop(stop, self.budgets, ctx).map(Err),
             }
@@ -783,7 +770,7 @@ impl Exploration<'_, '_, '_> {
         if let Some(contract) = &undefined {
             let locus = match self.system.state_clause_locus(&contract.clause, ctx) {
                 Ok(locus) => locus,
-                Err(stop) => return kernel_halt(stop, ctx).map(Err),
+                Err(stop) => return Ok(Err(Halt::Stopped(stop))),
             };
             walk.subject_undefined(
                 at,
@@ -1043,15 +1030,15 @@ impl Exploration<'_, '_, '_> {
                     ModelCheckLimit::AnalysisRetainedBytes,
                     limit.configured_bound(),
                 )),
-                Err(BudgetStop::Cancelled(source)) => Some(Halt {
-                    cause: IncompleteCause::Cancelled { source },
-                    limit: None,
-                }),
+                Err(BudgetStop::Cancelled(source)) => {
+                    Some(Halt::Incomplete(IncompleteCause::Stopped {
+                        stop: Box::new(StopRecord::interruption(source)),
+                    }))
+                }
                 Err(BudgetStop::Kernel(stop)) => Some(kernel_halt(stop, ctx)?),
-                Err(BudgetStop::NotHeld(_)) => Some(Halt {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: None,
-                }),
+                Err(BudgetStop::NotHeld(_)) => {
+                    Some(Halt::Incomplete(IncompleteCause::ResourceExhausted))
+                }
             },
         )
     }
@@ -1189,12 +1176,21 @@ impl Exploration<'_, '_, '_> {
                 stats,
             },
             None => match &graph.end {
-                RunEnd::StoppedShared { cause, limit } => ModelCheckOutcome::StoppedShared {
-                    cause: std::sync::Arc::clone(cause),
-                    limit: *limit,
+                RunEnd::StoppedShared { stop } => ModelCheckOutcome::StoppedShared {
+                    stop: std::sync::Arc::clone(stop),
                     stats,
                 },
-                RunEnd::Stopped { .. } => {
+                RunEnd::Incomplete(cause) => ModelCheckOutcome::Incomplete {
+                    cause: super::copy_incomplete(cause)
+                        .ok_or_else(|| fault("unshared-family-incomplete-is-not-settled"))?,
+                    stats,
+                },
+                RunEnd::IncompleteShared { cause } => ModelCheckOutcome::Incomplete {
+                    cause: super::copy_incomplete(cause.as_ref().as_ref())
+                        .ok_or_else(|| fault("shared-family-incomplete-is-not-settled"))?,
+                    stats,
+                },
+                RunEnd::Stopped(_) => {
                     return Err(fault(
                         "state-graph-stop-is-retained-before-deadlock-settlement",
                     ))

@@ -191,10 +191,8 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
         assert_verdict(
             &((check(&world, &forged, limits))
                 .expect("the original certificate check returns a verdict")),
-            &(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
-                limit,
-                value: 1,
-                required: None,
+            &(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(limit.stop_record(1, None)),
             })),
         );
     }
@@ -415,15 +413,10 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         .expect("an edge out of the initial node")
         .to;
     let root = crate::route::TestRoot::new();
-    shrunk.nodes[send].zone = crate::timed_zone_checker::stored_of(
-        &fixture_zone_result(
-            Zone::zero(
-                shrunk.nodes[send].zone.dim(),
-                &root.exec(),
-            ),
-            "the zero zone fits",
-        ),
-    );
+    shrunk.nodes[send].zone = crate::timed_zone_checker::stored_of(&fixture_zone_result(
+        Zone::zero(shrunk.nodes[send].zone.dim(), &root.exec()),
+        "the zero zone fits",
+    ));
     assert_verdict(
         &(verdict(&world, &shrunk)),
         &(rejected(
@@ -553,10 +546,8 @@ fn identity_and_budgets_are_checked_first() {
         assert_verdict(
             &((check(&world, &certificate, limits))
                 .expect("the original certificate check returns a verdict")),
-            &(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
-                limit,
-                value: 1,
-                required: None,
+            &(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(limit.stop_record(1, None)),
             })),
         );
     }
@@ -705,7 +696,7 @@ fn zone_loci_are_written_in_their_fr331_forms() {
             fsl_replay_base::test_support::fixture_bounds(),
             fsl_replay_base::test_support::fixture_storage(),
         )
-            .expect("the actual fixture request admits its original locus");
+        .expect("the actual fixture request admits its original locus");
         let mut cause = written_cause(
             TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at: locus }),
             &mut output_admission,
@@ -969,10 +960,7 @@ fn a_deadlock_is_not_hidden_by_coverage() {
     for listed in &mut certificate.nodes {
         crate::timed_zone_checker::edit_zone(&mut listed.zone, |zone| {
             let root = crate::route::TestRoot::new();
-            fixture_zone_result(
-                zone.constrain(1, 0, &scale, false, &root.exec()),
-                "a clock",
-            );
+            fixture_zone_result(zone.constrain(1, 0, &scale, false, &root.exec()), "a clock");
         });
     }
     assert!(matches!(
@@ -1261,10 +1249,8 @@ fn a_cycle_that_leaves_a_clock_unreset_is_accepted() {
                 },
             ))
             .expect("the original certificate check returns a verdict")),
-            &(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::CertificateMaxEdges,
-                value: listed,
-                required: None,
+            &(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(ModelCheckLimit::CertificateMaxEdges.stop_record(listed, None)),
             })),
         );
     }

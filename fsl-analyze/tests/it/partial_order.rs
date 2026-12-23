@@ -23,13 +23,13 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
-    ExpansionStop, ExplorationLimits, Location, SymmetryClass, SymmetryGroup, TransitionSystem,
+    ExpansionFailure, ExplorationLimits, Location, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_replay::{
     settle_model_check, AppliedReduction, Certification, CounterexampleKind, IncompleteCause,
     InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceObservation, ProofBasis, ProofCertificate, Proviso, ReachedLimit, ReductionCause,
-    ResultLabel, SettlementBasis, TerminalValue,
+    ModelTraceObservation, ProofBasis, ProofCertificate, Proviso, ReductionCause, ResultLabel,
+    SettlementBasis, TerminalValue,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureCheckedCopy};
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
@@ -92,7 +92,7 @@ impl<'r, 'a> Ample<ModelSystem<'a>> for ModelAmple<'_, 'r, 'a> {
         _findings: &[ModelFinding],
         successors: &[(&ModelTransition, bool)],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Choice<ModelTransition>, ExpansionStop> {
+    ) -> Result<Choice<ModelTransition>, ExpansionFailure> {
         let mut enabled: Vec<ModelTransition> = successors
             .iter()
             .map(|(transition, _)| (*transition).clone())
@@ -1377,24 +1377,17 @@ fn a_partial_order_run_a_limit_stops_settles_as_incomplete() {
     };
     let outcome = run_reaches_two(&world, reduced(), None, limits);
     assert!(matches!(
-        outcome,
-        ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: 3
-            }),
-            ..
-        }
+        &outcome,
+        ModelCheckOutcome::Stopped { stop, .. }
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(3)
     ));
     let record = settle(&world, outcome);
     assert!(matches!(
         record.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 3,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(3)
     ));
     assert_eq!(
         ModelCheckLimit::MaxStates.setting(),

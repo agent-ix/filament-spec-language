@@ -4,11 +4,11 @@
 //! executed, keep the verdict and report `HoldsReduced`; a "yes" selection on
 //! an ineligible form settles V-8 before any expansion.
 
+use crate::route::TestRoot;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::ModelCheckRefusal;
-use crate::route::TestRoot;
 use fsl_eval::context::EvalContext;
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
@@ -115,26 +115,14 @@ fn a_one_byte_retention_allowance_stops_a_hyper_search_before_its_first_state() 
     };
     let (stopped, retained): (HyperOutcome, Budget) = run(1);
     assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), Some(0));
-    let HyperOutcome::Stopped {
-        cause,
-        limit,
-        stats,
-        ..
-    } = &stopped
-    else {
+    let HyperOutcome::Stopped { stop, stats } = &stopped else {
         panic!("expected a stop, got {stopped:?}");
     };
-    assert!(matches!(
-        cause,
-        fsl_replay::IncompleteCause::ResourceExhausted
-    ));
     assert_eq!(
-        *limit,
-        Some(fsl_replay::ReachedLimit {
-            limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
-            value: 1,
-        })
+        stop.setting,
+        Some(fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.setting())
     );
+    assert_eq!(stop.bound, Some(1));
     assert_eq!(stats.product_states, 0);
     assert_eq!(
         fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.setting(),
@@ -180,8 +168,9 @@ fn a_key_symmetry_keeps_the_verdict_with_fewer_states() {
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled = fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner, &mut exec)
-        .expect("FR-174's key-symmetry row needs no core certificate");
+    let settled =
+        fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner, &mut exec)
+            .expect("FR-174's key-symmetry row needs no core certificate");
     let fsl_replay::TerminalValue::Proved {
         basis: fsl_replay::ProofBasis::Reduced { reductions },
         certification,
@@ -232,9 +221,15 @@ fn a_state_constraint_reduces_and_holds_reduced() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter()
-                        .map(fsl_replay_base::test_support::FixtureCheckedCopy::fixture_copy).collect())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(fsl_replay_base::test_support::FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: secure
@@ -257,8 +252,9 @@ fn a_state_constraint_reduces_and_holds_reduced() {
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner, &mut exec)
-        .expect("a constraint with no cut has a closed copy-swap certificate");
+    let settled =
+        fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner, &mut exec)
+            .expect("a constraint with no cut has a closed copy-swap certificate");
     assert!(matches!(
         settled.value(),
         fsl_replay::TerminalValue::Proved {
@@ -418,8 +414,9 @@ fn a_finite_diagonal_stabiliser_stores_the_actual_closed_tuple_orbits() {
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled = fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner, &mut exec)
-        .expect("the selected key symmetry keeps its uncertified settlement");
+    let settled =
+        fsl_replay::settle_hyper_check(reduced, &settlement_request, &mut output_owner, &mut exec)
+            .expect("the selected key symmetry keeps its uncertified settlement");
     assert!(matches!(
         settled.value(),
         fsl_replay::TerminalValue::Proved {
@@ -469,8 +466,9 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled = fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner, &mut exec)
-        .expect("finite closure settles uncertified without a checker certificate");
+    let settled =
+        fsl_replay::settle_hyper_check(low, &settlement_request, &mut output_owner, &mut exec)
+            .expect("finite closure settles uncertified without a checker certificate");
     assert!(matches!(
         settled.value(),
         fsl_replay::TerminalValue::Proved {
@@ -503,8 +501,9 @@ fn a_finite_constraint_keeps_genuine_boundaries_out_of_its_proof() {
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled = fsl_replay::settle_hyper_check(cut, &settlement_request, &mut output_owner, &mut exec)
-        .expect("the finite boundary retains the existing V-6 settlement");
+    let settled =
+        fsl_replay::settle_hyper_check(cut, &settlement_request, &mut output_owner, &mut exec)
+            .expect("the finite boundary retains the existing V-6 settlement");
     assert!(matches!(
         settled.value(),
         fsl_replay::TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::ConstraintReached {
@@ -680,15 +679,12 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
     .expect("the caller's zero allowance is a typed stop");
     assert!(
         matches!(
-            result,
+            &result,
             HyperOutcome::Stopped {
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value: 0
-                }),
+                stop,
                 ..
             }
-        ),
+        if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(0)),
         "{result:?}"
     );
     assert_eq!(result.stats().product_edges, 0);
@@ -743,12 +739,7 @@ fn a_finite_first_closed_refutation_precedes_later_sibling_budget_work() {
     let run = |bound| {
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_transitions = bound;
-        finite_with_limits(
-            &world,
-            Reductions::default(),
-            limits,
-            &Cancel::new(),
-        )
+        finite_with_limits(&world, Reductions::default(), limits, &Cancel::new())
     };
     let ample = refuted(run(100));
     assert_eq!(ample.kind, fsl_replay::HyperCounterexampleKind::Closed);
@@ -778,15 +769,11 @@ fn a_finite_first_closed_refutation_precedes_later_sibling_budget_work() {
     let short = run(1);
     assert!(
         matches!(
-            short,
+            &short,
             HyperOutcome::Stopped {
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value: 1
-                }),
+                stop,
                 ..
-            }
-        ),
+            } if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1)),
         "the first tuple holds and a second move is still required: {short:?}"
     );
     assert_eq!(short.stats().product_edges, 1);
@@ -830,13 +817,9 @@ fn a_finite_selected_closed_refutation_precedes_later_orbit_budget_work() {
     assert!(
         matches!(
             short,
-            HyperOutcome::Stopped {
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value: 1
-                }),
-                ..
-            }
+            HyperOutcome::Stopped { ref stop, .. }
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting())
+                    && stop.bound == Some(1)
         ),
         "{short:?}"
     );
@@ -931,13 +914,8 @@ fn a_finite_matched_cut_prevents_a_real_descendant_expansion_failure() {
     assert!(
         matches!(
             control,
-            HyperOutcome::Stopped {
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxCandidates,
-                    value: 3
-                }),
-                ..
-            }
+            HyperOutcome::Stopped { ref stop, .. }
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxCandidates.setting()) && stop.bound == Some(3)
         ),
         "the excluded descendant genuinely exhausts three candidates: {control:?}"
     );
@@ -985,7 +963,9 @@ fn a_finite_cut_excludes_completions_before_the_stored_state_allowance() {
         systems[0],
         3,
         100,
-        &std::collections::BTreeSet::new(), &mut TestRoot::new().exec())
+        &std::collections::BTreeSet::new(),
+        &mut TestRoot::new().exec(),
+    )
     .expect("the unconstrained control has all of its completions");
     assert_eq!(component.len(), 8);
     let mut limits = ModelCheckLimits::default();
@@ -1033,12 +1013,7 @@ fn a_finite_nonzero_transition_allowance_has_the_same_joint_move_units_under_red
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = 16;
         limits.limits.max_transitions = 16;
-        let exact = finite_with_limits(
-            &world,
-            selection(),
-            limits,
-            &Cancel::new(),
-        );
+        let exact = finite_with_limits(&world, selection(), limits, &Cancel::new());
         if reduced {
             assert!(
                 matches!(exact, HyperOutcome::HoldsReduced { .. }),
@@ -1058,22 +1033,12 @@ fn a_finite_nonzero_transition_allowance_has_the_same_joint_move_units_under_red
             "actual joint moves, reduced={reduced}"
         );
         limits.limits.max_transitions = 15;
-        let short = finite_with_limits(
-            &world,
-            selection(),
-            limits,
-            &Cancel::new(),
-        );
+        let short = finite_with_limits(&world, selection(), limits, &Cancel::new());
         assert!(
             matches!(
-                short,
-                HyperOutcome::Stopped {
-                    limit: Some(fsl_replay::ReachedLimit {
-                        limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                        value: 15
-                    }),
-                    ..
-                }
+                    short,
+                    HyperOutcome::Stopped { ref stop, .. }
+                    if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(15)
             ),
             "one fewer actual joint move stops: {short:?}"
         );
@@ -1154,13 +1119,8 @@ fn a_finite_joint_walk_retains_inflight_cancellation_as_a_typed_stop() {
     assert!(
         matches!(
             result,
-            HyperOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::Cancelled {
-                    source: CancelCause::Deadline
-                },
-                limit: None,
-                ..
-            }
+            HyperOutcome::Stopped { ref stop, .. }
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ),
         "cancellation is not a work or product limit: {result:?}"
     );

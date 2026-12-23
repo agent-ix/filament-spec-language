@@ -63,11 +63,8 @@ pub(crate) fn positions(
 ) -> Vec<(i64, i64)> {
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let system = ModelSystem::new(
-        world.subject().simulation,
-        &mut exec,
-    )
-    .expect("the subject admits");
+    let system =
+        ModelSystem::new(world.subject().simulation, &mut exec).expect("the subject admits");
     let trace = &counterexample.traces[trace];
     let mut state = system
         .try_initial(&mut exec)
@@ -142,9 +139,9 @@ impl StepMatch for Exhausted {
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Err(fsl_eval::hyper::MatchIncomplete {
             conjunct: 0,
-            stop: filament_exact::Stop::Cancelled {
-                cause: filament_exact::CancelCause::Requested,
-            },
+            stop: fsl_foundation::stop_record::StopRecord::interruption(
+                filament_exact::CancelCause::Requested,
+            ),
         })
     }
 

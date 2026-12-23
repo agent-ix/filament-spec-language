@@ -122,7 +122,10 @@ fn witness(
     ProtocolWitnessWire::of(record, &limits).map_err(|error| match error {
         // The route's stop is carried, never read as a missing spelling.
         CauseCodecError::Stopped(stop) | CauseCodecError::ProofBasisIdentityCopy(stop) => {
-            CounterexampleWireError::Stopped(stop)
+            match ctx.portable_stop(stop, None) {
+                Ok(record) => CounterexampleWireError::Stopped(*record),
+                Err(not_a_stop) => CounterexampleWireError::KernelFailure(not_a_stop),
+            }
         }
         _ => CounterexampleWireError::Unspelled("protocol separating witness"),
     })

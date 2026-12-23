@@ -6,14 +6,13 @@
 //!
 //! A declaration selects a domain package by its identity alone.
 
-use fsl_foundation::diagnostic::BudgetDenial;
 use fsl_foundation::selection::ModelSelection;
 use std::collections::{BTreeMap, HashMap};
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodePathSegment, ExactTypeProjectionBoundedError, SelectedExactDeclarationForm,
-    SelectedExactDeclarationRow, SelectedExactFieldRow, SelectedExactIdentities,
-    SelectedExactIdentity,
+    CheckedNodeId, CheckedNodePathSegment, ExactTypeProjectionBoundedError,
+    SelectedExactDeclarationForm, SelectedExactDeclarationRow, SelectedExactFieldRow,
+    SelectedExactIdentities, SelectedExactIdentity,
 };
 use filament_exact::{Bounds, MemberId, MemberOwner, Stop, StorageBudget, UnitId};
 use filament_semantic_value::catalog::CatalogCode;
@@ -21,8 +20,8 @@ use fsl_foundation::{Code, Span};
 
 use super::{admit_located, read_domain_package, ModelPackageInput};
 use crate::model::accounting::{
-    StepVisit, ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
-    NormalizationSteps, NormalizationVisitFailure,
+    ModelNormalizationLimits, NormalizationStage, NormalizationSteps, NormalizationVisitFailure,
+    StepVisit,
 };
 use crate::model::domain_package::{
     DomainPackage, DomainPackageRecord, ParsedOperationClause, ParsedTypeInvariant,
@@ -335,18 +334,20 @@ impl SelectedModels {
         clause_id: &str,
         expression: Expression,
     ) -> Option<Self> {
-        let entry = self.entries.iter_mut().find(|entry| {
-            entry.view.domain_package().model_selection.identity == owner.package
-        })?;
-        let clauses = entry
-            .view
-            .domain_package()
-            .records
-            .iter()
-            .filter_map(|record| match record {
-                DomainPackageRecord::Clause(clause) if &clause.owner == owner => Some(clause),
-                _ => None,
-            });
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.view.domain_package().model_selection.identity == owner.package)?;
+        let clauses =
+            entry
+                .view
+                .domain_package()
+                .records
+                .iter()
+                .filter_map(|record| match record {
+                    DomainPackageRecord::Clause(clause) if &clause.owner == owner => Some(clause),
+                    _ => None,
+                });
         let (position, clause) = clauses.enumerate().find(|(_, clause)| {
             crate::model::intake::member_identity_name(&owner.node, &clause.key.node)
                 == Some(clause_id)
@@ -515,7 +516,10 @@ impl SelectedModel {
                 *next += 1;
                 position
             };
-            if !matches!(roles.role(&clause.key), Some(ClauseRole::Invariant | ClauseRole::Guard)) {
+            if !matches!(
+                roles.role(&clause.key),
+                Some(ClauseRole::Invariant | ClauseRole::Guard)
+            ) {
                 continue;
             }
             let expression = parse(&clause.text).map_err(|cause| TypeInvariantFailure {
@@ -561,10 +565,7 @@ impl SelectedModel {
                 (OperationClauseKind::Requires, "pre", &operation.requires),
                 (OperationClauseKind::Ensures, "post", &operation.ensures),
             ] {
-                for clause in clauses
-                    .iter()
-                    .filter(|clause| clause.is_filament())
-                {
+                for clause in clauses.iter().filter(|clause| clause.is_filament()) {
                     let form = parse(&clause.text).map_err(|cause| OperationClauseFailure {
                         operation: operation.key.clone(),
                         member: MemberPath::new(MemberRoot::Operation)
@@ -598,7 +599,7 @@ pub enum UnitIntakeCause {
     /// every refusal the refusing step reports.
     Refused(Refusals),
     /// Normalization reached a `ModelNormalizationLimitsV1` ceiling.
-    Limit(NormalizationStepLimit),
+    Limit(fsl_foundation::stop_record::StopRecord),
     /// The caller's bounds or storage owner stopped intake: cancellation,
     /// a value limit or the storage bound. Never a property of the package.
     Stopped(Stop),
@@ -614,7 +615,7 @@ impl UnitIntakeCause {
     pub fn catalog_code(&self) -> Option<CatalogCode> {
         match self {
             Self::Refused(refusals) => Some(refusals[0].catalog_code()),
-            Self::Limit(incomplete) => Some(incomplete.denial().catalog_code()),
+            Self::Limit(_) => Some(CatalogCode::new("stage_limit_exceeded", "search-limit")),
             Self::Invariant | Self::Stopped(_) => None,
         }
     }
@@ -643,10 +644,10 @@ impl UnitIntakeCause {
     /// The caller-budget denial of a reached ceiling (FR-255 Behavior 1):
     /// a denied normalization charge, a walk ceiling or intake's byte limit.
     /// `None` for a cause that is no ceiling.
-    pub fn denial(&self) -> Option<BudgetDenial> {
+    pub fn stop_record(&self) -> Option<fsl_foundation::stop_record::StopRecord> {
         match self {
-            Self::Refused(refusals) => refusals[0].cause.denial(),
-            Self::Limit(incomplete) => Some(incomplete.denial()),
+            Self::Refused(refusals) => refusals[0].cause.stop_record(),
+            Self::Limit(incomplete) => Some(incomplete.clone()),
             Self::Invariant | Self::Stopped(_) => None,
         }
     }
@@ -718,7 +719,7 @@ impl SelectedExactRows {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum SelectedExactRowsError {
-    Limit(NormalizationStepLimit),
+    Limit(fsl_foundation::stop_record::StopRecord),
     Stopped(Stop),
     Invariant,
 }
@@ -763,16 +764,18 @@ fn normalize_with_exact_rows(
         }
         NormalizeOutcome::Stopped(stop) => return Err(UnitIntakeCause::Stopped(stop)),
     };
-    let systems = crate::model::systems::classify(package, meter)
-        .map_err(UnitIntakeCause::from)?;
+    let systems = crate::model::systems::classify(package, meter).map_err(UnitIntakeCause::from)?;
     if let Ok(refusals) = Refusals::try_from(systems.refusals) {
         return Err(UnitIntakeCause::Refused(refusals));
     }
-    let rows = selected_exact_rows(package, &view, meter, bounds, storage).map_err(|error| match error {
-        SelectedExactRowsError::Limit(incomplete) => UnitIntakeCause::Limit(incomplete),
-        SelectedExactRowsError::Stopped(stop) => UnitIntakeCause::Stopped(stop),
-        SelectedExactRowsError::Invariant => UnitIntakeCause::Invariant,
-    })?;
+    let rows =
+        selected_exact_rows(package, &view, meter, bounds, storage).map_err(
+            |error| match error {
+                SelectedExactRowsError::Limit(incomplete) => UnitIntakeCause::Limit(incomplete),
+                SelectedExactRowsError::Stopped(stop) => UnitIntakeCause::Stopped(stop),
+                SelectedExactRowsError::Invariant => UnitIntakeCause::Invariant,
+            },
+        )?;
     Ok((view, rows))
 }
 
@@ -986,7 +989,9 @@ fn selected_exact_rows(
 /// kernel stop is the caller's and is kept.
 fn key_failure(stop: Stop) -> SelectedExactRowsError {
     match stop {
-        Stop::Semantic(filament_exact::SemanticStop::NodeKey(_)) => SelectedExactRowsError::Invariant,
+        Stop::Semantic(filament_exact::SemanticStop::NodeKey(_)) => {
+            SelectedExactRowsError::Invariant
+        }
         other => SelectedExactRowsError::Stopped(other),
     }
 }
@@ -1060,8 +1065,9 @@ pub fn admit_unit(
                     .map_or(UnitIntakeCause::Invariant, UnitIntakeCause::Refused);
                 refuse(selection, cause)
             })?;
-        let (view, normalized_rows) = normalize_with_exact_rows(&package, &mut meter, bounds, storage)
-            .map_err(|cause| refuse(selection, cause))?;
+        let (view, normalized_rows) =
+            normalize_with_exact_rows(&package, &mut meter, bounds, storage)
+                .map_err(|cause| refuse(selection, cause))?;
         rows.extend(normalized_rows);
         if let Some(version) = document
             .tree()
@@ -1309,7 +1315,12 @@ mod selected_exact_identity_tests {
         bounds.cancel().cancel(cause);
         assert_eq!(
             check_field_redefinition(
-                view.model_index(), &field, &field, &mut steps, &bounds, &storage,
+                view.model_index(),
+                &field,
+                &field,
+                &mut steps,
+                &bounds,
+                &storage,
             ),
             ConformanceCheckOutcome::Stopped(Stop::Cancelled { cause })
         );
@@ -1326,16 +1337,23 @@ mod selected_exact_identity_tests {
         let (bounds, storage) = context();
         use crate::model::accounting::NormalizationLimitKind;
         let valid = systems_port_package(true);
-        let (view, provenance) =
-            normalize_model_with_provenance(&valid, ModelNormalizationLimits::UNLIMITED, &bounds, &storage)
-                .expect("valid systems mapping admits for retained snapshot use");
+        let (view, provenance) = normalize_model_with_provenance(
+            &valid,
+            ModelNormalizationLimits::UNLIMITED,
+            &bounds,
+            &storage,
+        )
+        .expect("valid systems mapping admits for retained snapshot use");
         assert_eq!(view.model_selection(), &valid.model_selection);
         assert!(!provenance.rows.declarations.is_empty());
 
         let invalid = systems_port_package(false);
-        let Err(UnitIntakeCause::Refused(refusals)) =
-            normalize_model_with_provenance(&invalid, ModelNormalizationLimits::UNLIMITED, &bounds, &storage)
-        else {
+        let Err(UnitIntakeCause::Refused(refusals)) = normalize_model_with_provenance(
+            &invalid,
+            ModelNormalizationLimits::UNLIMITED,
+            &bounds,
+            &storage,
+        ) else {
             panic!("an Object is no Port interface");
         };
         assert_eq!(refusals.len(), 1);
@@ -1360,14 +1378,18 @@ mod selected_exact_identity_tests {
         short
             .visit(StepVisit::new(NormalizationStage::NormalizeDeclaration).steps(prefix))
             .expect("original caller prefix");
-        let Err(UnitIntakeCause::Limit(denial)) = normalize_with_exact_rows(&valid, &mut short, &bounds, &storage)
+        let Err(UnitIntakeCause::Limit(denial)) =
+            normalize_with_exact_rows(&valid, &mut short, &bounds, &storage)
         else {
             panic!("the second systems classification visit must use the same bound");
         };
-        let denial = denial.denial();
-        assert_eq!(denial.setting(), fsl_foundation::Setting::ModelSteps);
-        assert_eq!(denial.limit(), bound);
-        assert_eq!(denial.actual(), u128::from(bound) + 1);
+        let stop = denial;
+        assert_eq!(stop.setting, Some("model.steps"));
+        assert_eq!(stop.bound, Some(bound));
+        assert_eq!(
+            stop.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(bound + 1))
+        );
     }
 
     #[test]
@@ -1385,8 +1407,7 @@ mod selected_exact_identity_tests {
                 .unwrap_or_else(|error| panic!("{count} flat declarations project: {error:?}"));
             assert_eq!(rows.declarations.len(), count);
             assert_eq!(rows.fields.len(), count);
-            let consumed =
-                meter.consumed(crate::model::accounting::NormalizationLimitKind::Steps);
+            let consumed = meter.consumed(crate::model::accounting::NormalizationLimitKind::Steps);
             eprintln!("flat-projection-scale N={count} Steps={consumed}");
             steps.push(consumed);
         }
@@ -1503,7 +1524,9 @@ mod selected_exact_identity_tests {
             &record.package,
             "model",
             "record_value_type",
-            &record.node, &bounds, &storage,
+            &record.node,
+            &bounds,
+            &storage,
         )
         .expect("the record declaration key is valid");
         assert!(declarations.iter().any(|row| {
@@ -1519,9 +1542,15 @@ mod selected_exact_identity_tests {
                 && row.exact_identity
                     == SelectedExactIdentity::Object(view.type_identities()[&object].clone())
         }));
-        let unit_key =
-            crate::model::key::model_node_key(&unit.package, "scalar_type", "unit", &unit.node, &bounds, &storage)
-                .expect("the declared unit key is valid");
+        let unit_key = crate::model::key::model_node_key(
+            &unit.package,
+            "scalar_type",
+            "unit",
+            &unit.node,
+            &bounds,
+            &storage,
+        )
+        .expect("the declared unit key is valid");
         assert!(declarations.iter().any(|row| {
             row.structural_node.package.as_ref() == unit.package
                 && row.original_identity.as_ref() == unit.node
@@ -1541,7 +1570,7 @@ mod selected_exact_identity_tests {
                         &bounds,
                         &storage,
                     )
-                        .expect("a declared field name produces a member identity")
+                    .expect("a declared field name produces a member identity")
         }));
         assert!(tuples.is_empty());
         assert!(fields.iter().any(|row| {
@@ -1555,7 +1584,7 @@ mod selected_exact_identity_tests {
                         &bounds,
                         &storage,
                     )
-                        .expect("an inherited field name produces a member identity")
+                    .expect("an inherited field name produces a member identity")
         }));
     }
 
@@ -1582,7 +1611,9 @@ mod selected_exact_identity_tests {
             ],
         );
         let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
-        let NormalizeOutcome::Completed(view) = normalize_on(&package, &mut meter, &bounds, &storage) else {
+        let NormalizeOutcome::Completed(view) =
+            normalize_on(&package, &mut meter, &bounds, &storage)
+        else {
             panic!("the tuple model normalizes")
         };
 
@@ -1590,13 +1621,16 @@ mod selected_exact_identity_tests {
             declarations,
             fields,
             tuples,
-        } = selected_exact_rows(&package, &view, &mut meter, &bounds, &storage).expect("tuple identity is valid");
+        } = selected_exact_rows(&package, &view, &mut meter, &bounds, &storage)
+            .expect("tuple identity is valid");
         let row = tuples.first().expect("one selected tuple row");
         let exact = crate::model::key::model_node_key(
             &tuple.package,
             "model",
             "tuple_value_type",
-            &tuple.node, &bounds, &storage,
+            &tuple.node,
+            &bounds,
+            &storage,
         )
         .expect("the tuple key is valid");
         assert_eq!(tuples.len(), 1);

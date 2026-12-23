@@ -79,11 +79,12 @@ fn fairness_reuses_only_the_same_retained_cancellation() {
         assert!(!run.phase0_started);
         if matches!(at, At::Construction) {
             assert!(run.instances.is_empty());
-            let Some(RunEnd::StoppedShared { cause, limit: None }) = &run.run_end else {
+            let Some(RunEnd::StoppedShared { stop }) = &run.run_end else {
                 panic!("{at:?} expected a run-level shared cancellation, got {run:?}");
             };
-            assert!(
-                matches!(&**cause.as_ref(), IncompleteCause::Cancelled { source } if *source == at.source())
+            assert_eq!(
+                stop.as_ref().as_ref().cause,
+                fsl_foundation::stop_record::StopCause::from(at.source())
             );
             continue;
         }
@@ -92,14 +93,15 @@ fn fairness_reuses_only_the_same_retained_cancellation() {
             panic!("expected one vault, got {run:?}");
         };
         let ExistentialOutcome::NoDecision {
-            end: RunEnd::StoppedShared { cause, limit: None },
+            end: RunEnd::StoppedShared { stop },
             open,
         } = &instance.outcome
         else {
             panic!("{at:?} expected shared cancellation, got {instance:?}");
         };
-        assert!(
-            matches!(&**cause.as_ref(), IncompleteCause::Cancelled { source } if *source == at.source())
+        assert_eq!(
+            stop.as_ref().as_ref().cause,
+            fsl_foundation::stop_record::StopCause::from(at.source())
         );
         match at {
             At::Construction => unreachable!("handled above"),
@@ -119,4 +121,3 @@ fn fairness_reuses_only_the_same_retained_cancellation() {
         }
     }
 }
-

@@ -2,8 +2,8 @@
 //! Readable observations and checker-owned replay results.
 
 use filament_checked::model::terminal::TerminalKeys;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::replay::vocabulary::ModelTraceValue;
-use fsl_replay_base::result::terminal_data::ReachedLimit;
 use fsl_replay_base::result::wire::fairness::StrongFairnessHint;
 use fsl_replay_base::result::DisagreementCause;
 use ix_trace_rs::implements;
@@ -28,8 +28,8 @@ pub enum ModelTraceObservation {
     /// A limit stopped the replay before it settled (FR-183 "WitnessExhausted"
     /// names `max_witness_set`): no result, which FR-182 settles V-7.
     Stopped {
-        /// The limit and its value.
-        reached: ReachedLimit,
+        /// The common stop record.
+        stop: StopRecord,
         /// The count a counted budget reached, one past its value (FR-184).
         count: Option<u64>,
     },
@@ -102,12 +102,13 @@ impl ModelTraceSettlement {
 /// use fsl_replay_certificate_check::model_check::replay::{
 ///     ModelTraceReplayResult, ModelTraceObservation,
 /// };
-/// use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+/// use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+/// use fsl_foundation::stop_record::StopRecord;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-1051-AC-41")]
 /// fn replace_result(mut result: ModelTraceReplayResult) {
 ///     result.settlement = ModelTraceObservation::Stopped {
-///         reached: ReachedLimit { limit: ModelCheckLimit::MaxStates, value: 2 },
+///         stop: ModelCheckLimit::MaxStates.stop_record(2, None),
 ///         count: None,
 ///     };
 /// }

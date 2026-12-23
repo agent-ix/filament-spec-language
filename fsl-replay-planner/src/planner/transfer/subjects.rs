@@ -4,8 +4,8 @@
 use super::{selected_subject, CheckedPackage, NodeKey, SubjectBinding, TransferSettlementRefusal};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::SubjectRunLimits;
-use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_replay_base::proof_result::subject_universes::{check_universes, SubjectDocuments};
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 /// Selected subjects admitted against this checked refinement's declared models.
@@ -69,16 +69,30 @@ pub fn admit_transfer_subjects<'s, 'd>(
                 universes: binding.universes.clone(),
                 limits,
             };
-            fsl_eval::simulation::model::ModelSystem::over_model(request, model, exec).map_err(
-                |source| match source {
-                    AdmissionFailure::Stopped(stop) => TransferSettlementRefusal::Stopped(stop),
-                    source => TransferSettlementRefusal::Model {
-                        side,
-                        index,
-                        source,
+            let admitted =
+                fsl_eval::simulation::model::ModelSystem::over_model(request, model, exec)
+                    .map(|_| ());
+            admitted.map_err(|source| {
+                let refused = |source| TransferSettlementRefusal::Model {
+                    side,
+                    index,
+                    source,
+                };
+                match source {
+                    AdmissionFailure::Stopped(stop) => match exec.route().stop_record(stop) {
+                        Ok(record) => TransferSettlementRefusal::Stopped(*record),
+                        Err(filament_exact::NotAStop(stop)) => {
+                            refused(AdmissionFailure::Stopped(stop))
+                        }
                     },
-                },
-            )?;
+                    AdmissionFailure::Recorded(record) => {
+                        TransferSettlementRefusal::Stopped(record)
+                    }
+                    source @ (AdmissionFailure::Refused(_)
+                    | AdmissionFailure::Incomplete(_)
+                    | AdmissionFailure::Fault(_)) => refused(source),
+                }
+            })?;
         }
     }
     Ok(AdmittedTransferSubjects {

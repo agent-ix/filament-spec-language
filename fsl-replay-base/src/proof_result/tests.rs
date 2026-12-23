@@ -4,6 +4,7 @@ use super::*;
 use crate::model_check::state_graph::RunEnd;
 #[cfg(test)]
 use crate::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
+use filament_exact::CancelCause;
 
 #[test]
 #[trace("FR-621-AC-43")]
@@ -27,10 +28,13 @@ fn retained_refinement_parity_rejects_other_original_settlements() {
     use std::sync::Arc;
 
     for settlement in [
-        RefinementTraceSettlement::Stopped(crate::ReachedLimit {
-            limit: crate::ModelCheckLimit::MaxStates,
-            value: 7,
-        }),
+        RefinementTraceSettlement::Stopped(crate::ModelCheckLimit::MaxStates.stop_record(
+            7,
+            Some(fsl_foundation::stop_record::StopNeeded {
+                amount: filament_exact::Needed::Exact(8),
+                unit: fsl_foundation::stop_record::StopUnit::Count,
+            }),
+        )),
         RefinementTraceSettlement::Reproduced {
             failure: crate::model_check::counterexample::RefinementFailure::InitialNotAbstract {
                 initial: 7,
@@ -76,47 +80,30 @@ fn retained_raw_kernel_stop_keeps_its_exact_cause() {
 #[test]
 #[trace("FR-169-AC-8", "FSpec-FR-331-AC-87")]
 fn run_end_retains_observed_cancellation_and_propagates_storage_stop() {
-    use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
+    use filament_exact::{CancelCause, Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
+    use fsl_foundation::stop_record::StopRecord;
 
     let context = crate::test_support::FixtureContext::new().with_deadline();
-    let end = RunEnd::Stopped {
-        cause: IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Deadline,
+    let observed = StopRecord::from_kernel(
+        Stop::Cancelled {
+            cause: CancelCause::Deadline,
         },
-        limit: None,
-    };
-    let retained = end
+        "storage.builder_bytes",
+    )
+    .expect("a deadline is a stop record");
+    let retained = RunEnd::Stopped(observed.clone())
         .try_into_shared(context.bounds(), context.storage())
         .expect("the already-observed cancellation can be retained");
-    let RunEnd::StoppedShared { cause, limit: None } = retained else {
+    let RunEnd::StoppedShared { stop } = retained else {
         panic!("expected the original cancellation to be shared");
     };
-    assert!(matches!(
-        cause.as_ref().as_ref(),
-        IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Deadline
-        }
-    ));
+    assert_eq!(stop.as_ref().as_ref(), &observed);
 
     let storage = StorageBudget::new(StorageClass::Builder, 0);
-    let end = RunEnd::Stopped {
-        cause: IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Deadline,
-        },
-        limit: None,
-    };
-    let (returned, failure) = end
+    let (returned, failure) = RunEnd::Stopped(observed.clone())
         .try_into_shared(context.bounds(), &storage)
         .expect_err("the storage ceiling still refuses retention");
-    assert!(matches!(
-        returned,
-        RunEnd::Stopped {
-            cause: IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Deadline
-            },
-            limit: None
-        }
-    ));
+    assert!(matches!(returned, RunEnd::Stopped(kept) if kept == observed));
     assert_eq!(
         failure,
         Stop::Physical(PhysicalStop::WorkspaceLimit {
@@ -139,7 +126,9 @@ fn shared_certificate_locus_admits_once_and_returns_original_on_denial() {
     let bounds = crate::test_support::fixture_bounds();
     let storage = StorageBudget::new(StorageClass::Builder, bytes);
     let shared = SharedCertificateLocus::try_new(
-        CertificateLocus::CertificatePointer(point), bounds, &storage,
+        CertificateLocus::CertificatePointer(point),
+        bounds,
+        &storage,
     )
     .expect("the owner admits exactly one shared locus");
     let sibling = shared.clone();
@@ -153,7 +142,9 @@ fn shared_certificate_locus_admits_once_and_returns_original_on_denial() {
     let second = "/proof/1".to_owned();
     let second_text = second.as_ptr();
     let (returned, failure) = SharedCertificateLocus::try_new(
-        CertificateLocus::CertificatePointer(second), bounds, &storage,
+        CertificateLocus::CertificatePointer(second),
+        bounds,
+        &storage,
     )
     .expect_err("the same owner cannot fund a second locus");
     assert!(matches!(
@@ -441,8 +432,7 @@ pub fn verdict_of(decision: crate::statistical::Decision) -> StatisticalVerdict 
         basis: StatisticalBasis {
             method: StatisticalMethod::Okamoto,
             delay_grid_bits: None,
-            confidence: StatisticalConfidence::new(half(), half(), half())
-                .unwrap(),
+            confidence: StatisticalConfidence::new(half(), half(), half()).unwrap(),
             samples: 0,
             draws: 0,
             tests: 0,
@@ -476,7 +466,8 @@ fn a_spelled_witness_counts_toward_the_reader_bound() {
         test: 0,
         trace: 0,
         steps: Vec::new(),
-        path_probability: crate::shared_wire::whole_rational(&filament_exact::Integer::one()).expect("one"),
+        path_probability: crate::shared_wire::whole_rational(&filament_exact::Integer::one())
+            .expect("one"),
         value: WitnessValue::Event(false),
         end: None,
         wire: wire.map(Ok),
@@ -560,19 +551,21 @@ fn a_spelled_test_binding_counts_toward_the_reader_bound() {
 #[trace("TC-522", "FR-127-AC-2", "FR-127-AC-9")]
 #[test]
 fn proof_reader_preserves_every_basis_and_required_certification() {
-    let bases = || [
-        (
-            ProofBasis::Checks { success_checks: 0 },
-            Category::Inconclusive,
-        ),
-        (ProofBasis::Checks { success_checks: 1 }, Category::Success),
-        (ProofBasis::Checks { success_checks: 3 }, Category::Success),
-        (ProofBasis::Exhaustive, Category::Success),
-        (ProofBasis::BoundedComplete { depth: 5 }, Category::Success),
-        (ProofBasis::Inductive { depth: 2 }, Category::Success),
-        (ProofBasis::BoundedComplete { depth: 0 }, Category::Success),
-        (ProofBasis::Inductive { depth: u64::MAX }, Category::Success),
-    ];
+    let bases = || {
+        [
+            (
+                ProofBasis::Checks { success_checks: 0 },
+                Category::Inconclusive,
+            ),
+            (ProofBasis::Checks { success_checks: 1 }, Category::Success),
+            (ProofBasis::Checks { success_checks: 3 }, Category::Success),
+            (ProofBasis::Exhaustive, Category::Success),
+            (ProofBasis::BoundedComplete { depth: 5 }, Category::Success),
+            (ProofBasis::Inductive { depth: 2 }, Category::Success),
+            (ProofBasis::BoundedComplete { depth: 0 }, Category::Success),
+            (ProofBasis::Inductive { depth: u64::MAX }, Category::Success),
+        ]
+    };
     let certifications = [
         (Certification::Certified, "certified"),
         (Certification::Uncertified, "uncertified"),
@@ -721,7 +714,20 @@ fn replay_verdict_disagreement_reads_as_replay_parity() {
 #[test]
 fn cancelled_terminal_records_keep_requested_and_deadline_sources() {
     for source in [CancelCause::Requested, CancelCause::Deadline] {
-        let value = TerminalValue::Incomplete(IncompleteCause::Cancelled { source });
+        let stop = fsl_foundation::stop_record::StopRecord {
+            cause: source.into(),
+            setting: (source == CancelCause::Deadline)
+                .then_some(fsl_foundation::stop_record::DEADLINE_SETTING),
+            bound: None,
+            needed: None,
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        };
+        let value = TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(stop.clone()),
+        });
         let input = BackendProviderSource {
             backend_identity: "model-provider".to_owned(),
             items: vec![TerminalRecord::from_value(RequestIndex::new(0), value)],
@@ -731,10 +737,16 @@ fn cancelled_terminal_records_keep_requested_and_deadline_sources() {
         assert_eq!(envelopes[0].category(), Category::Incomplete);
         assert!(matches!(
             envelopes[0].record().value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: retained })
-                if *retained == source
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop: retained })
+                if retained.as_ref() == &stop
         ));
-        assert_eq!(IncompleteCause::Cancelled { source }.as_str(), "cancelled");
+        assert_eq!(
+            IncompleteCause::Stopped {
+                stop: Box::new(stop)
+            }
+            .as_str(),
+            "stopped"
+        );
     }
 }
 
@@ -767,7 +779,13 @@ fn tc_769_refuted_terminal_record_is_violation_exit_10() {
             code: DeclineCode::Fsl(Code::MissingDeclaration),
         },
         TerminalValue::Unsupported(UnavailabilityCause::SolverAbsent),
-        TerminalValue::Incomplete(IncompleteCause::TimedOut),
+        TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::search_limit(
+                "test.stop",
+                1,
+                2,
+            )),
+        }),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency)),
         TerminalValue::Failed,
     ] {

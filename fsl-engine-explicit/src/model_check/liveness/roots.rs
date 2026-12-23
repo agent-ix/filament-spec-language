@@ -15,7 +15,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         group: &SymmetryGroup,
         roots: &[(usize, Root<S::State>)],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         if group.is_trivial() {
             for (_, root) in roots {
                 let same = match root {
@@ -43,7 +43,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         model: &S::State,
         group: &SymmetryGroup,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<StateKey, ExpansionStop> {
+    ) -> Result<StateKey, ExpansionFailure> {
         let (canonical, _) = self
             .system
             .canonical(model, group, ctx)

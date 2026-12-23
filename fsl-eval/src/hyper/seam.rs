@@ -9,7 +9,7 @@
 //! caller's seam to the one clause evaluator (FR-107), over the nodes S3
 //! lowered (FR-487).
 
-use filament_exact::{ObjectReference, Stop};
+use filament_exact::ObjectReference;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 
@@ -107,7 +107,7 @@ pub struct MatchIncomplete {
     /// The index of the conjunct, as for [`MatchReading::Undefined`].
     pub conjunct: usize,
     /// The kernel stop, a value limit, a storage limit or a cancellation.
-    pub stop: Stop,
+    pub stop: fsl_foundation::stop_record::StopRecord,
 }
 
 /// One atom slot's binding (FR-487 "Evaluating an atom").

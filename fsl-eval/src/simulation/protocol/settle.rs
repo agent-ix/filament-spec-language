@@ -25,7 +25,7 @@ use super::identity::ThreadPath;
 use super::memory::MemoryModel;
 use super::program::{Cursor, Rest};
 use super::{undetermined, Instance, ProtocolRefusal, ProtocolSystem};
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::model::{ClauseEvaluationVerdict, ModelFinding, ModelSimState};
 
 /// Where a thread's settling ends.
@@ -43,7 +43,7 @@ pub(super) enum SettleError {
     /// An invariant of the checked protocol broke.
     Refused(ProtocolRefusal),
     /// A guard's evaluation stopped.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 impl From<ProtocolRefusal> for SettleError {
@@ -52,8 +52,8 @@ impl From<ProtocolRefusal> for SettleError {
     }
 }
 
-impl From<ExpansionStop> for SettleError {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for SettleError {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Stopped(stop)
     }
 }
@@ -64,7 +64,7 @@ impl From<filament_exact::Stop> for SettleError {
     }
 }
 
-impl From<SettleError> for ExpansionStop {
+impl From<SettleError> for ExpansionFailure {
     fn from(error: SettleError) -> Self {
         match error {
             SettleError::Refused(refusal) => refusal.into(),
@@ -91,19 +91,19 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         model: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<filament_exact::Value>, ExpansionStop> {
+    ) -> Result<Option<filament_exact::Value>, ExpansionFailure> {
         let Some(target) = self
             .loop_proof_target
             .filter(|target| target.repeat == node)
         else {
             return Ok(None);
         };
-        let repeat = self.program.repeat(node).map_err(ExpansionStop::from)?;
+        let repeat = self.program.repeat(node).map_err(ExpansionFailure::from)?;
         let proof = repeat
             .proof
             .as_ref()
             .ok_or_else(|| ProtocolRefusal::fault("a-loop-proof-target-has-proof"))
-            .map_err(ExpansionStop::from)?;
+            .map_err(ExpansionFailure::from)?;
         let frame = self.frame(instance, path, node, ctx)?;
         let evaluation = match proof {
             super::program::LoopProof::Source(proof) => self.evaluate_loop_value(
@@ -182,7 +182,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         ctx.bounds(),
                         ctx.builder(),
                     )
-                    .map_err(ExpansionStop::from_stop)?
+                    .map_err(ExpansionFailure::from_stop)?
                     {
                         Some(std::cmp::Ordering::Greater) => {}
                         Some(_) => {
@@ -208,7 +208,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         ctx.bounds(),
                         ctx.builder(),
                     )
-                    .map_err(ExpansionStop::from_stop)?
+                    .map_err(ExpansionFailure::from_stop)?
                     {
                         instance.loop_proof_violation.get_or_insert(
                             super::ProtocolLoopProofViolation {
@@ -439,7 +439,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         body: &CheckedBody,
         model: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Decision, ExpansionStop> {
+    ) -> Result<Decision, ExpansionFailure> {
         let frame = self.frame(instance, path, node, ctx)?;
         Ok(match self.evaluate(body, frame, model, ctx)? {
             ClauseEvaluationVerdict::True => Decision::Value(true),

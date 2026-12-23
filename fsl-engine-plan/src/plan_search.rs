@@ -26,7 +26,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, ModelFinding, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
-use fsl_eval::simulation::{ExpansionStop, StateKeyError, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, StateKeyError, TransitionSystem};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_replay_base::plan_certificate_transport::CertificateKind;
@@ -165,9 +165,7 @@ pub enum PlanStopCause<E: std::fmt::Debug, T> {
     /// A family-specific semantic result stopped an evaluation.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original family cause retained in its native shared storage.
-    SharedFamilySemanticIncomplete(
-        fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
-    ),
+    SharedFamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// The original semantic cause retained in its native conjunction table.
     RetainedFamilySemanticIncomplete(T),
 }
@@ -330,8 +328,8 @@ pub enum PlanSearchError<E: std::fmt::Debug> {
     #[error("a transition key could not be encoded")]
     TransitionKey,
     /// Native expansion broke an invariant of the model system.
-    #[error("native model expansion failed: {}/{}", .0.cause.code(), .0.cause.cause())]
-    Expansion(Box<ExpansionStop>),
+    #[error("native model expansion failed: {}/{}", .0.catalog_code().code(), .0.catalog_code().cause())]
+    Expansion(Box<ExpansionFailure>),
     /// The independent checker could not read the checked-package request.
     #[error("plan certificate checker input failed: {0}")]
     CertificateCheckerInput(String),
@@ -362,7 +360,7 @@ pub enum PlanSearchError<E: std::fmt::Debug> {
 }
 
 impl<E: std::fmt::Debug> PlanSearchError<E> {
-    fn expansion(stop: ExpansionStop) -> Self {
+    fn expansion(stop: ExpansionFailure) -> Self {
         Self::Expansion(Box::new(stop))
     }
 
@@ -509,7 +507,7 @@ pub(crate) fn admission(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     ctx: &mut EvalContext<'_>,
-) -> Result<Admission, ExpansionStop> {
+) -> Result<Admission, ExpansionFailure> {
     let mut undetermined = None;
     for finding in system.invariant_findings_at(state, ctx)? {
         match finding {
@@ -519,7 +517,7 @@ pub(crate) fn admission(
                 if let fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) =
                     evaluation.as_ref()
                 {
-                    return Err(ExpansionStop::from(stop.clone()));
+                    return Err(ExpansionFailure::Stopped(stop.clone()));
                 }
                 undetermined.get_or_insert(clause);
             }
@@ -793,7 +791,24 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 StateKeyError::Encoding(original) => {
                     Stop::Error(PlanSearchError::Encoding(original))
                 }
-                StateKeyError::Stopped(stop) => kernel_stop(self.ctx, stop),
+                StateKeyError::Stopped(stop) => Stop::Cause(record_stop_cause(stop)),
+                StateKeyError::NotAStop(failure) => {
+                    match distribution::route_failure(failure.0, self.ctx) {
+                        distribution::DistributionKeyError::Failure(failure) => {
+                            Stop::Error(PlanSearchError::expansion(failure))
+                        }
+                        distribution::DistributionKeyError::Capacity { requested } => Stop::Error(
+                            PlanSearchError::Kernel(Box::new(route::capacity(requested))),
+                        ),
+                        distribution::DistributionKeyError::Encoding(_)
+                        | distribution::DistributionKeyError::Limit => {
+                            unreachable!("NotAStop has no encoding or bound")
+                        }
+                        distribution::DistributionKeyError::Stopped(stop) => {
+                            Stop::Cause(record_stop_cause(stop))
+                        }
+                    }
+                }
             })?;
         let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
         if u64::try_from(key.len()).map_or(true, |length| length > bound) {
@@ -825,7 +840,12 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 distribution::DistributionKeyError::Limit => {
                     Stop::Cause(limit_reached(PlanLimit::MaxStateKeyBytes, bound))
                 }
-                distribution::DistributionKeyError::Stopped(stop) => kernel_stop(self.ctx, stop),
+                distribution::DistributionKeyError::Stopped(stop) => {
+                    Stop::Cause(record_stop_cause(stop))
+                }
+                distribution::DistributionKeyError::Failure(failure) => {
+                    Stop::Error(PlanSearchError::expansion(failure))
+                }
             },
         )
     }
@@ -1478,7 +1498,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 }
                 Ok(())
             }
-            ClauseOutcome::KernelStopped(stop) => Err(kernel_stop(self.ctx, stop.clone())),
+            ClauseOutcome::KernelStopped(stop) => Err(expansion_stop(
+                ExpansionFailure::Stopped(stop.clone()),
+                self.ctx,
+            )),
             ClauseOutcome::FamilyIncomplete(_) => Err(Stop::Cause(
                 self.ops
                     .retain_semantic_incomplete(outcome)
@@ -1627,7 +1650,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             NativeCandidateError::Identity(original) => {
                 Stop::Cause(self.ops.stop_cause(original.into(), self.ctx))
             }
-            NativeCandidateError::ContractStopped(stop) => kernel_stop(self.ctx, stop),
+            NativeCandidateError::ContractStopped(stop) => {
+                expansion_stop(ExpansionFailure::Stopped(stop), self.ctx)
+            }
             NativeCandidateError::Cancelled(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
             NativeCandidateError::Expansion(stop) => match self.request.cancel.cause() {
                 Some(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
@@ -3026,10 +3051,28 @@ pub(crate) fn limit_reached<E: std::fmt::Debug, T>(
 
 /// An expansion stop: a kernel stop keeps its own cause; any other stop is a
 /// failure of the model system.
-fn expansion_stop<E: std::fmt::Debug, T>(stop: ExpansionStop, ctx: &EvalContext<'_>) -> Stop<E, T> {
-    match stop.into_kernel_stop() {
-        Ok(kernel) => kernel_stop(ctx, kernel),
-        Err(stop) => Stop::Error(PlanSearchError::expansion(stop)),
+fn expansion_stop<E: std::fmt::Debug, T>(
+    stop: ExpansionFailure,
+    ctx: &EvalContext<'_>,
+) -> Stop<E, T> {
+    let _ = ctx;
+    match stop {
+        ExpansionFailure::Stopped(record) => match record.cause {
+            fsl_foundation::stop_record::StopCause::Cancelled => Stop::Cause(
+                PlanStopCause::Cancelled(filament_exact::CancelCause::Requested),
+            ),
+            fsl_foundation::stop_record::StopCause::Deadline => Stop::Cause(
+                PlanStopCause::Cancelled(filament_exact::CancelCause::Deadline),
+            ),
+            _ => Stop::Cause(PlanStopCause::LimitReached {
+                limit: record.setting.unwrap_or(record.cause.as_str()),
+                value: record.bound.unwrap_or_default(),
+                setting: record.setting.unwrap_or_default().to_owned(),
+            }),
+        },
+        stop @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+            Stop::Error(PlanSearchError::expansion(stop))
+        }
     }
 }
 
@@ -3040,6 +3083,21 @@ fn kernel_stop<E: std::fmt::Debug, T>(ctx: &EvalContext<'_>, stop: KernelStop) -
     match kernel_stop_cause(ctx, stop) {
         Ok(cause) => Stop::Cause(cause),
         Err(error) => Stop::Error(error),
+    }
+}
+
+fn record_stop_cause<E: std::fmt::Debug, T>(
+    record: fsl_foundation::stop_record::StopRecord,
+) -> PlanStopCause<E, T> {
+    use fsl_foundation::stop_record::StopCause;
+    match record.cause {
+        StopCause::Cancelled => PlanStopCause::Cancelled(filament_exact::CancelCause::Requested),
+        StopCause::Deadline => PlanStopCause::Cancelled(filament_exact::CancelCause::Deadline),
+        _ => PlanStopCause::LimitReached {
+            limit: record.setting.unwrap_or(record.cause.as_str()),
+            value: record.bound.unwrap_or_default(),
+            setting: record.setting.unwrap_or_default().to_owned(),
+        },
     }
 }
 

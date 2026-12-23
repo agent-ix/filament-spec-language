@@ -12,8 +12,8 @@ use fsl_package_base::ObligationIdentity;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::observation::AdmissionFailure;
 
-use crate::spine::call_site::value_identity::IdentityEncodeError;
 use crate::scalar::operator::ScalarOperator;
+use crate::spine::call_site::value_identity::IdentityEncodeError;
 
 use fsl_replay_base::execute::refusal::causes::vocabulary;
 
@@ -384,7 +384,10 @@ impl ObjectEnvironmentFailure {
             ) => Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
             Self::Admission(AdmissionFailure::Fault(_)) => Code::RuntimeInvariant,
             Self::Admission(AdmissionFailure::Stopped(stop)) => {
-                fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+                fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
+            }
+            Self::Admission(AdmissionFailure::Recorded(record)) => {
+                fsl_replay_base::shared_wire::diagnostic::stop_catalog(record).0
             }
             Self::Reference {
                 resolution: Unresolved::Dangling,
@@ -405,7 +408,10 @@ impl ObjectEnvironmentFailure {
             ) => Some(record.catalog.cause()),
             Self::Admission(AdmissionFailure::Fault(_)) => None,
             Self::Admission(AdmissionFailure::Stopped(stop)) => {
-                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+                Some(fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
+            }
+            Self::Admission(AdmissionFailure::Recorded(record)) => {
+                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(record).1)
             }
             Self::Reference {
                 resolution: Unresolved::Dangling,

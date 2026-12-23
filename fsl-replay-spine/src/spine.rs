@@ -23,8 +23,7 @@
 
 pub use crate::limits::spine_limits::{
     DependencyLimits, EvidenceLimits, ExportLimits, PackageEmissionLimits, ProgressLimits,
-    SpineLimits, EMIT_OUTPUT_BYTES_DEFAULT,
-    I2_NATIVE_JOIN_STORAGE_DEFAULT,
+    SpineLimits, EMIT_OUTPUT_BYTES_DEFAULT, I2_NATIVE_JOIN_STORAGE_DEFAULT,
 };
 pub(crate) use crate::outcome::front_end_refusal::LocatedAssemblyRefusal;
 pub use crate::outcome::front_end_refusal::{
@@ -112,15 +111,15 @@ pub(crate) use lifecycle::check_for_continuation;
 #[cfg(feature = "test-support")]
 pub use lifecycle::package_with_temporal_selections_and_probe;
 pub use lifecycle::{
-    admit_parsed_unit_list, check, check_units, check_with_profile_catalog,
-    core_vocabulary, extension_forms, package, package_with_temporal_selections, parse,
-    parse_selecting_extensions, parse_selecting_extensions_context,
-    parse_with_context, parse_with_extensions, parse_with_extensions_context, preflight_unit_list,
-    refusal_or_fault, select, select_units, AdmittedModels, AdmittedUnitList, CheckSubject,
-    CheckedUnit, EmittedUnit, FrontEndFailure, FrontEndFailurePayload, FrontEndStop, ObligationState,
-    ParseRequest, ParsedUnitSource, PendingObligation, PositionCheckOptions, PreparedPositionInputs,
-    ProfileCatalogInput, ProfileCheckFailure,
-    ProtocolCheckSite, TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
+    admit_parsed_unit_list, check, check_units, check_with_profile_catalog, core_vocabulary,
+    extension_forms, package, package_with_temporal_selections, parse, parse_selecting_extensions,
+    parse_selecting_extensions_context, parse_with_context, parse_with_extensions,
+    parse_with_extensions_context, preflight_unit_list, refusal_or_fault, select, select_units,
+    AdmittedModels, AdmittedUnitList, CheckSubject, CheckedUnit, EmittedUnit, FrontEndFailure,
+    FrontEndFailurePayload, FrontEndStop, ObligationState, ParseRequest, ParsedUnitSource,
+    PendingObligation, PositionCheckOptions, PreparedPositionInputs, ProfileCatalogInput,
+    ProfileCheckFailure, ProtocolCheckSite, TypeDeclaration, TypeReport, TypeRequirement,
+    UnitCheckOptions,
 };
 pub use subject::{
     BuildProvenance, ComponentKind, DeclarationProfileComponent, DependencyComponent,
@@ -260,8 +259,8 @@ pub use call::{
 pub(crate) use call::{run_reading_with_policy, CallEmissionPolicy};
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
-    run_package, DomainPackages, PackageCallResult, PackageRun,
-    PackageSourceAttributionFailure, PackageViews,
+    run_package, DomainPackages, PackageCallResult, PackageRun, PackageSourceAttributionFailure,
+    PackageViews,
 };
 pub use run_value::{
     admit_canonical_value_form, ArgumentDefect, CanonicalValueReadError, UnitBoundDefect,
@@ -296,8 +295,8 @@ pub use trace_input::{
 
 pub mod refinement;
 pub use refinement::{
-    classify_clause_run, classify_compile, classify_refusal, Classification, ReachedLimit,
-    RefinementClass, RefusalCause, RunClassification,
+    classify_clause_run, classify_compile, classify_refusal, Classification, RefinementClass,
+    RefusalCause, RunClassification, StopRecord,
 };
 pub mod native_result;
 
@@ -343,10 +342,11 @@ pub use request::{
     canonical_function_arguments, read_canonical_clause_run_request, read_clause_run_request,
     read_clause_selection, read_cover, read_lower_boundary, read_progress_assertion,
     read_sample_text, read_trace_binding, AnchorWire, BindingWire, ClauseArgumentWire,
-    ClauseReadError, ClauseRequestParts, ClauseRunSelectionWire, ClauseSelectionParts, ClauseSelectionPartsKind,
-    ClauseSelectionWire, CoverWire, FrameSelectionWire, FunctionSelectionWire, LowerBoundaryWire,
-    ObjectReferenceWire, ObservationLimitsWire, OrderKeyWire, ProgressWire, RelationWire,
-    SuppliedObservation, TemporalTraceParts, TimestampedParts,
+    ClauseReadError, ClauseRequestParts, ClauseRunSelectionWire, ClauseSelectionParts,
+    ClauseSelectionPartsKind, ClauseSelectionWire, CoverWire, FrameSelectionWire,
+    FunctionSelectionWire, LowerBoundaryWire, ObjectReferenceWire, ObservationLimitsWire,
+    OrderKeyWire, ProgressWire, RelationWire, SuppliedObservation, TemporalTraceParts,
+    TimestampedParts,
 };
 // FR-268: the separation check settles a stopped evaluation through
 // FR-100's outcome mapping.
@@ -650,7 +650,9 @@ mod stop_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{compose, CompileRefusal, ComposeFailure, DependencyInput, ImportRefusal, SpineStage};
+    use super::{
+        compose, CompileRefusal, ComposeFailure, DependencyInput, ImportRefusal, SpineStage,
+    };
     use crate::limits::spine_limits::SpineLimits;
     use filament_semantic_value::checking::CheckingLimits;
     use filament_semantic_value::location::{
@@ -661,7 +663,6 @@ mod tests {
     use fsl_semantics::check::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
     use fsl_semantics::value::DefinitionRole;
     use ix_trace_rs::trace;
-    use std::collections::BTreeMap;
 
     #[track_caller]
     fn compile_refusal(failure: ComposeFailure) -> Box<CompileRefusal> {
@@ -679,13 +680,10 @@ mod tests {
         use fsl_semantics::check::{
             CheckingStage, SlotKind, StateGraphCause, StateModelRefusal, TemporalCause,
         };
-        for (amount, _unit) in [
-            (13, "bytes"),
-            (31, "additional-elements"),
-        ] {
-            for (capacity, field, tag) in [
-                (false, "requested", "allocation-failed"),
-                (true, "upstream", "reservation-size-overflow"),
+        for (amount, _unit) in [(13, "bytes"), (31, "additional-elements")] {
+            for (capacity, tag) in [
+                (false, "allocation-failed"),
+                (true, "reservation-size-overflow"),
             ] {
                 let cause = || {
                     if capacity {
@@ -757,17 +755,7 @@ mod tests {
                     assert_eq!(refusal.code(), Code::ResourceExhausted);
                     assert_eq!(refusal.cause(), Some(tag));
                     assert_eq!(refusal.stage(), SpineStage::Check);
-                    assert_eq!(
-                        refusal.fields(),
-                        Some(BTreeMap::from([(
-                            field,
-                            if capacity {
-                                format!("Exact({amount})")
-                            } else {
-                                format!("bytes:{amount}")
-                            },
-                        )]))
-                    );
+                    assert!(refusal.stop_record().is_none());
                     let CompileRefusal::Check { refusals } = refusal else {
                         unreachable!()
                     };
@@ -816,7 +804,7 @@ mod tests {
         };
         assert_eq!(refusal.code(), Code::IllTyped);
         assert_eq!(refusal.cause(), Some("type-mismatch"));
-        assert_eq!(refusal.fields(), None);
+        assert!(refusal.stop_record().is_none());
         let refusal = CompileRefusal::Check {
             refusals: crate::spine::CheckRefusals::at_first(
                 vec![
@@ -839,7 +827,7 @@ mod tests {
         };
         assert_eq!(refusal.code(), Code::IllTyped);
         assert_eq!(refusal.cause(), Some("type-mismatch"));
-        assert_eq!(refusal.fields(), None);
+        assert!(refusal.stop_record().is_none());
     }
 
     /// FR-096 at the CLI's compile: `Typer`'s package-wide node stop on

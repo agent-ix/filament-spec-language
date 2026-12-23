@@ -408,10 +408,7 @@ fn canonical_condition_record_fields(
                             ctx.bounds().poll()?;
                             names.push(field.name().to_owned());
                         }
-                        records.insert(
-                            declaration.clone(),
-                            names,
-                        );
+                        records.insert(declaration.clone(), names);
                     }
                 }
             }
@@ -465,10 +462,7 @@ fn canonical_condition_union_members(
                             ctx.bounds().poll()?;
                             names.push(member.identifier().to_owned());
                         }
-                        unions.insert(
-                            declaration.clone(),
-                            names,
-                        );
+                        unions.insert(declaration.clone(), names);
                     }
                 }
             }
@@ -947,12 +941,16 @@ impl ClauseDisposition {
             | Self::SnapshotAdmission {
                 failure: AdmissionFailure::Stopped(stop),
                 ..
-            } => match stop {
-                filament_exact::Stop::Cancelled { .. } => {
-                    fsl_foundation::diagnostic::Code::Cancelled.category()
-                }
-                _ => fsl_foundation::diagnostic::Code::ResourceExhausted.category(),
-            },
+            } => fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop)
+                .0
+                .category(),
+            Self::Admit(AdmissionFailure::Recorded(record))
+            | Self::SnapshotAdmission {
+                failure: AdmissionFailure::Recorded(record),
+                ..
+            } => fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record)
+                .0
+                .category(),
             Self::FrameViolation(_) | Self::OperationContractViolation(_) => Category::Violation,
             // A valuation is a completed read of the trace, not a verdict.
             Self::TemporalValuation(_) => Category::Success,
@@ -2103,7 +2101,7 @@ pub enum ValueInvariantsBatchFailure {
     Admission(fsl_semantics::model::observation::AdmissionFailure),
     /// The item's value limits, storage or cancel stopped the evaluation;
     /// the stop is carried, never a verdict.
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// Evaluation refused or faulted.
     Evaluation(filament_eval::CallFailure),
     /// Exact typed value-path ordering could not complete under this item's
@@ -2138,6 +2136,10 @@ pub enum ValueInvariantsBatchFailure {
 /// The package route's typed reason that no model-check input could be built.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReplayPendingPackageFormKind {
+    /// Native allocation failed while constructing the package form.
+    Allocation,
+    /// A non-stop kernel fault interrupted package-form construction.
+    Fault,
     /// The input no longer retains its original invocation binding.
     InvalidBinding,
     /// Admitted task premises could not be joined to the selected model.
@@ -2188,6 +2190,19 @@ impl ValueInvariantsBatchFailure {
             other => other,
         };
         let kind = match &refusal {
+            Pending::Stopped(stop) => return Self::Stopped(stop.clone()),
+            Pending::Allocation { .. } => {
+                return Self::ModelInput(Box::new(ReplayPendingPackageForm {
+                    kind: ReplayPendingPackageFormKind::Allocation,
+                    message: refusal.to_string(),
+                }));
+            }
+            Pending::Fault(_) => {
+                return Self::ModelInput(Box::new(ReplayPendingPackageForm {
+                    kind: ReplayPendingPackageFormKind::Fault,
+                    message: refusal.to_string(),
+                }));
+            }
             Pending::InvalidBinding => ReplayPendingPackageFormKind::InvalidBinding,
             Pending::ImportedUse(_) | Pending::Preparation(_) | Pending::TimedProjection(_) => {
                 unreachable!("the original reader failure returns directly")
@@ -2404,7 +2419,11 @@ fn run_program_batch_with_compile(
         .into_iter()
         .map(|selection| match selection {
             ProgramBatchSelection::Clause(request) => {
-                let report = Box::new(run_compiled_clause_selection(&compiled.program, &request, cancel));
+                let report = Box::new(run_compiled_clause_selection(
+                    &compiled.program,
+                    &request,
+                    cancel,
+                ));
                 ProgramBatchItemResult::Clause {
                     report,
                     selection: request.selection,
@@ -2531,7 +2550,10 @@ fn run_compiled_value_invariants(
 /// [`ValueInvariantsBatchFailure::ModelInput`] for a model form the package
 /// route does not read; otherwise as [`run_value_invariants`].
 #[implements("FR-940-AC-68", "FR-940-AC-67")]
-#[allow(clippy::too_many_arguments, reason = "The package and original execution owners are separate inputs.")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The package and original execution owners are separate inputs."
+)]
 pub fn run_bare_value_invariants(
     bare: &fsl_package::BarePackage<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
@@ -2579,7 +2601,20 @@ pub fn run_bare_value_invariants(
                     ValueInvariantsBatchFailure::PathComparison(failure)
                 }
                 fsl_eval::value::BareValueInvariantFailure::Stopped(stop) => {
-                    ValueInvariantsBatchFailure::Stopped(stop)
+                    match fsl_foundation::stop_record::StopRecord::from_kernel(
+                        stop,
+                        "value.invariants",
+                    ) {
+                        Ok(record) => ValueInvariantsBatchFailure::Stopped(record),
+                        Err(fsl_foundation::stop_record::NotAStop(_)) => {
+                            ValueInvariantsBatchFailure::Evaluation(
+                                filament_eval::CallFailure::Fault(InternalFault::new(
+                                    "value.invariants",
+                                    "non-stop-kernel-failure",
+                                )),
+                            )
+                        }
+                    }
                 }
             })
         },
@@ -3577,7 +3612,12 @@ pub(crate) fn admission_disposition(
 ) -> ClauseDisposition {
     match failure {
         AdmissionFailure::Stopped(stop) => stopped_disposition(ctx, stop),
-        failure => refused(failure),
+        AdmissionFailure::Recorded(record) => {
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Stopped(Box::new(record))))
+        }
+        failure @ (AdmissionFailure::Refused(_)
+        | AdmissionFailure::Incomplete(_)
+        | AdmissionFailure::Fault(_)) => refused(failure),
     }
 }
 
@@ -4436,11 +4476,18 @@ fn run_function(
                         ctx.builder(),
                     ) {
                         Ok(universe) => Some(universe),
-                        Err(AdmissionFailure::Stopped(stop)) => {
-                            universe_stop.borrow_mut().get_or_insert(stop);
+                        Err(
+                            failure
+                            @ (AdmissionFailure::Stopped(_) | AdmissionFailure::Recorded(_)),
+                        ) => {
+                            universe_stop.borrow_mut().get_or_insert(failure);
                             None
                         }
-                        Err(_) => None,
+                        Err(
+                            AdmissionFailure::Refused(_)
+                            | AdmissionFailure::Incomplete(_)
+                            | AdmissionFailure::Fault(_),
+                        ) => None,
                     };
                 let world = fsl_replay_spine::spine::run_value::World {
                     objects: &environment,
@@ -4454,8 +4501,12 @@ fn run_function(
                 )
                 .in_world(package_name, Some(&world));
                 let read = forms.read(form, value_type);
-                if let Some(stop) = universe_stop.borrow_mut().take() {
-                    return Ok(report(stopped_disposition(ctx, stop)));
+                if let Some(failure) = universe_stop.borrow_mut().take() {
+                    return Ok(report(admission_disposition(
+                        ctx,
+                        failure,
+                        ClauseDisposition::Admit,
+                    )));
                 }
                 match read {
                     Ok(value) => value,

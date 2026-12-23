@@ -452,10 +452,12 @@ fn cancelled(
     let terminal = crate::settling::checked_record_value(
         index,
         backend,
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: cancellation
-                .cause()
-                .expect("the captured native decision was cancelled"),
+        TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(
+                cancellation
+                    .cause()
+                    .expect("the captured native decision was cancelled"),
+            )),
         }),
     );
     crate::settling::record_provenance(
@@ -483,7 +485,9 @@ fn publish(
 ) -> Result<(TerminalRecord, ProtocolAnalysisArtifact), PublishRefusal> {
     let retained = (|| {
         let key = RetainedOutput::<ProtocolAnalysisKey>::reserve(ctx.bounds(), ctx.builder())?;
-        let artifact = ctx.builder().reserve(length_amount(std::mem::size_of::<ProtocolAnalysisArtifact>()))?;
+        let artifact = ctx.builder().reserve(length_amount(std::mem::size_of::<
+            ProtocolAnalysisArtifact,
+        >()))?;
         let witness = match &observations {
             Observations::Projection(AnalysisOutcome::Refuted(found)) => {
                 Some(&found.separating_witness)
@@ -493,18 +497,21 @@ fn publish(
             }
             _ => None,
         };
-        let root = witness.map(|witness| copy_root(&witness.value_path, ctx)).transpose()?;
+        let root = witness
+            .map(|witness| copy_root(&witness.value_path, ctx))
+            .transpose()?;
         Ok::<_, Stop>((key, artifact, root))
     })();
     let (key_storage, artifact_storage, root) = match retained {
         Ok(retained) => retained,
         Err(error) => return Err(Box::new((key, observations, error))),
     };
-    let (native, terminal) = match settlement.value.try_split_for_retention(ctx.bounds(), ctx.builder()) {
+    let (native, terminal) = match settlement
+        .value
+        .try_split_for_retention(ctx.bounds(), ctx.builder())
+    {
         Ok(values) => values,
-        Err((_original, error)) => {
-            return Err(Box::new((key, observations, error)))
-        }
+        Err((_original, error)) => return Err(Box::new((key, observations, error))),
     };
     settlement.value = native;
     let key = RetainedOutput::from_reserved(key, key_storage);
@@ -541,8 +548,14 @@ fn copy_root(
         "native assessed roots have no traversal steps"
     );
     ctx.bounds().poll()?;
-    let bytes = path.observation.authority.len().checked_add(path.observation.identity.len())
-        .ok_or(Stop::Physical(PhysicalStop::Capacity { requested: Needed::Unrepresentable }))?;
+    let bytes = path
+        .observation
+        .authority
+        .len()
+        .checked_add(path.observation.identity.len())
+        .ok_or(Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        }))?;
     let storage = ctx.builder().reserve(length_amount(bytes))?;
     let text = |value: &str| {
         ctx.bounds().poll()?;
@@ -560,9 +573,12 @@ fn copy_root(
         identity: text(&path.observation.identity)?,
     };
     let object = object.clone();
-    Ok((RuntimeValuePath {
-        observation,
-        subject: ValuePathSubject::Object(object),
-        steps: Vec::new(),
-    }, storage))
+    Ok((
+        RuntimeValuePath {
+            observation,
+            subject: ValuePathSubject::Object(object),
+            steps: Vec::new(),
+        },
+        storage,
+    ))
 }

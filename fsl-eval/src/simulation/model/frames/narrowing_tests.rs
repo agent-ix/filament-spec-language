@@ -491,12 +491,12 @@ fn direct_swap_reads_both_pre_values_and_observes_the_candidate_budget_boundary(
             );
         } else {
             let stopped = expansion.expect_err("one missing candidate charge must stop");
-            assert_eq!(stopped.limit, Some(ExpansionLimit::MaxCandidates));
+            assert_eq!(stopped.limit(), Some(ExpansionLimit::MaxCandidates));
             assert_eq!(
-                stopped.cause,
+                stopped.catalog_code(),
                 filament_semantic_value::catalog::CatalogCode::new(
                     "resource_exhausted",
-                    "insufficient-next-charge"
+                    "search-limit"
                 )
             );
         }
@@ -547,7 +547,7 @@ fn assert_partial_assignment(solved: World, general: World) {
     assert_eq!(
         crate::simulation::test_route::with_ctx(|ctx| system.successors(&initial(&system), ctx))
             .expect_err("the enumerated form cannot fit300")
-            .limit,
+            .limit(),
         Some(ExpansionLimit::MaxCandidates)
     );
     let system = solved.system_within(300);
@@ -665,7 +665,7 @@ fn an_undefined_leading_conjunct_narrows_nothing() {
         "the narrowed expansion is the enumerated one"
     );
     assert_eq!(
-        expand(&narrowed, 403).err().map(|stop| stop.limit),
+        expand(&narrowed, 403).err().map(|stop| stop.limit()),
         Some(Some(ExpansionLimit::MaxCandidates))
     );
 }

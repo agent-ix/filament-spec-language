@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{ClosedExecution, ParameterBinding};
-use fsl_eval::simulation::{ExpansionStop, Permutation};
+use fsl_eval::simulation::{ExpansionFailure, Permutation};
 use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::hyper_outcome::HyperOutcome;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
@@ -28,7 +28,7 @@ pub(super) enum Stop {
     /// A cancellation, the deadline, or the exhausted visit count.
     Stopped(Box<StopRecord>),
     Limit(ModelCheckLimit, u64),
-    Expansion(usize, ExpansionStop),
+    Expansion(usize, ExpansionFailure),
     Refused(Box<ModelCheckRefusal>),
     Outcome(Box<HyperOutcome>),
 }
@@ -380,7 +380,10 @@ impl Run<'_, '_> {
                     let transition = system
                         .permute_transition(&step.transition, renaming, ctx.bounds(), ctx.builder())
                         .map_err(|stop| {
-                            permute_refusal(stop, "a-closed-key-permutation-preserves-step-encoding")
+                            permute_refusal(
+                                stop,
+                                "a-closed-key-permutation-preserves-step-encoding",
+                            )
                         })?;
                     Ok((
                         system

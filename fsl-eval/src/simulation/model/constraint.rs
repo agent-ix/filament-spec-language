@@ -9,10 +9,10 @@
 //! context, as an invariant is (FR-120 "Invariants").
 
 use super::contracts::{invariant_observations, verdict, ClauseEvaluationVerdict};
-use super::walk::{stop, stopped, walk_of};
+use super::walk::{stop, walk_of};
 use super::{ClauseInfo, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::reduction::ConstraintValue;
 use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
@@ -29,7 +29,7 @@ impl ModelSystem<'_> {
         &self,
         name: &str,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<ExpressionLocation>, filament_exact::Stop> {
+    ) -> Result<Option<ExpressionLocation>, fsl_foundation::stop_record::StopRecord> {
         self.evaluator()
             .state_clause_location(name, ctx.bounds(), ctx.builder())
     }
@@ -66,7 +66,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         name: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         let clause = self
             .clauses
             .invariants
@@ -88,7 +88,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         node: &filament_exact::NodeKey,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         let clause = self
             .clauses
             .invariants
@@ -105,7 +105,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         clause: &ClauseInfo,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         self.check_package_context_population_bound(state, clause, ctx)?;
         let walk = walk_of(self, state, None, ctx)?;
         let mut order: Vec<usize> = (0..walk.rows.len()).collect();
@@ -153,7 +153,7 @@ impl ModelSystem<'_> {
                         });
                     }
                     return Err(match outcome {
-                        ClauseOutcome::KernelStopped(kernel) => stopped(kernel),
+                        ClauseOutcome::KernelStopped(record) => ExpansionFailure::Stopped(record),
                         ClauseOutcome::FamilyIncomplete(cause) => {
                             return Ok(ConstraintValue::FamilyIncomplete(Box::new(*cause)));
                         }
@@ -161,7 +161,7 @@ impl ModelSystem<'_> {
                             stop(code)
                         }
                         ClauseOutcome::Allocation { requested, .. } => {
-                            ExpansionStop::allocation(requested)
+                            ExpansionFailure::allocation(requested)
                         }
                         ClauseOutcome::KernelRefused(refusal) => {
                             match (refusal.code(), refusal.cause()) {
@@ -195,7 +195,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         clause: &ClauseInfo,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let Some(owner) = self.original_package_owner else {
             return Ok(());
         };
@@ -220,7 +220,7 @@ impl ModelSystem<'_> {
             }
             let key = package
                 .node_key(&row.clause, ctx.bounds(), ctx.builder())
-                .map_err(stopped)?;
+                .map_err(ExpansionFailure::from_stop)?;
             if key.as_ref() == Some(&clause.identity) {
                 census = Some(row);
                 break;
@@ -307,8 +307,9 @@ mod identity_tests {
                         if maximum == 0 {
                             let refusal =
                                 result.expect_err("one object exceeds the authored maximum");
-                            assert_eq!(refusal.cause.code(), "cardinality_out_of_bound");
-                            assert_eq!(refusal.cause.cause(), "above-maximum");
+                            let code = refusal.catalog_code();
+                            assert_eq!(code.code(), "cardinality_out_of_bound");
+                            assert_eq!(code.cause(), "above-maximum");
                         } else {
                             assert!(matches!(result, Ok(ConstraintValue::Holds)), "{result:?}");
                         }

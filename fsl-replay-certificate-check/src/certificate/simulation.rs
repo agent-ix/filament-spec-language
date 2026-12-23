@@ -57,8 +57,8 @@ use crate::certificate::check::{
     expansion_halt, finish, poll, stopped, widen, Budgets, Checker, Halt, Step,
 };
 use crate::certificate::closure::{
-    admit_capacity_rule, key_halt, CapacityAdmissionRefusal, CertificateRejection, ClosureRefusal,
-    TemporalCertificateCheck,
+    admit_capacity_rule, key_halt, record_halt, CapacityAdmissionRefusal, CertificateRejection,
+    ClosureRefusal, TemporalCertificateCheck,
 };
 use crate::certificate::exact_ops::growth;
 use crate::certificate::subject::{CheckedSubject, SubjectPackage};
@@ -117,7 +117,12 @@ pub(crate) fn position_matches(
         return Ok(false);
     }
     let mut keys = Vec::new();
-    growth(&mut keys, position.abstract_states.len(), ctx)?;
+    growth(&mut keys, position.abstract_states.len(), ctx).map_err(|stop| {
+        match ctx.route().stop_record(stop) {
+            Ok(record) => StateKeyError::Stopped(*record),
+            Err(not_a_stop) => StateKeyError::NotAStop(not_a_stop),
+        }
+    })?;
     for candidate in &position.abstract_states {
         let (bytes, _) = abstract_system.state_key_of(candidate, ctx)?;
         keys.push(StateKey::from_canonical_bytes(bytes));
@@ -146,7 +151,9 @@ pub(crate) fn evaluation_of_undetermined(_cause: &Undetermined) -> EvaluationOut
 
 /// The kernel stop of `cause`, when its evaluation was ended by a cancel,
 /// a deadline or a bound rather than by a refusal.
-pub(crate) fn stop_of_undetermined(cause: &Undetermined) -> Option<Stop> {
+pub(crate) fn stop_of_undetermined(
+    cause: &Undetermined,
+) -> Option<fsl_foundation::stop_record::StopRecord> {
     match cause {
         Undetermined::Mapping(mapping) => match &mapping.cause {
             EvalFailure::Evaluation(outcome) => match &**outcome {
@@ -395,7 +402,7 @@ pub fn check_simulation_certificate(
                     }
                     Err(CapacityAdmissionRefusal::NotSimulated(
                         fsl_eval::simulation::NotSimulated::Stopped(stop),
-                    )) => return Ok(finish(Err(Halt::Kernel(stop)), &*exec)?),
+                    )) => return Ok(finish(Err(record_halt(Box::new(stop))), &*exec)?),
                     Err(CapacityAdmissionRefusal::NotSimulated(error)) => {
                         return Err(ClosureRefusal::from_not_simulated(error).into());
                     }
@@ -468,7 +475,7 @@ fn check_opened(
         match check_model_bounds(system, BOUND_POSITIONS, exec) {
             Ok(()) => {}
             Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
-                return Ok(finish(Err(Halt::Kernel(stop)), &*exec)?);
+                return Ok(finish(Err(record_halt(Box::new(stop))), &*exec)?);
             }
             Err(refusal) => return Err(ClosureRefusal::from_not_simulated(refusal).into()),
         }
@@ -746,11 +753,10 @@ impl Run<'_, '_, '_> {
             StepVerdict::NativeConstruction(stop) => {
                 expansion_halt(stop, self.budgets, Checker::Simulation)
             }
-            StepVerdict::Stopped(reached) => stopped(reached.limit, reached.value),
+            StepVerdict::Stopped(reached) => record_halt(Box::new(reached.clone())),
             StepVerdict::Fault(_) => Self::fault("refinement-step"),
-            StepVerdict::Undetermined(undetermined) => {
-                stop_of_undetermined(undetermined).map_or(otherwise, Halt::Kernel)
-            }
+            StepVerdict::Undetermined(undetermined) => stop_of_undetermined(undetermined)
+                .map_or(otherwise, |record| record_halt(Box::new(record))),
             _ => otherwise,
         }
     }
@@ -899,12 +905,12 @@ impl Run<'_, '_, '_> {
                 StepVerdict::NativeConstruction(stop) => {
                     return Err(expansion_halt(&stop, self.budgets, Checker::Simulation))
                 }
-                StepVerdict::Stopped(reached) => return Err(stopped(reached.limit, reached.value)),
+                StepVerdict::Stopped(reached) => return Err(record_halt(Box::new(reached))),
                 StepVerdict::Fault(_) => return Err(Self::fault("refinement-step")),
                 failure => {
                     if let StepVerdict::Undetermined(undetermined) = &failure {
                         if let Some(stop) = stop_of_undetermined(undetermined) {
-                            return Err(Halt::Kernel(stop));
+                            return Err(record_halt(Box::new(stop)));
                         }
                     }
                     let Some(verdict) = (match (&failure, transition) {

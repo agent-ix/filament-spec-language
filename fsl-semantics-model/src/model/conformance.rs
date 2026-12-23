@@ -31,8 +31,7 @@
 )]
 
 use crate::model::accounting::{
-    NormalizationStage, NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
-    StepVisit,
+    NormalizationStage, NormalizationSteps, NormalizationVisitFailure, StepVisit,
 };
 use crate::model::domain_package::{
     unaliased, DomainPackageRecord, Multiplicity, OperationParameterRecord, ValueTypeRef,
@@ -77,7 +76,7 @@ pub enum ConformanceCheckOutcome {
     /// A real defect, such as a dangling member reference, refused the check.
     Refused(ModelRefusal),
     /// An owning meter charge or a per-walk ancestor edge was denied.
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The caller's bounds or storage stopped the check; no axis verdict.
     Stopped(Stop),
 }
@@ -204,7 +203,8 @@ pub fn check_field_redefinition(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> ConformanceCheckOutcome {
-    field_redefinition(index, redefining_key, redefined_key, meter, bounds, storage).unwrap_or_else(ConformanceCheckOutcome::Stopped)
+    field_redefinition(index, redefining_key, redefined_key, meter, bounds, storage)
+        .unwrap_or_else(ConformanceCheckOutcome::Stopped)
 }
 
 /// [`check_field_redefinition`], with the caller's kernel stop as `Err`.
@@ -303,7 +303,8 @@ pub fn check_subsetting(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> ConformanceCheckOutcome {
-    subsetting(index, subsetting_key, subsetted_key, meter, bounds, storage).unwrap_or_else(ConformanceCheckOutcome::Stopped)
+    subsetting(index, subsetting_key, subsetted_key, meter, bounds, storage)
+        .unwrap_or_else(ConformanceCheckOutcome::Stopped)
 }
 
 /// [`check_subsetting`], with the caller's kernel stop as `Err`.
@@ -409,7 +410,8 @@ pub fn check_operation_redefinition(
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> ConformanceCheckOutcome {
-    operation_redefinition(index, redefining_key, redefined_key, meter, bounds, storage).unwrap_or_else(ConformanceCheckOutcome::Stopped)
+    operation_redefinition(index, redefining_key, redefined_key, meter, bounds, storage)
+        .unwrap_or_else(ConformanceCheckOutcome::Stopped)
 }
 
 /// [`check_operation_redefinition`], with the caller's kernel stop as `Err`.
@@ -474,12 +476,7 @@ fn operation_redefinition(
             }
             // `Option<X>` and `X` never conform, in either direction.
             let conforms = if declared_optional == redefining_optional {
-                value_conformance_walk(
-                    index,
-                    declared_inner,
-                    redefining_inner,
-                    meter,
-                )
+                value_conformance_walk(index, declared_inner, redefining_inner, meter)
             } else {
                 Ok(false)
             };
@@ -561,12 +558,7 @@ fn operation_redefinition(
     }
     match (&redefining.result, &redefined.result) {
         (Some(rr), Some(dr)) => {
-            match value_conformance_walk(
-                index,
-                &rr.value_type,
-                &dr.value_type,
-                meter,
-            ) {
+            match value_conformance_walk(index, &rr.value_type, &dr.value_type, meter) {
                 Ok(true) => {}
                 Ok(false) => failures.push(AxisFailure {
                     axis: "result-type",

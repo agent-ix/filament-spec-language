@@ -93,7 +93,7 @@ pub enum StepCertificationError {
     /// The native refinement does not emit Initial and its exact ordered rows.
     Selection,
     /// Native query construction stopped.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// Retaining the check's original stopped cause stopped.
     StoppedCauseRetention {
         /// The original stopped check result.
@@ -138,10 +138,12 @@ fn retain_stopped_cause(
 ) -> Result<BackendCertificate, StepCertificationError> {
     RetainedOutput::admit(cause, ctx.bounds(), ctx.builder())
         .map(BackendCertificate::StoppedShared)
-        .map_err(|(cause, stop)| StepCertificationError::StoppedCauseRetention {
-            cause: Box::new(cause),
-            stop,
-        })
+        .map_err(
+            |(cause, stop)| StepCertificationError::StoppedCauseRetention {
+                cause: Box::new(cause),
+                stop,
+            },
+        )
 }
 
 /// Check the original request's nonempty Initial and ordered query selection.
@@ -183,12 +185,12 @@ pub fn certify_step_records<'r, 'p>(
             (BackendCertificate::Unverifiable, None)
         }
         Some(Err(rejection)) => (BackendCertificate::Unverifiable, Some(rejection)),
-        Some(Ok(SmtProofCheck::Stopped(cause))) => {
-            (retain_stopped_cause(cause, ctx)?, None)
-        }
+        Some(Ok(SmtProofCheck::Stopped(cause))) => (retain_stopped_cause(cause, ctx)?, None),
         Some(Ok(SmtProofCheck::Kernel(stop))) => {
             let cause = match stop {
-                Stop::Cancelled { cause } => IncompleteCause::Cancelled { source: cause },
+                Stop::Cancelled { cause } => IncompleteCause::Stopped {
+                    stop: Box::new(crate::settling::cancellation_stop(cause)),
+                },
                 stop => match ctx.portable_stop(stop, None) {
                     Ok(stop) => IncompleteCause::Stopped { stop },
                     Err(fsl_foundation::stop_record::NotAStop(stop)) => {
@@ -225,13 +227,13 @@ fn retain_rejection(
     ctx: &EvalContext<'_>,
 ) -> Result<(CertificateRule, SharedCertificateLocus, Option<usize>), StepCertificationError> {
     let CertificateRejection { rule, at } = rejection;
-    let at = SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()).map_err(|(at, failure)| {
-        StepCertificationError::RejectedLocusAdmission {
+    let at = SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()).map_err(
+        |(at, failure)| StepCertificationError::RejectedLocusAdmission {
             rejection: CertificateRejection { rule, at },
             record,
             failure,
-        }
-    })?;
+        },
+    )?;
     Ok((rule, at, record))
 }
 
@@ -378,17 +380,19 @@ fn fold_selected_records(
         .checked_mul(std::mem::size_of::<StepRowSettlement>())
         .ok_or_else(|| {
             StepSimulationRefusal::NativeConstruction(
-                fsl_eval::simulation::ExpansionStop::allocation(usize::MAX),
+                fsl_eval::simulation::ExpansionFailure::allocation(usize::MAX),
             )
         })?;
-    let storage = ctx.bounds().poll()
+    let storage = ctx
+        .bounds()
+        .poll()
         .and_then(|()| ctx.builder().reserve(length_amount(bytes)))
         .map_err(native_stop)?;
     let mut records = Vec::new();
     records.try_reserve_exact(verdicts.len()).map_err(|_| {
-        StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(
-            bytes,
-        ))
+        StepSimulationRefusal::NativeConstruction(
+            fsl_eval::simulation::ExpansionFailure::allocation(bytes),
+        )
     })?;
     for (index, verdict) in verdicts.iter().enumerate() {
         ctx.bounds().poll().map_err(native_stop)?;
@@ -616,12 +620,10 @@ fn decisive_safety(
             Ok(RefinementTraceSettlement::Stopped(reached)) => row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
             Err(ReplayRefusal::Stopped(stop)) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
             Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(stop))) => {
-                match ctx.portable_stop(stop, None) {
-                    Ok(stop) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
-                    Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-                        return Err(ModelCheckSettlementError::NativeConstruction(stop.into()));
-                    }
-                }
+                super::settle::stop_row(ctx, stop)
+            }
+            Err(ReplayRefusal::Admission(AdmissionFailure::Recorded(record))) => {
+                row_stopped_run(IncompleteCause::Stopped { stop: Box::new(record) }, None)
             }
             Err(refusal) => row_refused(refusal)?,
         }

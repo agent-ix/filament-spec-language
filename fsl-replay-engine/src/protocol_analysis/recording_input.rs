@@ -127,6 +127,25 @@ fn route_stopped(stop: filament_exact::Stop) -> RecordingRefusal {
     )
 }
 
+fn route_recorded(stop: fsl_foundation::stop_record::StopRecord) -> RecordingRefusal {
+    RecordingRefusal::native_prefix_failure(
+        fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::RecordedStop(
+            Box::new(stop),
+        ),
+    )
+}
+
+fn route_expansion(stop: fsl_eval::simulation::ExpansionFailure) -> RecordingRefusal {
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => route_recorded(record),
+        other => RecordingRefusal::native_prefix_failure(
+            fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal::Expansion(
+                fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(other),
+            ),
+        ),
+    }
+}
+
 /// Original source metadata or a projection of the original package loop table.
 pub(super) enum Repeat<'a> {
     Source(&'a filament_checked::model::protocol::CheckedRepeat),
@@ -933,7 +952,7 @@ impl<'a> Protocol<'a> {
                 input
                     .evaluator
                     .package_node_key(&control.node.node_id, bounds, storage)
-                    .map_err(route_stopped)?
+                    .map_err(route_expansion)?
                     .map(|key| (control.id, key))
                     .ok_or_else(missing_key)
             })
@@ -941,7 +960,7 @@ impl<'a> Protocol<'a> {
         let finish_key = input
             .evaluator
             .package_node_key(&program.form.finish.node.node_id, bounds, storage)
-            .map_err(route_stopped)?
+            .map_err(route_expansion)?
             .ok_or_else(missing_key)?;
         let channels = program
             .form
@@ -952,7 +971,7 @@ impl<'a> Protocol<'a> {
                 input
                     .evaluator
                     .package_node_key(&channel.node_id, bounds, storage)
-                    .map_err(route_stopped)?
+                    .map_err(route_expansion)?
                     .map(|key| (index, key))
                     .ok_or_else(missing_key)
             })
@@ -965,7 +984,7 @@ impl<'a> Protocol<'a> {
                 input
                     .evaluator
                     .package_node_key(&role.node, bounds, storage)
-                    .map_err(route_stopped)?
+                    .map_err(route_expansion)?
                     .map(|key| (index, key))
                     .ok_or_else(missing_key)
             })
@@ -1123,7 +1142,7 @@ impl<'a> Protocol<'a> {
                             storage,
                         ) {
                             Ok(slot) => slot?,
-                            Err(stop) => return Some(Err(route_stopped(stop))),
+                            Err(stop) => return Some(Err(route_expansion(stop))),
                         };
                         guarded.push(Case {
                             name: (*label).to_owned(),
@@ -1280,7 +1299,7 @@ impl<'a> Protocol<'a> {
                 {
                     Ok(key) if key.as_ref() == Some(identity) => {}
                     Ok(_) => return Some(Err(missing_key())),
-                    Err(stop) => return Some(Err(route_stopped(stop))),
+                    Err(stop) => return Some(Err(route_expansion(stop))),
                 }
                 order_keys.compensations.insert(index, identity.clone());
                 let effect = *ids.get(&program.recording_template_effect(index)?)?;

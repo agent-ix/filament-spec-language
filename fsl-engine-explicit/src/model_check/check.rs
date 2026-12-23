@@ -128,12 +128,12 @@ use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepReads, SubjectMemory,
     WeakAccessShape, DEFAULT_MEMORY_BOUND,
 };
-use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::simulation::{
-    any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionLimit, ExpansionStop,
+    any_affects, independent, ConstraintValue, Cut, Expansion, ExpansionFailure, ExpansionLimit,
     InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation, SubjectSystem,
     SubjectTransition, SymmetryGroup, TransitionSystem,
 };
+use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -161,7 +161,7 @@ use fsl_replay_base::proof_result::proof_certificate::{
     ClosureCertificate, ProductStateRef, ProofCertificate,
 };
 use fsl_replay_base::proof_result::{InstanceBound, MemoryBound, MemoryBoundMember};
-use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -594,8 +594,16 @@ pub(super) const EN1_STATE_OVERHEAD_BYTES: u64 = 256;
 enum Finish {
     Violated(Box<Violation>),
     Undecided(UndecidedCause),
-    Stopped(Box<IncompleteCause>, Option<ReachedLimit>),
+    Incomplete(IncompleteCause),
+    Stopped(Box<StopRecord>),
     Memory(MemoryCause),
+}
+
+fn cancelled_stop(source: filament_exact::CancelCause) -> Box<StopRecord> {
+    Box::new(
+        StopRecord::from_kernel(Stop::Cancelled { cause: source }, "model.check")
+            .expect("a cancellation is a stop"),
+    )
 }
 
 /// A violation: its kind, the node it is at, and the `over` binding the
@@ -614,8 +622,8 @@ impl Finish {
     fn yields_to_refutation(&self) -> bool {
         match self {
             Self::Violated(_) => false,
-            Self::Stopped(cause, _) => !matches!(**cause, IncompleteCause::Cancelled { .. }),
-            Self::Undecided(_) | Self::Memory(_) => true,
+            Self::Stopped(stop) => stop.cause != fsl_foundation::stop_record::StopCause::Cancelled,
+            Self::Undecided(_) | Self::Incomplete(_) | Self::Memory(_) => true,
         }
     }
 
@@ -757,7 +765,12 @@ impl From<StateKeyError> for Halt {
 pub(super) fn key_refusal(error: StateKeyError) -> ModelCheckRefusal {
     match error {
         StateKeyError::Encoding(refusal) => ModelCheckRefusal::Encoding(refusal),
-        StateKeyError::Stopped(stop) => stopped_refusal(stop),
+        StateKeyError::Stopped(stop) => {
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop))
+        }
+        StateKeyError::NotAStop(stop) => {
+            ModelCheckRefusal::StateUnobservable(super::liveness::non_stop_expansion(stop))
+        }
     }
 }
 
@@ -766,14 +779,11 @@ pub(super) fn key_refusal(error: StateKeyError) -> ModelCheckRefusal {
 /// instead, is returned as the `Err`.
 pub(super) fn atom_refusal(
     stop: AtomStop,
-    ctx: &EvalContext<'_>,
+    _ctx: &EvalContext<'_>,
 ) -> Result<ModelCheckRefusal, Box<StopRecord>> {
     match stop {
         AtomStop::Encoding(error) => Ok(ModelCheckRefusal::Encoding(error)),
-        AtomStop::Stopped(stop) => match exec::record(ctx, stop) {
-            Ok(record) => Err(record),
-            Err(other) => Ok(stopped_refusal(other)),
-        },
+        AtomStop::Stopped(stop) => Err(Box::new(stop)),
         AtomStop::FamilyIncomplete(cause) => Ok(ModelCheckRefusal::FamilyIncomplete(cause)),
         AtomStop::Refused(outcome) => Ok(ModelCheckRefusal::AtomRefused(*outcome)),
         AtomStop::Unobservable(stop) => Ok(ModelCheckRefusal::StateUnobservable(stop)),
@@ -785,7 +795,9 @@ pub(super) fn atom_refusal(
 /// kernel stop rides in the refusal unchanged and the entry settles it.
 pub(super) fn carried_atom_refusal(stop: AtomStop) -> ModelCheckRefusal {
     match stop {
-        AtomStop::Stopped(stop) => stopped_refusal(stop),
+        AtomStop::Stopped(stop) => {
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop))
+        }
         AtomStop::Encoding(error) => ModelCheckRefusal::Encoding(error),
         AtomStop::FamilyIncomplete(cause) => ModelCheckRefusal::FamilyIncomplete(cause),
         AtomStop::Refused(outcome) => ModelCheckRefusal::AtomRefused(*outcome),
@@ -895,8 +907,7 @@ pub fn check_model_with_probe_counters(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let retained = published_budget(ctx);
-    check_model_with_probe(request, false, &retained, Some(probe), None, ctx)
-        .map(|run| run.outcome)
+    check_model_with_probe(request, false, &retained, Some(probe), None, ctx).map(|run| run.outcome)
 }
 
 /// The allowance of a run whose caller set no engine setting.
@@ -1117,6 +1128,7 @@ fn first_refuted_instance<'a>(
             | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
             | ModelCheckOutcome::BoundReached { .. }
             | ModelCheckOutcome::Undecided { .. }
+            | ModelCheckOutcome::Incomplete { .. }
             | ModelCheckOutcome::Stopped { .. }
             | ModelCheckOutcome::StoppedShared { .. } => None,
         };
@@ -1185,15 +1197,16 @@ fn combine_runs_with_earlier<'a>(
         ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
             InstanceVerdict::Proved(earlier)
         }
-        ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::Cancelled { .. },
-            ..
-        } => InstanceVerdict::RunStop {
-            outcome: earlier,
-            cancel: true,
-        },
-        ModelCheckOutcome::StoppedShared { cause, .. }
-            if matches!(cause.as_ref().as_ref(), IncompleteCause::Cancelled { .. }) =>
+        ModelCheckOutcome::Stopped { stop, .. }
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+        {
+            InstanceVerdict::RunStop {
+                outcome: earlier,
+                cancel: true,
+            }
+        }
+        ModelCheckOutcome::StoppedShared { stop, .. }
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
         {
             InstanceVerdict::RunStop {
                 outcome: earlier,
@@ -1209,6 +1222,7 @@ fn combine_runs_with_earlier<'a>(
         | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
         | ModelCheckOutcome::BoundReached { .. }
         | ModelCheckOutcome::Undecided { .. }
+        | ModelCheckOutcome::Incomplete { .. }
         | ModelCheckOutcome::Stopped { .. }
         | ModelCheckOutcome::StoppedShared { .. } => InstanceVerdict::NotProved(earlier),
     };
@@ -1292,22 +1306,16 @@ fn restat(
             cause,
             stats: change(stats),
         },
-        ModelCheckOutcome::Stopped {
-            cause,
-            limit,
-            stats,
-        } => ModelCheckOutcome::Stopped {
-            cause,
-            limit,
+        ModelCheckOutcome::Stopped { stop, stats } => ModelCheckOutcome::Stopped {
+            stop,
             stats: change(stats),
         },
-        ModelCheckOutcome::StoppedShared {
+        ModelCheckOutcome::StoppedShared { stop, stats } => ModelCheckOutcome::StoppedShared {
+            stop,
+            stats: change(stats),
+        },
+        ModelCheckOutcome::Incomplete { cause, stats } => ModelCheckOutcome::Incomplete {
             cause,
-            limit,
-            stats,
-        } => ModelCheckOutcome::StoppedShared {
-            cause,
-            limit,
             stats: change(stats),
         },
     }
@@ -1468,8 +1476,7 @@ fn check_safety<'a>(
         };
         if let Some(source) = root_cancelled {
             return Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::Cancelled { source },
-                limit: None,
+                stop: StopRecord::interruption(source),
                 stats: run.stats(),
             });
         }
@@ -2092,13 +2099,8 @@ fn check_protocol_prepared<F: ProtocolFinalizer>(
                     )
                     .with_max_live_instances(live_instances)
                     .with_step_reads(reads);
-                let outcome = protocol_run.decide(
-                    &system,
-                    automaton,
-                    bound,
-                    accounting.as_deref_mut(),
-                    ctx,
-                );
+                let outcome =
+                    protocol_run.decide(&system, automaton, bound, accounting.as_deref_mut(), ctx);
                 finalizer.prepared_with_accounting(outcome, system, accounting, ctx)
             },
             ctx,
@@ -2530,27 +2532,22 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
 
 /// What a refusal of `ProtocolSystem::new` settles, before any state is
 /// explored. FR-220 "Access shape" and ADR-027 ST-12 settle V-8; a stop on
-/// a budget, while EN-1's classification expands the attempts at the
-/// initial state or while an initial state settles, is an FR-126 expansion
-/// stop and settles `Stopped` naming the limit and its configured value
-/// ([`expansion_stopped`]); every other refusal refuses.
+/// a stop from protocol construction settles directly as the common stopped
+/// outcome; every other refusal refuses.
 fn construction_refusal(
     refusal: ProtocolRefusal,
-    ctx: &EvalContext<'_>,
-    max_candidates: u64,
+    _ctx: &EvalContext<'_>,
+    _max_candidates: u64,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     match refusal {
         ProtocolRefusal::WeakAccessShape(shape) => Ok(ModelCheckOutcome::Memory {
             cause: MemoryCause::WeakAccessShape(shape),
             stats: RunStats::default(),
         }),
-        ProtocolRefusal::InitialStop(stop) => expansion_stopped(stop.clone(), ctx, max_candidates)?
-            .map(|(cause, limit)| ModelCheckOutcome::Stopped {
-                cause,
-                limit,
-                stats: RunStats::default(),
-            })
-            .ok_or(ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop))),
+        ProtocolRefusal::Stopped(stop) => Ok(ModelCheckOutcome::Stopped {
+            stop,
+            stats: RunStats::default(),
+        }),
         refusal => Err(ModelCheckRefusal::Protocol(refusal)),
     }
 }
@@ -2695,8 +2692,7 @@ impl ProtocolRun<'_> {
         };
         if let Some(source) = self.root_cancelled {
             return Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::Cancelled { source },
-                limit: None,
+                stop: StopRecord::interruption(source),
                 stats: run.stats(),
             });
         }
@@ -2733,59 +2729,42 @@ impl ProtocolRun<'_> {
 /// counter's bound in `value_limits`, or `max_candidates`); `None` for a stop that
 /// broke an invariant.
 pub(super) fn expansion_stopped(
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     ctx: &EvalContext<'_>,
     max_candidates: u64,
-) -> Result<Option<(IncompleteCause, Option<ReachedLimit>)>, ModelCheckRefusal> {
-    if let Some(requested) = stop.allocation_requested {
+) -> Result<Option<StopRecord>, ModelCheckRefusal> {
+    if let Some(requested) = stop.allocation_requested() {
         return Err(EncodingRefusal::Allocation { requested }.into());
     }
-    if let Some(kernel) = stop.kernel_stop() {
-        // A value, storage or live-frame bound, or an interruption, is the
-        // route's own stop record; a semantic or physical kernel stop is
-        // carried unchanged in the refusal.
-        return match exec::record(ctx, kernel.clone()) {
-            Ok(record) => Ok(Some(exec::incomplete(record))),
-            Err(_) => Err(ModelCheckRefusal::StateUnobservable(stop)),
-        };
+    if let Some(record) = stop.stop_record() {
+        return Ok(Some(record.clone()));
     }
-    match stop.limit {
-        Some(ExpansionLimit::MaxCandidates) => Ok(Some((
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: max_candidates,
-            }),
-        ))),
-        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
-            Ok(Some((IncompleteCause::ResourceExhausted, None)))
-        }
-        None if stop.is_internal_failure() => Ok(None),
-        None => Ok(Some((IncompleteCause::ResourceExhausted, None))),
-    }
+    let _ = (ctx, max_candidates);
+    Ok(None)
 }
 
 /// A refusal that carries a kernel stop unchanged, for a helper whose error
 /// is a [`ModelCheckRefusal`]; [`settle_stop`] turns it into the run's
 /// stopped outcome at the entry.
 pub(super) fn stopped_refusal(stop: filament_exact::Stop) -> ModelCheckRefusal {
-    ModelCheckRefusal::StateUnobservable(ExpansionStop::from_stop(stop))
+    ModelCheckRefusal::StateUnobservable(ExpansionFailure::from_stop(stop))
 }
 
 /// The kernel stop a refusal carries, if it carries one.
-fn carried_stop(refusal: &ModelCheckRefusal) -> Option<&filament_exact::Stop> {
+fn carried_stop(
+    refusal: &ModelCheckRefusal,
+    ctx: &EvalContext<'_>,
+) -> Option<fsl_foundation::stop_record::StopRecord> {
     match refusal {
-        ModelCheckRefusal::StateUnobservable(stop)
-        | ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => stop.kernel_stop(),
+        ModelCheckRefusal::StateUnobservable(stop) => stop.stop_record().cloned(),
+        ModelCheckRefusal::Protocol(ProtocolRefusal::Stopped(stop)) => Some(stop.clone()),
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Stopped(stop))
         | ModelCheckRefusal::Footprint(FootprintError::Stopped(stop))
-        | ModelCheckRefusal::Item(
-            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
-        ) => Some(stop),
-        ModelCheckRefusal::Admission(failure) => match failure.as_ref() {
-            AdmissionFailure::Stopped(stop) => Some(stop),
-            _ => None,
-        },
+        | ModelCheckRefusal::Item(ItemRefusal::Stopped(stop)) => Some(stop.clone()),
+        ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop))) => {
+            exec::record(ctx, stop.clone()).ok().map(|record| *record)
+        }
+        ModelCheckRefusal::Admission(failure) => failure.stop_record(),
         _ => None,
     }
 }
@@ -2804,20 +2783,13 @@ pub(super) fn settle_stop<T: SubjectTransition>(
     let Err(refusal) = result else {
         return result;
     };
-    let Some(stop) = carried_stop(&refusal).cloned() else {
+    let Some(stop) = carried_stop(&refusal, ctx) else {
         return Err(refusal);
     };
-    match exec::record(ctx, stop) {
-        Ok(record) => {
-            let (cause, limit) = exec::incomplete(record);
-            Ok(ModelCheckOutcome::Stopped {
-                cause,
-                limit,
-                stats: RunStats::default(),
-            })
-        }
-        Err(_) => Err(refusal),
-    }
+    Ok(ModelCheckOutcome::Stopped {
+        stop,
+        stats: RunStats::default(),
+    })
 }
 
 /// Apply the shared preservation and capability policy before constructing
@@ -3016,7 +2988,12 @@ fn check_reduced<'a>(
                 *bindings = plan.bindings;
             }
             let ample = if reductions.partial_order {
-                Some(ample_of(&system, &item, reductions.constraint.as_deref(), ctx)?)
+                Some(ample_of(
+                    &system,
+                    &item,
+                    reductions.constraint.as_deref(),
+                    ctx,
+                )?)
             } else {
                 None
             };
@@ -3112,15 +3089,20 @@ fn check_reduced<'a>(
                             counterexample: Box::new(counterexample),
                             stats: total,
                         }),
-                        Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                        Err(Halt::Finish(Finish::Stopped(stop))) => {
                             Ok(ModelCheckOutcome::Stopped {
-                                cause: *cause,
-                                limit,
+                                stop: *stop,
                                 stats: total,
                             })
                         }
                         Err(Halt::Finish(Finish::Undecided(cause))) => {
                             Ok(ModelCheckOutcome::Undecided {
+                                cause,
+                                stats: total,
+                            })
+                        }
+                        Err(Halt::Finish(Finish::Incomplete(cause))) => {
+                            Ok(ModelCheckOutcome::Incomplete {
                                 cause,
                                 stats: total,
                             })
@@ -3139,9 +3121,12 @@ fn check_reduced<'a>(
                     cause,
                     stats: total,
                 }),
-                Halt::Finish(Finish::Stopped(cause, limit)) => Ok(ModelCheckOutcome::Stopped {
-                    cause: *cause,
-                    limit,
+                Halt::Finish(Finish::Incomplete(cause)) => Ok(ModelCheckOutcome::Incomplete {
+                    cause,
+                    stats: total,
+                }),
+                Halt::Finish(Finish::Stopped(stop)) => Ok(ModelCheckOutcome::Stopped {
+                    stop: *stop,
                     stats: total,
                 }),
                 Halt::Finish(Finish::Memory(cause)) => Ok(ModelCheckOutcome::Memory {
@@ -3157,15 +3142,20 @@ fn check_reduced<'a>(
                             counterexample: Box::new(counterexample),
                             stats: total,
                         }),
-                        Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                        Err(Halt::Finish(Finish::Stopped(stop))) => {
                             Ok(ModelCheckOutcome::Stopped {
-                                cause: *cause,
-                                limit,
+                                stop: *stop,
                                 stats: total,
                             })
                         }
                         Err(Halt::Finish(Finish::Undecided(cause))) => {
                             Ok(ModelCheckOutcome::Undecided {
+                                cause,
+                                stats: total,
+                            })
+                        }
+                        Err(Halt::Finish(Finish::Incomplete(cause))) => {
+                            Ok(ModelCheckOutcome::Incomplete {
                                 cause,
                                 stats: total,
                             })
@@ -3237,7 +3227,7 @@ trait Chooser<State, Transition> {
         &self,
         states: &[State],
         ctx: &mut EvalContext<'_>,
-    ) -> Vec<Result<Expansion<Transition, State, ModelFinding>, ExpansionStop>>;
+    ) -> Vec<Result<Expansion<Transition, State, ModelFinding>, ExpansionFailure>>;
 
     /// The ample set among `enabled` at `state`, where `fresh` says whether
     /// every successor through a transition is a product state not yet
@@ -3248,7 +3238,7 @@ trait Chooser<State, Transition> {
         enabled: &[Transition],
         fresh: &dyn Fn(&Transition) -> bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<Transition>, ExpansionStop>;
+    ) -> Result<Vec<Transition>, ExpansionFailure>;
 }
 
 type IndexedExpansion<Transition, State> = (
@@ -3408,7 +3398,8 @@ impl Chooser<ModelSimState, ModelTransition> for ModelAmple<'_, '_> {
         &self,
         states: &[ModelSimState],
         ctx: &mut EvalContext<'_>,
-    ) -> Vec<Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop>> {
+    ) -> Vec<Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure>>
+    {
         states
             .iter()
             .map(|state| self.system.successors_enforced(state, ctx))
@@ -3421,7 +3412,7 @@ impl Chooser<ModelSimState, ModelTransition> for ModelAmple<'_, '_> {
         enabled: &[ModelTransition],
         fresh: &dyn Fn(&ModelTransition) -> bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelTransition>, ExpansionStop> {
+    ) -> Result<Vec<ModelTransition>, ExpansionFailure> {
         let mut enabled = enabled.to_vec();
         enabled.sort();
         enabled.dedup();
@@ -3453,7 +3444,7 @@ where
         &self,
         states: &[ProtocolState<M>],
         ctx: &mut EvalContext<'_>,
-    ) -> Vec<Result<Expansion<ProtocolTransition, ProtocolState<M>, ModelFinding>, ExpansionStop>>
+    ) -> Vec<Result<Expansion<ProtocolTransition, ProtocolState<M>, ModelFinding>, ExpansionFailure>>
     {
         states
             .iter()
@@ -3468,7 +3459,7 @@ where
         enabled: &[ProtocolTransition],
         fresh: &dyn Fn(&ProtocolTransition) -> bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ProtocolTransition>, ExpansionStop> {
+    ) -> Result<Vec<ProtocolTransition>, ExpansionFailure> {
         let mut enabled = enabled.to_vec();
         enabled.sort();
         enabled.dedup();
@@ -3486,27 +3477,20 @@ where
                         ProtocolFootprintError::Model(_)
                         | ProtocolFootprintError::PackageExpression(_)
                         | ProtocolFootprintError::Refused(_)
-                        | ProtocolFootprintError::UnknownStep => ExpansionStop {
-                            allocation_requested: None,
-                            cause: CatalogCode::new(
-                                "runtime_invariant",
-                                "established-invariant-broken",
-                            ),
-                            limit: None,
-                            kernel: None,
-                        },
+                        | ProtocolFootprintError::UnknownStep => ExpansionFailure::fault(
+                            CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                        ),
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
         let mut read = self.constraint_reads.clone();
         for binding in &self.bindings {
-            read.extend(self.system.model().atom_locations(
-                &self.atom_reads,
-                binding,
-                state.model(),
-                ctx,
-            )
-            .map_err(ExpansionStop::from_stop)?);
+            read.extend(
+                self.system
+                    .model()
+                    .atom_locations(&self.atom_reads, binding, state.model(), ctx)
+                    .map_err(ExpansionFailure::Stopped)?,
+            );
         }
         // ModelLetters' checked holds footprints are model locations. Protocol
         // anchor reads are carried separately so a mixed claim cannot hide an
@@ -3567,7 +3551,7 @@ pub fn choose_protocol_ample_for_test<M>(
     claim: ClaimReads,
     fresh: &dyn Fn(&ProtocolTransition) -> bool,
     ctx: &mut EvalContext<'_>,
-) -> Result<Vec<ProtocolTransition>, ExpansionStop>
+) -> Result<Vec<ProtocolTransition>, ExpansionFailure>
 where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
@@ -3801,20 +3785,15 @@ pub(super) fn precheck(
         Ok(closed) => closed,
         Err(reduce::ClosureRefusal::OverBudget) => {
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxStates,
-                    value: widen(max_states),
-                }),
+                stop: ModelCheckLimit::MaxStates.stop_record(widen(max_states), None),
                 stats: initial_admission_stats(system),
             }));
         }
         Err(reduce::ClosureRefusal::Stopped(stop)) => {
-            let (cause, limit) = expansion_stopped(stop, ctx, system.max_candidates())?
+            let stop = expansion_stopped(stop, ctx, system.max_candidates())?
                 .ok_or_else(|| fault("model-expansion-invariant"))?;
             return Ok(Admitted::Settled(ModelCheckOutcome::Stopped {
-                cause,
-                limit,
+                stop,
                 stats: initial_admission_stats(system),
             }));
         }
@@ -3878,7 +3857,10 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
         NotSimulated::UnboundCapacity(names) => ModelCheckRefusal::UnboundCapacity(names),
         NotSimulated::Extent(failure) => ModelCheckRefusal::Extent(Box::new(failure)),
         NotSimulated::KeyEncoding(error) => ModelCheckRefusal::Encoding(error),
-        NotSimulated::Stopped(stop) => stopped_refusal(stop),
+        NotSimulated::Stopped(stop) => {
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop))
+        }
+        NotSimulated::KernelFailure(stop) => ModelCheckRefusal::StateUnobservable(stop),
         NotSimulated::GeneratorMismatch { .. }
         | NotSimulated::EmptyInitial
         | NotSimulated::ProtocolInitial(_) => {
@@ -3897,8 +3879,7 @@ fn prepare_stop<T: SubjectTransition>(
         ModelCheckRefusal::Translation(AutomatonError::Cancelled(source))
         | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Cancelled(source))) => {
             Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::Cancelled { source },
-                limit: None,
+                stop: StopRecord::interruption(source),
                 stats: RunStats::default(),
             })
         }
@@ -4092,7 +4073,7 @@ trait Reducer<State> {
         state: &State,
         name: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop>;
+    ) -> Result<ConstraintValue, ExpansionFailure>;
 }
 
 impl Reducer<ModelSimState> for ModelSystem<'_> {
@@ -4118,7 +4099,7 @@ impl Reducer<ModelSimState> for ModelSystem<'_> {
         state: &ModelSimState,
         name: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         ModelSystem::constraint_value(self, state, name, ctx)
     }
 }
@@ -4141,7 +4122,7 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         name: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<ConstraintValue, ExpansionStop> {
+    ) -> Result<ConstraintValue, ExpansionFailure> {
         self.model().constraint_value(state.model(), name, ctx)
     }
 }
@@ -4403,20 +4384,20 @@ where
             };
             let initial = initial
                 .ok_or_else(|| fault("a-root-index-names-an-initial-state"))?
-            .map_err(|error| -> Halt {
-                match error {
-                    InitialStateRefusal::OverBudget(limit) => {
-                        Self::stopped(ModelCheckLimit::MaxStates, widen(limit)).into()
+                .map_err(|error| -> Halt {
+                    match error {
+                        InitialStateRefusal::OverBudget(limit) => {
+                            Self::stopped(ModelCheckLimit::MaxStates, widen(limit)).into()
+                        }
+                        InitialStateRefusal::Construction(refusal) => {
+                            ModelCheckRefusal::Protocol(refusal).into()
+                        }
+                        InitialStateRefusal::Encoding(refusal) => {
+                            ModelCheckRefusal::Encoding(refusal).into()
+                        }
+                        InitialStateRefusal::Expansion(stop) => self.expansion_stop(stop, ctx),
                     }
-                    InitialStateRefusal::Construction(refusal) => {
-                        ModelCheckRefusal::Protocol(refusal).into()
-                    }
-                    InitialStateRefusal::Encoding(refusal) => {
-                        ModelCheckRefusal::Encoding(refusal).into()
-                    }
-                    InitialStateRefusal::Expansion(stop) => self.expansion_stop(stop, ctx),
-                }
-            })?;
+                })?;
             self.canonical(initial, ctx)?.0
         };
         while root != index {
@@ -4817,27 +4798,20 @@ where
         let cancel = ctx.bounds().cancel();
         if cancel.poll() {
             if let Some(source) = cancel.cause() {
-                return Err(Finish::Stopped(
-                    Box::new(IncompleteCause::Cancelled { source }),
-                    None,
-                ));
+                return Err(Finish::Stopped(cancelled_stop(source)));
             }
         }
         Ok(())
     }
 
     fn stopped(limit: ModelCheckLimit, value: u64) -> Finish {
-        Finish::Stopped(
-            Box::new(IncompleteCause::ResourceExhausted),
-            Some(ReachedLimit { limit, value }),
-        )
+        Finish::Stopped(Box::new(limit.stop_record(value, None)))
     }
 
     /// The finish a stop record settles: an interruption, a named bound, or
     /// the route's own record of any other bound.
     fn stopped_by(record: Box<StopRecord>) -> Finish {
-        let (cause, limit) = exec::incomplete(record);
-        Finish::Stopped(Box::new(cause), limit)
+        Finish::Stopped(record)
     }
 
     /// The halt a kernel stop settles: the route's stop record for a bound or
@@ -4876,7 +4850,7 @@ where
             )
             .into()),
             Err(AtomReadingCacheStop::Budget(BudgetStop::Cancelled(source))) => {
-                Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
+                Err(Finish::Stopped(cancelled_stop(source)).into())
             }
             // A kernel stop stays the stop it is; the entry settles it.
             Err(AtomReadingCacheStop::Budget(BudgetStop::Kernel(stop))) => {
@@ -4896,9 +4870,7 @@ where
             AutomatonError::StateLimit { limit } => {
                 Self::stopped(ModelCheckLimit::MaxAutomatonStates, limit).into()
             }
-            AutomatonError::Cancelled(source) => {
-                Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into()
-            }
+            AutomatonError::Cancelled(source) => Finish::Stopped(cancelled_stop(source)).into(),
             AutomatonError::AtomOutOfRange { .. }
             | AutomatonError::UnknownState { .. }
             | AutomatonError::NotSafetyAutomaton { .. }
@@ -5000,10 +4972,9 @@ where
                     let counterexample = match self.counterexample(kind, at, binding, ctx) {
                         Ok(counterexample) => counterexample,
                         Err(Halt::Refusal(refusal)) => return Err(refusal),
-                        Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                        Err(Halt::Finish(Finish::Stopped(stop))) => {
                             return Ok(ModelCheckOutcome::Stopped {
-                                cause: *cause,
-                                limit,
+                                stop: *stop,
                                 stats: self.stats(),
                             });
                         }
@@ -5128,9 +5099,12 @@ where
                 cause,
                 stats: self.stats(),
             }),
-            Err(Halt::Finish(Finish::Stopped(cause, limit))) => Ok(ModelCheckOutcome::Stopped {
-                cause: *cause,
-                limit,
+            Err(Halt::Finish(Finish::Incomplete(cause))) => Ok(ModelCheckOutcome::Incomplete {
+                cause,
+                stats: self.stats(),
+            }),
+            Err(Halt::Finish(Finish::Stopped(stop))) => Ok(ModelCheckOutcome::Stopped {
+                stop: *stop,
                 stats: self.stats(),
             }),
             Err(Halt::Finish(Finish::Memory(cause))) => Ok(ModelCheckOutcome::Memory {
@@ -5142,10 +5116,9 @@ where
                 let counterexample = match self.counterexample(kind, at, binding, ctx) {
                     Ok(counterexample) => counterexample,
                     Err(Halt::Refusal(refusal)) => return Err(refusal),
-                    Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+                    Err(Halt::Finish(Finish::Stopped(stop))) => {
                         return Ok(ModelCheckOutcome::Stopped {
-                            cause: *cause,
-                            limit,
+                            stop: *stop,
                             stats: self.stats(),
                         });
                     }
@@ -5171,10 +5144,9 @@ where
         let counterexample = match self.counterexample(kind, at, binding, ctx) {
             Ok(counterexample) => counterexample,
             Err(Halt::Refusal(refusal)) => return Err(refusal),
-            Err(Halt::Finish(Finish::Stopped(cause, limit))) => {
+            Err(Halt::Finish(Finish::Stopped(stop))) => {
                 return Ok(ModelCheckOutcome::Stopped {
-                    cause: *cause,
-                    limit,
+                    stop: *stop,
                     stats: self.stats(),
                 });
             }
@@ -5392,11 +5364,10 @@ where
                         Failure::VariantDidNotDecrease => LoopProofFailure::VariantDidNotDecrease,
                         Failure::VariantBelowFloor => LoopProofFailure::VariantBelowFloor,
                         Failure::FamilyIncomplete(cause) => {
-                            return Err(Finish::Stopped(
-                                Box::new(IncompleteCause::SharedFamilySemanticIncomplete(
+                            return Err(Finish::Incomplete(
+                                IncompleteCause::SharedFamilySemanticIncomplete(
                                     std::sync::Arc::clone(cause),
-                                )),
-                                None,
+                                ),
                             )
                             .into());
                         }
@@ -5652,7 +5623,12 @@ where
                 .any(|(step, fresh)| step.2.as_ref() == Some(transition) && !fresh)
         };
         let chosen = chooser
-            .choose(state, &enabled, &|transition| !reaches_known(transition), ctx)
+            .choose(
+                state,
+                &enabled,
+                &|transition| !reaches_known(transition),
+                ctx,
+            )
             .map_err(|stop| self.expansion_stop(stop, ctx))?;
         self.reduction_applied |= chosen.len() < enabled.len();
         let kept: Vec<bool> = steps
@@ -5740,9 +5716,8 @@ where
                 stats: self.stats(),
             }),
             Err(Halt::Refusal(refusal)) => return Err(refusal),
-            Err(Halt::Finish(Finish::Stopped(cause, limit))) => Some(ModelCheckOutcome::Stopped {
-                cause: *cause,
-                limit,
+            Err(Halt::Finish(Finish::Stopped(stop))) => Some(ModelCheckOutcome::Stopped {
+                stop: *stop,
                 stats: self.stats(),
             }),
             Err(Halt::Finish(_)) => return Err(fault("a-zero-progress-search-stops-or-finds")),
@@ -5865,9 +5840,7 @@ where
             ZeroProgressError::Encoding(refusal) => refusal.into(),
             ZeroProgressError::Fairness(error) => ModelCheckRefusal::from(error).into(),
             ZeroProgressError::Cancelled => match ctx.bounds().cancel().cause() {
-                Some(source) => {
-                    Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into()
-                }
+                Some(source) => Finish::Stopped(cancelled_stop(source)).into(),
                 None => fault("a-cancelled-run-has-a-cause").into(),
             },
             ZeroProgressError::Graph => fault("the-zero-progress-graph-is-built-from-nodes").into(),
@@ -6206,11 +6179,10 @@ where
                         ));
                     }
                     Ok(ConstraintValue::FamilyIncomplete(cause)) => {
-                        return Err(Finish::Stopped(
-                            Box::new(IncompleteCause::FamilySemanticIncomplete(cause)),
-                            None,
-                        )
-                        .into());
+                        return Err(
+                            Finish::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause))
+                                .into(),
+                        );
                     }
                     Err(stop) => return Err(self.expansion_stop(stop, ctx)),
                 }
@@ -6384,7 +6356,7 @@ where
             )
             .into()),
             Err(BudgetStop::Cancelled(source)) => {
-                Err(Finish::Stopped(Box::new(IncompleteCause::Cancelled { source }), None).into())
+                Err(Finish::Stopped(cancelled_stop(source)).into())
             }
             // A kernel stop stays the stop it is; the entry settles it.
             Err(BudgetStop::Kernel(stop)) => Err(stopped_refusal(stop).into()),
@@ -6882,11 +6854,9 @@ where
                 ))
             }
             Ok(ConstraintValue::FamilyIncomplete(cause)) => {
-                return Err(Finish::Stopped(
-                    Box::new(IncompleteCause::FamilySemanticIncomplete(cause)),
-                    None,
-                )
-                .into());
+                return Err(
+                    Finish::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)).into(),
+                );
             }
             Err(stop) => return Err(self.expansion_stop(stop, ctx)),
         };
@@ -6972,11 +6942,11 @@ where
         }
     }
 
-    fn expansion_stop(&self, stop: ExpansionStop, ctx: &EvalContext<'_>) -> Halt {
+    fn expansion_stop(&self, stop: ExpansionFailure, ctx: &EvalContext<'_>) -> Halt {
         #[cfg(test)]
         WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
         match expansion_stopped(stop, ctx, self.max_candidates) {
-            Ok(Some((cause, limit))) => Finish::Stopped(Box::new(cause), limit).into(),
+            Ok(Some(stop)) => Finish::Stopped(Box::new(stop)).into(),
             Ok(None) => fault("model-expansion-invariant").into(),
             Err(refusal) => refusal.into(),
         }
@@ -7063,7 +7033,14 @@ where
         let (initial_state, lift) = self.lift_path(at, ctx)?;
         lift.site(&mut kind, ctx)
             .map_err(|stop| self.lift_stop(stop, ctx))?;
-        self.finished(kind, at, over_binding, initial_state, lift.into_steps(), ctx)
+        self.finished(
+            kind,
+            at,
+            over_binding,
+            initial_state,
+            lift.into_steps(),
+            ctx,
+        )
     }
 
     fn lift_path(&self, at: usize, ctx: &mut EvalContext<'_>) -> Step<(usize, Lift<'_, S>)> {
@@ -7091,9 +7068,7 @@ where
             let transition = match step {
                 ParentStep::Stored(transition) => transition.clone(),
                 ParentStep::Stutter => continue,
-                ParentStep::Reconstruct { .. } => {
-                    self.replay_transition(*parent, *index, ctx)?
-                }
+                ParentStep::Reconstruct { .. } => self.replay_transition(*parent, *index, ctx)?,
             };
             let target = self.state_at(*index, ctx)?;
             lift.edge(&transition, &target, &Permutation::identity(), ctx)

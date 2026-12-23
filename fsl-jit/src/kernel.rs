@@ -390,8 +390,8 @@ impl<'a, 'e> KernelState<'a, 'e> {
     }
 
     /// The record of a stop arising now: the frame stack and the step.
-    pub(crate) fn stop_record(&self) -> Box<StopRecord> {
-        Box::new(self.exec.stop_record(None))
+    pub(crate) fn stop_record(&self, stop: Option<&Stop>) -> Box<StopRecord> {
+        Box::new(self.exec.stop_record(stop, None))
     }
 
     /// Retain `value` in the call-local table and return its register handle.

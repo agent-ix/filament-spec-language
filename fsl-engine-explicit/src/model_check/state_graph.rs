@@ -34,7 +34,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::PredicateRole;
-use filament_exact::{CancelCause, ObjectReference, Stop, ValueType};
+use filament_exact::{ObjectReference, Stop, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::context::EvalContext;
@@ -43,7 +43,8 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
 };
-use fsl_eval::simulation::{ExpansionStop, Permutation, StateKey, SymmetryGroup};
+use fsl_eval::simulation::{ExpansionFailure, Permutation, StateKey, SymmetryGroup};
+use fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::limits::DEFAULT_WITNESS_SEED;
 use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
@@ -53,8 +54,7 @@ use fsl_replay_base::model_check::state_graph::{
 };
 use fsl_replay_base::outcome::accounting::{AccountingError, AccountingMethod, ItemAccounting};
 use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 use fsl_route::reductions::Reductions;
 use fsl_semantics::model::footprint::SymbolicLocation;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -65,7 +65,7 @@ use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::Budget;
-use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 
 #[implements("FR-621-AC-37")]
 pub(super) fn capture_accounting(
@@ -80,7 +80,11 @@ pub(super) fn capture_accounting(
 #[implements("FR-621-AC-37")]
 fn capture_stop(accounting: Option<&mut Result<ItemAccounting, AccountingError>>, halt: &Halt) {
     capture_accounting(accounting, |record| {
-        fsl_engine_kernel::analyze::accounting::reached(record, halt.limit)
+        if let Halt::Stopped(stop) = halt {
+            fsl_engine_kernel::analyze::accounting::reached(record, Some(stop.clone()))
+        } else {
+            Ok(())
+        }
     });
 }
 
@@ -445,7 +449,9 @@ fn instances<'a>(
                                             Ok((Some(reference), Some(instance.clone())))
                                         }
                                         Ok(Err(_)) => Err(fault("state-graph-instance-references")),
-                                        Err(stop) => Err(super::check::stopped_refusal(stop)),
+                                        Err(stop) => Err(ModelCheckRefusal::StateUnobservable(
+                                            ExpansionFailure::Stopped(stop),
+                                        )),
                                     }
                                 })
                                 .collect::<Result<_, _>>()?,
@@ -552,25 +558,40 @@ fn common_stabiliser(views: &[Vec<InstanceView<'_>>], declared: &SymmetryGroup) 
 /// A stop that ended a run before its frontier emptied: a named limit, a
 /// cancellation, or a stop no named limit caused.
 #[derive(Debug)]
-pub(super) struct Halt {
-    pub(super) cause: IncompleteCause,
-    pub(super) limit: Option<ReachedLimit>,
+pub(super) enum Halt {
+    Stopped(StopRecord),
+    Incomplete(IncompleteCause),
 }
 
 impl Halt {
     #[implements("FSpec-FR-331-AC-87")]
     pub(super) fn into_end(self, ctx: &EvalContext<'_>) -> Result<RunEnd, ModelCheckRefusal> {
-        RunEnd::Stopped {
-            cause: self.cause,
-            limit: self.limit,
-        }
-        .try_into_shared(ctx.bounds(), ctx.builder())
-        .map_err(
-            |(original, failure)| ModelCheckRefusal::GraphStopRetention {
-                original: Box::new(original),
-                failure,
-            },
-        )
+        let end = match self {
+            Self::Stopped(stop) => RunEnd::Stopped(stop),
+            Self::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)) => {
+                match RetainedSemanticIncomplete::admit(cause, ctx.bounds(), ctx.builder()) {
+                    Ok(cause) => {
+                        RunEnd::Incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause))
+                    }
+                    Err((cause, failure)) => {
+                        return Err(ModelCheckRefusal::GraphStopRetention {
+                            original: Box::new(RunEnd::Incomplete(
+                                IncompleteCause::FamilySemanticIncomplete(cause),
+                            )),
+                            failure,
+                        });
+                    }
+                }
+            }
+            Self::Incomplete(cause) => RunEnd::Incomplete(cause),
+        };
+        end.try_into_shared(ctx.bounds(), ctx.builder())
+            .map_err(
+                |(original, failure)| ModelCheckRefusal::GraphStopRetention {
+                    original: Box::new(original),
+                    failure,
+                },
+            )
     }
 }
 
@@ -579,27 +600,41 @@ impl Halt {
 pub(super) fn retained_end(end: &RunEnd) -> Result<RunEnd, ModelCheckRefusal> {
     match end {
         RunEnd::Completed => Ok(RunEnd::Completed),
-        RunEnd::StoppedShared { cause, limit } => Ok(RunEnd::StoppedShared {
+        RunEnd::Incomplete(cause) => copy_incomplete(cause)
+            .map(RunEnd::Incomplete)
+            .ok_or_else(|| fault("unshared-family-incomplete-is-not-retained")),
+        RunEnd::IncompleteShared { cause } => Ok(RunEnd::IncompleteShared {
             cause: std::sync::Arc::clone(cause),
-            limit: *limit,
         }),
-        RunEnd::Stopped { .. } => Err(fault("state-graph-stop-is-retained-before-decision")),
+        RunEnd::StoppedShared { stop } => Ok(RunEnd::StoppedShared {
+            stop: std::sync::Arc::clone(stop),
+        }),
+        RunEnd::Stopped(_) => Err(fault("state-graph-stop-is-retained-before-decision")),
     }
+}
+
+/// Copy only the small incomplete causes this module can settle. Family
+/// causes cross this boundary in their already shared representation.
+pub(super) fn copy_incomplete(cause: &IncompleteCause) -> Option<IncompleteCause> {
+    Some(match cause {
+        IncompleteCause::SharedFamilySemanticIncomplete(cause) => {
+            IncompleteCause::SharedFamilySemanticIncomplete(std::sync::Arc::clone(cause))
+        }
+        IncompleteCause::Stopped { stop } => IncompleteCause::Stopped { stop: stop.clone() },
+        IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
+        _ => return None,
+    })
 }
 
 /// The stop at the limit `limit`, set to `value`.
 pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
-    Halt {
-        cause: IncompleteCause::ResourceExhausted,
-        limit: Some(ReachedLimit { limit, value }),
-    }
+    Halt::Stopped(limit.stop_record(value, None))
 }
 
 /// The stop a stop record settles: an interruption, a named bound, or a
 /// bound with no limit name.
 pub(super) fn halt_of(record: Box<StopRecord>) -> Halt {
-    let (cause, limit) = exec::incomplete(record);
-    Halt { cause, limit }
+    Halt::Stopped(*record)
 }
 
 /// The halt a kernel stop settles at the route: a bound or an interruption
@@ -704,12 +739,12 @@ pub(super) struct Budgets {
 /// it, a broken invariant refuses, any other stop stops it with no named
 /// limit.
 pub(super) fn expansion_stop(
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     budgets: Budgets,
     ctx: &EvalContext<'_>,
 ) -> Result<Halt, ModelCheckRefusal> {
     match super::check::expansion_stopped(stop, ctx, budgets.max_candidates)? {
-        Some((cause, limit)) => Ok(Halt { cause, limit }),
+        Some(stop) => Ok(Halt::Stopped(stop)),
         None => Err(fault("state-graph-expansion-invariant")),
     }
 }
@@ -725,10 +760,9 @@ pub(super) fn cancelled(ctx: &EvalContext<'_>) -> Option<Halt> {
 
 /// The stop of a run cancelled with the observed `source`.
 pub(super) fn cancelled_by(source: filament_exact::CancelCause) -> Halt {
-    Halt {
-        cause: IncompleteCause::Cancelled { source },
-        limit: None,
-    }
+    Halt::Incomplete(IncompleteCause::Stopped {
+        stop: Box::new(StopRecord::interruption(source)),
+    })
 }
 
 /// FR-166 to FR-168: run phase 0, explore the subject once and decide each
@@ -774,15 +808,20 @@ pub fn check_state_graph_with_accounting(
     let no_initial = request.subject.simulation.initial.is_empty();
     let system = match ModelSystem::new(request.subject.simulation, ctx) {
         Ok(system) => system,
-        Err(AdmissionFailure::Stopped(Stop::Cancelled { cause })) => {
-            return Ok(stopped_before_admission(
-                &request.items,
-                request.deadlock_freedom,
-                cause,
-                seed,
-            ));
-        }
-        Err(failure) => return Err(ModelCheckRefusal::Admission(Box::new(failure))),
+        Err(failure) => match failure
+            .stop_record()
+            .filter(|stop| stop.cause == StopCause::Cancelled)
+        {
+            Some(stop) => {
+                return Ok(stopped_before_admission(
+                    &request.items,
+                    request.deadlock_freedom,
+                    stop,
+                    seed,
+                ));
+            }
+            None => return Err(ModelCheckRefusal::Admission(Box::new(failure))),
+        },
     };
     check_model_bounds(&system, BOUND_POSITIONS, ctx).map_err(super::check::not_simulated)?;
     // FR-158 "Resolution": before any expansion.
@@ -1118,7 +1157,6 @@ pub fn check_state_graph_with_accounting(
         exploration_started: true,
         fingerprint_key_inputs: request.fingerprint.map(|_| explored.fingerprint_key_inputs),
     };
-    preserve_native_stop_shape(&mut run);
     Ok(run)
 }
 
@@ -1296,12 +1334,11 @@ fn stopped_before_exploring(
             .collect::<Result<Vec<_>, ModelCheckRefusal>>()?,
         graph,
         deadlock: if deadlock_freedom {
-            let RunEnd::StoppedShared { cause, limit } = retained_end(&end)? else {
+            let RunEnd::StoppedShared { stop } = retained_end(&end)? else {
                 return Err(fault("a-phase-zero-stop-has-an-admitted-cause"));
             };
             Some(ModelCheckOutcome::StoppedShared {
-                cause,
-                limit,
+                stop,
                 stats: fsl_replay_base::model_check::outcome::RunStats {
                     #[cfg(feature = "test-support")]
                     generated_model_initial_states: graph_generated,
@@ -1316,7 +1353,6 @@ fn stopped_before_exploring(
         exploration_started: false,
         fingerprint_key_inputs: None,
     };
-    preserve_native_stop_shape(&mut run);
     Ok(run)
 }
 
@@ -1326,19 +1362,15 @@ fn stopped_before_exploring(
 fn stopped_before_admission(
     items: &[StateGraphItem<'_>],
     deadlock_freedom: bool,
-    source: CancelCause,
+    stop: StopRecord,
     seed: u64,
 ) -> StateGraphRun {
     // With no instances to share the cause, the cancellation fits inline.
     StateGraphRun {
         items: items.iter().map(|_| Vec::new()).collect(),
-        graph: explore::empty(RunEnd::Stopped {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
-        }),
+        graph: explore::empty(RunEnd::Stopped(stop.clone())),
         deadlock: deadlock_freedom.then_some(ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::Cancelled { source },
-            limit: None,
+            stop,
             stats: fsl_replay_base::model_check::outcome::RunStats::default(),
         }),
         seed,
@@ -1346,40 +1378,6 @@ fn stopped_before_admission(
         exploration_started: false,
         fingerprint_key_inputs: None,
     }
-}
-
-/// Keep the graph and deadlock's native stop shape when the cause is the
-/// payload-free resource stop. Per-item rows retain the admitted Arc for
-/// settlement, and all owned native causes keep their shared identity.
-#[implements("FR-126-AC-26", "FR-169-AC-8")]
-fn preserve_native_stop_shape(run: &mut StateGraphRun) {
-    fn end(end: &mut RunEnd) {
-        let RunEnd::StoppedShared { cause, limit } = end else {
-            return;
-        };
-        if matches!(cause.as_ref().as_ref(), IncompleteCause::ResourceExhausted) {
-            *end = RunEnd::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: *limit,
-            };
-        }
-    }
-
-    end(&mut run.graph.end);
-    run.deadlock = run.deadlock.take().map(|outcome| match outcome {
-        ModelCheckOutcome::StoppedShared {
-            cause,
-            limit,
-            stats,
-        } if matches!(cause.as_ref().as_ref(), IncompleteCause::ResourceExhausted) => {
-            ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit,
-                stats,
-            }
-        }
-        other => other,
-    });
 }
 
 /// The item-level FR-125 outcome over a subject with no initial state.

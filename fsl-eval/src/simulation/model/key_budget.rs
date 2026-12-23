@@ -13,6 +13,7 @@ use ix_trace_rs::implements;
 use filament_exact::{
     Bounds, Cancel, Stop, StorageBudget, StorageClass, StorageLease, ValueLimits,
 };
+use fsl_foundation::stop_record::StopRecord;
 
 use fsl_foundation::diagnostic::EncodingRefusal;
 
@@ -32,7 +33,7 @@ pub enum ModelKeyError {
     /// limit, the builder storage bound, a cancellation or deadline, or a
     /// physical failure. The stop is carried as it arose.
     #[error("model key construction stopped: {0:?}")]
-    Stopped(Stop),
+    Stopped(StopRecord),
     /// The identity byte ceiling or actual allocator refused construction.
     #[error(transparent)]
     Encoding(#[from] EncodingRefusal),
@@ -54,11 +55,22 @@ pub enum ModelKeyError {
     /// A construction size cannot be represented by this platform.
     #[error("model key size overflow")]
     SizeOverflow,
+    /// A physical or semantic kernel failure occurred while building a key.
+    #[error("model key operation failed outside a stop: {0:?}")]
+    KernelFailure(filament_exact::NotAStop),
 }
 
 impl From<Stop> for ModelKeyError {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        match crate::simulation::ExpansionFailure::from_stop(stop) {
+            crate::simulation::ExpansionFailure::Stopped(stop) => Self::Stopped(stop),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Encoding(EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                })
+            }
+            crate::simulation::ExpansionFailure::Fault(_) => Self::Unsupported("kernel fault"),
+        }
     }
 }
 
@@ -77,17 +89,17 @@ pub enum ModelKeyExpansionError {
     Key(#[from] ModelKeyError),
     /// The model's ordinary expansion stopped.
     #[error("model expansion stopped: {0:?}")]
-    Expansion(crate::simulation::ExpansionStop),
+    Expansion(crate::simulation::ExpansionFailure),
 }
 
-impl From<crate::simulation::ExpansionStop> for ModelKeyExpansionError {
-    fn from(stop: crate::simulation::ExpansionStop) -> Self {
+impl From<crate::simulation::ExpansionFailure> for ModelKeyExpansionError {
+    fn from(stop: crate::simulation::ExpansionFailure) -> Self {
         Self::Expansion(stop)
     }
 }
 impl From<Stop> for ModelKeyExpansionError {
     fn from(stop: Stop) -> Self {
-        Self::Key(ModelKeyError::Stopped(stop))
+        Self::Key(ModelKeyError::from(stop))
     }
 }
 impl From<EncodingRefusal> for ModelKeyExpansionError {
@@ -220,7 +232,7 @@ impl<'a> KeyAdmission<'a> {
     /// # Errors
     /// The cancellation stop, unchanged.
     pub(super) fn poll(&self) -> Result<(), ModelKeyError> {
-        self.kernel.bounds.poll().map_err(ModelKeyError::Stopped)
+        self.kernel.bounds.poll().map_err(ModelKeyError::from)
     }
 
     /// Reserve `bytes` of builder storage until this admission drops.
@@ -328,12 +340,12 @@ pub(super) trait KeyPolicy {
         &self,
         system: &super::ModelSystem<'_>,
         value: &filament_exact::Value,
-    ) -> Result<Vec<u8>, crate::simulation::ExpansionStop>;
+    ) -> Result<Vec<u8>, crate::simulation::ExpansionFailure>;
     /// Reserve `bytes` of builder storage for the scope's lifetime.
-    fn admit(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionStop>;
+    fn admit(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionFailure>;
     /// Observe cancellation between steps.
-    fn poll(&self) -> Result<(), crate::simulation::ExpansionStop>;
-    fn fail(&self, error: ModelKeyError) -> crate::simulation::ExpansionStop;
+    fn poll(&self) -> Result<(), crate::simulation::ExpansionFailure>;
+    fn fail(&self, error: ModelKeyError) -> crate::simulation::ExpansionFailure;
     /// The route's value limits and cancellation.
     fn bounds(&self) -> &Bounds;
     /// The builder budget a copy reserves from.
@@ -343,16 +355,16 @@ pub(super) trait KeyPolicy {
     fn copy_value(
         &self,
         value: &filament_exact::Value,
-    ) -> Result<filament_exact::Value, crate::simulation::ExpansionStop> {
+    ) -> Result<filament_exact::Value, crate::simulation::ExpansionFailure> {
         value
             .checked_copy(self.bounds(), self.storage())
-            .map_err(|stop| self.fail(ModelKeyError::Stopped(stop)))
+            .map_err(|stop| self.fail(ModelKeyError::from(stop)))
     }
     fn compare(
         &self,
         left: &[u8],
         right: &[u8],
-    ) -> Result<std::cmp::Ordering, crate::simulation::ExpansionStop> {
+    ) -> Result<std::cmp::Ordering, crate::simulation::ExpansionFailure> {
         self.poll()?;
         Ok(left.cmp(right))
     }
@@ -360,7 +372,7 @@ pub(super) trait KeyPolicy {
         &self,
         system: &super::ModelSystem<'_>,
         state: &fsl_semantics::model::state::ModelState,
-    ) -> Result<crate::simulation::StateKey, crate::simulation::ExpansionStop>;
+    ) -> Result<crate::simulation::StateKey, crate::simulation::ExpansionFailure>;
 }
 
 /// The refusal policy of one raw-key construction. It holds the route's bounds
@@ -398,21 +410,28 @@ impl<'a> KeyScope<'a> {
     #[implements("FR-204-AC-45")]
     pub(super) fn finish_key<T>(
         &self,
-        result: Result<T, crate::simulation::ExpansionStop>,
+        result: Result<T, crate::simulation::ExpansionFailure>,
     ) -> Result<T, ModelKeyError> {
         if let Some(error) = self.refused.borrow_mut().take() {
             return Err(error);
         }
         self.admission.poll()?;
-        result.map_err(|stop| match stop.into_kernel_stop() {
-            Ok(stop) => ModelKeyError::Stopped(stop),
-            Err(_) => ModelKeyError::Unsupported("model copy admission"),
+        result.map_err(|failure| match failure {
+            crate::simulation::ExpansionFailure::Stopped(stop) => ModelKeyError::Stopped(stop),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                ModelKeyError::Encoding(EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                })
+            }
+            crate::simulation::ExpansionFailure::Fault(_) => {
+                ModelKeyError::Unsupported("model copy admission")
+            }
         })
     }
 
     pub(super) fn finish<T>(
         &self,
-        result: Result<T, crate::simulation::ExpansionStop>,
+        result: Result<T, crate::simulation::ExpansionFailure>,
     ) -> Result<T, ModelKeyExpansionError> {
         if let Some(error) = self.refused.borrow_mut().take() {
             return Err(error.into());
@@ -433,7 +452,7 @@ impl KeyPolicy for KeyScope<'_> {
         &self,
         system: &super::ModelSystem<'_>,
         value: &filament_exact::Value,
-    ) -> Result<Vec<u8>, crate::simulation::ExpansionStop> {
+    ) -> Result<Vec<u8>, crate::simulation::ExpansionFailure> {
         super::encode::bounded::value_bytes(
             value,
             system.typing(),
@@ -443,18 +462,23 @@ impl KeyPolicy for KeyScope<'_> {
         .map_err(|error| self.fail(error))
     }
 
-    fn admit(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionStop> {
+    fn admit(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionFailure> {
         self.admission
             .reserve(bytes)
             .map_err(|error| self.fail(error))
     }
-    fn poll(&self) -> Result<(), crate::simulation::ExpansionStop> {
+    fn poll(&self) -> Result<(), crate::simulation::ExpansionFailure> {
         self.admission.poll().map_err(|error| self.fail(error))
     }
-    fn fail(&self, error: ModelKeyError) -> crate::simulation::ExpansionStop {
+    fn fail(&self, error: ModelKeyError) -> crate::simulation::ExpansionFailure {
         let marker = match &error {
             ModelKeyError::Stopped(stop) => {
-                crate::simulation::ExpansionStop::from_stop(stop.clone())
+                crate::simulation::ExpansionFailure::Stopped(stop.clone())
+            }
+            ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }) => {
+                crate::simulation::ExpansionFailure::Allocation {
+                    requested_bytes: *requested,
+                }
             }
             _ => super::walk::stop(super::BROKEN),
         };
@@ -465,7 +489,7 @@ impl KeyPolicy for KeyScope<'_> {
         &self,
         system: &super::ModelSystem<'_>,
         state: &fsl_semantics::model::state::ModelState,
-    ) -> Result<crate::simulation::StateKey, crate::simulation::ExpansionStop> {
+    ) -> Result<crate::simulation::StateKey, crate::simulation::ExpansionFailure> {
         match super::encode::bounded::model_bytes(
             &system.model,
             state,
@@ -483,7 +507,7 @@ pub(super) fn reserve<T>(
     policy: Option<&dyn KeyPolicy>,
     values: &mut Vec<T>,
     extra: usize,
-) -> Result<(), crate::simulation::ExpansionStop> {
+) -> Result<(), crate::simulation::ExpansionFailure> {
     if let Some(policy) = policy {
         let needed = values
             .len()
@@ -509,7 +533,7 @@ pub(super) fn reserve<T>(
 pub(super) fn copy_bytes(
     policy: Option<&dyn KeyPolicy>,
     bytes: &[u8],
-) -> Result<Vec<u8>, crate::simulation::ExpansionStop> {
+) -> Result<Vec<u8>, crate::simulation::ExpansionFailure> {
     let mut copy = Vec::new();
     if let Some(policy) = policy {
         policy.poll()?;
@@ -522,8 +546,8 @@ pub(super) fn copy_bytes(
 pub(super) fn sort<T>(
     policy: &dyn KeyPolicy,
     values: &mut [T],
-    mut compare: impl FnMut(&T, &T) -> Result<std::cmp::Ordering, crate::simulation::ExpansionStop>,
-) -> Result<(), crate::simulation::ExpansionStop> {
+    mut compare: impl FnMut(&T, &T) -> Result<std::cmp::Ordering, crate::simulation::ExpansionFailure>,
+) -> Result<(), crate::simulation::ExpansionFailure> {
     for at in 1..values.len() {
         let mut next = at;
         while next > 0 {

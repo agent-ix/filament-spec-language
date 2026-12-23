@@ -11,7 +11,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::node_wire::WireNodeId;
 use fsl_foundation::serde_object::required_nullable;
@@ -412,7 +412,7 @@ pub enum CaseVerdict {
     /// A premise or the goal decided no Boolean, and no violation was found.
     Undecided,
     /// A budget or the meter stopped the evaluation.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
 }
 
 /// Why an operation-contract item settles without a check.
@@ -421,7 +421,7 @@ pub enum ContractRefusal {
     /// The original invocation refused a newly retained native input copy.
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// Preserve the original native construction stop before evidence exists.
-    Expansion(fsl_eval::simulation::ExpansionStop),
+    Expansion(fsl_eval::simulation::ExpansionFailure),
     /// The form or an element it reads lies outside the supported reading.
     Unsupported(ContractForm, ContractCheckUnsupported),
     /// The item reads populations another model's state record cannot carry.
@@ -439,7 +439,7 @@ pub type ContractCompletion<Refutation> = crate::outcome::engine::ContractOutcom
     ContractForm,
     ContractCheckUnsupported,
     filament_exact::CancelCause,
-    ExpansionStop,
+    ExpansionFailure,
     filament_exact::ValueLimits,
 >;
 
@@ -526,8 +526,8 @@ pub enum StateRecordRefusal {
     /// A link end is no object of the state.
     LinkEnd,
 }
-impl From<fsl_eval::simulation::ExpansionStop> for ContractRefusal {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+impl From<fsl_eval::simulation::ExpansionFailure> for ContractRefusal {
+    fn from(stop: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::Expansion(stop)
     }
 }

@@ -18,8 +18,8 @@
 
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Undefined};
-use fsl_eval::context::EvalContext;
 use fsl_analyze::model_check::{HyperRefusal, ModelCheckRefusal};
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{
     HyperLetters, MatchReading, ParameterBinding, Property, StepLabel, StepMatch,
 };
@@ -28,8 +28,8 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::{
     HyperCounterexampleKind, HyperLocus, HyperOutcome, HyperStep, IncompleteCause,
     InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelTraceObservation, ModelTraceRefusal,
-    ModelTraceSettlement, ModelTraceValue, ReachedLimit, ReplayRefusal, TerminalValue,
-    UndecidedCause, DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WITNESS_SET,
+    ModelTraceSettlement, ModelTraceValue, ReplayRefusal, TerminalValue, UndecidedCause,
+    DEFAULT_MAX_RELATION_TUPLES, DEFAULT_MAX_WITNESS_SET,
 };
 use ix_trace_rs::trace;
 
@@ -294,11 +294,22 @@ fn a_clause_with_no_universal_variable_holds_exactly_when_the_witness_set_never_
 fn a_witness_set_over_its_budget_stops_the_run() {
     let world = leaky();
     let none = witness_budget(0);
-    assert!(matches!(run(&world, none), HyperOutcome::Stopped {
-        cause: IncompleteCause::ResourceExhausted,
-        limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxWitnessSet, value: 0 }),
-        count: Some(1), stats, ..
-    } if stats == fsl_replay::RunStats::default()));
+    let HyperOutcome::Stopped { stop, stats } = run(&world, none) else {
+        panic!("a zero witness set budget stops the run");
+    };
+    assert_eq!(
+        stop.setting,
+        Some(fsl_replay::ModelCheckLimit::MaxWitnessSet.setting())
+    );
+    assert_eq!(stop.bound, Some(0));
+    assert!(
+        matches!(
+            stop.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(1) | filament_exact::Needed::AtLeast(1))
+        ),
+        "{stop:?}"
+    );
+    assert_eq!(stats, fsl_replay::RunStats::default());
     let default = refuted(run(&world, ModelCheckLimits::default()));
     assert_eq!(
         default.kind,
@@ -345,6 +356,9 @@ impl StepMatch for ExhaustedExistential<'_> {
             .exec()
             .begin_dispatch()
             .expect_err("a cancelled route stops the first dispatch");
+        let stop =
+            fsl_foundation::stop_record::StopRecord::from_kernel(stop, "storage.session_bytes")
+                .expect("a cancellation is a stop");
         Err(fsl_eval::hyper::MatchIncomplete { conjunct: 0, stop })
     }
 }
@@ -369,17 +383,14 @@ fn a_cancelled_existential_match_propagates_its_stop() {
             &Cancel::new(),
         )
         .expect("the run is not refused");
-    assert!(matches!(
-        outcome,
-        HyperOutcome::Stopped {
-            cause: IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            },
-            limit: None,
-            count: None,
-            ..
-        }
-    ), "the matcher cancellation propagates: {outcome:?}");
+    assert!(
+        matches!(
+            outcome,
+            HyperOutcome::Stopped { ref stop, .. }
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ),
+        "the matcher cancellation propagates: {outcome:?}"
+    );
 }
 
 /// an unproved universal-match divisor is refused at its divisor
@@ -699,22 +710,14 @@ fn a_cancelled_run_stops_with_its_source() {
     let outcome = leaky()
         .run(ModelCheckLimits::default(), &cancel)
         .expect("the run is not refused");
-    let HyperOutcome::Stopped {
-        cause,
-        limit,
-        count,
-        ..
-    } = outcome
-    else {
+    let HyperOutcome::Stopped { stop, .. } = outcome else {
         panic!("expected the run to be cancelled, got {outcome:?}");
     };
-    assert!(matches!(
-        cause,
-        IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        }
-    ));
-    assert_eq!((limit, count), (None, None));
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
+    assert_eq!(stop.needed, None);
 }
 
 /// The same request run twice, as FR-176 states for HP-2, gives equal
@@ -774,24 +777,18 @@ fn a_request_that_sets_neither_budget_runs_under_the_published_defaults() {
 fn max_witness_set_stops_the_leaky_run_at_zero_and_completes_it_at_one() {
     let world = leaky();
     let zero = witness_budget(0);
-    let HyperOutcome::Stopped {
-        cause,
-        limit,
-        count,
-        ..
-    } = run(&world, zero)
-    else {
+    let HyperOutcome::Stopped { stop, .. } = run(&world, zero) else {
         panic!("expected the run to stop");
     };
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-    assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxWitnessSet,
-            value: 0
-        })
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxWitnessSet.setting()));
+    assert_eq!(stop.bound, Some(0));
+    assert!(
+        matches!(
+            stop.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(1) | filament_exact::Needed::AtLeast(1))
+        ),
+        "{stop:?}"
     );
-    assert_eq!(count, Some(1));
 
     let one = witness_budget(1);
     assert!(matches!(run(&world, one), HyperOutcome::Violated { .. }));
@@ -808,30 +805,32 @@ fn max_witness_set_stops_the_leaky_run_at_zero_and_completes_it_at_one() {
 fn the_budget_counts_the_members_of_one_set() {
     let world = World::new(Vault::Secure, false, &STARTS, TWO_EXISTENTIAL);
     let one = witness_budget(1);
-    let HyperOutcome::Stopped { limit, count, .. } = run(&world, one) else {
+    let HyperOutcome::Stopped { stop, .. } = run(&world, one) else {
         panic!("expected the run to stop");
     };
-    assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxWitnessSet,
-            value: 1
-        })
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxWitnessSet.setting()));
+    assert_eq!(stop.bound, Some(1));
+    assert!(
+        matches!(
+            stop.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(2) | filament_exact::Needed::AtLeast(2))
+        ),
+        "{stop:?}"
     );
-    assert_eq!(count, Some(2));
 
     let two = witness_budget(2);
-    let HyperOutcome::Stopped { limit, count, .. } = run(&world, two) else {
+    let HyperOutcome::Stopped { stop, .. } = run(&world, two) else {
         panic!("expected the run to stop");
     };
-    assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxWitnessSet,
-            value: 2
-        })
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxWitnessSet.setting()));
+    assert_eq!(stop.bound, Some(2));
+    assert!(
+        matches!(
+            stop.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(3) | filament_exact::Needed::AtLeast(3))
+        ),
+        "{stop:?}"
     );
-    assert_eq!(count, Some(3));
 
     let four = witness_budget(4);
     assert!(matches!(run(&world, four), HyperOutcome::Holds { .. }));
@@ -979,17 +978,15 @@ fn the_safety_automaton_stops_at_max_automaton_states() {
         max_automaton_states: 1,
         ..ModelCheckLimits::default()
     };
-    let HyperOutcome::Stopped { limit, count, .. } = run(&leaky(), limits) else {
+    let HyperOutcome::Stopped { stop, .. } = run(&leaky(), limits) else {
         panic!("expected the automaton to stop the run");
     };
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxAutomatonStates,
-            value: 1
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxAutomatonStates.setting())
     );
-    assert_eq!(count, None);
+    assert_eq!(stop.bound, Some(1));
+    assert_eq!(stop.needed, None);
 }
 
 /// The guarded vault with its division inside a Kernel-checked call.
@@ -1388,17 +1385,14 @@ fn a_late_undefined_match_refutes_but_a_cancelled_existential_stop_propagates() 
             &Cancel::new(),
         )
         .expect("the run is not refused");
-    assert!(matches!(
-        outcome,
-        HyperOutcome::Stopped {
-            cause: IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            },
-            limit: None,
-            count: None,
-            ..
-        }
-    ), "the matcher cancellation propagates: {outcome:?}");
+    assert!(
+        matches!(
+            outcome,
+            HyperOutcome::Stopped { ref stop, .. }
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ),
+        "the matcher cancellation propagates: {outcome:?}"
+    );
 }
 
 /// FR-177-AC-9: AC-1's lasso is the canonical one: the stem is `step(0)` into

@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use fsl_replay_spine::spine::{classify_refusal, CompileRefusal, RefinementClass};
 use fsl_foundation::Code;
+use fsl_replay_spine::spine::{classify_refusal, CompileRefusal, RefinementClass};
 use fsl_semantics::check::{AssemblyCause, AssemblyError};
 use fsl_semantics::value::{always_roles, HeaderLayer, LayerForm};
 
@@ -32,12 +32,9 @@ fn unit(
 ) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let fixture = FixtureContext::new();
     let document = domain_document();
-    let packages = fsl_model_intake::package_input(
-        [document.as_slice()],
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .unwrap();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let headers: String = profiles
         .iter()
         .map(|(alias, identity)| format!("profile {alias} = \"{identity}\";\n"))
@@ -271,7 +268,7 @@ fn a_layer_refusal_is_prohibited() {
         [fsl_replay_spine::spine::RefusalCause {
             code: Code::UnsupportedConstruct,
             cause: Some("declaration-form"),
-            limit: None,
+            stop: None,
         }]
     );
 }

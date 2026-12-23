@@ -48,10 +48,8 @@ fn rejection(rule: CertificateRule, key: &StateKey) -> ProductClosureCheck {
 }
 
 fn stopped(limit: ModelCheckLimit, value: u64) -> ProductClosureRefusal {
-    ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
-        limit,
-        value,
-        required: None,
+    ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+        stop: Box::new(limit.stop_record(value, None)),
     })
 }
 
@@ -64,12 +62,13 @@ fn poll(exec: &EvalContext<'_>) -> Result<(), ProductClosureRefusal> {
 /// `stop`'s kernel stop as its refusal, else `otherwise`.
 fn expansion_refusal(
     exec: &EvalContext<'_>,
-    stop: fsl_eval::simulation::ExpansionStop,
-    otherwise: impl FnOnce(fsl_eval::simulation::ExpansionStop) -> ProductClosureRefusal,
+    stop: fsl_eval::simulation::ExpansionFailure,
+    otherwise: impl FnOnce(fsl_eval::simulation::ExpansionFailure) -> ProductClosureRefusal,
 ) -> ProductClosureRefusal {
-    match stop.into_kernel_stop() {
-        Ok(kernel) => super::kernel_refusal(exec, kernel),
-        Err(stop) => otherwise(stop),
+    match stop {
+        stop @ fsl_eval::simulation::ExpansionFailure::Stopped(_) => otherwise(stop),
+        stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => otherwise(stop),
+        stop @ fsl_eval::simulation::ExpansionFailure::Fault(_) => otherwise(stop),
     }
 }
 
@@ -82,7 +81,12 @@ fn key_refusal(
         fsl_eval::simulation::StateKeyError::Encoding(refusal) => {
             successor_identity_refusal(refusal)
         }
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => super::kernel_refusal(exec, stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => ProductClosureRefusal::Stopped(
+            crate::certificate::exact_ops::stopped_cause(Box::new(stop)),
+        ),
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+            ProductClosureRefusal::NativeConstruction(crate::state_key_failure(failure))
+        }
     }
 }
 
@@ -182,31 +186,32 @@ fn reconstruct(
                     crate::certificate::exact_ops::stopped_cause(record),
                 );
             }
-            let stop = match stop.into_kernel_stop() {
-                Ok(kernel) => return super::kernel_refusal(exec, kernel),
-                Err(stop) => stop,
-            };
-            if stop.allocation_requested.is_some() {
-                return ProductClosureRefusal::NativeConstruction(stop);
-            }
-            match stop.limit {
-                Some(ExpansionLimit::MaxCandidates) => stopped(
-                    ModelCheckLimit::MaxCandidates,
-                    request.subjects[alias_index]
-                        .simulation
-                        .limits
-                        .expansion
-                        .max_candidates,
-                ),
+            match stop {
+                fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                    ProductClosureRefusal::NativeConstruction(stop)
+                }
+                fsl_eval::simulation::ExpansionFailure::Stopped(record)
+                    if record.setting == Some("expansion.max_candidates") =>
+                {
+                    stopped(
+                        ModelCheckLimit::MaxCandidates,
+                        request.subjects[alias_index]
+                            .simulation
+                            .limits
+                            .expansion
+                            .max_candidates,
+                    )
+                }
                 // A value or storage limit with no kernel stop beside it
                 // names no budget of this check.
-                Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
-                    ProductClosureRefusal::Stopped(IncompleteCause::ResourceExhausted)
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+                        stop: Box::new(record),
+                    })
                 }
-                None if stop.is_internal_failure() => {
+                fsl_eval::simulation::ExpansionFailure::Fault(_) => {
                     ProductClosureRefusal::Recompute("model-expansion")
                 }
-                None => ProductClosureRefusal::Stopped(IncompleteCause::ResourceExhausted),
             }
         })?;
         if !expansion.findings.is_empty() && graph.undefined.is_none() {
@@ -326,7 +331,9 @@ pub(super) fn check(
             return Err(ProductClosureRefusal::Input("model-alias"));
         }
         check_model_bounds(&system, BOUND_POSITIONS, exec).map_err(|refusal| match refusal {
-            fsl_eval::simulation::NotSimulated::Stopped(stop) => super::kernel_refusal(exec, stop),
+            fsl_eval::simulation::NotSimulated::Stopped(record) => ProductClosureRefusal::Stopped(
+                crate::certificate::exact_ops::stopped_cause(Box::new(record)),
+            ),
             _ => ProductClosureRefusal::Input("model-bounds"),
         })?;
         grown(exec, growth(&mut systems, 1, &*exec))?;
@@ -434,10 +441,14 @@ pub(super) fn check(
             .ok_or(ProductClosureRefusal::Recompute("tuple-count"))?;
         if evaluated >= limits.max_relation_tuples {
             return Ok(ProductClosureCheck::Stopped {
-                cause: IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::MaxRelationTuples,
-                    value: limits.max_relation_tuples,
-                    required: None,
+                cause: IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::MaxRelationTuples.stop_record(
+                        limits.max_relation_tuples,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(ordinal),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 },
                 tuple: Some(HyperTupleStop {
                     count: ordinal,

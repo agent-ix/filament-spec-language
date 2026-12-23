@@ -35,9 +35,9 @@ mod item;
 mod json;
 mod key;
 mod key_build;
-mod mismatch_wire;
 #[cfg(test)]
 mod mismatch_tests;
+mod mismatch_wire;
 mod native;
 mod request;
 mod result_pair;
@@ -77,7 +77,7 @@ pub use declaration::{
     PlannerDeclaration, SchedulingPremise, SlotBacking, SlotRole,
 };
 pub use entry::{
-    read_analyze_record, read_result_entry, EntryCause, LimitFacts, ProviderParty, ResultEntry,
+    read_analyze_record, read_result_entry, EntryCause, ProviderParty, ResultEntry,
     ResultEntryRefusal, TaskSearchEdge, TaskSearchEvidence, TaskSearchFrontier, TaskSearchNode,
 };
 pub use from_admitted::{
@@ -87,15 +87,15 @@ pub use from_admitted::{
 pub use from_package::{
     composition_premises, subject_text, CompositionPremise, DeclarationRefusal,
 };
+pub use fsl_replay_settle::settle::mismatch::{
+    interface_mismatch, interface_mismatch_bounded, InterfaceMismatch, MismatchClauseFairness,
+    MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,
+};
 pub use item::{read_premise_item, PremiseItem};
 pub use json::{Cause, Fault};
 pub use key::{
     ClaimKind, Correspondence, CorrespondenceRole, FairnessKey, ItemKey, KeyWireError, LocalKey,
     OperationRef, PremiseKey, SlotKey, TemporalItemKind, TemporalKey,
-};
-pub use fsl_replay_settle::settle::mismatch::{
-    interface_mismatch, interface_mismatch_bounded, InterfaceMismatch, MismatchClauseFairness,
-    MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,
 };
 pub use mismatch_wire::InterfaceMismatchWire;
 pub use native::{settle_native, NativePremise, NATIVE_COMPOSITION_BACKEND};

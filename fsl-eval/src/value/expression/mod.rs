@@ -174,6 +174,13 @@ fn protocol_reference_failure(
         fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
             return bare::call_stop(slot, stop);
         }
+        // Reference admission runs under no search bound and records no stop.
+        fsl_semantics::model::observation::AdmissionFailure::Recorded(_) => {
+            return CallFailure::Fault(InternalFault::new(
+                "S6a",
+                "protocol-reference-admission-stopped-with-only-a-record",
+            ));
+        }
     };
     let locus = match record.fields.get("population") {
         Some(population) if matches!(record.catalog.code(), "incomplete_population") => {
@@ -330,7 +337,10 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
         arguments: Vec<Value>,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<Result<Value, fsl_semantics::model::reward::RewardEvaluationFailure>, Stop> {
+    ) -> Result<
+        Result<Value, fsl_semantics::model::reward::RewardEvaluationFailure>,
+        filament_exact::StopRecord,
+    > {
         use filament_eval::{FamilyOutcome, FamilyResult, StorageLimits};
         use filament_semantic_value::catalog::CatalogCode;
         use fsl_foundation::diagnostic::{kernel_refusal_record, refusal_record, Code};
@@ -395,7 +405,26 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
             )))) => {
                 let spelling =
                     fsl_foundation::diagnostic::Spelling::new(ctx.bounds(), ctx.builder());
-                let Some(record) = kernel_refusal_record(&refusal, None, &spelling)? else {
+                let record = match kernel_refusal_record(&refusal, None, &spelling) {
+                    Ok(record) => record,
+                    Err(stop) => match ctx.portable_stop(stop, None) {
+                        Ok(record) => return Err(*record),
+                        Err(_) => {
+                            return Ok(Err(failure(
+                                Code::RuntimeInvariant,
+                                CatalogCode::new(
+                                    "runtime_invariant",
+                                    "established-invariant-broken",
+                                ),
+                                [(
+                                    "reason",
+                                    "kernel refusal projection produced a non-stop".into(),
+                                )],
+                            )))
+                        }
+                    },
+                };
+                let Some(record) = record else {
                     return Ok(Err(failure(
                         Code::RuntimeInvariant,
                         CatalogCode::new("runtime_invariant", "established-invariant-broken"),
@@ -412,7 +441,17 @@ impl fsl_semantics::model::reward::RewardEvaluator for S6aRewardEvaluator {
                         .map(|(key, value)| (*key, value.clone())),
                 ))
             }
-            FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => return Err(stop),
+            FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
+                let at = ctx.stop_record(Some(&stop), None);
+                if let Ok(record) = ctx.portable_stop(stop, Some(&at)) {
+                    return Err(*record);
+                }
+                return Ok(Err(failure(
+                    Code::RuntimeInvariant,
+                    CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    std::iter::empty::<(&'static str, String)>(),
+                )));
+            }
             FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => {
                 let record = cause.undefined_record();
                 Err(failure(
@@ -643,7 +682,9 @@ pub(crate) enum RelationBindHalt {
     /// A checked invariant the transitions break.
     Fault(InternalFault),
     /// The kernel stop a decode met.
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
+    /// A native allocator failed while binding the transition relation.
+    Allocation(usize),
 }
 
 impl From<InternalFault> for RelationBindHalt {
@@ -654,7 +695,18 @@ impl From<InternalFault> for RelationBindHalt {
 
 impl From<Stop> for RelationBindHalt {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        match crate::simulation::ExpansionFailure::from_stop(stop) {
+            crate::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation(requested_bytes)
+            }
+            crate::simulation::ExpansionFailure::Fault(code) => {
+                Self::Fault(filament_semantic_value::catalog::InternalFault::new(
+                    "model-relation",
+                    code.cause(),
+                ))
+            }
+        }
     }
 }
 
@@ -666,6 +718,12 @@ impl RelationBindHalt {
             Self::Fault(fault) => Err(fault),
             Self::Stopped(stop) => Ok(ModelRelationEvaluation::Undetermined(
                 crate::simulation::model::ClauseOutcome::KernelStopped(stop),
+            )),
+            Self::Allocation(requested) => Ok(ModelRelationEvaluation::Undetermined(
+                crate::simulation::model::ClauseOutcome::Allocation {
+                    requested,
+                    location: None,
+                },
             )),
         }
     }
@@ -778,7 +836,10 @@ pub(crate) fn settle_model_relation_evaluation(
         )),
         FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
             Ok(ModelRelationEvaluation::Undetermined(
-                crate::simulation::model::ClauseOutcome::KernelStopped(stop),
+                crate::simulation::model::ClauseOutcome::from_kernel_stop(
+                    stop,
+                    evaluation.location.clone(),
+                ),
             ))
         }
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause)) => {
@@ -2670,7 +2731,7 @@ fn evaluate_declaration(
     // A family-owned result that took no dispatch of its own still stopped here.
     let stop = match (stop, &outcome) {
         (None, FamilyOutcome::Evaluated(Outcome::Completed(_))) => None,
-        (None, _) => Some(Box::new(ctx.stop_record(None))),
+        (None, _) => Some(Box::new(ctx.stop_record(None, None))),
         (recorded, _) => recorded,
     };
     Ok(Evaluation {
@@ -2987,7 +3048,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_holds(atom, over, captures, objects, ctx)
             .map_err(TemporalUseFailure::Call)
@@ -3005,7 +3066,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_package_capture(clause, index, over, captures, objects, ctx)
             .map_err(TemporalUseFailure::Call)
@@ -3024,7 +3085,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_model_holds(
             atom,
@@ -3049,7 +3110,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         observation: ObservationIdentity,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<ClauseEvaluation, TemporalUseFailure> {
+    ) -> Result<ClauseEvaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_holds_traced(atom, binders, objects, observation, ctx)
             .map_err(TemporalUseFailure::Call)
@@ -3065,7 +3126,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_guard(clause, over, objects, ctx)
             .map_err(TemporalUseFailure::Call)
@@ -3083,7 +3144,7 @@ pub trait CheckedPackageEvaluation: family::sealed::Sealed {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         let _ = claim;
         self.evaluate_model_guard(
             clause,
@@ -4233,15 +4294,16 @@ impl CheckedPackageEvaluation for CheckedPackage {
             )?;
             if options.function_case_limit == 0 {
                 function_case_limit_reached = true;
+                let stop = Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::LiveOccurrences,
+                    bound: 0,
+                    needed: filament_exact::Needed::Exact(1),
+                };
                 return Ok(Evaluation {
-                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
-                        limit: filament_exact::LimitKind::LiveOccurrences,
-                        bound: 0,
-                        needed: filament_exact::Needed::Exact(1),
-                    })),
+                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop.clone())),
                     location: Some(state.body().location().clone()),
                     losses: Vec::new(),
-                    stop: Some(Box::new(ctx.stop_record(None))),
+                    stop: Some(Box::new(ctx.stop_record(Some(&stop), None))),
                     peak_live_occurrences: 0,
                 });
             }
@@ -4696,7 +4758,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_holds_at_claim(self, atom, over, captures, objects, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
@@ -4713,7 +4775,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_model_holds_at_claim(
             self,
             atom,
@@ -4738,7 +4800,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         observation: ObservationIdentity,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<ClauseEvaluation, TemporalUseFailure> {
+    ) -> Result<ClauseEvaluation, TemporalUseFailure> {
         evaluate_holds_traced_at_claim(self, atom, binders, objects, observation, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
@@ -4752,7 +4814,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_guard_at_claim(self, clause, over, objects, ctx, claim)
             .map_err(TemporalUseFailure::Call)
     }
@@ -4768,7 +4830,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, TemporalUseFailure> {
+    ) -> Result<Evaluation, TemporalUseFailure> {
         evaluate_model_guard_at_claim(
             self,
             clause,

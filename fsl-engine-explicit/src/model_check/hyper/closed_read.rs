@@ -7,13 +7,13 @@
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{
     closed_state_key, horizon, judge_closed_tuple, ClosedExecution, ClosedInputs, ClosedLocus,
     ClosedUndefined, ClosedVerdict,
 };
-use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::{ExpansionStop, StateKey, StateKeyError, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, StateKey, StateKeyError, TransitionSystem};
 use ix_trace_rs::implements;
 
 /// An invariant of the closed reading broke.
@@ -37,7 +37,7 @@ enum ClosedRead {
         /// The component whose state it was.
         component: usize,
         /// Why.
-        stop: ExpansionStop,
+        stop: ExpansionFailure,
     },
     /// A reading stopped before it found a value.
     Stopped(ClosedVerdict),

@@ -107,7 +107,12 @@ impl Driver {
             .request_item_wire(&item.claim.subject, context.bounds(), context.builder())
             .map_err(|error| match error {
                 fsl_analyze::analyze::document::RequestItemWireError::Stopped(stop) => {
-                    Error::QualificationStopped(Box::new(stop))
+                    match context.portable_stop(stop, None) {
+                        Ok(record) => Error::QualificationStopped(record),
+                        Err(stop) => refusal(format!(
+                            "requested item encoding refused outside a stop: {stop:?}"
+                        )),
+                    }
                 }
                 error @ fsl_analyze::analyze::document::RequestItemWireError::Json(_) => {
                     refusal(format!("cannot encode requested item identity: {error:?}"))
@@ -261,7 +266,12 @@ fn declared_domain(item: &Item<'_>) -> Result<Option<Vec<super::DomainBound>>> {
     let cancel = Cancel::new();
     let bounds = filament_exact::Bounds::new(item.limits.value, cancel);
     let context = agreement_context(&bounds, item.limits);
-    let stopped = |stop| Error::QualificationStopped(Box::new(stop));
+    let stopped = |stop| match context.portable_stop(stop, None) {
+        Ok(record) => Error::QualificationStopped(record),
+        Err(stop) => refusal(format!(
+            "qualification operation refused outside a stop: {stop:?}"
+        )),
+    };
     let target = match ValueTarget::select(
         item.checked.package(),
         &item.claim.claim_name,
@@ -271,7 +281,9 @@ fn declared_domain(item: &Item<'_>) -> Result<Option<Vec<super::DomainBound>>> {
     ) {
         Ok(target) => target,
         Err(ValueCheckSelection::NoForm | ValueCheckSelection::MissingNode) => return Ok(None),
-        Err(ValueCheckSelection::Stopped(stop)) => return Err(stopped(stop)),
+        Err(ValueCheckSelection::Stopped(stop)) => {
+            return Err(Error::QualificationStopped(Box::new(stop)))
+        }
         Err(ValueCheckSelection::Fault(fault)) => return Err(refusal(format!("{fault:?}"))),
     };
     let mut domains = Vec::new();
@@ -338,7 +350,7 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
     ) {
         Ok(target) => target,
         Err(fsl_replay::value_check::ValueCheckSelection::Stopped(stop)) => {
-            return recheck_kernel_stop(stop)
+            return recheck_stop_record(&stop)
         }
         Err(fsl_replay::value_check::ValueCheckSelection::Fault(fault)) => {
             return Recheck::Fault {
@@ -891,8 +903,15 @@ pub(super) fn execute_with_items(
             let bounds = filament_exact::Bounds::new(prepared.limits.value, Cancel::new());
             let context = agreement_context(&bounds, &prepared.limits);
             let mut settlement =
-                super::compare(&mut candidates, context.bounds(), context.builder())
-                    .map_err(|stop| Error::QualificationStopped(Box::new(stop)))?;
+                super::compare(&mut candidates, context.bounds(), context.builder()).map_err(
+                    |stop| match context.portable_stop(stop, None) {
+                        Ok(record) => Error::QualificationStopped(record),
+                        Err(stop) => refusal(format!(
+                            "qualification comparison refused outside a stop: {:?}",
+                            stop
+                        )),
+                    },
+                )?;
             if failure.is_some() && settlement != Settlement::Conflict {
                 settlement = Settlement::ToolFailure;
             }

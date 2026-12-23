@@ -20,7 +20,11 @@ const DOMAIN: &[u8] = include_bytes!("../fixtures/link.semantic-ir.json");
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const SOURCE: &str = include_str!("../fixtures/link.native");
 
-fn request(guard: &str, target: &str, name: &str) -> Result<Value, filament_exact::Stop> {
+fn request(
+    guard: &str,
+    target: &str,
+    name: &str,
+) -> Result<Value, fsl_foundation::stop_record::StopRecord> {
     let source = format!(
         "{}\nfunction q using v(x: Integer): Integer pure {{ 1 div x }}\n\
          probabilistic E using inf on M under Even on each (k: M::Msg) when ({guard}) \
@@ -118,7 +122,7 @@ fn request(guard: &str, target: &str, name: &str) -> Result<Value, filament_exac
         "source": {"authority":"test", "identity":name, "content":source},
         "package_name":"bounded-fixture",
         "item": {
-            "node_id": super::bounded::node_id_json(item.node())?,
+            "node_id": super::bounded::node_id_json(item.node()).map_err(record_stop)?,
             "model": item.model().map(|model| model.as_str()),
             "ordinal": item.ordinal(),
         },
@@ -139,7 +143,11 @@ fn request(guard: &str, target: &str, name: &str) -> Result<Value, filament_exac
     Ok(request)
 }
 
-fn assert_replayed(guard: &str, target: &str, name: &str) -> Result<(), filament_exact::Stop> {
+fn assert_replayed(
+    guard: &str,
+    target: &str,
+    name: &str,
+) -> Result<(), fsl_foundation::stop_record::StopRecord> {
     let request = request(guard, target, name)?;
     let (code, output) = super::bounded::run(&request);
     assert_eq!(code, 0, "{output}");
@@ -150,11 +158,19 @@ fn assert_replayed(guard: &str, target: &str, name: &str) -> Result<(), filament
     Ok(())
 }
 
+fn record_stop(stop: filament_exact::Stop) -> fsl_foundation::stop_record::StopRecord {
+    fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+    )
+    .expect("fixture output encoding reports a common stop")
+}
+
 /// FR-875-AC-9: the independent checker re-evaluates the reachable guard.
 #[trace("FR-875-AC-9")]
 #[test]
 fn a_kernel_undefined_on_each_guard_is_replayed_in_another_process(
-) -> Result<(), filament_exact::Stop> {
+) -> Result<(), fsl_foundation::stop_record::StopRecord> {
     assert_replayed(
         "q(k.attempts) > 0",
         "k.delivered",
@@ -167,7 +183,7 @@ fn a_kernel_undefined_on_each_guard_is_replayed_in_another_process(
 #[trace("FR-875-AC-10")]
 #[test]
 fn a_kernel_undefined_on_each_target_is_replayed_in_another_process(
-) -> Result<(), filament_exact::Stop> {
+) -> Result<(), fsl_foundation::stop_record::StopRecord> {
     assert_replayed(
         "not k.delivered",
         "q(k.attempts) > 0",
@@ -181,7 +197,7 @@ fn a_kernel_undefined_on_each_target_is_replayed_in_another_process(
 #[trace("FR-875-AC-9", "FR-875-AC-10")]
 #[test]
 fn a_tampered_on_each_undefined_witness_is_rejected_in_another_process(
-) -> Result<(), filament_exact::Stop> {
+) -> Result<(), fsl_foundation::stop_record::StopRecord> {
     let mut request = request(
         "q(k.attempts) > 0",
         "k.delivered",

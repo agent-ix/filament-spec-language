@@ -365,7 +365,7 @@ impl Check<'_, '_, '_> {
         self.exec.bounds().poll().map_err(Halt::Kernel)
     }
 
-    fn halt(&self, stop: &fsl_eval::simulation::ExpansionStop) -> Halt {
+    fn halt(&self, stop: &fsl_eval::simulation::ExpansionFailure) -> Halt {
         expansion_halt(stop, self.budgets, Checker::StateGraph)
     }
 

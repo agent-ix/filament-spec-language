@@ -36,12 +36,8 @@ struct ValueLetters {
 
 impl ValueLetters {
     fn of(clause: &CheckedTemporalClause, reads: Vec<Reading>, guard: Option<Reading>) -> Self {
-        let automaton = translate(
-            &clause,
-            64,
-            filament_exact::Cancel::new(),
-        )
-        .expect("the clause translates");
+        let automaton =
+            translate(&clause, 64, filament_exact::Cancel::new()).expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
         Self {
             atoms: automaton.atoms().to_vec(),
@@ -100,10 +96,7 @@ impl ModelLetters for ValueLetters {
         Ok(reading(guard(crate::counter::value(state, &instance.key))))
     }
 
-    fn activation_reads(
-        &self,
-        _ctx: &fsl_eval::context::EvalContext<'_>,
-    ) -> crate::units::Reads {
+    fn activation_reads(&self, _ctx: &fsl_eval::context::EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 }
@@ -145,7 +138,9 @@ fn claim(
 ) -> Invariant {
     let body = world.extra.body.clone() + &crate::counter::clause_text_on("C", activation, formula);
     let package = std::sync::Arc::new(crate::counter::package_with_mode(
-        &world.documents.document, &body, world.extra.check_mode,
+        &world.documents.document,
+        &body,
+        world.extra.check_mode,
     ));
     let clause = package.checked().temporal_clauses()[0].clause();
     let letters = ValueLetters::of(clause, reads, guard);
@@ -172,12 +167,7 @@ fn walked_before_violation(
 ) -> ClosureCertificate {
     let keys = claim.monitor_keys(object);
     let mut monitor = Monitor::bad_prefix(
-        translate(
-            claim.clause(),
-            64,
-            filament_exact::Cancel::new(),
-        )
-        .expect("translates"),
+        translate(claim.clause(), 64, filament_exact::Cancel::new()).expect("translates"),
         64,
     )
     .expect("a safety automaton");
@@ -464,10 +454,8 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
     limits.limits.max_states = usize::try_from(below).expect("a small closure");
     assert_temporal_check(
         &check_closure(&request, &full, &limits, &mut TestRoot::new().exec()).expect("checked"),
-        &TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: below,
-            required: None,
+        &TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(below, None)),
         }),
     );
     let mut output_owner = fixture_output_admission();
@@ -480,11 +468,9 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
     );
     assert!(matches!(
         record.record().value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value,
-            required: None,
-        }) if *value == below
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(below)
     ));
     let outcome = record
         .into_source()
@@ -504,9 +490,8 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
     assert_eq!(cancel.cause(), Some(CancelCause::Requested));
     assert!(matches!(
         cancelled_record.record().value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 
     let body = format!(
@@ -573,10 +558,7 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
         PRIOR_ZERO_AT_TWO,
     );
     let foreign = fsl_replay::node_occurrence(&other_package.checked().temporal_clauses()[0]);
-    let request = each.request_with(
-        &world,
-        fsl_replay::CheckItem::Clause { claim: &foreign },
-    );
+    let request = each.request_with(&world, fsl_replay::CheckItem::Clause { claim: &foreign });
     match check_closure(
         &request,
         &full,

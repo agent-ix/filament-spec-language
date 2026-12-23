@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Explicit facade for ADR-041 rank-1 domain model paths.
 
+pub use fsl_semantics_model::model::StopRecord;
+
 /// Model-normalization limits and named limit stops.
 pub mod accounting {
     pub use fsl_semantics_model::model::accounting::{
-        ModelNormalizationLimits, NormalizationLimitKind, NormalizationStage,
-        NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
+        ModelNormalizationLimits, NormalizationLimitKind, NormalizationStage, NormalizationSteps,
+        NormalizationVisitFailure,
     };
+    pub use fsl_semantics_model::model::StopRecord;
 }
 /// Admitted domain-package declarations indexed for native model linking.
 pub mod admitted {
@@ -22,9 +25,8 @@ pub mod carried {
 pub mod clock_reference {
     pub use fsl_semantics_model::model::clock_reference::{
         clock_reference_target, clock_reference_type, encode_identity, encode_identity_text_with,
-        has_valid_selectors, is_clock_type, is_declared_identity,
-        is_declared_owner_scope, is_declared_template, reference_type, DeclaredClockPlaces,
-        PlaceRow,
+        has_valid_selectors, is_clock_type, is_declared_identity, is_declared_owner_scope,
+        is_declared_template, reference_type, DeclaredClockPlaces, PlaceRow,
     };
     /// Structured clock-place identities, collection carriers and path selectors.
     pub mod identity {
@@ -100,10 +102,9 @@ pub mod footprint {
         derive_slot_reads, derive_slot_reads_over, location_equal_with_work, observed_reads,
         parameter_target, pre_observed_locations, pre_observed_locations_with_budget,
         reference_literals_of, reference_literals_of_with_budget, AtomForm, AtomNode, ClauseBody,
-        ClauseParameters, FootprintAdmission, FootprintDerivationError,
-        FootprintGraph, FootprintObject, FootprintRefusal, GraphFootprint, Operation,
-        PackageOperation, PreReadLocations, ReadNode, ReferenceLiterals, SymbolicFootprint,
-        SymbolicLocation,
+        ClauseParameters, FootprintAdmission, FootprintDerivationError, FootprintGraph,
+        FootprintObject, FootprintRefusal, GraphFootprint, Operation, PackageOperation,
+        PreReadLocations, ReadNode, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
     };
 }
 /// Shared declaration index over an owned domain package.
@@ -113,15 +114,15 @@ pub mod index {
 /// Semantic-IR model admission and reading of selected documents into domain-package records.
 pub mod intake {
     pub use fsl_semantics_model::model::intake::{
-        admit, admit_selections, admit_unit, admit_units,
-        is_native_budget_denial, is_source_identity_uri, member_identity_name,
-        native_budget_setting, number_lexeme_inexactness, parse_neutral_document,
-        read_domain_package, read_records, read_value_type,
-        selected_exact_declaration_row_matches_node, selected_exact_field_row_matches_node,
-        selected_exact_identities_from_rows, type_identity_segment, variant_case_identity,
-        DuplicatePackageIdentity, ModelPackageDocument, ModelPackageInput, NormalizedModel, ReadFailure,
-        OperationClauseFailure, SelectedExactRows, SelectedModel, SelectedModels,
-        SelectedModelsParts, TypeInvariantFailure, UnitIntakeCause, UnitIntakeRefusal,
+        admit, admit_selections, admit_unit, admit_units, is_native_budget_denial,
+        is_source_identity_uri, member_identity_name, native_budget_setting,
+        number_lexeme_inexactness, parse_neutral_document, read_domain_package, read_records,
+        read_value_type, selected_exact_declaration_row_matches_node,
+        selected_exact_field_row_matches_node, selected_exact_identities_from_rows,
+        type_identity_segment, variant_case_identity, DuplicatePackageIdentity,
+        ModelPackageDocument, ModelPackageInput, NormalizedModel, OperationClauseFailure,
+        ReadFailure, SelectedExactRows, SelectedModel, SelectedModels, SelectedModelsParts,
+        TypeInvariantFailure, UnitIntakeCause, UnitIntakeRefusal,
     };
     /// Construct-meaning identities used to classify admitted model records.
     pub mod meaning {
@@ -139,6 +140,8 @@ pub mod intake {
 }
 /// Producer declaration keys and structural identities of effective model declarations.
 pub mod key {
+    #[cfg(feature = "test-support")]
+    pub use fsl_semantics_model::model::key::DerivationDefect;
     pub use fsl_semantics_model::model::key::{
         declaration_equal_with_work, declaration_identity_text, declaring_node_key,
         effective_id_of, hex, model_declaration_key, model_node_key, node_key_refusal,
@@ -147,8 +150,6 @@ pub mod key {
         Fact, ModelNodeIdentity, PopulationKey, RuleRef, RULES_IDENTITY, RULE_INHERIT,
         RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
     };
-    #[cfg(feature = "test-support")]
-    pub use fsl_semantics_model::model::key::DerivationDefect;
 }
 /// Validation and deterministic expansion of an effective view's retained parent links.
 pub mod links {
@@ -163,20 +164,19 @@ pub mod model_query {
 /// Domain-package qualification, inheritance, redefinition and canonical effective views.
 pub mod normalize {
     pub use fsl_semantics_model::model::normalize::{
-        normalize, normalize_on, normalize_shared, normalize_with_steps,
-        EffectiveParameterType, EffectiveView, EmptyRefusals, IntakeLimit, MemberPath, MemberRoot,
-        ModelRefusal, ModelRefusalCause, NormalizeOutcome, ObjectUniverse, OfferedSelection,
-        OwnedMemberPath, Refusals, UniverseIdentityError, ViewEntry, ViewOrderFailure,
-        ViewPopulation,
+        normalize, normalize_on, normalize_shared, normalize_with_steps, EffectiveParameterType,
+        EffectiveView, EmptyRefusals, IntakeLimit, MemberPath, MemberRoot, ModelRefusal,
+        ModelRefusalCause, NormalizeOutcome, ObjectUniverse, OfferedSelection, OwnedMemberPath,
+        Refusals, UniverseIdentityError, ViewEntry, ViewOrderFailure, ViewPopulation,
     };
 }
 /// Admitted object/population environments and retained reference-origin observations.
 pub mod object_environment {
     pub use fsl_semantics_model::model::object_environment::{
         visit_reference_origin_writes, ClockSizeObservation, ClockSizeShape, ClockSlotKey,
-        ClockSlotObservation, ContextOriginIndex, FieldOriginIndex, ObjectEnvironment, ObservedRead,
-        PlacePresences, PopulationConflict, PopulationProvenance,
-        ReadLog, ReferenceOccurrence, ReferenceOriginBuilder, ReferenceOriginComparison,
+        ClockSlotObservation, ContextOriginIndex, FieldOriginIndex, ObjectEnvironment,
+        ObservedRead, PlacePresences, PopulationConflict, PopulationProvenance, ReadLog,
+        ReferenceOccurrence, ReferenceOriginBuilder, ReferenceOriginComparison,
         ReferenceOriginIndexStorageSink, ReferenceOriginIndices, ReferenceOriginLocus,
         ReferenceOriginPrefix, ReferenceOriginProjectionError, ReferenceOriginStorageSink,
         ReferenceOriginWrites, ReferenceOrigins, StepPosition, UnavailableReferenceOrigin,
@@ -188,17 +188,16 @@ pub mod observation {
     pub use fsl_semantics_model::model::observation::{
         admit_current_snapshot, admit_current_snapshot_with_provenance,
         admit_current_snapshot_with_views, admit_frame_invocation, admit_object_environment,
-        admit_prepared_frame_invocation,
-        admit_observations, admit_protocol_reference_seeds, admit_record_sample,
-        admit_trace_snapshot, admit_value_invariant_selection, admit_value_invariants_snapshot,
-        admitted_population_document, allocation_failed_record, check_function_source_observation,
-        collection_kind_of_tag, collection_tag, composite_bounds,
-        declared_type_universe_for, document_format, document_reference,
+        admit_observations, admit_prepared_frame_invocation, admit_protocol_reference_seeds,
+        admit_record_sample, admit_trace_snapshot, admit_value_invariant_selection,
+        admit_value_invariants_snapshot, admitted_population_document, allocation_failed_record,
+        check_function_source_observation, collection_kind_of_tag, collection_tag,
+        composite_bounds, declared_type_universe_for, document_format, document_reference,
         function_source_pre_reference, normalization_limit_record, observation_admission,
         population_universe_for, unit_id_named, unit_name_of, write_environment_document,
         AdmissionFailure, AdmissionRecord, AdmissionUsage, AdmittedInvocation,
-        AdmittedObservations, AdmittedValueOrigins, AnchorKind, BorrowedFrameFacts, BundleKey, BundlePart,
-        BundleRefusal, ClauseFacts, ClauseSelection, ClauseSelectionInput, ContextSide,
+        AdmittedObservations, AdmittedValueOrigins, AnchorKind, BorrowedFrameFacts, BundleKey,
+        BundlePart, BundleRefusal, ClauseFacts, ClauseSelection, ClauseSelectionInput, ContextSide,
         DocumentProvision, DocumentRef, EnvironmentLabels, EnvironmentModel, EnvironmentObject,
         EnvironmentPopulation, FrameChange, FrameFacts, FrameVerdict, FrameWitness, Keyed,
         LinkDifference, ModelFacts, ModelSelections, ModelView, ModelViewData, NativeKind,
@@ -207,20 +206,19 @@ pub mod observation {
         OperationFacts, OutOfRange, PathStep, PopulationEnumerationFailure, PopulationManifest,
         PostStateRange, Provisions, RawForm, RawItems, RawNative, RawNativeKind, RawRecord,
         RawTuple, RawValue, RawVariant, RecordFailure, RelationshipExtents, ResolveBundle,
-        SelectedAnchor,
-        SelectedObject, SelfKind, SnapshotValue, ValueEncoder, ValueInvariantObservations,
+        SelectedAnchor, SelectedObject, SelfKind, SnapshotValue, ValueEncoder,
+        ValueInvariantObservations,
     };
     #[cfg(any(test, feature = "test-support"))]
     pub use fsl_semantics_model::model::observation::{
-        admit_leaf_for_test, model_views_for_test,
-        ObservationFixtureRefusal, RawObject, RawPopulation, RawTypeIdentity, References,
+        admit_leaf_for_test, model_views_for_test, ObservationFixtureRefusal, RawObject,
+        RawPopulation, RawTypeIdentity, References,
     };
     /// Observation-document admission helpers and unit-name/identity lookups.
     pub mod document {
         #[cfg(any(test, feature = "test-support"))]
         pub use fsl_semantics_model::model::observation::document::{
-            admit_leaf_for_test, admit_parameters_for_test,
-            ObservationFixtureRefusal,
+            admit_leaf_for_test, admit_parameters_for_test, ObservationFixtureRefusal,
         };
         pub use fsl_semantics_model::model::observation::document::{
             admit_record_sample, unit_id_named, unit_name_of, ObservationRole,
@@ -241,14 +239,14 @@ pub mod origin {
 pub mod population {
     pub use fsl_semantics_model::model::population::{
         admit_binding, admit_binding_bounded, admit_invocation, admit_invocation_bound,
-        all_instances, decide_frame, lookup, AdmissionStage, AdmissionStepLimit,
-        AdmissionLimitKind, AdmissionSteps, AdmissionOutcome, AllInstancesOutcome,
-        BoundedAdmissionOutcome, FrameVisit, FrameDecision, FrameDelta, FrameObject, FrameStop,
-        InvocationBinding, InvocationContext, InvocationDelta, LookupKey, LookupOutcome,
-        MemberFieldValues, PopulationAdmissionLimits, PopulationBinding, PopulationDocument,
-        PopulationId, PopulationMember, ReferenceKey, ReferenceSet, SubtypeClosureIncomplete,
-        TypedReference,
+        all_instances, decide_frame, lookup, AdmissionLimitKind, AdmissionOutcome, AdmissionStage,
+        AdmissionSteps, AllInstancesOutcome, BoundedAdmissionOutcome, FrameDecision, FrameDelta,
+        FrameObject, FrameStop, FrameVisit, InvocationBinding, InvocationContext, InvocationDelta,
+        LookupKey, LookupOutcome, MemberFieldValues, PopulationAdmissionLimits, PopulationBinding,
+        PopulationDocument, PopulationId, PopulationMember, ReferenceKey, ReferenceSet,
+        SubtypeClosureIncomplete, TypedReference,
     };
+    pub use fsl_semantics_model::model::StopRecord;
 }
 /// Resolution of aliased systems-model names against admitted effective declarations.
 pub mod qualified {
@@ -275,17 +273,17 @@ pub mod reward {
 /// Source names and bounded spellings retained independently of checked identities.
 pub mod spelling {
     pub use fsl_semantics_model::model::spelling::{
-        bounded_quantity_spelling, fsl_spelling, resolved_fsl_spelling, unit_spelling_by, AliasNode,
-        AliasTree, MemberSlot, SourceSpellings, TypeView,
+        bounded_quantity_spelling, fsl_spelling, resolved_fsl_spelling, unit_spelling_by,
+        AliasNode, AliasTree, MemberSlot, SourceSpellings, TypeView,
     };
 }
 /// Retained model views, state storage and snapshot admission for checked state-family execution.
 pub mod state {
     pub use fsl_semantics_model::model::state::{
-        population_covers, selected_declaration_tables, visit_state_objects_storage, CompositeBounds, MemberBound,
-        ModelDeclarationTable, ModelState, RetainedModelFailure, StateField, StateModel,
-        StateModelMembers, StateMutationAdmission, StateObject, StateObjects, StatePopulation,
-        StateStorageSink, StateTypes,
+        population_covers, selected_declaration_tables, visit_state_objects_storage,
+        CompositeBounds, MemberBound, ModelDeclarationTable, ModelState, RetainedModelFailure,
+        StateField, StateModel, StateModelMembers, StateMutationAdmission, StateObject,
+        StateObjects, StatePopulation, StateStorageSink, StateTypes,
     };
 }
 /// Systems-element kind mapping and connection/allocation admission checks.

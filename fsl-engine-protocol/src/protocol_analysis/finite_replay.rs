@@ -592,18 +592,14 @@ pub struct Claimed {
 /// Why a replay reached no verdict.
 #[derive(Debug)]
 pub enum ReplayFault<S> {
-    /// A value-limit, storage or physical stop of the route, unchanged.
-    Kernel(filament_exact::Stop),
-    /// A required clause's reading stopped on a bound or an interruption.
+    /// A caller bound, deadline or cancellation stopped the route.
     Incomplete(Box<fsl_foundation::stop_record::StopRecord>),
-    /// The caller's cancellation or deadline.
-    Cancelled(filament_exact::CancelCause),
     /// The protocol system could not be built.
     Protocol,
     /// The model admission refused the subject.
     Admission(Box<fsl_semantics::model::observation::AdmissionFailure>),
     /// An expansion stopped before the step could be decided.
-    Stopped(fsl_eval::simulation::ExpansionStop),
+    Stopped(fsl_eval::simulation::ExpansionFailure),
     /// The expansion reported an exhausted counter without a scalar record.
     ExpansionLimit {
         /// Original counter or expansion candidate budget.
@@ -650,7 +646,9 @@ impl<S> ReplayFault<S> {
                     fsl_eval::simulation::model::PendingClauseForm::ReferenceExecutionUnavailable,
                 ))
             }
-            fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => Self::kernel(stop),
+            fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => {
+                Self::Incomplete(Box::new(stop))
+            }
             _ => Self::Broken,
         }
     }
@@ -667,8 +665,8 @@ impl<S> ReplayFault<S> {
             NotSimulated::RequiresBound(_) => Self::RequiresBound,
             NotSimulated::UnboundCapacity(capacities) => Self::UnboundCapacity(capacities),
             NotSimulated::ConflictingIdentity(conflict) => Self::ConflictingIdentity(conflict),
-            NotSimulated::Stopped(stop)
-            | NotSimulated::Extent(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
+            NotSimulated::Stopped(stop) => Self::Incomplete(Box::new(stop)),
+            NotSimulated::Extent(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
                 Self::kernel(stop)
             }
             _ => Self::Broken,
@@ -950,10 +948,10 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
     poll(ctx)?;
     if let Some(stop) = fsl_eval::simulation::model::ModelSystem::finite_replay_stop(system.model())
     {
-        return Err(ReplayFault::kernel(stop.clone()));
+        return Err(ReplayFault::Incomplete(Box::new(stop.clone())));
     }
     let initial = initial.map_err(|refusal| match refusal {
-        ProtocolRefusal::InitialStop(stop) => ReplayFault::expansion(stop, formula),
+        ProtocolRefusal::Stopped(stop) => ReplayFault::Incomplete(Box::new(stop)),
         ProtocolRefusal::Encoding(error) => ReplayFault::Identity(error),
         _ => ReplayFault::Protocol,
     })?;
@@ -984,11 +982,11 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
         let expansion = system.successors(&state, ctx);
         poll(ctx)?;
         if let Some(stop) = system.model().finite_replay_stop() {
-            return Err(ReplayFault::kernel(stop.clone()));
+            return Err(ReplayFault::Incomplete(Box::new(stop.clone())));
         }
         let expansion = expansion.map_err(|stop| ReplayFault::expansion(stop, formula))?;
         if let Some(stop) = ModelSystem::finite_replay_denial(&expansion.findings) {
-            return Err(ReplayFault::kernel(stop));
+            return Err(ReplayFault::Incomplete(Box::new(stop)));
         }
         if let Some((locus, guard_of, cause)) = undefined_finding(&expansion.findings) {
             // StateKey is an Arc handle. Keep the same key as the last step.
@@ -1377,7 +1375,7 @@ type FiniteReplayTemporalResult = Result<
         Result<TemporalOutcome, TemporalRefusal>,
         Option<(u64, UndefinedLocus)>,
     ),
-    fsl_eval::simulation::ExpansionStop,
+    fsl_eval::simulation::ExpansionFailure,
 >;
 
 /// Analyzer-owned document work injected at the finite-replay boundary.
@@ -1481,7 +1479,7 @@ pub struct PackageReplayFinding<'a> {
 #[implements("FR-941-AC-16")]
 fn built<S>(refusal: ProtocolRefusal) -> ReplayFault<S> {
     match refusal {
-        ProtocolRefusal::InitialStop(stop) if stop.kernel.is_some() => ReplayFault::Stopped(stop),
+        ProtocolRefusal::Stopped(stop) => ReplayFault::Incomplete(Box::new(stop)),
         ProtocolRefusal::Encoding(error) => ReplayFault::Identity(error),
         _ => ReplayFault::Protocol,
     }
@@ -1520,7 +1518,7 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
     )
     .map_err(|refusal| match refusal {
         fsl_eval::simulation::protocol::PackageProgramRefusal::Stopped(stop) => {
-            ReplayFault::kernel(stop)
+            ReplayFault::Incomplete(Box::new(stop))
         }
         _ => ReplayFault::Broken,
     })?;

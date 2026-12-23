@@ -243,8 +243,8 @@ impl<'b> EvalContext<'b> {
 
     /// The evaluator's record of a stop arising now, located at `location`.
     #[must_use]
-    pub fn stop_record(&self, location: Option<Location>) -> EvalStopRecord {
-        self.eval.stop_record(None, location)
+    pub fn stop_record(&self, stop: Option<&Stop>, location: Option<Location>) -> EvalStopRecord {
+        self.eval.stop_record(stop, location)
     }
 
     /// Poll cancellation where no dispatch is taken: tail calls and cache hits.
@@ -380,7 +380,7 @@ mod tests {
         }
         for _ in 0..dispatches {
             if let Err(stop) = ctx.begin_dispatch() {
-                let at = ctx.stop_record(None);
+                let at = ctx.stop_record(None, None);
                 return Some(ctx.portable_stop(stop, Some(&at)).expect("a stop"));
             }
         }
@@ -400,7 +400,7 @@ mod tests {
         ctx.begin_dispatch().expect("the evaluation is under way");
         cancel.cancel(CancelCause::Requested);
         let stop = ctx.begin_dispatch().expect_err("the handle is cancelled");
-        let at = ctx.stop_record(None);
+        let at = ctx.stop_record(None, None);
         let record = ctx.portable_stop(stop, Some(&at)).expect("a stop");
         assert_eq!(record.cause, StopCause::Cancelled);
         assert_eq!(record.call_stack.len(), 1);
@@ -500,7 +500,7 @@ mod tests {
             peak_live_occurrences: 0,
         };
         let mut stopped = evaluation(FamilyOutcome::Evaluated(Outcome::Stopped(stop)));
-        stopped.stop = Some(Box::new(ctx.stop_record(None)));
+        stopped.stop = Some(Box::new(ctx.stop_record(None, None)));
         let record = ctx
             .portable_stop_of(&stopped)
             .expect("a stopped evaluation");

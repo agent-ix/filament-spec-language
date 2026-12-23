@@ -49,9 +49,10 @@ use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::written_operation::OperationIdentities;
 use fsl_eval::context::EvalContext;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_package_base::PackageProvision;
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::ReplaySource;
 use fsl_semantics::model::intake::ModelPackageInput;
 
@@ -473,9 +474,13 @@ pub fn replay_model_graph_from_package(
         ctx.bounds(),
         ctx.builder(),
     )?;
-    let identities =
-        fsl_package_read::bare::ReadIdentityRows::read(supply.identities, &admitted, ctx.bounds(), ctx.builder())
-            .map_err(handoff_identities_refusal)?;
+    let identities = fsl_package_read::bare::ReadIdentityRows::read(
+        supply.identities,
+        &admitted,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(handoff_identities_refusal)?;
     let equality = supply
         .equality
         .map(|bytes| {
@@ -635,7 +640,7 @@ fn state_graph_truth<S>(
     model_limits: crate::ModelCheckLimits,
     stage_limits: &crate::StageLimits,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<Result<bool, ReachedLimit>>, ReplayRefusal> {
+) -> Result<Option<Result<bool, StopRecord>>, ReplayRefusal> {
     Ok(if let Some(stored) = envelope.zone_certificate() {
         let certificate = read_stored_certificate(stored, ctx).map_err(|error| match error {
             crate::certificate::zone::ZoneError::Stopped(stop) => stop_refusal(ctx, stop),
@@ -676,25 +681,38 @@ fn state_graph_truth<S>(
                 member: "zone_certificate",
             };
             match refusal {
-                ZoneCertificateRefusal::NativeConstruction(failure) => failure
-                    .kernel
-                    .map_or(mismatch, |stop| stop_refusal(ctx, *stop)),
+                ZoneCertificateRefusal::NativeConstruction(failure) => match failure {
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                        ReplayRefusal::Stopped(Box::new(record))
+                    }
+                    fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                    | fsl_eval::simulation::ExpansionFailure::Fault(_) => mismatch,
+                },
                 ZoneCertificateRefusal::Admission(failure) => match *failure {
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
                         stop_refusal(ctx, stop)
                     }
-                    _ => mismatch,
+                    fsl_semantics::model::observation::AdmissionFailure::Recorded(record) => {
+                        ReplayRefusal::Stopped(Box::new(record))
+                    }
+                    fsl_semantics::model::observation::AdmissionFailure::Refused(_)
+                    | fsl_semantics::model::observation::AdmissionFailure::Incomplete(_)
+                    | fsl_semantics::model::observation::AdmissionFailure::Fault(_) => mismatch,
                 },
                 ZoneCertificateRefusal::TimedSubject(failure) => match *failure {
-                    TimedSubjectRefusal::Construction(failure) => failure
-                        .kernel
-                        .map_or(mismatch, |stop| stop_refusal(ctx, *stop)),
+                    TimedSubjectRefusal::Construction(failure) => match failure {
+                        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                            ReplayRefusal::Stopped(Box::new(record))
+                        }
+                        fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                        | fsl_eval::simulation::ExpansionFailure::Fault(_) => mismatch,
+                    },
                     TimedSubjectRefusal::Cancelled(cause) => {
                         stop_refusal(ctx, Stop::Cancelled { cause })
                     }
                     TimedSubjectRefusal::NotSimulated(
                         fsl_eval::simulation::NotSimulated::Stopped(stop),
-                    ) => stop_refusal(ctx, stop),
+                    ) => ReplayRefusal::Stopped(Box::new(stop)),
                     _ => mismatch,
                 },
                 _ => mismatch,
@@ -704,12 +722,6 @@ fn state_graph_truth<S>(
             (ZoneCertificateVerdict::Stopped(crate::IncompleteCause::Stopped { stop }), _) => {
                 return Err(ReplayRefusal::Stopped(stop));
             }
-            (
-                ZoneCertificateVerdict::Stopped(crate::IncompleteCause::Cancelled {
-                    source: cause,
-                }),
-                _,
-            ) => return Err(stop_refusal(ctx, Stop::Cancelled { cause })),
             (_, Some(StateGraphCertificateDecision::Holds)) => Some(Ok(true)),
             (_, Some(StateGraphCertificateDecision::Violated)) => Some(Ok(false)),
             (ZoneCertificateVerdict::Rejected(rejection), None)
@@ -718,14 +730,6 @@ fn state_graph_truth<S>(
             {
                 None
             }
-            (
-                ZoneCertificateVerdict::Stopped(crate::IncompleteCause::LimitReached {
-                    limit,
-                    value,
-                    ..
-                }),
-                _,
-            ) => Some(Err(ReachedLimit { limit, value })),
             _ => {
                 return Err(ReplayRefusal::ModelGraphMismatch {
                     member: "zone_certificate",
@@ -935,7 +939,7 @@ struct GraphPathReplay {
 pub(super) fn replay_evidence<S>(
     system: &ModelSystem<'_>,
     timed: Option<&TimedSystem<'_, '_>>,
-    state_graph_truth: Option<Result<bool, ReachedLimit>>,
+    state_graph_truth: Option<Result<bool, StopRecord>>,
     loci: Loci<'_>,
     claim: &CheckedStateGraphClaim,
     evidence: &GraphEvidence<S>,
@@ -1495,7 +1499,7 @@ fn graph_over<S>(
                     ctx.bounds(),
                     ctx.builder(),
                 )
-                .map_err(|stop| stop_refusal(ctx, stop))?
+                .map_err(|stop| ReplayRefusal::Stopped(Box::new(stop)))?
                 .map(Some)
                 .map_err(|_| fault("state-graph-over-reference"))
         }
@@ -1609,20 +1613,30 @@ enum DigitalStop {
     /// The graph passed a limit or the timed port could not read a state.
     Unbounded,
     /// The kernel stopped an operation under the route's bounds.
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_eval::simulation::ExpansionFailure),
 }
 
 impl From<filament_exact::Stop> for DigitalStop {
     fn from(stop: filament_exact::Stop) -> Self {
-        Self::Stopped(stop)
+        Self::Stopped(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
     }
 }
 
 /// A kernel stop is carried; any other stop is a graph the subject cannot
 /// bound.
-fn digital_refusal(ctx: &EvalContext<'_>, stop: DigitalStop) -> ReplayRefusal {
+fn digital_refusal(_ctx: &EvalContext<'_>, stop: DigitalStop) -> ReplayRefusal {
     match stop {
-        DigitalStop::Stopped(stop) => stop_refusal(ctx, stop),
+        DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::Stopped(record)) => {
+            ReplayRefusal::Stopped(Box::new(record))
+        }
+        DigitalStop::Stopped(stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }) => {
+            ReplayRefusal::NativeExpansion(stop)
+        }
+        DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+            ReplayRefusal::ModelGraphMismatch {
+                member: "timed-expansion",
+            }
+        }
         DigitalStop::Unbounded => ReplayRefusal::ModelGraphMismatch {
             member: "digital_state_graph",
         },
@@ -1739,16 +1753,16 @@ impl CheckedDigitalGraph {
         let key_of = |state: &TimedState, ctx: &EvalContext<'_>| {
             timed.state_key(state, ctx).map_err(|error| match error {
                 fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-                    DigitalStop::Stopped(stop)
+                    DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::Stopped(stop))
                 }
                 _ => DigitalStop::Unbounded,
             })
         };
         let timed_stop = |stop: TimedStop| match stop {
-            TimedStop::PredicateStopped(stop) => DigitalStop::Stopped(stop),
-            TimedStop::Expansion(stop) => stop
-                .kernel
-                .map_or(DigitalStop::Unbounded, |stop| DigitalStop::Stopped(*stop)),
+            TimedStop::PredicateStopped(stop) => {
+                DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
+            }
+            TimedStop::Expansion(stop) => DigitalStop::Stopped(stop),
             _ => DigitalStop::Unbounded,
         };
         let mut admit = |graph: &mut Self,
@@ -2178,7 +2192,7 @@ fn explore_closure(
     bound: ClosureBound,
     evaluated: &mut Vec<(PredicateRole, bool)>,
     ctx: &mut EvalContext<'_>,
-) -> Result<(u64, Option<StateKey>, Option<ReachedLimit>), ReplayRefusal> {
+) -> Result<(u64, Option<StateKey>, Option<StopRecord>), ReplayRefusal> {
     let ClosureBound {
         max_states,
         max_transitions,
@@ -2218,10 +2232,13 @@ fn explore_closure(
                 return Ok((
                     seen.len() as u64,
                     None,
-                    Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxTransitions,
-                        value: max_transitions as u64,
-                    }),
+                    Some(ModelCheckLimit::MaxTransitions.stop_record(
+                        max_transitions as u64,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(transitions as u64),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 ));
             }
             let (bytes, _) = system
@@ -2246,10 +2263,13 @@ fn explore_closure(
                 return Ok((
                     seen.len() as u64,
                     None,
-                    Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: max_states as u64,
-                    }),
+                    Some(ModelCheckLimit::MaxStates.stop_record(
+                        max_states as u64,
+                        Some(fsl_foundation::stop_record::StopNeeded {
+                            amount: filament_exact::Needed::Exact(seen.len() as u64 + 1),
+                            unit: fsl_foundation::stop_record::StopUnit::Count,
+                        }),
+                    )),
                 ));
             }
             seen.insert(key.clone(), next.clone());
@@ -2261,19 +2281,24 @@ fn explore_closure(
 
 /// The refusal of an expansion that stopped: preserve a carried kernel stop.
 pub(super) fn expansion_fault(
-    ctx: &EvalContext<'_>,
-    stop: fsl_eval::simulation::ExpansionStop,
+    _ctx: &EvalContext<'_>,
+    stop: fsl_eval::simulation::ExpansionFailure,
     cause: &'static str,
 ) -> ReplayRefusal {
-    match stop.kernel {
-        Some(kernel) => stop_refusal(ctx, *kernel),
-        None => fault(cause),
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            ReplayRefusal::Stopped(Box::new(record))
+        }
+        stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+            ReplayRefusal::NativeExpansion(stop)
+        }
+        fsl_eval::simulation::ExpansionFailure::Fault(_) => fault(cause),
     }
 }
 
 fn graph_claim_refusal(refusal: PendingClauseForm, ctx: &EvalContext<'_>) -> ReplayRefusal {
     match refusal.into_stop() {
-        Ok(stop) => stop_refusal(ctx, stop),
+        Ok(stop) => ReplayRefusal::Stopped(Box::new(stop)),
         Err(_) => ReplayRefusal::ModelGraphMismatch {
             member: "claim_identity",
         },
@@ -2288,7 +2313,12 @@ pub(super) fn key_fault(
     cause: &'static str,
 ) -> ReplayRefusal {
     match error {
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => stop_refusal(ctx, stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+            ReplayRefusal::Stopped(Box::new(stop))
+        }
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+            ReplayRefusal::NativeExpansion(crate::state_key_failure(failure))
+        }
         fsl_eval::simulation::StateKeyError::Encoding(_) => fault(cause),
     }
 }
@@ -2301,7 +2331,9 @@ fn model_key_fault(
     cause: &'static str,
 ) -> ReplayRefusal {
     match error {
-        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => stop_refusal(ctx, stop),
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+            ReplayRefusal::Stopped(Box::new(stop))
+        }
         _ => fault(cause),
     }
 }

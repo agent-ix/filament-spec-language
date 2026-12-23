@@ -304,7 +304,6 @@ mod tests {
                 let expected_cause = leaf.cause();
                 let expected_stage = leaf.stage();
                 let expected_selection = leaf.selection();
-                let expected_fields = leaf.fields();
                 let expected_region = leaf.region().cloned();
                 let expected_limit = leaf.limit().map(|limit| limit.setting());
                 let chain = chain(depth, leaf);
@@ -324,7 +323,6 @@ mod tests {
                 assert_eq!(chain.cause(), expected_cause);
                 assert_eq!(chain.stage(), expected_stage);
                 assert_eq!(chain.selection(), expected_selection);
-                assert_eq!(chain.fields(), expected_fields);
                 assert_eq!(chain.region(), expected_region.as_ref());
                 assert_eq!(chain.limit().map(|limit| limit.setting()), expected_limit);
                 let nested = NestedRefusal::new(chain);
@@ -370,7 +368,6 @@ mod tests {
             .stack_size(512 * 1024)
             .spawn(|| {
                 let leaf = CompileRefusal::Limit(LimitExceeded::new(Setting::S1InputBytes, 13, 27));
-                let expected_fields = leaf.fields();
                 let chain = chain(100_000, leaf);
                 let debug = format!("{chain:?}");
                 assert_eq!(debug.matches("NestedRefusal(").count(), 100_000);
@@ -388,7 +385,6 @@ mod tests {
                     crate::outcome::spine_stage::SpineStage::Source
                 );
                 assert!(chain.cause().is_some());
-                assert_eq!(chain.fields(), expected_fields);
                 assert!(chain.selection().is_none());
                 assert!(chain.region().is_none());
                 let nested = NestedRefusal::new(chain);

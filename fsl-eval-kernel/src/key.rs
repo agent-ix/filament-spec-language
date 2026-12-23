@@ -8,8 +8,10 @@
 //! typed canonical form, in a real caller).
 
 use filament_canonical::{Encode, Limits};
+use filament_exact::NotAStop;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -431,23 +433,21 @@ impl StateKey {
 }
 
 /// Why a state key was not built: the state has no admitted canonical
-/// encoding, or the kernel stopped the encoding under the caller's bounds.
-/// The stop is carried as it arose; it is never an encoding refusal.
+/// encoding, the kernel produced a portable stop, or a non-stop physical or
+/// semantic kernel failure occurred.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum StateKeyError {
     /// The key has no RFC 8785 encoding under the caller's identity bound.
     #[error(transparent)]
     Encoding(#[from] EncodingRefusal),
-    /// The kernel stopped encoding the state: a value limit, the builder
-    /// storage bound, a cancellation or deadline, or a physical failure.
+    /// The kernel stopped encoding the state under a bound, cancellation or
+    /// deadline; the canonical record retains the common stop fields.
     #[error("state key encoding stopped")]
-    Stopped(filament_exact::Stop),
-}
-
-impl From<filament_exact::Stop> for StateKeyError {
-    fn from(stop: filament_exact::Stop) -> Self {
-        Self::Stopped(stop)
-    }
+    Stopped(StopRecord),
+    /// A physical allocation or semantic kernel failure is not a portable
+    /// stop and remains distinct from the canonical stop record.
+    #[error("state key operation failed outside a stop: {0:?}")]
+    NotAStop(NotAStop),
 }
 
 /// `value`'s RFC 8785 canonical state-key bytes and full key identity.

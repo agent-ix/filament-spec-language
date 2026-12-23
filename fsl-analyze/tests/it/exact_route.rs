@@ -212,20 +212,10 @@ fn assert_same_record(
             assert_eq!(actual, expected);
         }
         (
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: actual_limit,
-                value: actual_value,
-                required: actual_required,
-            }),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: expected_limit,
-                value: expected_value,
-                required: expected_required,
-            }),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop: actual }),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop: expected }),
         ) => {
-            assert_eq!(actual_limit, expected_limit);
-            assert_eq!(actual_value, expected_value);
-            assert_eq!(actual_required, expected_required);
+            assert_eq!(actual, expected);
         }
         (
             TerminalValue::Declined {
@@ -285,10 +275,7 @@ fn exact_claim_is_certified_and_equal_through_analyze_and_provider() {
         panic!("expected an exact proof, got {:?}", records[0].value());
     };
     assert_eq!(*certification, Certification::Certified);
-    assert_eq!(
-        value.value(),
-        &fixture_rational(24, 25)
-    );
+    assert_eq!(value.value(), &fixture_rational(24, 25));
     assert_eq!(analyzed.aggregate, Ok(Aggregate::Attainable));
 }
 
@@ -305,11 +292,9 @@ fn exact_state_budget_settles_incomplete_through_both_entries() {
     assert_eq!(records.len(), 1);
     assert!(matches!(
         records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxStates,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                && stop.bound == Some(1)
     ));
 }
 
@@ -376,11 +361,7 @@ fn exact_member_on_a_sampling_backend_is_unsupported_and_affects_required_aggreg
     served_item.disposition = RouteDisposition::Supported(Candidate::new(BackendId::new("en-4")));
     served_item.item.options.required = false;
     let served_records = served(&world, &[served_item], &Cancel::new());
-    assert_same_records(
-        &optional.records,
-        &served_records,
-        fixture_bounds(),
-    );
+    assert_same_records(&optional.records, &served_records, fixture_bounds());
 }
 
 #[trace("TC-761")]
@@ -501,9 +482,8 @@ fn cancellation_preserves_the_cause_for_exact_members() {
     assert!(
         matches!(
             records[0].value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "cancelled exact item terminal: {:#?}",
         records[0].value()

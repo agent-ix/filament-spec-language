@@ -40,9 +40,7 @@ use super::checked_dispatch::{
 use super::lowering::ModelClause;
 use super::refusal::{DispatchLinkCause, DispatchSubtypeFailure};
 use super::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
-use crate::model::accounting::{
-    ModelNormalizationLimits, NormalizationSteps,
-};
+use crate::model::accounting::{ModelNormalizationLimits, NormalizationSteps};
 use crate::model::dispatch::{DispatchLinkOutcome, GeneralizationClosure, LinkCheckOutcome};
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::member_identity_name;
@@ -416,9 +414,8 @@ impl PackageDeclarations {
             {
                 continue;
             }
-            let copied = state.observe_native(|_, exact| {
-                rows[0].checked_copy(exact.bounds(), exact.storage())
-            });
+            let copied = state
+                .observe_native(|_, exact| rows[0].checked_copy(exact.bounds(), exact.storage()));
             let Ok(mut row) = copied else {
                 return false;
             };
@@ -653,9 +650,7 @@ impl PackageDeclarations {
             clauses.member.insert(key.clone(), name.to_owned());
             let mut signature: Vec<(String, ValueType)> =
                 vec![("self".to_owned(), ValueType::Reference(owner))];
-            signature.extend(
-                copy_parameters(declaration.parameters(), exact)?,
-            );
+            signature.extend(copy_parameters(declaration.parameters(), exact)?);
             clauses
                 .required_arity
                 .insert(key.clone(), declaration.required_arity());
@@ -857,11 +852,7 @@ impl PackageDeclarations {
                     self.dispatch_operations.push(DispatchOperation {
                         receiver_type,
                         member: call.member.clone(),
-                        parameters: call
-                            .parameters
-                            .iter()
-                            .map(copy)
-                            .collect::<Result<_, _>>()?,
+                        parameters: call.parameters.iter().map(copy).collect::<Result<_, _>>()?,
                         required_arity: call.required_arity,
                         result: copy(&call.result)?,
                         selected_operation_owner: selected_operation_owner.clone(),
@@ -1092,7 +1083,8 @@ impl CallSite {
         ) else {
             return Ok(None);
         };
-        let copy = |value_type: &ValueType| value_type.checked_copy(exact.bounds(), exact.storage());
+        let copy =
+            |value_type: &ValueType| value_type.checked_copy(exact.bounds(), exact.storage());
         Ok(Some(Self {
             owner: owner.clone(),
             member: member.clone(),
@@ -1111,7 +1103,10 @@ impl CallSite {
     }
 
     /// The declaring type of `root`, the receiver its signature names first.
-    fn owner_of<'c>(root: &DeclarationKey, clauses: &'c OperationClauses) -> Option<&'c EffectiveId> {
+    fn owner_of<'c>(
+        root: &DeclarationKey,
+        clauses: &'c OperationClauses,
+    ) -> Option<&'c EffectiveId> {
         let (_, ValueType::Reference(owner)) = clauses.parameters.get(root)?.first()? else {
             return None;
         };
@@ -1155,7 +1150,7 @@ fn link_causes(
                         operation: operation.clone(),
                         code: Code::AmbiguousDispatch,
                         catalog: CatalogCode::new("ambiguous_dispatch", cause),
-                        denial: None,
+                        stop: None,
                         subtype: Some(DispatchSubtypeFailure {
                             subtype: failure.subtype.clone(),
                             cause,
@@ -1174,12 +1169,15 @@ fn link_causes(
             }
             LinkCheckOutcome::Refused(model) => vec![model_cause(operation, model)],
             LinkCheckOutcome::Incomplete(incomplete) => {
-                let denial = incomplete.denial();
+                let stop = incomplete;
                 vec![DispatchLinkCause {
                     operation,
-                    code: denial.code(),
-                    catalog: denial.catalog_code(),
-                    denial: Some(denial),
+                    code: Code::StageLimitExceeded,
+                    catalog: filament_semantic_value::catalog::CatalogCode::new(
+                        Code::StageLimitExceeded.as_str(),
+                        "search-limit",
+                    ),
+                    stop: Some(stop.clone()),
                     subtype: None,
                 }]
             }
@@ -1189,7 +1187,7 @@ fn link_causes(
                 operation,
                 code: open.code,
                 catalog: open.cause.catalog_code(),
-                denial: None,
+                stop: None,
                 subtype: None,
             }],
         },
@@ -1210,7 +1208,7 @@ fn model_cause(operation: DeclarationKey, model: &ModelRefusal) -> DispatchLinkC
         operation,
         code: model.code,
         catalog: model.catalog_code(),
-        denial: model.cause.denial(),
+        stop: model.cause.stop_record(),
         subtype: None,
     }
 }
@@ -1222,7 +1220,7 @@ fn invariant(operation: DeclarationKey) -> DispatchLinkCause {
         operation,
         code: Code::RuntimeInvariant,
         catalog: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-        denial: None,
+        stop: None,
         subtype: None,
     }
 }

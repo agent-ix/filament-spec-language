@@ -14,7 +14,7 @@ use super::driver::{self, Configuration, Produced, Production, ThreadIndex};
 use super::native::{Effect, EffectData, Kind, Native, Stop};
 use super::producer::{Producers, Site};
 use super::values::ValueConstructionStop;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::model::{CandidateCount, DiagnosticOutcome, OperationRef};
 
 /// A native operation uses the actual fixed supplied observation. The native
@@ -197,7 +197,7 @@ pub(super) fn visit_applications<'owner>(
         &mut super::admission::diagnostic_context(native.owner),
     );
     // Callback failure and native first-stop records are inspected before the
-    // generic ExpansionStop used only for unwinding the original native walk.
+    // generic ExpansionFailure used only for unwinding the original native walk.
     if let Some(original) = failed.into_inner() {
         return Err(original);
     }
@@ -350,11 +350,6 @@ pub(super) fn remember(slot: &RefCell<Option<Stop>>, original: Stop) {
     }
 }
 
-fn unwind() -> ExpansionStop {
-    ExpansionStop {
-        cause: crate::simulation::model::EXHAUSTED,
-        limit: None,
-        allocation_requested: None,
-        kernel: None,
-    }
+fn unwind() -> ExpansionFailure {
+    ExpansionFailure::fault(crate::simulation::model::EXHAUSTED)
 }

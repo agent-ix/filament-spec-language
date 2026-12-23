@@ -79,7 +79,7 @@ pub fn instancing(
 /// A population that does not expand, as the document refusal it settles.
 pub fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDocumentError {
     if let fsl_eval::simulation::NotSimulated::Stopped(stop) = error {
-        return ProbabilityDocumentError::Kernel(Box::new(stop));
+        return ProbabilityDocumentError::Stopped(Box::new(stop));
     }
     ProbabilityDocumentError::from(match error {
         fsl_eval::simulation::NotSimulated::RequiresBound(_) => {

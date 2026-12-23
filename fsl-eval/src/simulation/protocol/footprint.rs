@@ -102,7 +102,7 @@ use super::{
     Thread,
 };
 use crate::model_subject::ModelInstance;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::model::CandidateCount;
 use crate::simulation::model::FootprintError;
@@ -292,7 +292,7 @@ pub enum ProtocolFootprintError {
     /// cancellation or the state's enabled weak-access classification. Every
     /// stop met while deriving a footprint is this variant.
     #[error("cannot derive the footprint: {0:?}")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// An invariant of the checked protocol broke.
     #[error(transparent)]
     Refused(ProtocolRefusal),
@@ -305,14 +305,23 @@ pub enum ProtocolFootprintError {
 
 impl From<Stop> for ProtocolFootprintError {
     fn from(stop: Stop) -> Self {
-        Self::Expansion(ExpansionStop::from_stop(stop))
+        Self::Expansion(ExpansionFailure::from_stop(stop))
+    }
+}
+
+impl From<ExpansionFailure> for ProtocolFootprintError {
+    fn from(failure: ExpansionFailure) -> Self {
+        Self::Expansion(failure)
     }
 }
 
 impl From<FootprintError> for ProtocolFootprintError {
     fn from(error: FootprintError) -> Self {
         match error {
-            FootprintError::Stopped(stop) => stop.into(),
+            FootprintError::Stopped(stop) => Self::Expansion(ExpansionFailure::Stopped(stop)),
+            FootprintError::Allocation { requested_bytes } => {
+                Self::Expansion(ExpansionFailure::Allocation { requested_bytes })
+            }
             other => Self::Model(other),
         }
     }
@@ -326,12 +335,24 @@ impl From<crate::simulation::model::ProtocolNodeReadError> for ProtocolFootprint
                 super::package_program::selection_stop(failure)
             }
             ProtocolNodeReadError::Footprint(FootprintDerivationError::Stopped(stop)) => {
-                Some(stop.clone())
+                return Self::Expansion(ExpansionFailure::Stopped(stop.clone()));
             }
-            ProtocolNodeReadError::Footprint(FootprintDerivationError::Refused(_)) => None,
+            ProtocolNodeReadError::Footprint(FootprintDerivationError::Allocation {
+                requested_bytes,
+            }) => {
+                return Self::Expansion(ExpansionFailure::Allocation {
+                    requested_bytes: *requested_bytes,
+                });
+            }
+            ProtocolNodeReadError::Fault(code) => {
+                return Self::Expansion(ExpansionFailure::Fault(code.clone()));
+            }
+            ProtocolNodeReadError::Footprint(
+                FootprintDerivationError::Refused(_) | FootprintDerivationError::Fault(_),
+            ) => None,
         };
         match stop {
-            Some(stop) => stop.into(),
+            Some(stop) => Self::Expansion(ExpansionFailure::Stopped(stop)),
             None => Self::PackageExpression(error),
         }
     }
@@ -340,7 +361,8 @@ impl From<crate::simulation::model::ProtocolNodeReadError> for ProtocolFootprint
 impl From<ProtocolRefusal> for ProtocolFootprintError {
     fn from(refusal: ProtocolRefusal) -> Self {
         match refusal {
-            ProtocolRefusal::InitialStop(stop) => Self::Expansion(stop),
+            ProtocolRefusal::Stopped(stop) => Self::Expansion(ExpansionFailure::Stopped(stop)),
+            ProtocolRefusal::CatalogFault(code) => Self::Expansion(ExpansionFailure::Fault(code)),
             other => Self::Refused(other),
         }
     }
@@ -576,7 +598,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let reads = self
                 .model
                 .atom_reads(clause.clause().over(), condition, ctx)?;
-            locations.extend(self.model.atom_locations(&reads, over, &observed, ctx)?);
+            locations.extend(
+                self.model
+                    .atom_locations(&reads, over, &observed, ctx)
+                    .map_err(FootprintDerivationError::Stopped)?,
+            );
         }
         Ok(ClaimReads {
             locations,

@@ -11,7 +11,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding, ModelSimState, ModelSystem};
 use fsl_eval::simulation::test_route::with_ctx;
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit, TransitionSystem};
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::{
@@ -71,8 +71,10 @@ fn versions_of(world: &World) -> impl Fn(&ModelSimState) -> (i64, i64) + 'static
             .get(&field)
         {
             Some(value) => match &**value {
-                Value::Integer(version) => i64::try_from(version.to_u64().expect("nonnegative version"))
-                    .expect("small version"),
+                Value::Integer(version) => {
+                    i64::try_from(version.to_u64().expect("nonnegative version"))
+                        .expect("small version")
+                }
                 other => panic!("{object}.versionNumber is not an integer: {other:?}"),
             },
             other => panic!("{object}.versionNumber is not an integer: {other:?}"),
@@ -92,14 +94,10 @@ struct Letters<'w> {
 
 impl<'w> Letters<'w> {
     fn new(world: &'w World) -> Self {
-        let atoms = fsl_eval::automaton::translate(
-            &world.extra.clauses[0],
-            1 << 20,
-            Cancel::new(),
-        )
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+        let atoms = fsl_eval::automaton::translate(&world.extra.clauses[0], 1 << 20, Cancel::new())
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
         let [atom] = atoms.as_slice() else {
             panic!("one atom, got {atoms:?}");
         };
@@ -114,11 +112,7 @@ impl<'w> Letters<'w> {
 impl ModelLetters for Letters<'_> {
     crate::units::unguarded!();
 
-    fn reads(
-        &self,
-        _atom: FormulaNodeId,
-        _ctx: &EvalContext<'_>,
-    ) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -151,13 +145,7 @@ fn check(
     max_depth: Option<usize>,
     limits: ModelCheckLimits,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    with_ctx(|ctx| run(
-        world,
-        max_depth,
-        limits,
-        Letters::new(world),
-        ctx,
-    ))
+    with_ctx(|ctx| run(world, max_depth, limits, Letters::new(world), ctx))
 }
 
 fn run(
@@ -230,8 +218,7 @@ fn is_the_finding_for_b(counterexample: &TemporalCounterexample) {
 /// One transition of the world, to name in a scripted finding.
 fn some_transition(world: &World) -> filament_semantic_value::model_transition::ModelTransition {
     with_ctx(|ctx| {
-        let system = ModelSystem::new(world.subject().simulation, ctx)
-            .expect("the world admits");
+        let system = ModelSystem::new(world.subject().simulation, ctx).expect("the world admits");
         let initial = system.try_initial(ctx).expect("an initial state");
         let expansion = system.successors(&initial[0], ctx).expect("expands");
         expansion.successors[0].0.clone()
@@ -279,12 +266,13 @@ fn a_tp4_binding_that_ends_on_max_candidates_does_not_end_the_item() {
     let versions = versions_of(&world);
     let _script = Scripted::install(move |state| {
         (versions(state) == (1, 1)).then(|| {
-            Script::Stop(ExpansionStop {
-                allocation_requested: None,
-                cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                limit: Some(ExpansionLimit::MaxCandidates),
-                kernel: None,
-            })
+            Script::Stop(ExpansionFailure::Stopped(
+                fsl_foundation::stop_record::StopRecord::search_limit(
+                    "expansion.max_candidates",
+                    0,
+                    1,
+                ),
+            ))
         })
     });
     let outcome = check(&world, None, ModelCheckLimits::default());
@@ -301,12 +289,13 @@ fn a_tp4_binding_that_ends_on_max_candidates_does_not_end_the_item_in_either_ord
     let versions = versions_of(&world);
     let _script = Scripted::install(move |state| {
         (versions(state) == (1, 1)).then(|| {
-            Script::Stop(ExpansionStop {
-                allocation_requested: None,
-                cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                limit: Some(ExpansionLimit::MaxCandidates),
-                kernel: None,
-            })
+            Script::Stop(ExpansionFailure::Stopped(
+                fsl_foundation::stop_record::StopRecord::search_limit(
+                    "expansion.max_candidates",
+                    0,
+                    1,
+                ),
+            ))
         })
     });
     let outcome = check(&world, None, ModelCheckLimits::default());
@@ -329,12 +318,10 @@ fn a_cancellation_when_binding_b_is_read_overrides_binding_a() {
     });
     assert!(
         matches!(
-            outcome,
-            Ok(ModelCheckOutcome::Stopped {
-                cause: fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled { .. },
-                limit: None,
+            &outcome,
+            Ok(ModelCheckOutcome::Stopped { stop,
                 ..
-            })
+            }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{outcome:?}"
     );

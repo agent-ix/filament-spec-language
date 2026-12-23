@@ -12,8 +12,8 @@
 //! loop make, so a step that passes here is a successor of `a` in the
 //! abstract system's own expansion and the two never disagree.
 
-use std::cell::RefCell;
 use ix_trace_rs::implements;
+use std::cell::RefCell;
 
 use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
@@ -28,7 +28,7 @@ use super::{
     text_limits, text_of, transition_of, FrameRefused, OrderedResults, Run,
 };
 use crate::context::EvalContext;
-use crate::simulation::expansion::{Expansion, ExpansionStop};
+use crate::simulation::expansion::{Expansion, ExpansionFailure};
 use crate::simulation::model::contracts::{conjunction, requires, Conjunction};
 use crate::simulation::model::domain::{Domain, Odometer};
 use crate::simulation::model::encode::{declaration_text, reference_enc};
@@ -118,8 +118,8 @@ pub struct ResolvedStep {
 ///
 /// # Errors
 ///
-/// An [`ExpansionStop`] when the identity has no canonical text.
-pub fn operation_identity_text(key: &DeclarationKey) -> Result<String, ExpansionStop> {
+/// An [`ExpansionFailure`] when the identity has no canonical text.
+pub fn operation_identity_text(key: &DeclarationKey) -> Result<String, ExpansionFailure> {
     declaration_text(key, CanonicalLimits::new(u64::MAX)).map_err(|_| stop(BROKEN))
 }
 
@@ -139,7 +139,7 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the successor set cannot be known.
+    /// An [`ExpansionFailure`] when the successor set cannot be known.
     ///
     /// No post-state presences are supplied: a postcondition's
     /// `present(self.v)` read fails closed with `place-presence-unrecorded`.
@@ -149,7 +149,7 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure> {
         let state = ModelSimState::anchored(state.clone(), mapped_anchor());
         expand_state(self, &state, None, ctx)
     }
@@ -162,7 +162,7 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when `pre` is no state of this system, the
+    /// An [`ExpansionFailure`] when `pre` is no state of this system, the
     /// identity names no operation of the receiver's type, or a result
     /// domain is too large to enumerate.
     #[implements("FR-214-AC-8")]
@@ -172,7 +172,7 @@ impl ModelSystem<'_> {
         transition: &ModelTransition,
         post: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<ResolvedStep>, ExpansionStop> {
+    ) -> Result<Option<ResolvedStep>, ExpansionFailure> {
         let state = ModelSimState::anchored(pre.clone(), mapped_anchor());
         let walk = walk_of(self, &state, None, ctx)?;
         let references = walk.references();
@@ -238,7 +238,7 @@ impl ModelSystem<'_> {
         walk: &super::Walk<'_, '_, '_>,
         application: &super::super::Application,
         post: &ModelSimState,
-    ) -> Result<Option<Option<Value>>, ExpansionStop> {
+    ) -> Result<Option<Option<Value>>, ExpansionFailure> {
         let Some(result_type) = application.declaration.result() else {
             return Ok(Some(None));
         };
@@ -324,7 +324,7 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when a clause cannot be evaluated: a
+    /// An [`ExpansionFailure`] when a clause cannot be evaluated: a
     /// kernel stop, or a broken invariant (a receiver that is no object
     /// of `pre`, or an operation the receiver's type does not have).
     #[implements("FR-940-AC-85")]
@@ -332,7 +332,7 @@ impl ModelSystem<'_> {
         &self,
         request: &AbstractApplication<'_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<Judged>, ExpansionStop> {
+    ) -> Result<Vec<Judged>, ExpansionFailure> {
         let state = ModelSimState::anchored(request.pre.clone(), mapped_anchor());
         let walk = walk_of(self, &state, None, ctx)?;
         let row = walk
@@ -436,7 +436,7 @@ impl Run<'_, '_, '_, '_> {
         &self,
         selected: &super::Selected<'_>,
         request: &AbstractApplication<'_>,
-    ) -> Result<Judgement, ExpansionStop> {
+    ) -> Result<Judgement, ExpansionFailure> {
         let ordinary = conjunction(self.walk, &selected.preconditions, |info| {
             pre_observations(self.walk, info, self.row, self.args)
         })?;

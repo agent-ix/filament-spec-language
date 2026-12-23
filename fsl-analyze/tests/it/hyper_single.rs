@@ -19,12 +19,12 @@
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Undefined};
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::model_check::{
     FingerprintBits, FingerprintOptions, FingerprintSeed, HyperRefusal, ModelCheckRefusal,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{BodySense, HyperInputs, HyperLetters, HyperProduct, Property};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::StateKey;
@@ -37,8 +37,8 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     Certification, ExistentialInstanceOutcome, ExistentialOutcome, IncompleteCause,
     InconclusiveCause, LassoWitness, ModelCheckLimit, ModelCheckLimits, ModelLasso, ModelPath,
-    OpenCause, ProductClosure, ProductClosureRequest, ProofBasis, ReachedLimit, ResultLabel,
-    RunEnd, SettlementBasis, StateGraphMethod, TerminalValue, WitnessSource,
+    OpenCause, ProductClosure, ProductClosureRequest, ProofBasis, ResultLabel, RunEnd,
+    SettlementBasis, StateGraphMethod, TerminalValue, WitnessSource,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
@@ -89,7 +89,11 @@ fn settle_at_depth(
                 .map(|subject| {
                     fsl_replay::checked_subject(
                         &subject.simulation,
-                        subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
                     )
                     .expect("native checked owner")
                 })
@@ -144,7 +148,9 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
     assert!(matches!(honest.outcome, ExistentialOutcome::Trapped { .. }));
     let binding = honest.instance.clone();
     assert_eq!(
-        settle_instance(&world, honest, ModelCheckLimits::default()).record.label(),
+        settle_instance(&world, honest, ModelCheckLimits::default())
+            .record
+            .label(),
         ResultLabel::Refuted
     );
 
@@ -166,7 +172,9 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
     let paths: Vec<_> = paths.iter().map(copy_path).collect();
     assert_eq!(paths.len(), 2);
     assert_eq!(
-        settle_instance(&true_world, witness, ModelCheckLimits::default()).record.label(),
+        settle_instance(&true_world, witness, ModelCheckLimits::default())
+            .record
+            .label(),
         ResultLabel::Proved
     );
     let subjects = [world.subject()];
@@ -177,7 +185,11 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
                 .map(|subject| {
                     fsl_replay::checked_subject(
                         &subject.simulation,
-                        subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
                     )
                     .expect("native checked owner")
                 })
@@ -195,7 +207,9 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
     let mut outside: Vec<_> = paths.iter().map(copy_path).collect();
     outside[1].initial = u32::MAX;
     malformed.push(outside);
-    let duplicates = paths.iter().map(|path| vec![copy_path(path), copy_path(path)]);
+    let duplicates = paths
+        .iter()
+        .map(|path| vec![copy_path(path), copy_path(path)]);
     for paths in duplicates.chain(malformed) {
         let forged = ExistentialInstanceOutcome {
             certificate: None,
@@ -223,7 +237,8 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
             )) => {}
             Err(other) => panic!("unexpected witness refusal: {other}"),
             Ok(record) => assert_ne!(
-                record.record.label(), ResultLabel::Proved,
+                record.record.label(),
+                ResultLabel::Proved,
                 "duplicate or malformed witnesses proved a false claim"
             ),
         }
@@ -266,7 +281,11 @@ fn closed_existential_reversed_honest_witnesses_are_refused() {
                 .map(|subject| {
                     fsl_replay::checked_subject(
                         &subject.simulation,
-                        subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
                     )
                     .expect("native checked owner")
                 })
@@ -329,7 +348,11 @@ fn closed_existential_without_initials_has_no_certified_witness() {
                 .map(|subject| {
                     fsl_replay::checked_subject(
                         &subject.simulation,
-                        subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
                     )
                     .expect("native checked owner")
                 })
@@ -390,7 +413,11 @@ fn closed_existential_traps_are_bound_to_an_admitted_initial() {
                     .map(|subject| {
                         fsl_replay::checked_subject(
                             &subject.simulation,
-                            subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                            subject
+                                .proof_bounds
+                                .iter()
+                                .map(FixtureCheckedCopy::fixture_copy)
+                                .collect(),
                         )
                         .expect("native checked owner")
                     })
@@ -554,7 +581,11 @@ struct Expansions<'w> {
 impl<'w> Expansions<'w> {
     fn new(world: &'w World) -> Rc<Self> {
         Rc::new(Self {
-            system: ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits"),
+            system: ModelSystem::new(
+                world.subject().simulation,
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .expect("the subject admits"),
             successors: RefCell::new(HashMap::new()),
             enables_reset: RefCell::new(HashMap::new()),
         })
@@ -1004,11 +1035,9 @@ fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
     assert_eq!(stopped.record.basis(), SettlementBasis::Unavailable);
     assert!(matches!(
         stopped.record.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            ..
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(1)
     ));
 
     let mut loop_removed = world
@@ -1405,20 +1434,12 @@ fn a_witnessed_outcome_needs_a_completed_run_with_no_open_node() {
 }
 
 fn assert_shared_limit(end: &RunEnd, expected: ModelCheckLimit, value: u64) {
-    let RunEnd::StoppedShared { cause, limit } = end else {
+    let RunEnd::StoppedShared { stop } = end else {
         panic!("expected the shared run stop, got {end:?}");
     };
-    assert!(
-        matches!(&**cause.as_ref(), IncompleteCause::ResourceExhausted),
-        "{cause:?}"
-    );
-    assert_eq!(
-        *limit,
-        Some(ReachedLimit {
-            limit: expected,
-            value
-        })
-    );
+    let stop = stop.as_ref().as_ref();
+    assert_eq!(stop.setting, Some(expected.setting()));
+    assert_eq!(stop.bound, Some(value));
 }
 
 /// The claim of the first test with the default `witness_samples` and
@@ -1695,16 +1716,7 @@ fn ue6_an_undefined_guard_refutes_the_hyper_instance_as_undefined() {
 #[test]
 fn the_limits_and_cancellation_stop_the_run() {
     fn limit(end: &RunEnd, expected: ModelCheckLimit, value: u64) {
-        let RunEnd::StoppedShared {
-            cause,
-            limit: Some(reached),
-        } = end
-        else {
-            panic!("expected a retained limit, got {end:?}");
-        };
-        assert!(matches!(&**cause.as_ref(), IncompleteCause::ResourceExhausted));
-        assert_eq!(reached.limit, expected);
-        assert_eq!(reached.value, value);
+        assert_shared_limit(end, expected, value);
     }
 
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
@@ -1734,15 +1746,13 @@ fn the_limits_and_cancellation_stop_the_run() {
         .run_single(unsampled(), None, fixture.bounds().cancel())
         .expect("not refused");
     assert!(run.instances.is_empty());
-    let Some(RunEnd::StoppedShared { cause, limit: None }) = &run.run_end else {
+    let Some(RunEnd::StoppedShared { stop }) = &run.run_end else {
         panic!("expected a run-level shared cancellation, got {run:?}");
     };
-    assert!(matches!(
-        &**cause.as_ref(),
-        IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        }
-    ));
+    assert_eq!(
+        stop.as_ref().as_ref().cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
 }
 
 /// The walks `max_walk_steps` stopped are counted (FR-166): with one step per
@@ -2143,7 +2153,11 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                         .map(|subject| {
                             fsl_replay::checked_subject(
                                 &subject.simulation,
-                                subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                                subject
+                                    .proof_bounds
+                                    .iter()
+                                    .map(FixtureCheckedCopy::fixture_copy)
+                                    .collect(),
                             )
                             .expect("native checked owner")
                         })
@@ -2315,8 +2329,12 @@ fn a_no_run_state_carries_its_contract_reading() {
     // where `always l = 0` has no run and the guard has no value.
     let world = guarded((0, 0), "always holds(v.l @ b = 0)");
     with_product(&world, |product, exec| {
-        let initial = product.try_initial(exec).expect("the fixture initial domain constructs");
-        let expansion = product.successors(&initial[0], exec).expect("the start expands");
+        let initial = product
+            .try_initial(exec)
+            .expect("the fixture initial domain constructs");
+        let expansion = product
+            .successors(&initial[0], exec)
+            .expect("the start expands");
         let mut read: Vec<_> = expansion
             .successors
             .iter()
@@ -2351,7 +2369,11 @@ fn with_product<T>(
     world: &World,
     read: impl FnOnce(&HyperProduct<'_, '_>, &mut EvalContext<'_>) -> T,
 ) -> T {
-    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let seams = world.seams();
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
@@ -2599,9 +2621,7 @@ fn settlement_ac_6_stopped_run_is_unchecked_or_incomplete() {
     let settled = settle_instance(&world, run, limits);
     assert!(matches!(
         settled.record.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            ..
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
     ));
 }

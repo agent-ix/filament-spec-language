@@ -121,7 +121,9 @@ pub fn clone_witness_with_funding(
     ctx: &EvalContext<'_>,
     output_admission: &mut OutputAdmission,
 ) -> Result<SeparatingWitnessRecord, ReplayRefusal> {
-    ctx.bounds().poll().map_err(|stop| super::stop_refusal(ctx, stop))?;
+    ctx.bounds()
+        .poll()
+        .map_err(|stop| super::stop_refusal(ctx, stop))?;
     output_admission
         .admit_projected_nodes(1)
         .map_err(ReplayRefusal::OutputAdmission)?;
@@ -350,6 +352,10 @@ fn separate_comparison(
     let mut evaluation = match package.evaluate_clause(&name, observations, ctx) {
         Ok(evaluation) => evaluation,
         Err(CallFailure::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
+        Err(CallFailure::Storage { stop, .. }) => return Err(super::stop_refusal(ctx, stop)),
+        Err(CallFailure::Cancelled(cause)) => {
+            return Err(super::stop_refusal(ctx, Stop::Cancelled { cause }));
+        }
         Err(_) => return Ok(failed(SeparationStep::Domain)),
     };
     if let FamilyOutcome::Evaluated(Outcome::Stopped(stop)) = &evaluation.evaluation.outcome {

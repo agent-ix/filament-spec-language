@@ -116,7 +116,7 @@ pub fn evaluate_model_trace(
                 .decisive_observation(instance, &system.atom_state(&state.state), ctx)
                 .map_err(|stop| match stop {
                     fsl_eval::model_subject::AtomStop::Stopped(stop) => {
-                        fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+                        ReplayRefusal::Stopped(Box::new(stop))
                     }
                     _ => fault("the-decisive-state-is-observed"),
                 })?
@@ -129,9 +129,7 @@ pub fn evaluate_model_trace(
         .map(|instance| {
             letters
                 .instance_reference(instance, ctx)
-                .map_err(|stop| {
-                    fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
-                })?
+                .map_err(|stop| ReplayRefusal::Stopped(Box::new(stop)))?
                 .ok_or_else(|| fault("the-replayed-clause-binding-is-readable"))
         })
         .transpose()?;
@@ -217,8 +215,9 @@ fn key_refusal(
 ) -> ReplayRefusal {
     match error {
         fsl_eval::simulation::StateKeyError::Stopped(stop) => {
-            fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+            ReplayRefusal::Stopped(Box::new(stop))
         }
+        fsl_eval::simulation::StateKeyError::NotAStop(_) => fault(invariant),
         fsl_eval::simulation::StateKeyError::Encoding(_) => fault(invariant),
     }
 }
@@ -292,9 +291,14 @@ pub fn behaviour_valuations(
                         let mut stopped = None;
                         for (_, outcome) in &mut valuation.activations {
                             if let Err(stop) = ctx.bounds().poll() {
+                                let record = fsl_foundation::stop_record::StopRecord::from_kernel(
+                                    stop,
+                                    "model.trace",
+                                )
+                                .expect("poll stops are portable records");
                                 stopped = Some(LetterStop::NativeConstruction(Box::new(
                                     fsl_eval::simulation::model::ClauseOutcome::KernelStopped(
-                                        stop,
+                                        record,
                                     ),
                                 )));
                                 break;
@@ -327,12 +331,12 @@ pub fn behaviour_valuations(
             },
         )
         .map_err(|failure| match failure {
-            fsl_eval::simulation::NotSimulated::Stopped(stop)
-            | fsl_eval::simulation::NotSimulated::Extent(
-                fsl_semantics::family::ClassifyFailure::Stopped(stop),
-            ) => {
-                fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+            fsl_eval::simulation::NotSimulated::Stopped(stop) => {
+                ReplayRefusal::Stopped(Box::new(stop))
             }
+            fsl_eval::simulation::NotSimulated::Extent(
+                fsl_semantics::family::ClassifyFailure::Stopped(stop),
+            ) => fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop),
             _ => fault("behaviour-enumeration-is-simulated"),
         })?;
         match end {
@@ -362,9 +366,7 @@ pub fn behaviour_valuations(
                 ),
             ) => match *outcome {
                 fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) => {
-                    return Err(fsl_replay_certificate_check::model_check::replay::stop_refusal(
-                        ctx, stop,
-                    ));
+                    return Err(ReplayRefusal::Stopped(Box::new(stop)));
                 }
                 _ => return Err(fault("behaviour-valuation-reads-every-atom-and-activation")),
             },
@@ -374,9 +376,7 @@ pub fn behaviour_valuations(
                 ),
             ) => match *outcome {
                 fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) => {
-                    return Err(fsl_replay_certificate_check::model_check::replay::stop_refusal(
-                        ctx, stop,
-                    ));
+                    return Err(ReplayRefusal::Stopped(Box::new(stop)));
                 }
                 _ => return Err(fault("behaviour-valuation-reads-every-atom-and-activation")),
             },
@@ -506,10 +506,15 @@ fn protocol_stop(
 ) -> Result<Result<ProtocolTraceEnd, ReplayRefusal>, PolicyStateError> {
     match stop {
         prefix::ProtocolStop::Expansion(stop) => Ok(Ok(ProtocolTraceEnd::Stopped(stop))),
-        prefix::ProtocolStop::Stopped(filament_exact::Stop::Cancelled { cause }) => {
-            Err(PolicyStateError::Cancelled(cause))
-        }
         prefix::ProtocolStop::Stopped(stop) => Err(PolicyStateError::Stopped(stop)),
+        prefix::ProtocolStop::Kernel(stop) => {
+            match fsl_eval::simulation::ExpansionFailure::from_stop(stop) {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    Err(PolicyStateError::Stopped(record))
+                }
+                failure => Ok(Ok(ProtocolTraceEnd::Stopped(failure))),
+            }
+        }
     }
 }
 

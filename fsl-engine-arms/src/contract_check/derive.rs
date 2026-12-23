@@ -9,7 +9,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{DeclaredStates, ModelSimState, ModelSystem};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::contract_check::vocabulary::{
     CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
@@ -123,12 +123,12 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     ///
     /// # Errors
     ///
-    /// The [`ExpansionStop`] that stopped building the initial states.
+    /// The [`ExpansionFailure`] that stopped building the initial states.
     #[implements("FSpec-FR-485-AC-2")]
     pub fn initial_cases(
         &self,
         ctx: &EvalContext<'_>,
-    ) -> Result<impl Iterator<Item = ContractCase> + 's, ExpansionStop> {
+    ) -> Result<impl Iterator<Item = ContractCase> + 's, ExpansionFailure> {
         let reads = match &self.claim.target {
             ContractSubject::Invariant { .. } => true,
             ContractSubject::Simulation { row, .. } => row.is_none(),
@@ -196,7 +196,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         match evaluate_contract_case(&self.0, case, ctx) {
             Ok(verdict) => Ok(verdict),
             Err(ContractCheckError::Expansion(stop))
-                if stop.allocation_requested.is_none() && stop.is_internal_failure() =>
+                if stop.allocation_requested().is_none() && stop.is_internal_failure() =>
             {
                 Err(fault("contract-evaluation-invariant"))
             }

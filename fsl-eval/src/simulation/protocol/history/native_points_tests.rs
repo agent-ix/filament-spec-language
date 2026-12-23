@@ -92,7 +92,7 @@ fn actual_native_first_read_precedes_later_ready_slot_denial_and_cancellation() 
                                 )
                                 .map_err(|stop| {
                                     crate::simulation::model::ModelKeyExpansionError::Key(
-                                        crate::simulation::model::ModelKeyError::Stopped(stop),
+                                        crate::simulation::model::ModelKeyError::from(stop),
                                     )
                                 })?;
                         seen.push(crate::value::ClauseSetOutcome::Undecided);

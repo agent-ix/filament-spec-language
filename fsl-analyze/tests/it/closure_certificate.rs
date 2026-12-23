@@ -17,10 +17,10 @@
 //! and carry no AC-2 tag.
 
 use crate::counter::CounterStarts as _;
+use crate::route::TestRoot;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::{Cancel, CancelCause, ObjectReference};
-use crate::route::TestRoot;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::checked_model_subject;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
@@ -38,8 +38,8 @@ use fsl_replay::{
     CertificateRule, Certification, CheckItem, ClauseIdentity, ClauseRootRefusal,
     ClosureCertificate, ClosureRefusal, Execution, IncompleteCause, InconclusiveCause, ItemRefusal,
     ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ProductStateRef,
-    ProofBasis, ProofCertificate, ReachedLimit, ResultLabel, SettlementBasis,
-    TemporalCertificateCheck, TerminalValue, Translation, UndecidedCause,
+    ProofBasis, ProofCertificate, ResultLabel, SettlementBasis, TemporalCertificateCheck,
+    TerminalValue, Translation, UndecidedCause,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, prelude::*};
 
@@ -245,19 +245,20 @@ impl World {
     ) -> CertificateRequest<'w> {
         let root = TestRoot::new();
         let subject = checked_model_subject(
-            &subject(package, &self.documents, self.initial.clone(), &self.extra.keys),
+            &subject(
+                package,
+                &self.documents,
+                self.initial.clone(),
+                &self.extra.keys,
+            ),
             &root.exec(),
         )
         .expect("bounded fixture subject identity")
         .expect("the subject names its package");
         // The producer's half of the check (ADR-043).
-        let package_provision = fsl_package::provide_package(
-            package,
-            &[],
-            subject.limits.emit,
-            root.bounds().cancel(),
-        )
-        .map(Some);
+        let package_provision =
+            fsl_package::provide_package(package, &[], subject.limits.emit, root.bounds().cancel())
+                .map(Some);
         CertificateRequest {
             temporal_clock_selections: &[],
             subject,
@@ -567,28 +568,22 @@ fn assert_certificate_locus(actual: &CertificateLocus, expected: &CertificateLoc
 fn assert_fixed_check_stop(actual: &IncompleteCause, expected: &IncompleteCause) {
     match (actual, expected) {
         (
-            IncompleteCause::LimitReached {
-                limit,
-                value,
-                required,
-            },
-            IncompleteCause::LimitReached {
-                limit: expected_limit,
-                value: expected_value,
-                required: expected_required,
+            IncompleteCause::Stopped { stop },
+            IncompleteCause::Stopped {
+                stop: expected_stop,
             },
         ) => {
-            assert_eq!(limit, expected_limit);
-            assert_eq!(value, expected_value);
-            assert_eq!(required, expected_required);
+            assert_eq!(stop.setting, expected_stop.setting);
+            assert_eq!(stop.bound, expected_stop.bound);
+            assert_eq!(stop.needed, expected_stop.needed);
         }
         (
-            IncompleteCause::Cancelled { source },
-            IncompleteCause::Cancelled {
-                source: expected_source,
+            IncompleteCause::Stopped { stop },
+            IncompleteCause::Stopped {
+                stop: expected_stop,
             },
         ) => {
-            assert_eq!(source, expected_source);
+            assert_eq!(stop, expected_stop);
         }
         _ => panic!("the fixture requires its exact fixed native stop: {actual:?}, {expected:?}"),
     }
@@ -821,10 +816,7 @@ fn an_undetermined_contract_or_a_failing_atom_is_a_bad_state() {
     let truth = world.invariant("always holds(true)", |_| Some(true));
     let translation = truth.translation(&world.objects()[0]);
     assert_temporal_check!(
-        check(
-            &truth.request(&world),
-            &closure(&reachable, &translation)
-        ),
+        check(&truth.request(&world), &closure(&reachable, &translation)),
         rejected(
             CertificateRule::BadState,
             ProductStateRef {
@@ -1072,10 +1064,7 @@ fn an_unlisted_occurrence_of_the_declared_clause_settles_failed() {
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let original = fsl_replay::node_occurrence(&invariant.package.checked().temporal_clauses()[0]);
     assert_eq!(original.origin(), &fixture_origin("claim", 0));
-    for origin in [
-        fixture_origin("claim", 1),
-        fixture_origin("parameter", 0),
-    ] {
+    for origin in [fixture_origin("claim", 1), fixture_origin("parameter", 0)] {
         let missing = fsl_replay::OccurrenceKey::new(original.node().clone(), origin);
         let request = invariant.request_with(&world, CheckItem::Clause { claim: &missing });
         let outcome = invariant.run(&world);
@@ -1617,9 +1606,8 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
     );
     assert!(matches!(
         stopped.record().value().incomplete_cause(),
-        Some(IncompleteCause::Cancelled {
-            source: CancelCause::Deadline
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(stopped.record().execution(), Execution::ResourceIncomplete);
 }
@@ -1710,19 +1698,9 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
         settle_without_replay(source, &small, &request, &mut output_owner, &Cancel::new());
     assert!(matches!(
         max_states.record().value().incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2,
-            required: None
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(2)
     ));
-    assert_eq!(
-        max_states.record().limit_reached(),
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2
-        })
-    );
     assert_eq!(
         max_states.record().execution(),
         Execution::ResourceIncomplete
@@ -1737,13 +1715,22 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
 
     for source_cause in [CancelCause::Requested, CancelCause::Deadline] {
         let fixture = cancelled_fixture(source_cause);
-        let stopped =
-            settle_without_replay(source, &defaults, &request, &mut output_owner, fixture.bounds().cancel());
+        let stopped = settle_without_replay(
+            source,
+            &defaults,
+            &request,
+            &mut output_owner,
+            fixture.bounds().cancel(),
+        );
         assert!(matches!(
             stopped.record().value().incomplete_cause(),
-            Some(IncompleteCause::Cancelled { source }) if *source == source_cause
+            Some(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::from(source_cause)
         ));
-        assert_eq!(stopped.record().limit_reached(), None);
+        assert!(matches!(
+            stopped.record().value().incomplete_cause(),
+            Some(IncompleteCause::Stopped { stop }) if stop.setting.is_none() && stop.bound.is_none()
+        ));
         assert_eq!(stopped.record().execution(), Execution::ResourceIncomplete);
         assert!(!matches!(
             stopped.record().value().native_value(),
@@ -1781,9 +1768,12 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         );
         assert_eq!(cancel.cause(), Some(source));
         assert!(
-            matches!(settled.record().value().incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual_source }) if *actual_source == source)
+            matches!(settled.record().value().incomplete_cause(), Some(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::from(source))
         );
-        assert_eq!(settled.record().limit_reached(), None);
+        assert!(matches!(
+            settled.record().value().incomplete_cause(),
+            Some(IncompleteCause::Stopped { stop }) if stop.setting.is_none() && stop.bound.is_none()
+        ));
         holding_source = settled.into_source();
     }
 }
@@ -1802,11 +1792,9 @@ fn a_stopped_check_names_what_stopped_it() {
     let certificate = certificate(&outcome);
     let request = invariant.request(&world);
     let defaults = ModelCheckLimits::default();
-    let stop = |limit, value| {
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
+    let stop = |limit: ModelCheckLimit, value: u64| {
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(limit.stop_record(value, None)),
         })
     };
     let mut states = defaults;
@@ -1834,7 +1822,11 @@ fn a_stopped_check_names_what_stopped_it() {
         assert_temporal_check!(
             check_closure(&request, &certificate, &defaults, &mut cancelled.exec())
                 .expect("checked"),
-            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source })
+            TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                    source
+                )),
+            })
         );
     }
 
@@ -1858,19 +1850,9 @@ fn a_stopped_check_names_what_stopped_it() {
     .expect("the fixture native construction succeeds");
     assert!(matches!(
         record.value().incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2,
-            required: None
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(2)
     ));
-    assert_eq!(
-        record.limit_reached(),
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2
-        })
-    );
     assert_eq!(record.execution(), Execution::ResourceIncomplete);
 }
 
@@ -2022,10 +2004,8 @@ fn key_admission_is_bounded_and_cancellable() {
     let root = TestRoot::new();
     assert_temporal_check!(
         check_closure(&request, &certificate, &limits, &mut root.exec()).expect("checked"),
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 4,
-            required: None,
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(4, None)),
         })
     );
     certificate.states.reverse();
@@ -2039,8 +2019,10 @@ fn key_admission_is_bounded_and_cancellable() {
             &mut cancelled.exec()
         )
         .expect("checked"),
-        TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                CancelCause::Requested,
+            )),
         })
     );
 }
@@ -2299,11 +2281,9 @@ fn an_invariant_proof_is_certified_under_the_invariant_root() {
     let bad = invariant_translation(two);
     assert_temporal_check!(
         check(
-            &world.request(
-                ModelCheckItem::Invariant {
-                    clause: fsl_replay::InvariantClause::of(two),
-                },
-            ),
+            &world.request(ModelCheckItem::Invariant {
+                clause: fsl_replay::InvariantClause::of(two),
+            },),
             &closure(&reachable, &bad)
         ),
         rejected(
@@ -2318,11 +2298,9 @@ fn an_invariant_proof_is_certified_under_the_invariant_root() {
     let low = state_clause(&world, "Low");
     let root = TestRoot::new();
     let refused = check_closure(
-        &world.request(
-            ModelCheckItem::Invariant {
-                clause: fsl_replay::InvariantClause::of(low),
-            },
-        ),
+        &world.request(ModelCheckItem::Invariant {
+            clause: fsl_replay::InvariantClause::of(low),
+        }),
         &certificate,
         &ModelCheckLimits::default(),
         &mut root.exec(),
@@ -2373,8 +2351,15 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: (&world.extra.clause)
@@ -2513,10 +2498,8 @@ fn hyper_product_certificate_is_recomputed_and_rejects_tampering() {
     assert_product_check(
         checked(proof, &tight),
         fsl_replay::ProductClosureCheck::Stopped {
-            cause: fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::MaxStates,
-                value: 1,
-                required: None,
+            cause: fsl_replay::IncompleteCause::Stopped {
+                stop: Box::new(fsl_replay::ModelCheckLimit::MaxStates.stop_record(1, None)),
             },
             tuple: None,
         },
@@ -2552,7 +2535,11 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
                     .map(|subject| {
                         fsl_replay::checked_subject(
                             &subject.simulation,
-                            subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                            subject
+                                .proof_bounds
+                                .iter()
+                                .map(FixtureCheckedCopy::fixture_copy)
+                                .collect(),
                         )
                         .expect("native checked owner")
                     })
@@ -2579,7 +2566,8 @@ fn hyper_product_missing_components_precedes_recomputation_for_both_forms() {
                 product_members_mut(&mut proof).clear();
             }
             assert_product_check(
-                check_product_closure(&request, &proof, &limits, &mut root.exec()).expect("core check"),
+                check_product_closure(&request, &proof, &limits, &mut root.exec())
+                    .expect("core check"),
                 fsl_replay::ProductClosureCheck::Rejected(CertificateRejection {
                     rule: CertificateRule::Malformed,
                     at: CertificateLocus::CertificateMember(CertificateMember::Components),
@@ -2614,7 +2602,11 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
             .map(|subject| {
                 fsl_replay::checked_subject(
                     &subject.simulation,
-                    subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                    subject
+                        .proof_bounds
+                        .iter()
+                        .map(FixtureCheckedCopy::fixture_copy)
+                        .collect(),
                 )
                 .expect("native checked owner")
             })
@@ -2699,11 +2691,8 @@ fn hyper_product_rejection_and_checker_stop_never_settle_certified() {
     let record = settled_tight.record();
     assert!(matches!(
         record.value().incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(1)
     ));
     assert_eq!(record.label(), ResultLabel::Failed);
     assert_eq!(record.execution(), Execution::ResourceIncomplete);
@@ -2802,8 +2791,15 @@ fn hyper_product_closure_is_checked_before_a_projected_violation() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: (&world.extra.clause)
@@ -2965,8 +2961,15 @@ fn hyper_product_leaky_closure_rejects_the_secure_partition() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: (&leaky.extra.clause)

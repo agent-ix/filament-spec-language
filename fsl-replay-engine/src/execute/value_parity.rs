@@ -166,13 +166,7 @@ pub fn replay_value_parity(
                 &bounds,
                 filament_eval::StorageLimits::default(),
             );
-            settle(
-                request,
-                packages,
-                &claim,
-                replay_limits,
-                &mut ctx,
-            )
+            settle(request, packages, &claim, replay_limits, &mut ctx)
         });
     let result = match settled {
         Ok(result) => result,
@@ -297,7 +291,7 @@ fn settle(
         Ok(converted) => converted,
         Err(Stopped::Refusal(refusal)) => return Err(*refusal),
         Err(Stopped::Supplied(failure)) => return pre_call(failure),
-        Err(Stopped::Kernel(stop)) => return Err(super::stop_refusal(ctx, stop)),
+        Err(Stopped::Kernel(stop)) => return Err(ReplayRefusal::Stopped(Box::new(stop))),
     };
     let evaluation = match package.call_supplied(
         &call.name,

@@ -1380,7 +1380,7 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
 #[test]
 #[trace("TC-521", "TC-3245", "FR-126-AC-26", "FR-126-AC-34")]
 fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
-    use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+    use fsl_replay::{IncompleteCause, ModelCheckLimit};
 
     for (starts, spill_memory_ceiling_bytes) in [
         ([0, 1, 2, 3], None),
@@ -1412,15 +1412,10 @@ fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
         .expect("the protocol subject checks");
         assert!(
             matches!(
-                outcome,
-                ModelCheckOutcome::Stopped {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: 1
-                    }),
-                    ..
-                }
+                &outcome,
+                ModelCheckOutcome::Stopped { stop, .. }
+                    if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                        && stop.bound == Some(1)
             ),
             "{outcome:?}"
         );
@@ -1965,7 +1960,7 @@ fn an_undefined_or_exhausted_predicate_is_never_read_as_false() {
     let Err(stop) = system.successors(&reached[at].state, &mut exec) else {
         panic!("the value bound stops the join's evaluation");
     };
-    assert_eq!(stop.cause.code(), "resource_exhausted");
+    assert_eq!(stop.catalog_code().code(), "resource_exhausted");
 }
 
 /// FR-206-AC-6 (TC-651): `a` one attempt and `b` a sequence of two, joined

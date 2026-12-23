@@ -9,8 +9,8 @@
 //! `step(0)` never does.
 
 use filament_exact::{Cancel, Undefined};
-use fsl_eval::context::EvalContext;
 use fsl_analyze::model_check::{read_closed_undefined, ClosedRead, ModelCheckRefusal};
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{
     ClosedExecution, ClosedInputs, ClosedLocus, ClosedStep, MatchReading, ParameterBinding,
     StepLabel, StepMatch,
@@ -730,7 +730,9 @@ fn walk(system: &fsl_eval::simulation::model::ModelSystem<'_>, inputs: &[i64]) -
     let mut steps = Vec::new();
     for input in inputs {
         let last = states.last().expect("a state");
-        let expansion = system.successors(last, &mut exec).expect("the state expands");
+        let expansion = system
+            .successors(last, &mut exec)
+            .expect("the state expands");
         let (transition, next) = expansion
             .successors
             .into_iter()
@@ -950,9 +952,9 @@ impl StepMatch for IncompleteOnZero<'_> {
         if steps.get(1).and_then(crate::hyper_world::input_of) == Some(0) {
             return Err(fsl_eval::hyper::MatchIncomplete {
                 conjunct: 0,
-                stop: filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Requested,
-                },
+                stop: fsl_foundation::stop_record::StopRecord::interruption(
+                    filament_exact::CancelCause::Requested,
+                ),
             });
         }
         Ok(MatchReading::Holds)
@@ -1046,9 +1048,9 @@ impl StepMatch for RefusedAtOne<'_> {
         if input == Some(1) && previous != Some(0) {
             return Err(fsl_eval::hyper::MatchIncomplete {
                 conjunct: 0,
-                stop: filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Requested,
-                },
+                stop: fsl_foundation::stop_record::StopRecord::interruption(
+                    filament_exact::CancelCause::Requested,
+                ),
             });
         }
         Ok(MatchReading::Holds)
@@ -1188,9 +1190,9 @@ impl StepMatch for RefusedAtEveryOne<'_> {
         if steps.get(1).and_then(crate::hyper_world::input_of) == Some(1) {
             return Err(fsl_eval::hyper::MatchIncomplete {
                 conjunct: 0,
-                stop: filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Requested,
-                },
+                stop: fsl_foundation::stop_record::StopRecord::interruption(
+                    filament_exact::CancelCause::Requested,
+                ),
             });
         }
         Ok(MatchReading::Holds)
@@ -1271,9 +1273,9 @@ impl fsl_eval::hyper::HyperLetters for IncompleteOn<'_> {
             .is_some_and(|state| self.states.iter().any(|own| std::ptr::eq(own, *state)))
         {
             return Err(fsl_eval::model_subject::AtomStop::Stopped(
-                filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Requested,
-                },
+                fsl_foundation::stop_record::StopRecord::interruption(
+                    filament_exact::CancelCause::Requested,
+                ),
             ));
         }
         self.seams.atom(atom, instance, states, ctx)
@@ -1333,8 +1335,7 @@ fn a_body_stop_ranks_first_and_never_yields_to_a_later_undefined_partner() {
     for stopped_first in [true, false] {
         let settled = body_stop_before_later_undefined(stopped_first);
         assert!(
-            settled.starts_with("Stopped(")
-                && settled.contains("Cancelled { cause: Requested }"),
+            settled.starts_with("Stopped(") && settled.contains("Cancelled { cause: Requested }"),
             "{stopped_first}: {settled}"
         );
     }
@@ -1408,10 +1409,7 @@ fn a_body_stop_ranks_before_an_undefined_match_at_joint_1() {
         "{:?}",
         search_partner(&inputs, &[&a], &[partners.as_slice()], 100, &mut exec)
     );
-    assert!(
-        settled.starts_with("Stopped(Incomplete"),
-        "{settled}"
-    );
+    assert!(settled.starts_with("Stopped(Incomplete"), "{settled}");
 }
 
 /// FR-173-AC-7 over both readers (FR-1051, QSL-3659): the producer and the

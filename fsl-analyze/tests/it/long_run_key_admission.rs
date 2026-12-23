@@ -8,8 +8,7 @@ use crate::route::TestRoot;
 use filament_exact::{Cancel, PhysicalStop, Stop};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::{
-    admit_expected_reward_subject, admit_expected_reward_subject_with_identity,
-    claim_identity,
+    admit_expected_reward_subject, admit_expected_reward_subject_with_identity, claim_identity,
 };
 use fsl_analyze::exact_probabilistic::{
     build_product_with_key_budget, BudgetedProductError, ItemBounds, ProbBuild,
@@ -18,11 +17,10 @@ use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_replay::{
-    IncompleteCause, ModelCheckLimit, OutcomeItem, ProbabilityDocumentError,
-    TerminalRecord,
+    IncompleteCause, ModelCheckLimit, OutcomeItem, ProbabilityDocumentError, TerminalRecord,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 fn growth_model() -> Model {
@@ -124,10 +122,8 @@ fn identity_bytes_keep_their_actual_setting_and_wire_limit() {
     let record = TerminalRecord::incomplete(
         RequestIndex::new(0),
         BackendId::new("en-5"),
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::IdentityInputBytes,
-            value: 0,
-            required: None,
+        IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::IdentityInputBytes.stop_record(0, None)),
         },
     );
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -188,9 +184,8 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
         let Err(BudgetedProductError::Key(error)) = result else {
             panic!("growing candidate must stop at the owner ceiling: {result:?}")
         };
-        let ModelKeyError::Encoding(
-            fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
-        ) = error
+        let ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded)) =
+            error
         else {
             panic!("expected typed identity byte exhaustion")
         };
@@ -238,20 +233,31 @@ fn caller_storage_remains_live_across_raw_key_operations() {
     let raw = system
         .state_key_bytes_with_budget(&initial, IdentityLimits::default(), &exec)
         .expect("the first raw key fits");
-    assert_eq!(item.storage().live(), 0, "the encoding released its buffers");
-    let held = item.storage().reserve(bound).expect("the original owner is fully occupied");
+    assert_eq!(
+        item.storage().live(),
+        0,
+        "the encoding released its buffers"
+    );
+    let held = item
+        .storage()
+        .reserve(bound)
+        .expect("the original owner is fully occupied");
     let error = system
         .state_key_bytes_with_budget(&initial, IdentityLimits::default(), &exec)
         .unwrap_err();
-    assert!(
-        matches!(error, ModelKeyError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-            bound: actual, ..
-        })) if actual == bound)
+    assert!(matches!(error, ModelKeyError::Stopped(record)
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && record.bound == Some(bound)));
+    assert_eq!(
+        item.storage().live(),
+        bound,
+        "a denied allocation is not retained"
     );
-    assert_eq!(item.storage().live(), bound, "a denied allocation is not retained");
     drop(held);
     assert_eq!(
-        system.state_key_bytes_with_budget(&initial, IdentityLimits::default(), &exec).unwrap(),
+        system
+            .state_key_bytes_with_budget(&initial, IdentityLimits::default(), &exec)
+            .unwrap(),
         raw,
         "releasing the occupied bytes permits the same raw key"
     );
@@ -260,7 +266,9 @@ fn caller_storage_remains_live_across_raw_key_operations() {
 #[trace("TC-1401", "FR-201-AC-30")]
 #[test]
 fn model_representation_bits_are_distinct_from_probability_value_bits() {
-    use fsl_replay_certificate_check::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
+    use fsl_replay_certificate_check::probability_certificate::{
+        ProbabilityBounds, ProbabilityCheck,
+    };
 
     let world = growth();
     let bytes = produce(&world, "Growth");
@@ -296,8 +304,10 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
         &cancel,
         &narrow_check,
     );
-    assert!(matches!(result, Err(ProbabilityDocumentError::Stopped(ref record))
-        if record.cause == StopCause::ValueLimit && record.setting == Some("value.integer_bits")));
+    assert!(
+        matches!(result, Err(ProbabilityDocumentError::Stopped(ref record))
+        if record.cause == StopCause::ValueLimit && record.setting == Some("value.integer_bits"))
+    );
     let equal_bounds = ProbabilityBounds::new(&ceiling, &cancel);
     let equal_check = ProbabilityCheck::start(&equal_bounds);
     let equal_result = subject.check_document_as_with_work_scope(
@@ -309,10 +319,12 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
         &cancel,
         &equal_check,
     );
-    assert!(matches!(equal_result, Err(ProbabilityDocumentError::Stopped(ref record))
+    assert!(
+        matches!(equal_result, Err(ProbabilityDocumentError::Stopped(ref record))
         if record.cause == StopCause::ValueLimit
             && record.setting == Some("value.integer_bits")
-            && record.bound == Some(ceiling.scalar_bits)));
+            && record.bound == Some(ceiling.scalar_bits))
+    );
 }
 
 #[trace("TC-1401", "FR-201-AC-30")]
@@ -341,21 +353,29 @@ fn full_product_parse_staging_and_output_share_the_raw_key_storage_scope() {
         .state_key_bytes_with_budget(&initial, IdentityLimits::default(), &exec)
         .expect("the raw state key admits");
     let retained = u64::try_from(raw.len()).unwrap();
-    let raw_lease = item.storage().reserve(retained).expect("retain the original raw key");
-    let encode = || fsl_replay::model_product_key_with_budget(
-        reference, &raw, IdentityLimits::default(), &exec,
-    );
+    let raw_lease = item
+        .storage()
+        .reserve(retained)
+        .expect("retain the original raw key");
+    let encode = || {
+        fsl_replay::model_product_key_with_budget(reference, &raw, IdentityLimits::default(), &exec)
+    };
     let key = encode().expect("the full key fits beside its retained input");
     let expected = fsl_replay::model_state_product_key(reference, &raw).unwrap();
     assert_eq!(key, expected);
     assert_eq!(item.storage().live(), retained);
-    let held = item.storage().reserve(bound - retained).expect("occupy the remaining storage");
-    assert!(
-        matches!(encode(), Err(ModelKeyError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-            bound: actual, ..
-        }))) if actual == bound)
+    let held = item
+        .storage()
+        .reserve(bound - retained)
+        .expect("occupy the remaining storage");
+    assert!(matches!(encode(), Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && record.bound == Some(bound)));
+    assert_eq!(
+        item.storage().live(),
+        bound,
+        "the denied staging allocation is not retained"
     );
-    assert_eq!(item.storage().live(), bound, "the denied staging allocation is not retained");
     drop(held);
     assert_eq!(encode().unwrap(), expected);
     assert_eq!(item.storage().live(), retained);

@@ -207,7 +207,7 @@ pub(super) fn stopped<E: From<ZoneCertificateWireError>>(
     failure(
         resources,
         pointer.into(),
-        ModelRestoreError::Key(ModelKeyError::Stopped(stop)),
+        ModelRestoreError::Key(ModelKeyError::from(stop)),
     )
 }
 

@@ -187,13 +187,18 @@ fn boundary(run: bool, shared: bool) {
     let _existing = denied.reserve(already_live).unwrap();
     let denied_wire = WireLimits::new(fixture.bounds(), &denied);
     let error = settle(run, &mut incomplete, &selection, &denied_wire).unwrap_err();
+    let expected_stop = filament_exact::StopRecord::from_kernel(
+        Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Retained,
+            bound: exact - 1,
+            requested: Needed::Exact(exact),
+        }),
+        "correction.storage_bytes",
+    )
+    .expect("retained storage exhaustion is a portable stop");
     assert!(matches!(
         error,
-        NativeRunResultError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-            class: StorageClass::Retained,
-            bound,
-            requested: Needed::Exact(requested),
-        })) if bound == exact - 1 && requested == exact
+        NativeRunResultError::Stopped(record) if record == expected_stop
     ));
     assert_eq!(denied.live(), already_live);
     assert!(incomplete

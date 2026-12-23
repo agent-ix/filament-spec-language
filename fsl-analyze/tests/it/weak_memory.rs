@@ -21,14 +21,14 @@ use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState};
 use ix_trace_rs::trace;
 
+use crate::route::TestRoot;
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::Cancel;
-use crate::route::TestRoot;
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::protocol::{
     visible, CarriedComponent, ClaimReads, InstanceAccess, MemoryModel, MemorySelection,
     MemorySelectionRefusal, PositionAnchor, ProtocolLocation, ProtocolRefusal, ProtocolState,
@@ -38,14 +38,13 @@ use fsl_eval::simulation::{
     independent, ExpansionLimit, Location, SubjectSystem, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
-use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureNumberExt};
 use fsl_replay::{
     IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember, MemoryCause,
     ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
-    ModelTraceRefusal, ModelTraceReplayResult, ReachedLimit, ReplayLimits,
-    ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity, TemporalCounterexample,
-    TerminalValue, UndecidedCause,
+    ModelTraceRefusal, ModelTraceReplayResult, ReplayLimits, ReplayRefusal, ResultLabel,
+    StatedMemoryBound, SubjectIdentity, TemporalCounterexample, TerminalValue, UndecidedCause,
 };
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureNumberExt};
 use fsl_route::deadlock::{ItemObligation, ProtocolTemporalItem};
 use fsl_route::model_request::ModelRequest;
 use serde_json::{json, Value as Json};
@@ -507,7 +506,9 @@ fn nested_any_joins_explore_under_a_weak_selection() {
         .into_iter()
         .next()
         .expect("initial");
-    let setup = system.successors(&initial, &mut crate::route::TestRoot::new().exec()).expect("expands initial state");
+    let setup = system
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
+        .expect("expands initial state");
     let forked = setup
         .successors
         .iter()
@@ -796,7 +797,9 @@ fn enabled_sharing_is_recomputed_after_a_guarded_store() {
         let selection = [select("SB::Both", model)];
         let system = case.system(&selection, memory).expect("builds");
         let step = |state: &ProtocolState<M>, node: &str| {
-            let expansion = system.successors(state, &mut crate::route::TestRoot::new().exec()).expect("expands");
+            let expansion = system
+                .successors(state, &mut crate::route::TestRoot::new().exec())
+                .expect("expands");
             expansion
                 .successors
                 .into_iter()
@@ -804,12 +807,18 @@ fn enabled_sharing_is_recomputed_after_a_guarded_store() {
                 .unwrap_or_else(|| panic!("no step at {node}; findings={:?}", expansion.findings))
         };
         let (_, forked) = step(
-            &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0],
+            &system
+                .try_initial(&mut crate::route::TestRoot::new().exec())
+                .expect("initial states settle")[0],
             "Both",
         );
         let (left_transition, after_left) = step(&forked, "Both/left/L/Sx");
         let left_footprint = system
-            .footprint(&forked, &left_transition, &mut crate::route::TestRoot::new().exec())
+            .footprint(
+                &forked,
+                &left_transition,
+                &mut crate::route::TestRoot::new().exec(),
+            )
             .expect("footprint");
         let static_accesses = case.accesses(&selection);
         let x = static_accesses
@@ -836,7 +845,11 @@ fn enabled_sharing_is_recomputed_after_a_guarded_store() {
         }
         let (right_transition, after_right) = step(&after_left, "Both/right/R/RightLx");
         let right_footprint = system
-            .footprint(&after_left, &right_transition, &mut crate::route::TestRoot::new().exec())
+            .footprint(
+                &after_left,
+                &right_transition,
+                &mut crate::route::TestRoot::new().exec(),
+            )
             .expect("footprint");
         match model {
             MemoryModelName::Tso => {
@@ -1088,7 +1101,12 @@ fn orderings_change_nothing_under_sc() {
         assert_eq!(counts(&system, &reached), (13, 3));
         let mut states: Vec<Vec<u8>> = reached
             .iter()
-            .map(|state| system.state_key(&state.state, &crate::route::TestRoot::new().exec()).expect("key").0)
+            .map(|state| {
+                system
+                    .state_key(&state.state, &crate::route::TestRoot::new().exec())
+                    .expect("key")
+                    .0
+            })
             .collect();
         states.sort();
         keys.push(states);
@@ -1105,7 +1123,9 @@ pub(crate) fn memory_member<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     state: &ProtocolState<M>,
 ) -> Json {
-    let (key, _) = system.state_key(state, &crate::route::TestRoot::new().exec()).expect("a key");
+    let (key, _) = system
+        .state_key(state, &crate::route::TestRoot::new().exec())
+        .expect("a key");
     serde_json::from_slice::<Json>(&key).expect("JSON")["memory"].clone()
 }
 
@@ -1316,7 +1336,13 @@ fn a_seq_cst_fence_waits_for_its_store_buffer_under_tso() {
             match fence_step(state, &left) {
                 Some(fence) => {
                     assert!(!buffered, "a seq_cst fence waits for its buffer");
-                    let footprint = system.footprint(&state.state, &fence, &mut crate::route::TestRoot::new().exec()).expect("a footprint");
+                    let footprint = system
+                        .footprint(
+                            &state.state,
+                            &fence,
+                            &mut crate::route::TestRoot::new().exec(),
+                        )
+                        .expect("a footprint");
                     let own = Location::Protocol(ProtocolLocation::Buffer(left.clone()));
                     assert!(footprint.reads.contains(&own) && footprint.enabling.contains(&own));
                     passed += 1;
@@ -1355,7 +1381,13 @@ fn a_seq_cst_fence_waits_for_its_store_buffer_under_tso() {
         }
         if let Some(right) = at_fence(state, "right", "/Fr") {
             let fence = fence_step(state, &right).expect("an acquire fence passes");
-            let footprint = system.footprint(&state.state, &fence, &mut crate::route::TestRoot::new().exec()).expect("a footprint");
+            let footprint = system
+                .footprint(
+                    &state.state,
+                    &fence,
+                    &mut crate::route::TestRoot::new().exec(),
+                )
+                .expect("a footprint");
             assert!(!footprint.reads.iter().any(|location| matches!(
                 location,
                 Location::Protocol(ProtocolLocation::Buffer(_))
@@ -1417,7 +1449,9 @@ fn a_store_buffer_is_fifo_and_a_locked_access_waits_for_it() {
             .expect("a flush")
     };
     let forked = next(
-        &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0],
+        &system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .expect("initial states settle")[0],
         "Both",
     )
     .expect("fork");
@@ -1591,7 +1625,9 @@ fn the_memory_member_holds_the_buffers_while_the_parallel_is_active() {
             .expect("enabled")
     };
     let forked = next(
-        &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0],
+        &system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .expect("initial states settle")[0],
         &|transition| transition.kind() == StepKind::Fork,
     );
     let stored = next(&forked, &|transition| {
@@ -1652,11 +1688,7 @@ struct NeverOne;
 impl ModelLetters for NeverOne {
     crate::units::unguarded!();
 
-    fn reads(
-        &self,
-        _atom: FormulaNodeId,
-        _ctx: &EvalContext<'_>,
-    ) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -1685,11 +1717,7 @@ struct R1NeverZero;
 impl ModelLetters for R1NeverZero {
     crate::units::unguarded!();
 
-    fn reads(
-        &self,
-        _atom: FormulaNodeId,
-        _ctx: &EvalContext<'_>,
-    ) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -1738,7 +1766,9 @@ fn a_flush_is_a_position_with_a_memory_anchor_and_atoms_read_memory() {
             .find(|(transition, _)| pick(transition))
     };
     let (fork, forked) = step(
-        &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0],
+        &system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .expect("initial states settle")[0],
         &|transition| transition.kind() == StepKind::Fork,
     )
     .expect("the fork");
@@ -1855,7 +1885,9 @@ fn a_flush_is_a_position_with_a_memory_anchor_and_atoms_read_memory() {
     let node =
         |name: &'static str| move |transition: &ProtocolTransition| transition.node() == Some(name);
     let (_, forked) = step(
-        &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0],
+        &system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .expect("initial states settle")[0],
         &|transition| transition.kind() == StepKind::Fork,
     )
     .expect("the fork");
@@ -2020,7 +2052,8 @@ fn a_tso_counterexample_replays_only_under_tso() {
         ),
         "{replayed:?}"
     );
-    let Err(ReplayRefusal::ModelTrace(refusal)) = case.replay(&[], counterexample.as_ref().fixture_copy())
+    let Err(ReplayRefusal::ModelTrace(refusal)) =
+        case.replay(&[], counterexample.as_ref().fixture_copy())
     else {
         panic!("replaying under sc refuses");
     };
@@ -2187,8 +2220,8 @@ fn third_store_at_the_tso_bound_is_not_a_deadlock_or_stutter() {
         limits: ModelCheckLimits::default(),
         ignore_memory_constraints: false,
     };
-    let outcome = check_protocol(request, &mut TestRoot::new().exec())
-        .expect("the protocol admits");
+    let outcome =
+        check_protocol(request, &mut TestRoot::new().exec()).expect("the protocol admits");
     let ModelCheckOutcome::Reduction {
         cause: fsl_replay::ReductionCause::ConstraintReached { boundary_states },
         stats,
@@ -2242,39 +2275,31 @@ fn assert_candidate_stop(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     let refusal = refusal.expect("the bound stops construction");
-    let ProtocolRefusal::InitialStop(stop) = &refusal else {
+    let ProtocolRefusal::Stopped(stop) = &refusal else {
         panic!("{refusal:?}");
     };
-    assert_eq!(stop.limit, Some(ExpansionLimit::MaxCandidates));
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxCandidates.setting()));
     assert_eq!(
         (refusal.code().as_str(), refusal.cause()),
         ("resource_exhausted", "insufficient-next-charge")
     );
-    let reached = ReachedLimit {
-        limit: ModelCheckLimit::MaxCandidates,
-        value: bound,
-    };
     let record = case.deadlock_within(selection, bound, absent, output_owner, |outcome| {
-        let ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(limit),
-            stats,
-        } = outcome
-        else {
+        let ModelCheckOutcome::Stopped { stop, stats } = outcome else {
             panic!("{outcome:?}");
         };
-        assert_eq!(*limit, reached);
+        assert_eq!(stop.setting, Some(ModelCheckLimit::MaxCandidates.setting()));
+        assert_eq!(stop.bound, Some(bound));
         assert_eq!(stats.product_states, 0);
     });
     assert!(matches!(record.value().native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxCandidates,
-            value,
-            required: None,
-        }) if *value == bound
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxCandidates.setting())
+                && stop.bound == Some(bound)
     ));
-    assert_eq!(record.limit_reached(), Some(reached));
-    assert_eq!(reached.limit.setting(), "expansion.max_candidates");
+    assert_eq!(
+        ModelCheckLimit::MaxCandidates.setting(),
+        "expansion.max_candidates"
+    );
 }
 
 /// EN-1's enabled classification of `SB`'s attempts over the initial state
@@ -2359,11 +2384,7 @@ pub(crate) struct Forbid(pub(crate) fn(&ModelSimState, &str) -> bool);
 impl ModelLetters for Forbid {
     crate::units::unguarded!();
 
-    fn reads(
-        &self,
-        _atom: FormulaNodeId,
-        _ctx: &EvalContext<'_>,
-    ) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -2713,7 +2734,9 @@ fn tso_steps_carry_store_buffer_footprints() {
             .expect("enabled")
     };
     let (_, forked) = step_from(
-        &system.try_initial(&mut crate::route::TestRoot::new().exec()).expect("initial states settle")[0],
+        &system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .expect("initial states settle")[0],
         &|transition| transition.kind() == StepKind::Fork,
     );
     let (sx, stored) = step_from(&forked, &|transition| {
@@ -2760,25 +2783,33 @@ fn tso_steps_carry_store_buffer_footprints() {
             assert_eq!(limit.actual(), u128::from(exact));
         }
     }
-    let store = system.footprint(&forked, &sx, &mut crate::route::TestRoot::new().exec()).expect("a footprint");
+    let store = system
+        .footprint(&forked, &sx, &mut crate::route::TestRoot::new().exec())
+        .expect("a footprint");
     assert!(store.writes.contains(&buffer("left")), "{store:?}");
     assert!(!store.writes.contains(&x), "{store:?}");
     assert!(store.enabling.contains(&buffer("left")), "{store:?}");
     let (flush, _) = step_from(&stored, &|transition| transition.memory_step().is_some());
-    let flushed = system.footprint(&stored, &flush, &mut crate::route::TestRoot::new().exec()).expect("a footprint");
+    let flushed = system
+        .footprint(&stored, &flush, &mut crate::route::TestRoot::new().exec())
+        .expect("a footprint");
     assert!(flushed.reads.contains(&buffer("left")), "{flushed:?}");
     assert!(flushed.writes.contains(&buffer("left")), "{flushed:?}");
     assert!(flushed.writes.contains(&x), "{flushed:?}");
     let (ly, _) = step_from(&stored, &|transition| {
         transition.node() == Some("Both/left/L/Ly")
     });
-    let loaded = system.footprint(&stored, &ly, &mut crate::route::TestRoot::new().exec()).expect("a footprint");
+    let loaded = system
+        .footprint(&stored, &ly, &mut crate::route::TestRoot::new().exec())
+        .expect("a footprint");
     assert!(loaded.reads.contains(&buffer("left")) && loaded.reads.contains(&y));
     // FR-229-AC-4's `tso` half: `Ly` and `Sy` are independent; `flush(left)`
     // and `Lx` are dependent through `mem(x)`.
     let footprint_of = |state: &ProtocolState<Tso>, node: &str| {
         let (step, _) = step_from(state, &|transition| transition.node() == Some(node));
-        system.footprint(state, &step, &mut crate::route::TestRoot::new().exec()).expect("a footprint")
+        system
+            .footprint(state, &step, &mut crate::route::TestRoot::new().exec())
+            .expect("a footprint")
     };
     assert!(independent(
         &loaded,
@@ -2792,7 +2823,13 @@ fn tso_steps_carry_store_buffer_footprints() {
             .memory_step()
             .is_some_and(|step| step.thread == branch("left"))
     });
-    let flush_left = system.footprint(&both, &flush_left, &mut crate::route::TestRoot::new().exec()).expect("a footprint");
+    let flush_left = system
+        .footprint(
+            &both,
+            &flush_left,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("a footprint");
     assert!(!independent(
         &flush_left,
         &footprint_of(&both, "Both/right/R/Lx")
@@ -2815,7 +2852,11 @@ fn tso_steps_carry_store_buffer_footprints() {
         })
         .expect("a join");
     let join = system
-        .footprint(&joinable.0, &joinable.1, &mut crate::route::TestRoot::new().exec())
+        .footprint(
+            &joinable.0,
+            &joinable.1,
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("a footprint");
     assert!(join.enabling.contains(&buffer("left")) && join.enabling.contains(&buffer("right")));
 }
@@ -3220,9 +3261,9 @@ fn reachable_refuses_with_the_expansion_stop_on_any_worker_count() {
         let Some(ReachRefusal::Expansion(stop)) = refusal else {
             panic!("{refusal:?}");
         };
-        assert_eq!(stop.limit, Some(ExpansionLimit::MaxCandidates));
+        assert_eq!(stop.limit(), Some(ExpansionLimit::MaxCandidates));
         assert_eq!(
-            stop.cause,
+            stop.catalog_code(),
             CatalogCode::new("resource_exhausted", "insufficient-next-charge")
         );
     }
@@ -3278,11 +3319,7 @@ fn multi_location_read_modify_write_is_locked_under_tso_and_ra() {
     impl ModelLetters for FieldsEqual {
         crate::units::unguarded!();
 
-        fn reads(
-            &self,
-            _atom: FormulaNodeId,
-            _ctx: &EvalContext<'_>,
-        ) -> crate::units::Reads {
+        fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
             crate::units::unread()
         }
 

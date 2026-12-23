@@ -2,15 +2,15 @@
 //! Rank-0 state-graph result data shared by engine settlement and envelopes.
 
 use filament_checked::model::state_graph::PredicateRole;
-use filament_exact::{Bounds, Stop, StorageBudget};
+use filament_exact::{Bounds, CancelCause, Stop, StorageBudget};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 use ix_trace_rs::implements;
 
-use crate::result::terminal_data::IncompleteCause;
-use crate::result::terminal_data::ReachedLimit;
 use super::{RetainedOutput, SharedOutput};
+use crate::result::terminal_data::IncompleteCause;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 
 /// How an exploration ended (FR-167).
 #[derive(Debug)]
@@ -18,19 +18,18 @@ pub enum RunEnd {
     /// The frontier emptied.
     Completed,
     /// A limit or a cancellation stopped the run.
-    Stopped {
-        /// `ResourceExhausted` for a limit, `Cancelled` for a cancellation.
-        cause: IncompleteCause,
-        /// The limit reached; `None` for a cancellation or a stop no named
-        /// limit caused.
-        limit: Option<ReachedLimit>,
-    },
+    Stopped(StopRecord),
+    /// A semantic incomplete result that did not stop on a common bound.
+    Incomplete(IncompleteCause),
     /// The same original stop retained by sibling instances and terminal rows.
     StoppedShared {
-        /// The original cause in request-admitted storage.
+        /// The original stop record in request-admitted storage.
+        stop: SharedOutput<StopRecord>,
+    },
+    /// The same semantic incomplete result retained by sibling instances.
+    IncompleteShared {
+        /// The original semantic cause in request-admitted storage.
         cause: SharedOutput<IncompleteCause>,
-        /// The limit reached, if the stop names one.
-        limit: Option<ReachedLimit>,
     },
 }
 
@@ -50,28 +49,38 @@ impl RunEnd {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, (Self, Stop)> {
-        let Self::Stopped { cause, limit } = self else {
-            return Ok(self);
-        };
-        let retained = if matches!(
-            &cause,
-            IncompleteCause::Cancelled { source }
-                if bounds.cancel().cause() == Some(*source)
-        ) {
-            RetainedOutput::admit_observed_stop(cause, storage)
-        } else {
-            RetainedOutput::admit(cause, bounds, storage)
-        };
-        retained
-            .map(|cause| Self::StoppedShared { cause, limit })
-            .map_err(|(cause, stop)| (Self::Stopped { cause, limit }, stop))
+        match self {
+            Self::Stopped(stop) => {
+                let observed = match stop.cause {
+                    StopCause::Cancelled => Some(CancelCause::Requested),
+                    StopCause::Deadline => Some(CancelCause::Deadline),
+                    StopCause::ValueLimit
+                    | StopCause::StorageLimit
+                    | StopCause::SearchLimit
+                    | StopCause::LiveFrames
+                    | StopCause::InputLimit => None,
+                };
+                let retained = if observed.is_some() && bounds.cancel().cause() == observed {
+                    RetainedOutput::admit_observed_stop(stop, storage)
+                } else {
+                    RetainedOutput::admit(stop, bounds, storage)
+                };
+                retained
+                    .map(|stop| Self::StoppedShared { stop })
+                    .map_err(|(stop, failure)| (Self::Stopped(stop), failure))
+            }
+            Self::Incomplete(cause) => RetainedOutput::admit(cause, bounds, storage)
+                .map(|cause| Self::IncompleteShared { cause })
+                .map_err(|(cause, failure)| (Self::Incomplete(cause), failure)),
+            end => Ok(end),
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn shared_stop_bytes() -> usize {
-        super::shared_storage_bytes::<RetainedOutput<IncompleteCause>>()
+        super::shared_storage_bytes::<RetainedOutput<StopRecord>>()
+            .max(super::shared_storage_bytes::<RetainedOutput<IncompleteCause>>())
     }
-
 }
 
 /// FSpec FR-391's `where` and `cause` of an undefined evaluation of a claim

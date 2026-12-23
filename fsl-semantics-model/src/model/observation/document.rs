@@ -1688,7 +1688,9 @@ impl<'a> References<'a> {
                             typed = Some(owner);
                             break;
                         }
-                        Err(AdmissionFailure::Stopped(stop)) => return Err(stop.into()),
+                        Err(AdmissionFailure::Stopped(stop)) => {
+                            return Err(RecordFailure::Stopped(stop))
+                        }
                         Err(_) => {}
                     }
                 }
@@ -4702,7 +4704,7 @@ fn admit_population_values_with_clock_shapes<'t>(
                     }
                     Ok(false) => {}
                     Err(refusal) => {
-                        return Err(match refusal.cause.denial() {
+                        return Err(match refusal.cause.stop_record() {
                             Some(denial) => super::caller_budget_refusal(&denial),
                             None => fault("conformance-walk-refused"),
                         });
@@ -6479,7 +6481,7 @@ pub(super) fn check_population_subsetting(
         )? {
             None => {}
             Some(AdmissionOutcome::Incomplete(incomplete)) => {
-                return Err(super::caller_budget_refusal(&incomplete.denial()));
+                return Err(super::caller_budget_refusal(&incomplete));
             }
             Some(AdmissionOutcome::Stopped(stop)) => return Err(AdmissionFailure::Stopped(stop)),
             Some(AdmissionOutcome::Refused(refusal)) => {
@@ -6495,10 +6497,8 @@ pub(super) fn check_population_subsetting(
                             .with("field", subsetting.node.clone())
                             .with("subsetted", subsetted.node.clone()),
                     ),
-                    cause => match cause.denial() {
-                        Some(denial) => {
-                            super::caller_budget_refusal(&denial)
-                        }
+                    cause => match cause.stop_record() {
+                        Some(denial) => super::caller_budget_refusal(&denial),
                         None => fault("subsetting-check-refused"),
                     },
                 });

@@ -2968,11 +2968,12 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
                 cause,
             ));
         }
+        let stop_record = Box::new(self.ctx.stop_record(Some(&stop), None));
         Ok(Evaluation {
             outcome: FamilyOutcome::Evaluated(from_stop(Err(stop))),
             location,
             losses: Vec::new(),
-            stop: Some(self.stop_record()),
+            stop: Some(stop_record),
             peak_live_occurrences: self.live_peak(),
         })
     }
@@ -2992,7 +2993,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// of the dispatch. The evaluation's own `location` is the node's
     /// expression location, so the record names no checked occurrence.
     fn stop_record(&self) -> Box<StopRecord> {
-        Box::new(self.ctx.stop_record(None))
+        Box::new(self.ctx.stop_record(None, None))
     }
 
     /// The call frame a call of the function at `function` opens.

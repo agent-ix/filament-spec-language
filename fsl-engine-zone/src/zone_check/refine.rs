@@ -55,12 +55,12 @@ use fsl_engine_kernel::model_check::refinement_kernel::{
     step::{check_initial, check_step},
     subject::{open_systems, RefinementSystems},
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     check_model_bounds, GuardedStep, ModelSimState, ModelSimulationRequest, ModelSystem,
     PlaceConstraint, TimedSubjectRefusal, TimedSystem,
 };
 use fsl_eval::simulation::BOUND_POSITIONS;
-use fsl_eval::context::EvalContext;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::certificate::simulation::vocabulary::CertifiedPosition;
 use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, Taken};
@@ -79,12 +79,11 @@ use fsl_semantics::model::state::ModelState;
 use super::certificate::Proof;
 use super::concretise::{Stage, Target};
 use super::divergence::{Escape, EscapeWitness};
-use crate::numbers::not_positive;
 use super::search::{
-    copy_constraint,
-    not_simulated, widen, Halt, Inserted, Judged, Run, Searched, ZoneArrival, ZoneCheckLimit,
-    ZoneCheckLimits, ZoneCheckRefusal, ZoneStop, ZoneUndecided,
+    copy_constraint, not_simulated, widen, Halt, Inserted, Judged, Run, Searched, ZoneArrival,
+    ZoneCheckLimit, ZoneCheckLimits, ZoneCheckRefusal, ZoneStop, ZoneUndecided,
 };
+use crate::numbers::not_positive;
 
 use super::Dbm;
 pub use fsl_replay_base::outcome::engine::zone::{
@@ -251,14 +250,7 @@ fn check_refinement_with_time_source<'a, S>(
         {
             return Err(ZoneCheckRefusal::CarriedClocks.into());
         }
-        let mut run = match Run::new(
-            &timed,
-            Judged::Refinement,
-            None,
-            &[],
-            request.limits,
-            ctx,
-        ) {
+        let mut run = match Run::new(&timed, Judged::Refinement, None, &[], request.limits, ctx) {
             Ok(run) => run,
             Err(halt) => {
                 return Ok(TimedRefinementOutcome {
@@ -345,7 +337,10 @@ fn check_refinement_with_time_source<'a, S>(
 /// A state-key error as the run's halt: a kernel stop stays a stop.
 fn key_halt(run: &Run<'_, '_, '_, '_>, error: fsl_eval::simulation::StateKeyError) -> Halt {
     match error {
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => run.stopped(stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => stop.into(),
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => Halt::from(
+            ZoneCheckRefusal::NativeConstruction(super::state_key_failure(failure)),
+        ),
         _ => Halt::from(ZoneCheckRefusal::Fault("position-key")),
     }
 }
@@ -2064,7 +2059,9 @@ impl Product<'_, '_> {
         let encodes = |_: fsl_foundation::diagnostic::EncodingRefusal| {
             Halt::from(ZoneCheckRefusal::Fault("position-key"))
         };
-        let (state, _) = concrete.state_key_of(&position.concrete, &run.ctx()).map_err(|error| key_halt(run, error))?;
+        let (state, _) = concrete
+            .state_key_of(&position.concrete, &run.ctx())
+            .map_err(|error| key_halt(run, error))?;
         let history = position.history.key(concrete).map_err(encodes)?;
         let mut candidates = Vec::with_capacity(position.abstract_states.len());
         for candidate in &position.abstract_states {
@@ -2164,7 +2161,9 @@ impl Product<'_, '_> {
         );
         let mut within = None;
         for zone in targets {
-            if let Some(concrete) = run.concrete(clocks, &stages, &Target::Within(zone), &run.scale)? {
+            if let Some(concrete) =
+                run.concrete(clocks, &stages, &Target::Within(zone), &run.scale)?
+            {
                 within = Some(concrete);
                 break;
             }
@@ -2226,7 +2225,9 @@ fn sort_constraints(
                 .cmp(&constraint.place())
                 .then(rank(held.op()).cmp(&rank(constraint.op())));
             let order = match order {
-                std::cmp::Ordering::Equal => run.kernel(num.order(held.bound(), constraint.bound()))?,
+                std::cmp::Ordering::Equal => {
+                    run.kernel(num.order(held.bound(), constraint.bound()))?
+                }
                 other => other,
             };
             if order == std::cmp::Ordering::Greater {

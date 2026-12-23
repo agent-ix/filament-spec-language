@@ -105,7 +105,7 @@ pub enum PlanRefusal {
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// A bounded model-based preflight operation stopped.
     #[error("model-based plan preflight stopped: {0:?}")]
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// The model-based preflight could not classify the requested value domain.
     #[error("model-based plan preflight refused: {0}")]
     ModelBasedTest(Box<fsl_eval::simulation::model::ModelBasedTestError>),
@@ -154,7 +154,8 @@ impl CatalogCoded for PlanRefusal {
                         ("invariant", fault.invariant().to_owned()),
                     ]))
                 }
-                fsl_semantics::model::observation::AdmissionFailure::Stopped(_) => None,
+                fsl_semantics::model::observation::AdmissionFailure::Stopped(_)
+                | fsl_semantics::model::observation::AdmissionFailure::Recorded(_) => None,
             },
         }
     }
@@ -185,19 +186,27 @@ impl CatalogCoded for PlanRefusal {
                     fault.catalog_code()
                 }
                 fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                    stop_catalog(stop)
+                    crate::provider::stop_catalog(stop)
+                }
+                fsl_semantics::model::observation::AdmissionFailure::Recorded(record) => {
+                    stop_catalog(record)
                 }
             },
         }
     }
 }
 
-fn stop_catalog(stop: &filament_exact::Stop) -> CatalogCode {
-    match stop {
-        filament_exact::Stop::Cancelled { .. } => CatalogCode::new("cancelled", "caller-cancelled"),
-        filament_exact::Stop::ValueLimit { .. }
-        | filament_exact::Stop::Semantic(_)
-        | filament_exact::Stop::Physical(_) => {
+fn stop_catalog(stop: &fsl_foundation::stop_record::StopRecord) -> CatalogCode {
+    match stop.cause {
+        fsl_foundation::stop_record::StopCause::Cancelled
+        | fsl_foundation::stop_record::StopCause::Deadline => {
+            CatalogCode::new("cancelled", "caller-cancelled")
+        }
+        fsl_foundation::stop_record::StopCause::ValueLimit
+        | fsl_foundation::stop_record::StopCause::StorageLimit
+        | fsl_foundation::stop_record::StopCause::SearchLimit
+        | fsl_foundation::stop_record::StopCause::LiveFrames
+        | fsl_foundation::stop_record::StopCause::InputLimit => {
             CatalogCode::new("resource_exhausted", "insufficient-next-charge")
         }
     }
@@ -1602,7 +1611,10 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
                 "established-invariant-broken"
             }
             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                stop_catalog(stop).cause()
+                crate::provider::stop_catalog(stop).cause()
+            }
+            fsl_semantics::model::observation::AdmissionFailure::Recorded(record) => {
+                stop_catalog(record).cause()
             }
         },
         crate::analyze::AnalyzeRefusal::DiagnosticGrantRequired { .. }

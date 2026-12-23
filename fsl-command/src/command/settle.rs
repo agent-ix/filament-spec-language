@@ -630,6 +630,9 @@ fn resolve_held_claims<'a>(
         fsl_analyze::analyze::AnalyzeRefusal::Document(
             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
         ) => super::ctx_stop(route_ctx, stop),
+        fsl_analyze::analyze::AnalyzeRefusal::Document(
+            fsl_semantics::model::observation::AdmissionFailure::Recorded(record),
+        ) => super::ctx_stop_record(record),
         refusal => RunCause::AnalyzeRefused(Box::new(refusal)),
     })?;
     resolve_held_claims_in(&graph, selection, route_ctx)

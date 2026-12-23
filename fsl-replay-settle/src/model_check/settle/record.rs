@@ -14,7 +14,7 @@ use fsl_replay_base::proof_result::verdict_label::{
 use fsl_replay_base::proof_result::{
     RecordWarnings, SettlementBasis, StatedInstanceBound, StatedMemoryBound, TerminalValue,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::wire::fairness::StrongFairnessHint;
 use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 
@@ -71,8 +71,6 @@ pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = Recorded
     pub(crate) depth: Option<u64>,
     /// Each limit of the run with the value it used.
     pub(crate) limits: [(ModelCheckLimit, u64); 3],
-    /// The limit the run reached, when one stopped it.
-    pub(crate) limit_reached: Option<ReachedLimit>,
     /// The counterexample a `refuted` record carries.
     pub(crate) counterexample: Option<Box<TemporalCounterexample<T>>>,
     /// The strong constraints that would exclude a `refuted` liveness
@@ -172,10 +170,6 @@ impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
     pub fn limits(&self) -> [(ModelCheckLimit, u64); 3] {
         self.limits
     }
-    /// Original reached native ceiling.
-    pub fn limit_reached(&self) -> Option<ReachedLimit> {
-        self.limit_reached
-    }
     /// The independently reproduced candidate, without mutable evidence access.
     #[implements("FR-289-AC-3")]
     pub fn counterexample(&self) -> Option<&TemporalCounterexample<T>> {
@@ -248,7 +242,6 @@ pub(crate) fn model_record_from_parts<T: SubjectTransition, D>(
     method: String,
     depth: Option<u64>,
     limits: [(ModelCheckLimit, u64); 3],
-    limit_reached: Option<ReachedLimit>,
     counterexample: Option<Box<TemporalCounterexample<T>>>,
     hints: Vec<StrongFairnessHint>,
     warnings: RecordWarnings,
@@ -272,7 +265,6 @@ pub(crate) fn model_record_from_parts<T: SubjectTransition, D>(
         method,
         depth,
         limits,
-        limit_reached,
         counterexample,
         hints,
         warnings,

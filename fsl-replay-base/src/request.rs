@@ -474,7 +474,7 @@ impl ReplayRequestRefusal {
                 Code::InvalidRuntimeInput
             }
             Self::BoundExceeded(_) => Code::StageLimitExceeded,
-            Self::Stopped(stop) => crate::shared_wire::diagnostic::stop_catalog(stop).0,
+            Self::Stopped(stop) => crate::shared_wire::diagnostic::kernel_stop_catalog(stop).0,
         }
     }
 
@@ -496,7 +496,9 @@ impl ReplayRequestRefusal {
             Self::InvocationIdentity { cause, .. } => Some(cause.as_str()),
             Self::ObservationIdentity { cause, .. } => Some(cause.as_str()),
             Self::AdmissionMismatch | Self::IdentityContentConflict => Some("invalid-value"),
-            Self::Stopped(stop) => Some(crate::shared_wire::diagnostic::stop_catalog(stop).1),
+            Self::Stopped(stop) => {
+                Some(crate::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
+            }
             _ => None,
         }
     }

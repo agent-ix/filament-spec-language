@@ -6,9 +6,9 @@
 //! clause through the production letters over FR-124-AC-1's `Counter`
 //! subject.
 
+use crate::route::TestRoot;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
-use crate::route::TestRoot;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::{CaptureReading, UndefinedCause};
@@ -58,9 +58,15 @@ fn run_over(
     limits: ModelCheckLimits,
     subject: fsl_eval::model_subject::ModelSubject<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let system = ModelSystem::new(
+        subject.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("the clause has letters");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let root = TestRoot::new();
     let mut exec = root.exec();
@@ -206,15 +212,10 @@ fn a_holds_read_of_a_capture_is_refused_before_exploration() {
             run(&world, limits).unwrap_or_else(|refusal| panic!("{refusal:?} for {formula}"));
         assert!(
             matches!(
-                outcome,
-                ModelCheckOutcome::Stopped {
-                    cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                    limit: Some(fsl_replay::ReachedLimit {
-                        limit: fsl_replay::ModelCheckLimit::MaxStates,
-                        value: 0,
-                    }),
-                    ..
-                }
+                &outcome,
+                ModelCheckOutcome::Stopped { stop, .. }
+                    if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxStates.setting())
+                        && stop.bound == Some(0)
             ),
             "{outcome:?} for {formula}"
         );
@@ -346,10 +347,15 @@ fn a_capture_initializer_joins_the_activation_footprint() {
             &each("true"),
             &format!("{captures}always holds(true)"),
         );
-        let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec())
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            world.subject(&["c"]).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("the clause has letters");
         let instance = ModelInstance {
             population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned(),
@@ -366,7 +372,9 @@ fn a_capture_initializer_joins_the_activation_footprint() {
                 .expect("the captures read");
             assert_eq!(reading, CaptureReading::Fixed);
         }
-        let reads = letters.activation_reads(&TestRoot::new().exec()).expect("a footprint");
+        let reads = letters
+            .activation_reads(&TestRoot::new().exec())
+            .expect("a footprint");
         (reads, world.extra.domain.key("Counter/value"))
     };
     let (none, _) = reads("");
@@ -392,10 +400,15 @@ fn a_capture_initializer_joins_the_activation_footprint() {
         &each("true"),
         "capture n: Int[0, 3] = q.value; always holds(true)",
     );
-    let system =
-        ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("the clause has letters");
     let root = TestRoot::new();
     let mut exec = root.exec();
     let outcome = check_model(
@@ -505,10 +518,15 @@ fn the_liveness_reader_fixes_captures_at_the_activation() {
 fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
     let formula = "capture z: Boolean = (q(2 - c.value) = 0); always holds(true)";
     let check = |world: &World, certificate: &fsl_replay::ClosureCertificate| {
-        let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec())
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            world.subject(&["c"]).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("the clause has letters");
         let claim = fsl_replay::node_occurrence(node);
         let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
             |subject| {
@@ -616,7 +634,9 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
     };
 
     let fresh_payload = || {
-        let ModelCheckOutcome::Violated { counterexample, .. } = run(&world, ModelCheckLimits::default()).expect("checked") else {
+        let ModelCheckOutcome::Violated { counterexample, .. } =
+            run(&world, ModelCheckLimits::default()).expect("checked")
+        else {
             panic!("the original clause has an undefined capture");
         };
         *counterexample
@@ -833,10 +853,15 @@ fn a_reduction_over_a_keyable_capture_read_is_refused() {
         &each("true"),
         "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
     );
-    let system = ModelSystem::new(world.subject(&["c"]).simulation.clone(), &mut crate::route::TestRoot::new().exec())
-        .expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject(&["c"]).simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("the clause has letters");
     let root = TestRoot::new();
     let mut exec = root.exec();
     let refused = check_model(
@@ -966,9 +991,15 @@ fn check_capture_closure(
     certificate: &fsl_replay::ClosureCertificate,
 ) -> TemporalCertificateCheck {
     let subject = world.subject(&["c"]);
-    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("subject admits");
+    let system = ModelSystem::new(
+        subject.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("clause letters");
     let claim = fsl_replay::node_occurrence(node);
     let request = ModelCheckRequest::certificate_request_over(
         |subject| {
@@ -1012,14 +1043,22 @@ fn capture_vector_values_preserve_the_identity_byte_limit() {
         "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
     );
     let subject = world.subject(&["c"]);
-    let system = ModelSystem::new(subject.simulation, &mut crate::route::TestRoot::new().exec()).expect("subject admits");
+    let system = ModelSystem::new(
+        subject.simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("production letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("production letters");
     let instance = ModelInstance {
         population: world.extra.domain.key(world.extra.domain.population),
         key: "c".to_owned(),
     };
-    let states = system.initial_states(&crate::route::TestRoot::new().exec()).expect("initial domain");
+    let states = system
+        .initial_states(&crate::route::TestRoot::new().exec())
+        .expect("initial domain");
     let state = states.first().expect("initial state");
     let root = TestRoot::new();
     let mut exec = root.exec();

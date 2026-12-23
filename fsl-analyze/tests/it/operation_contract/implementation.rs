@@ -38,23 +38,35 @@ fn implementation_document(
         .unwrap();
     let (declaring, operation) = selected.operation.as_ref().unwrap();
     let (anchor, bound) = input
-        .contract_operation(declaring, operation, crate::route::TestRoot::new().bounds(), crate::route::TestRoot::new().exec().builder())
+        .contract_operation(
+            declaring,
+            operation,
+            crate::route::TestRoot::new().bounds(),
+            crate::route::TestRoot::new().exec().builder(),
+        )
         .unwrap()
         .unwrap();
     assert!(bound);
     let context = system.declaration_key_of_type(&selected.context).unwrap();
-    let [receiver]: [_; 1] = system.objects_of(pre, &crate::route::TestRoot::new().exec()).unwrap().try_into().unwrap();
+    let [receiver]: [_; 1] = system
+        .objects_of(pre, &crate::route::TestRoot::new().exec())
+        .unwrap()
+        .try_into()
+        .unwrap();
     let parts = system
-        .contract_execution(ContractExecutionSource {
-            context: &context,
-            receiver: Some(&receiver),
-            pre_state: pre.state(),
-            post_state: post.map(|state| state.state()),
-            arguments: Vec::new(),
-            result: None,
-            abstract_arguments: None,
-            reads: &[],
-        }, &crate::route::TestRoot::new().exec())
+        .contract_execution(
+            ContractExecutionSource {
+                context: &context,
+                receiver: Some(&receiver),
+                pre_state: pre.state(),
+                post_state: post.map(|state| state.state()),
+                arguments: Vec::new(),
+                result: None,
+                abstract_arguments: None,
+                reads: &[],
+            },
+            &crate::route::TestRoot::new().exec(),
+        )
         .unwrap();
 
     ContractCounterexampleDocument {
@@ -121,24 +133,36 @@ fn implementation_invariant_document(
         .into_iter()
         .find_map(|(declaring, operation)| {
             input
-                .contract_operation(&declaring, &operation, crate::route::TestRoot::new().bounds(), crate::route::TestRoot::new().exec().builder())
+                .contract_operation(
+                    &declaring,
+                    &operation,
+                    crate::route::TestRoot::new().bounds(),
+                    crate::route::TestRoot::new().exec().builder(),
+                )
                 .unwrap()
                 .filter(|(_, bound)| *bound)
                 .map(|(anchor, _)| (declaring, operation, anchor))
         })
         .expect("the invariant context has a bound operation");
-    let [receiver]: [_; 1] = system.objects_of(pre, &crate::route::TestRoot::new().exec()).unwrap().try_into().unwrap();
+    let [receiver]: [_; 1] = system
+        .objects_of(pre, &crate::route::TestRoot::new().exec())
+        .unwrap()
+        .try_into()
+        .unwrap();
     let parts = system
-        .contract_execution(ContractExecutionSource {
-            context: &context,
-            receiver: Some(&receiver),
-            pre_state: pre.state(),
-            post_state: Some(post.state()),
-            arguments: Vec::new(),
-            result: None,
-            abstract_arguments: None,
-            reads: &[],
-        }, &crate::route::TestRoot::new().exec())
+        .contract_execution(
+            ContractExecutionSource {
+                context: &context,
+                receiver: Some(&receiver),
+                pre_state: pre.state(),
+                post_state: Some(post.state()),
+                arguments: Vec::new(),
+                result: None,
+                abstract_arguments: None,
+                reads: &[],
+            },
+            &crate::route::TestRoot::new().exec(),
+        )
         .unwrap();
     let concrete = |state: &fsl_eval::simulation::model::ModelSimState| json!({"type":"integer","value":version(state.state()).to_string()});
     ContractCounterexampleDocument {
@@ -189,10 +213,17 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
     let world = bound_world(&format!("{INVARIANT}{}", relation(true)));
     let claim = clause(&world, "BelowTwo");
     let subject = world.subject(&["a"]).simulation;
-    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system =
+        ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let states: Vec<_> = declared_states_of(&system)
         .into_iter()
-        .filter(|state| system.objects_of(state, &crate::route::TestRoot::new().exec()).unwrap().len() == 1)
+        .filter(|state| {
+            system
+                .objects_of(state, &crate::route::TestRoot::new().exec())
+                .unwrap()
+                .len()
+                == 1
+        })
         .collect();
     let state = |value| {
         states
@@ -264,7 +295,8 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
             &[&[("a", &[("versionNumber", 0)])]],
         );
         let foreign_subject = foreign_world.subject(&["a"]).simulation;
-        let foreign_system = ModelSystem::new(foreign_subject, &mut crate::route::TestRoot::new().exec()).unwrap();
+        let foreign_system =
+            ModelSystem::new(foreign_subject, &mut crate::route::TestRoot::new().exec()).unwrap();
         let foreign_clause = clause(&foreign_world, "ForeignPost");
         let foreign_checked_clause = foreign_system
             .input()
@@ -275,7 +307,12 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
         let (declaring, operation) = foreign_checked_clause.operation.as_ref().unwrap();
         let (foreign_anchor, bound) = foreign_system
             .input()
-            .contract_operation(declaring, operation, crate::route::TestRoot::new().bounds(), crate::route::TestRoot::new().exec().builder())
+            .contract_operation(
+                declaring,
+                operation,
+                crate::route::TestRoot::new().bounds(),
+                crate::route::TestRoot::new().exec().builder(),
+            )
             .unwrap()
             .unwrap();
         assert!(bound);
@@ -393,10 +430,17 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
     let world = bound_world(&relation(true));
     let selected = clause(&world, "Advance");
     let subject = world.subject(&["a"]).simulation;
-    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system =
+        ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let states: Vec<_> = declared_states_of(&system)
         .into_iter()
-        .filter(|state| system.objects_of(state, &crate::route::TestRoot::new().exec()).unwrap().len() == 1)
+        .filter(|state| {
+            system
+                .objects_of(state, &crate::route::TestRoot::new().exec())
+                .unwrap()
+                .len()
+                == 1
+        })
         .collect();
     let state = |value| {
         states
@@ -433,7 +477,11 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
         // The actual post-state 2 is not a successor of the model at 0.
         let decoded = violating.clone();
         assert!(matches!(
-            fsl_replay::contract_check::read_contract_counterexample_document(request, &decoded, &mut crate::route::TestRoot::new().exec()),
+            fsl_replay::contract_check::read_contract_counterexample_document(
+                request,
+                &decoded,
+                &mut crate::route::TestRoot::new().exec()
+            ),
             Ok(ReadDocument::ReplayRefused)
         ));
         let ReadDocument::Reproduced(found) = read(&decoded).expect("driver execution admits")
@@ -489,12 +537,15 @@ fn implementation_replay_a_defined_false_precondition_is_not_a_violation() {
     let world = bound_world(&format!("{rule}{}", relation(true)));
     let selected = clause(&world, "Nonzero");
     let subject = world.subject(&["a"]).simulation;
-    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system =
+        ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let request = replay_request(
         &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
         &selected,
     );
-    let pre = system.initial_states(&crate::route::TestRoot::new().exec()).unwrap();
+    let pre = system
+        .initial_states(&crate::route::TestRoot::new().exec())
+        .unwrap();
     let doc = implementation_document(
         &system,
         &request,
@@ -540,9 +591,12 @@ fn implementation_replay_refutes_undefinedness_at_the_selected_observation() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let subject = world.subject(&["a"]).simulation;
-    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system =
+        ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let original = fsl_replay::checked_subject(&subject, Vec::new()).unwrap();
-    let states = system.initial_states(&crate::route::TestRoot::new().exec()).unwrap();
+    let states = system
+        .initial_states(&crate::route::TestRoot::new().exec())
+        .unwrap();
     let zero = states
         .iter()
         .find(|state| version(state.state()) == 0)
@@ -563,7 +617,12 @@ fn implementation_replay_refutes_undefinedness_at_the_selected_observation() {
         let request = replay_request(&original, &clause(&world, name));
         let document = implementation_document(&system, &request, obligation, pre, post);
         let replay = DriverContractReplay::from_authenticated_execution(document);
-        let read = read_implementation_contract(&request, replay, &mut crate::route::TestRoot::new().exec()).unwrap();
+        let read = read_implementation_contract(
+            &request,
+            replay,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let ReadDocument::Reproduced(found) = read else {
             panic!("undefined {name} must refute")
         };
@@ -621,13 +680,16 @@ fn implementation_replay_binds_the_declared_parameter_and_returned_value() {
         filament_semantic_value::checking::CheckMode::Linked,
     );
     let subject = world.subject(&["a"]).simulation;
-    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system =
+        ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let claim = clause(&world, "Actual");
     let request = replay_request(
         &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
         &claim,
     );
-    let states = system.initial_states(&crate::route::TestRoot::new().exec()).unwrap();
+    let states = system
+        .initial_states(&crate::route::TestRoot::new().exec())
+        .unwrap();
     let zero = states
         .iter()
         .find(|state| version(state.state()) == 0)
@@ -727,15 +789,20 @@ fn implementation_replay_preserves_evaluation_stops_and_cancellation_during_rest
         read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
     };
 
-
-
     let world = bound_world(&relation(true));
     let selected = clause(&world, "Advance");
     let subject = world.subject(&["a"]).simulation;
-    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system =
+        ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let pre = declared_states_of(&system)
         .into_iter()
-        .filter(|state| system.objects_of(state, &crate::route::TestRoot::new().exec()).unwrap().len() == 1)
+        .filter(|state| {
+            system
+                .objects_of(state, &crate::route::TestRoot::new().exec())
+                .unwrap()
+                .len()
+                == 1
+        })
         .find(|state| version(state.state()) == 0)
         .unwrap();
     let request = replay_request(
@@ -759,7 +826,7 @@ fn implementation_replay_preserves_evaluation_stops_and_cancellation_during_rest
         );
         assert!(
             matches!(&result, Err(ImplementationContractRefusal::EvaluationUndecided(outcome))
-                if matches!(outcome.as_ref(), ClauseOutcome::KernelStopped(filament_exact::Stop::ValueLimit { .. }) | ClauseOutcome::FamilyIncomplete(_))
+                if matches!(outcome.as_ref(), ClauseOutcome::KernelStopped(record) if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit) || matches!(outcome.as_ref(), ClauseOutcome::FamilyIncomplete(_))
             ) || matches!(&result, Err(ImplementationContractRefusal::Stopped(record))
                 if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit),
             "a real value bound stop must remain typed, got {result:?}"
@@ -802,10 +869,17 @@ fn implementation_replay_preserves_invariant_stops_and_completed_false_premises(
     ));
     let selected = clause(&world, "Advance");
     let subject = world.subject(&["a"]).simulation;
-    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system =
+        ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let pre = declared_states_of(&system)
         .into_iter()
-        .filter(|state| system.objects_of(state, &crate::route::TestRoot::new().exec()).unwrap().len() == 1)
+        .filter(|state| {
+            system
+                .objects_of(state, &crate::route::TestRoot::new().exec())
+                .unwrap()
+                .len()
+                == 1
+        })
         .find(|state| version(state.state()) == 0)
         .unwrap();
     let request = replay_request(
@@ -829,7 +903,7 @@ fn implementation_replay_preserves_invariant_stops_and_completed_false_premises(
         );
         assert!(
             matches!(&result, Err(ImplementationContractRefusal::EvaluationUndecided(outcome))
-                if matches!(outcome.as_ref(), ClauseOutcome::KernelStopped(filament_exact::Stop::ValueLimit { .. }) | ClauseOutcome::FamilyIncomplete(_))
+                if matches!(outcome.as_ref(), ClauseOutcome::KernelStopped(record) if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit) || matches!(outcome.as_ref(), ClauseOutcome::FamilyIncomplete(_))
             ) || matches!(&result, Err(ImplementationContractRefusal::Stopped(record))
                 if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit),
             "an invariant value bound stop must remain typed, got {result:?}"
@@ -898,7 +972,8 @@ fn implementation_replay_binds_the_unpopulated_root_on_both_routes() {
     );
     let mut subject = world.subject(&[]).simulation;
     subject.universes.clear();
-    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system =
+        ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let claim = clause(&world, "Advance");
     let request = replay_request(
         &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
@@ -912,13 +987,20 @@ fn implementation_replay_binds_the_unpopulated_root_on_both_routes() {
         .unwrap();
     let (declaring, operation) = selected.operation.as_ref().unwrap();
     let (anchor, bound) = input
-        .contract_operation(declaring, operation, crate::route::TestRoot::new().bounds(), crate::route::TestRoot::new().exec().builder())
+        .contract_operation(
+            declaring,
+            operation,
+            crate::route::TestRoot::new().bounds(),
+            crate::route::TestRoot::new().exec().builder(),
+        )
         .unwrap()
         .unwrap();
     assert!(bound);
     let context = system.declaration_key_of_type(&selected.context).unwrap();
-    let shape = system.contract_state_shape(&context, &crate::route::TestRoot::new().exec())
-        .expect("the state shape fits fixture limits").expect("the state shape");
+    let shape = system
+        .contract_state_shape(&context, &crate::route::TestRoot::new().exec())
+        .expect("the state shape fits fixture limits")
+        .expect("the state shape");
     assert!(shape.populations.is_empty());
     let integer = |value: i32| json!({"type":"integer", "value":value.to_string()});
     let record = |value: i32| {

@@ -2,6 +2,8 @@
 //! [`AdmissionFailure`]'s accessors and its internal-fault constructor.
 
 use fsl_foundation::diagnostic::ALLOCATION_FAILED;
+use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
 use super::AdmissionFailure;
@@ -16,12 +18,26 @@ impl AdmissionFailure {
             Self::Stopped(filament_exact::Stop::Physical(
                 filament_exact::PhysicalStop::Allocation { requested_bytes },
             )) => return Some(*requested_bytes),
-            Self::Fault(_) | Self::Stopped(_) => return None,
+            Self::Fault(_) | Self::Stopped(_) | Self::Recorded(_) => return None,
         };
         if record.catalog != ALLOCATION_FAILED {
             return None;
         }
         record.fields.get("requested")?.parse().ok()
+    }
+
+    /// The canonical FR-286 record of the bound or interruption this failure
+    /// carries. `None` for a refusal, a fault and a kernel failure that is no
+    /// stop.
+    #[implements("FR-226-AC-13")]
+    pub fn stop_record(&self) -> Option<StopRecord> {
+        match self {
+            Self::Recorded(record) => Some(record.clone()),
+            Self::Stopped(stop) => {
+                StopRecord::from_kernel(stop.clone(), Setting::ObservationInputBytes.name()).ok()
+            }
+            Self::Refused(_) | Self::Incomplete(_) | Self::Fault(_) => None,
+        }
     }
 }
 

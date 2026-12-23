@@ -170,13 +170,15 @@ impl<'c> Work<'c> {
             return Halt::Kernel(stop.clone());
         }
         if self.used.get() > self.limit {
-            return Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ZoneMaxCheckWork,
-                    value: self.limit,
-                    required: None,
-                },
-            ));
+            return Halt::Verdict(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(ModelCheckLimit::ZoneMaxCheckWork.stop_record(
+                    self.limit,
+                    Some(fsl_foundation::stop_record::StopNeeded {
+                        amount: filament_exact::Needed::Exact(self.used.get()),
+                        unit: fsl_foundation::stop_record::StopUnit::Count,
+                    }),
+                )),
+            }));
         }
         Halt::Verdict(ZoneCertificateVerdict::Stopped(
             IncompleteCause::ResourceExhausted,
@@ -209,7 +211,10 @@ impl Funding for Work<'_> {
 #[implements("FR-249-AC-1")]
 fn source_halt<O>(error: ModelKeyError, work: &Work<'_>) -> Halt<O> {
     match error {
-        ModelKeyError::Stopped(stop) => Halt::Kernel(stop),
+        ModelKeyError::Stopped(stop) => {
+            Halt::from(fsl_eval::simulation::ExpansionFailure::Stopped(stop))
+        }
+        ModelKeyError::KernelFailure(failure) => Halt::from(crate::state_key_failure(failure)),
         ModelKeyError::Encoding(_)
         | ModelKeyError::Unsupported(_)
         | ModelKeyError::SizeOverflow => {
@@ -232,6 +237,9 @@ fn semantic_halt<O>(stop: SemanticStop, work: &Work<'_>) -> Halt<O> {
     match stop {
         SemanticStop::Work => work.stop(),
         SemanticStop::Kernel(stop) => Halt::Kernel(stop),
+        SemanticStop::Stopped(record) => {
+            Halt::from(fsl_eval::simulation::ExpansionFailure::Stopped(record))
+        }
         SemanticStop::SourceKey(error) => source_halt(error, work),
         SemanticStop::Allocation => Halt::Verdict(ZoneCertificateVerdict::Stopped(
             IncompleteCause::ResourceExhausted,
@@ -264,6 +272,8 @@ pub enum QuotientStop {
     Fault(CheckerFault),
     /// The route stopped the exploration.
     Stopped(filament_exact::Stop),
+    /// A canonical stop record stopped the exploration.
+    Record(StopRecord),
 }
 
 impl From<ZoneError> for QuotientStop {
@@ -296,6 +306,7 @@ impl From<SemanticStop> for QuotientStop {
             SemanticStop::Work => Self::Work,
             SemanticStop::Allocation => Self::Resource,
             SemanticStop::Kernel(stop) => Self::Stopped(stop),
+            SemanticStop::Stopped(record) => Self::Record(record),
             SemanticStop::SourceKey(_) => Self::Fault(CheckerFault::Automaton),
             SemanticStop::Automaton(refusal) => refusal.into(),
             SemanticStop::Plan(_) | SemanticStop::Key(_) => Self::Fault(CheckerFault::Automaton),
@@ -984,6 +995,9 @@ fn quotient_halt<O>(stop: QuotientStop, work: &Work<'_>) -> Halt<O> {
         QuotientStop::Refused(_) => super::fault(CheckerFault::Automaton),
         QuotientStop::Fault(kind) => super::fault(kind),
         QuotientStop::Stopped(stop) => Halt::Kernel(stop),
+        QuotientStop::Record(record) => {
+            Halt::from(fsl_eval::simulation::ExpansionFailure::Stopped(record))
+        }
     }
 }
 
@@ -1011,12 +1025,10 @@ fn budgets<O>(
     limits: CertificateCheckLimits,
     exec: &(impl exact_ops::Route + ?Sized),
 ) -> Step<(), O> {
-    let stop = |limit, value| {
+    let stop = |limit: ModelCheckLimit, value: u64| -> Step<(), O> {
         Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-            IncompleteCause::LimitReached {
-                limit,
-                value,
-                required: None,
+            IncompleteCause::Stopped {
+                stop: Box::new(limit.stop_record(value, None)),
             },
         )))
     };

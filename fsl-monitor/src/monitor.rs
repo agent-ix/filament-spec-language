@@ -448,15 +448,16 @@ impl MonitorRefusal {
                 *requested,
                 location.as_ref(),
             ),
-            Self::NativeConstruction(
-                fsl_replay::spine::NativeConstructionFailure::KernelStop(stop),
-            ) => {
+            Self::NativeConstruction(fsl_replay::spine::NativeConstructionFailure::KernelStop(
+                stop,
+            )) => {
                 if let Some(requested) =
                     fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(stop)
                 {
                     return OutcomeDocument::native_allocation(Operation::Monitor, requested, None);
                 }
-                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                let (code, cause) =
+                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
                 OutcomeDocument::new(Operation::Monitor, None, code.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
                         Some(cause),
@@ -564,12 +565,15 @@ fn admission_document(failure: &AdmissionFailure, message: String) -> OutcomeDoc
     let (category, diagnostic) =
         fsl_engine_kernel::engine_kernel::admission_refusal::admission_refusal(failure, message);
     let category = match failure {
-        AdmissionFailure::Stopped(stop) => {
-            fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop)
+        AdmissionFailure::Recorded(record) => {
+            fsl_replay_base::shared_wire::diagnostic::stop_catalog(record)
                 .0
                 .category()
         }
-        _ => category,
+        AdmissionFailure::Stopped(_)
+        | AdmissionFailure::Refused(_)
+        | AdmissionFailure::Incomplete(_)
+        | AdmissionFailure::Fault(_) => category,
     };
     OutcomeDocument::new(Operation::Monitor, None, category).with_diagnostics(vec![diagnostic])
 }
@@ -598,8 +602,10 @@ pub fn monitor(
 
 /// The trace evaluator [`monitor`] runs each selected clause through over a
 /// `Document` or `Typed` trace.
-pub type TraceEvaluator =
-    for<'r, 'ctx> fn(&PackageTemporalRequest<'r>, &mut fsl_eval::context::EvalContext<'ctx>) -> ClauseRunReport;
+pub type TraceEvaluator = for<'r, 'ctx> fn(
+    &PackageTemporalRequest<'r>,
+    &mut fsl_eval::context::EvalContext<'ctx>,
+) -> ClauseRunReport;
 
 /// [`monitor`] with the trace evaluator of the `Document` and `Typed`
 /// routes supplied by the caller; [`monitor`] passes `run_package_temporal`.
@@ -891,23 +897,26 @@ impl Runs<'_, '_, '_> {
                 ))
             })?)
         };
-        let report = (self.evaluator)(&PackageTemporalRequest {
-            package: self.package,
-            packages: self.request.packages,
-            model_limits: self.limits.clause.model,
-            snapshots: self.request.snapshots,
-            observation_limits: self.limits.clause.observation,
-            name: &clause.name,
-            trace: input,
-            over,
-            ledger: None,
-            sources: self.request.sources,
-            authentication: authentication.map(PackageAuthentication::temporal),
-            bounds: TemporalBounds {
-                max_window_values: self.limits.clause.max_window_values,
-                covered_positions: self.limits.clause.covered_positions,
+        let report = (self.evaluator)(
+            &PackageTemporalRequest {
+                package: self.package,
+                packages: self.request.packages,
+                model_limits: self.limits.clause.model,
+                snapshots: self.request.snapshots,
+                observation_limits: self.limits.clause.observation,
+                name: &clause.name,
+                trace: input,
+                over,
+                ledger: None,
+                sources: self.request.sources,
+                authentication: authentication.map(PackageAuthentication::temporal),
+                bounds: TemporalBounds {
+                    max_window_values: self.limits.clause.max_window_values,
+                    covered_positions: self.limits.clause.covered_positions,
+                },
             },
-        }, self.context);
+            self.context,
+        );
         self.cancelled()?;
         Ok(report)
     }
@@ -1579,11 +1588,9 @@ mod tests {
     #[trace("FR-277-AC-4")]
     #[test]
     fn request_failure_preserves_raw_kernel_stops() {
-        let stop = filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::Allocation {
-                requested_bytes: 17,
-            },
-        );
+        let stop = filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: 17,
+        });
         let dispositions = [
             ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::KernelStop(stop.clone()))),
             ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(

@@ -20,7 +20,7 @@ use super::frames::text_limits;
 use super::key_budget::{ModelKeyError, ModelKeyExpansionError};
 use super::{ClauseInfo, ModelSystem};
 use crate::context::EvalContext;
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 use crate::smt::{LifecycleLocus, Refusal, SmtEncodingRefusal};
 
 /// One declared field of a universe object.
@@ -551,23 +551,23 @@ fn enumerate(
 
 /// Room for `extra` more entries of `values`, or the allocator's stop.
 fn reserve<T>(values: &mut Vec<T>, extra: usize) -> Result<(), SmtEncodingRefusal> {
-    values.try_reserve(extra).map_err(|_| {
-        SmtEncodingRefusal::Stopped(Stop::Physical(filament_exact::PhysicalStop::Allocation {
-            requested_bytes: extra.saturating_mul(size_of::<T>()),
-        }))
-    })
+    values
+        .try_reserve(extra)
+        .map_err(|_| SmtEncodingRefusal::Allocation {
+            requested: extra.saturating_mul(size_of::<T>()),
+        })
 }
 
 /// A model construction stop met while reading the subject: a kernel stop
 /// stays the stop and a physical allocation failure keeps its bytes; any
 /// other expansion stop is a broken invariant of a well-formed request.
-fn construction(stop: ExpansionStop) -> SmtEncodingRefusal {
-    match stop.into_kernel_stop() {
-        Ok(stop) => SmtEncodingRefusal::Stopped(stop),
-        Err(stop) => match stop.allocation_requested {
-            Some(requested) => SmtEncodingRefusal::Allocation { requested },
-            None => SmtEncodingRefusal::fault("model-construction"),
+fn construction(stop: ExpansionFailure) -> SmtEncodingRefusal {
+    match stop {
+        ExpansionFailure::Stopped(record) => SmtEncodingRefusal::Stopped(record),
+        ExpansionFailure::Allocation { requested_bytes } => SmtEncodingRefusal::Allocation {
+            requested: requested_bytes,
         },
+        ExpansionFailure::Fault(_) => SmtEncodingRefusal::fault("model-construction"),
     }
 }
 

@@ -22,7 +22,7 @@ impl ModelSystem<'_> {
     /// Route-local stop, recorded before the simulation lowers a kernel
     /// denial to an expansion stop or a protocol finding.
     #[implements("FR-941-AC-16")]
-    pub fn finite_replay_stop(&self) -> Option<&filament_exact::Stop> {
+    pub fn finite_replay_stop(&self) -> Option<&fsl_foundation::stop_record::StopRecord> {
         self.replay_denial.as_ref()?.get()
     }
 
@@ -32,7 +32,7 @@ impl ModelSystem<'_> {
     pub(crate) fn check_replay_evaluation(
         &self,
         outcome: &filament_eval::FamilyOutcome<filament_exact::Value>,
-    ) -> Result<(), crate::simulation::ExpansionStop> {
+    ) -> Result<(), crate::simulation::ExpansionFailure> {
         let Some(first) = &self.replay_denial else {
             return Ok(());
         };
@@ -40,8 +40,14 @@ impl ModelSystem<'_> {
             outcome
         {
             if !matches!(stop, filament_exact::Stop::Semantic(_)) {
-                let original = first.get_or_init(|| stop.clone());
-                return Err(super::walk::stopped(original.clone()));
+                let failure = crate::simulation::ExpansionFailure::from_stop(stop.clone());
+                if let crate::simulation::ExpansionFailure::Stopped(record) = failure {
+                    let original = first.get_or_init(|| record);
+                    return Err(crate::simulation::ExpansionFailure::Stopped(
+                        original.clone(),
+                    ));
+                }
+                return Err(failure);
             }
         }
         Ok(())
@@ -50,7 +56,9 @@ impl ModelSystem<'_> {
     /// An undecided guard, contract or invariant may carry an original
     /// scalar denial even when the expansion itself completed.
     #[implements("FR-941-AC-16")]
-    pub fn finite_replay_denial(findings: &[super::ModelFinding]) -> Option<filament_exact::Stop> {
+    pub fn finite_replay_denial(
+        findings: &[super::ModelFinding],
+    ) -> Option<fsl_foundation::stop_record::StopRecord> {
         findings.iter().find_map(|finding| {
             let evaluation = match finding {
                 super::ModelFinding::InvariantUndetermined { evaluation, .. } => {
@@ -250,12 +258,13 @@ impl<'a> ModelSystem<'a> {
         system.replay_denial = Some(std::sync::OnceLock::new());
         let rewards = system.check_rewards_stopping(ctx);
         if let Some(cause) = ctx.bounds().cancel().cause() {
-            return Err(PolicyStateError::Cancelled(cause).into());
+            let record = fsl_foundation::stop_record::StopRecord::interruption(cause);
+            return Err(PolicyStateError::Stopped(record).into());
         }
         rewards.map_err(|failure| match failure {
             ProbabilityAdmissionFailure::Admission(original) => original.into(),
             ProbabilityAdmissionFailure::Evaluation(stop) => {
-                FiniteReplayAdmissionError::Setup(PolicyStateError::from(stop))
+                FiniteReplayAdmissionError::Setup(PolicyStateError::Stopped(stop))
             }
             ProbabilityAdmissionFailure::NativeConstruction(stop) => {
                 match stop.allocation_record() {

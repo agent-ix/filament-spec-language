@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-267: canonical clause-run result production from the FR-109 report.
 
-use fsl_replay_base::outcome::locus::WireLocusExt as _;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_replay_base::outcome::locus::WireLocusExt as _;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -14,7 +14,6 @@ use fsl_foundation::wire_format::WireFormat;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-
 use crate::proof_result::SettlementBasis;
 use crate::shared_wire::LocatedReason;
 use fsl_semantics::model::observation::FrameWitness;
@@ -22,8 +21,8 @@ use ix_trace_rs::implements;
 
 pub mod wire;
 use wire::{
-    present, AdmissionUsage, Category, ClauseRunDocument, Disposition, FrameWitnessRecord, Outcome, OutcomeValue, RefusalRecord, RunResultFormat, Stage,
-    Usage,
+    present, AdmissionUsage, Category, ClauseRunDocument, Disposition, FrameWitnessRecord, Outcome,
+    OutcomeValue, RefusalRecord, RunResultFormat, Stage, Usage,
 };
 use wire::{source_identity_uri, validate_extraction};
 pub use wire::{
@@ -86,7 +85,7 @@ pub enum NativeRunResultError {
     IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
     /// The caller's bound, cancel or storage stopped the write; the stop is
     /// carried, never a defect of the report.
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
 impl core::fmt::Display for NativeRunResultError {
@@ -116,7 +115,9 @@ impl core::fmt::Display for NativeRunResultError {
                 f,
                 "cannot read clause-run result for canonical encoding: {error}",
             ),
-            Self::Canonical(error) => write!(f, "cannot encode clause-run result canonically: {error}"),
+            Self::Canonical(error) => {
+                write!(f, "cannot encode clause-run result canonically: {error}")
+            }
             Self::IncompleteProjection(state) => write!(
                 f,
                 "semantic-incomplete projection has not been admitted by its owner: {state:?}",
@@ -2511,7 +2512,6 @@ pub fn read_native_run_result_bounded(
     }
 }
 
-
 /// The members of FR-283's record a monitor item carries besides its label
 /// and cause (FR-286 "Monitor documents from clause runs"), each written by
 /// the one `native-run-result/2` writer.
@@ -2544,9 +2544,7 @@ pub trait ClauseItemSource {
 }
 
 #[doc(hidden)]
-pub fn item_record<R: ClauseItemSource>(
-    report: &R,
-) -> Result<ItemRecord, NativeRunResultError> {
+pub fn item_record<R: ClauseItemSource>(report: &R) -> Result<ItemRecord, NativeRunResultError> {
     report.item_record()
 }
 
@@ -2862,7 +2860,10 @@ pub struct ClauseResultBytes {
 impl ClauseResultBytes {
     #[doc(hidden)]
     pub fn from_reserved(bytes: Vec<u8>, storage: filament_exact::StorageLease) -> Self {
-        Self { bytes, _storage: storage }
+        Self {
+            bytes,
+            _storage: storage,
+        }
     }
 }
 
@@ -2913,7 +2914,9 @@ pub fn write_clause_run_result_for_with_extraction<R: NativeClauseRun>(
 ) -> Result<Vec<u8>, NativeRunResultError> {
     let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     let wire = fsl_foundation::identity_text::WireLimits::new(bounds, storage);
-    report.write_native(selection, extraction, None, &wire).map(|result| result.bytes)
+    report
+        .write_native(selection, extraction, None, &wire)
+        .map(|result| result.bytes)
 }
 
 /// Write a clause result at its originating request's funded output boundary.

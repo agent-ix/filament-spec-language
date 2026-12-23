@@ -18,10 +18,10 @@ use super::input::{ModelTerminalDeclaration, TerminalWhen};
 use filament_semantic_value::location::ExpressionLocation;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
-use super::walk::{stop, stopped, walk_of};
+use super::walk::{stop, walk_of};
 use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::temporal::UndefinedCause;
 
 /// The model a `terminal` declaration is on, named by its selection
@@ -166,7 +166,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         has_successor: bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<TerminalClass, ExpansionStop> {
+    ) -> Result<TerminalClass, ExpansionFailure> {
         if has_successor {
             return Ok(TerminalClass::NotTerminal);
         }
@@ -223,7 +223,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         predicate: TerminalWhen<'_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Reading, ExpansionStop> {
+    ) -> Result<Reading, ExpansionFailure> {
         let walk = walk_of(self, state, None, ctx)?;
         let mut objects: Vec<_> = if let Some(context) = predicate.context() {
             let mut conforming = Vec::new();
@@ -269,8 +269,8 @@ impl ModelSystem<'_> {
                         undefined.get_or_insert(cause);
                         continue;
                     }
-                    if let ClauseOutcome::KernelStopped(kernel) = outcome {
-                        return Err(stopped(kernel));
+                    if let ClauseOutcome::KernelStopped(record) = outcome {
+                        return Err(ExpansionFailure::Stopped(record));
                     }
                     return Ok(Reading::Refused);
                 }

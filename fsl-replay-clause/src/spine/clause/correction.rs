@@ -11,7 +11,9 @@
 //! earlier result of the instance is told apart from one naming no result
 //! held at all.
 
-use fsl_replay_spine::spine::evidence_ledger::{CorrectionRefusalExt as _, LedgerView as _, EvidenceKeyView as _};
+use fsl_replay_spine::spine::evidence_ledger::{
+    CorrectionRefusalExt as _, EvidenceKeyView as _, LedgerView as _,
+};
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -27,6 +29,12 @@ use fsl_replay_spine::spine::evidence_ledger::{
     EVIDENCE_LEDGER_FORMAT, LINEAGE_CEILING,
 };
 use fsl_replay_spine::spine::{ClauseRunSelection, NativeRunResultError, TraceInput};
+
+fn recorded_stop(stop: filament_exact::Stop) -> NativeRunResultError {
+    let record = filament_exact::StopRecord::from_kernel(stop, "correction.storage_bytes")
+        .expect("correction writer stops are portable kernel stops");
+    NativeRunResultError::Stopped(record)
+}
 
 /// FR-526: a finite-window result's place in its correction chain.
 #[derive(Debug)]
@@ -96,7 +104,7 @@ fn correction(
     admit_late: bool,
     wire: &WireLimits<'_>,
 ) -> Result<Arc<CorrectionRecord>, NativeRunResultError> {
-    wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
+    wire.bounds.poll().map_err(recorded_stop)?;
     if admit_late && !matches!(relation, RunRelation::Superseding(_)) {
         return Err(CorrectionRefusal::of("admission-without-repair", "admit_late").into());
     }
@@ -122,11 +130,11 @@ fn correction(
                 .ok()
                 .and_then(|index| rows.get(index))
                 .ok_or_else(|| CorrectionRefusal::of("predecessor-unknown", "relation"))?;
-            wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
+            wire.bounds.poll().map_err(recorded_stop)?;
             if entry.result_identity() != previous {
                 let mut was_superseded = false;
                 for earlier in entry.superseded() {
-                    wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
+                    wire.bounds.poll().map_err(recorded_stop)?;
                     if earlier == previous {
                         was_superseded = true;
                         break;
@@ -139,7 +147,7 @@ fn correction(
                 };
                 return Err(CorrectionRefusal::of(cause, "relation").into());
             }
-            wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
+            wire.bounds.poll().map_err(recorded_stop)?;
             if entry.input_identity() == input {
                 return Err(CorrectionRefusal::of("unchanged-input", "relation").into());
             }
@@ -165,7 +173,7 @@ fn correction(
     let mut storage = wire
         .storage
         .reserve(length_amount(retained))
-        .map_err(NativeRunResultError::Stopped)?;
+        .map_err(recorded_stop)?;
     let result_identity =
         fsl_eval::temporal::correction_identity(input, relation.kind(), relation.predecessor())
             .map_err(|_| CorrectionRefusal::of("result-identity", "relation"))?
@@ -257,13 +265,13 @@ fn compare_key(
     bounds: &Bounds,
 ) -> Result<Ordering, NativeRunResultError> {
     for (left, right) in left.labels().into_iter().zip(right.labels()) {
-        bounds.poll().map_err(NativeRunResultError::Stopped)?;
+        bounds.poll().map_err(recorded_stop)?;
         let order = left.cmp(right);
         if order != Ordering::Equal {
             return Ok(order);
         }
     }
-    bounds.poll().map_err(NativeRunResultError::Stopped)?;
+    bounds.poll().map_err(recorded_stop)?;
     let order = left.ordinal().cmp(&right.ordinal());
     if order != Ordering::Equal {
         return Ok(order);
@@ -273,7 +281,7 @@ fn compare_key(
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
         (Some(left), Some(right)) => {
-            bounds.poll().map_err(NativeRunResultError::Stopped)?;
+            bounds.poll().map_err(recorded_stop)?;
             left.cmp(right)
         }
     })
@@ -329,7 +337,9 @@ impl Serialize for SupersededProjection<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let length = self
             .previous
-            .map_or(Some(0), |previous| previous.superseded().len().checked_add(1))
+            .map_or(Some(0), |previous| {
+                previous.superseded().len().checked_add(1)
+            })
             .ok_or_else(|| serde::ser::Error::custom("correction lineage size overflow"))?;
         let mut sequence = serializer.serialize_seq(Some(length))?;
         if let Some(previous) = self.previous {
@@ -409,7 +419,7 @@ pub(super) fn serialized_len(
     };
     let result = serde_json::to_writer(&mut counter, value);
     if let Some(denial) = counter.denial {
-        return Err(NativeRunResultError::Stopped(denial));
+        return Err(recorded_stop(denial));
     }
     if counter.overflow {
         return Err(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow.into());
@@ -425,9 +435,11 @@ fn materialize_ledger(
     storage: &mut StorageLease,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     let bytes = serialized_len(projected, bounds)?;
-    let retained = storage.bytes().checked_add(length_amount(bytes))
+    let retained = storage
+        .bytes()
+        .checked_add(length_amount(bytes))
         .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
-    storage.resize(retained).map_err(NativeRunResultError::Stopped)?;
+    storage.resize(retained).map_err(recorded_stop)?;
     Ok(serde_json::to_value(projected)?)
 }
 
@@ -482,13 +494,18 @@ mod tests {
         let fixture = FixtureContext::new();
         let denied = StorageBudget::new(StorageClass::Retained, bytes - 1);
         let mut denied_lease = denied.reserve(0).unwrap();
+        let expected_stop = filament_exact::StopRecord::from_kernel(
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Retained,
+                bound: bytes - 1,
+                requested: Needed::Exact(bytes),
+            }),
+            "correction.storage_bytes",
+        )
+        .expect("retained storage exhaustion is a portable stop");
         assert!(matches!(
             materialize_ledger(&projection, fixture.bounds(), &mut denied_lease),
-            Err(NativeRunResultError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                class: StorageClass::Retained,
-                bound,
-                requested: Needed::Exact(requested),
-            }))) if bound == bytes - 1 && requested == bytes
+            Err(NativeRunResultError::Stopped(record)) if record == expected_stop
         ));
         assert_eq!(denied.live(), 0);
         let storage = StorageBudget::new(StorageClass::Retained, bytes);
@@ -505,13 +522,18 @@ mod tests {
             .expect("the retained replacement remains the closed ledger form");
         assert_eq!(storage.live(), bytes);
         let mut other_lease = storage.reserve(0).unwrap();
+        let expected_stop = filament_exact::StopRecord::from_kernel(
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Retained,
+                bound: bytes,
+                requested: Needed::Exact(2 * bytes),
+            }),
+            "correction.storage_bytes",
+        )
+        .expect("retained storage exhaustion is a portable stop");
         assert!(matches!(
             materialize_ledger(&projection, fixture.bounds(), &mut other_lease),
-            Err(NativeRunResultError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                class: StorageClass::Retained,
-                bound,
-                requested: Needed::Exact(requested),
-            }))) if bound == bytes && requested == 2 * bytes
+            Err(NativeRunResultError::Stopped(record)) if record == expected_stop
         ));
         drop(written);
         drop(lease);

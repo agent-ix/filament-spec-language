@@ -233,6 +233,9 @@ impl Transfer<'_, '_> {
                                 fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
                                     super::ctx_stop(self.ctx, stop)
                                 }
+                                fsl_semantics::model::observation::AdmissionFailure::Recorded(record) => {
+                                    super::ctx_stop_record(record)
+                                }
                             },
                             fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
                                 stage: "admit", member: format!("/refinement_transfer/{side}/universes"),
@@ -249,7 +252,7 @@ impl Transfer<'_, '_> {
                                 message: format!("checked transfer binding refused {reason}"), details: Map::new(),
                             },
                             fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
-                                super::ctx_stop(self.ctx, stop)
+                                super::ctx_stop_record(stop)
                             }
                             fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),

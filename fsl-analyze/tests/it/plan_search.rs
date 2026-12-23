@@ -370,7 +370,8 @@ fn copy_arguments(arguments: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Valu
     fsl_eval::automaton::grow_policy_storage(&mut retained, arguments.len(), ctx)?;
     for argument in arguments {
         retained.push(
-            argument.checked_copy(ctx.bounds(), ctx.builder())
+            argument
+                .checked_copy(ctx.bounds(), ctx.builder())
                 .map_err(|stop| RuleStop::from_stop(ctx, stop))?,
         );
     }
@@ -386,15 +387,11 @@ fn stop_cause(
     use fsl_eval::automaton::{AutomatonError, PolicyStateError};
     match stop {
         RuleStop::Stopped(record) => record_cause(&record),
-        RuleStop::Kernel(stop)
-        | RuleStop::NativePolicy(PolicyStateError::Stopped(stop))
-        | RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(stop)) => {
+        RuleStop::Kernel(stop) => kernel_cause(stop, exec),
+        RuleStop::NativePolicy(PolicyStateError::Stopped(record)) => record_cause(&record),
+        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(stop)) => {
             kernel_cause(stop, exec)
         }
-        RuleStop::NativePolicy(
-            PolicyStateError::Cancelled(cause)
-            | PolicyStateError::Automaton(AutomatonError::Cancelled(cause)),
-        ) => PlanStopCause::Cancelled(cause),
         RuleStop::NativePolicy(PolicyStateError::Automaton(AutomatonError::StateLimit {
             limit,
         })) => {
@@ -517,16 +514,14 @@ fn checker_stop_cause(
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
             Failure::PackageInput(original) => PlanSearchError::PackageInput(original),
             Failure::PackagePolicy(original) => PlanSearchError::PackagePolicy(original),
-            Failure::NativePolicy(PolicyStateError::Stopped(stop))
-            | Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(
+            Failure::NativePolicy(PolicyStateError::Stopped(record)) => {
+                return record_cause(&record);
+            }
+            Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(
                 stop,
             )) => {
                 return kernel_cause(stop, exec);
             }
-            Failure::NativePolicy(
-                PolicyStateError::Cancelled(cause)
-                | PolicyStateError::Automaton(AutomatonError::Cancelled(cause)),
-            ) => return PlanStopCause::Cancelled(cause),
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
             }
@@ -565,7 +560,7 @@ fn checker_stop_cause(
             setting,
         },
         Stop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-        Stop::Stopped(stop) => return kernel_cause(stop, exec),
+        Stop::Stopped(stop) => return record_cause(&stop),
         Stop::ContractUndefined { clause, state } => {
             PlanStopCause::ContractUndefined { clause, state }
         }
@@ -733,16 +728,29 @@ fn copy_plan(
     let exec = root.exec();
     ReportedPlan {
         states: plan.states.clone(),
-        scenarios: plan.scenarios.iter().map(|scenario| PlanScenario {
-            outcomes: scenario.outcomes.iter().map(|outcome| PlanOutcome {
-                state: outcome.state.clone(),
-                probability: outcome.probability.fixture_copy(),
-                monitors: outcome.monitors.clone(),
-            }).collect(),
-        }).collect(),
-        steps: plan.steps.iter().map(|step| {
-            step.checked_copy(&exec).expect("the fixture plan step copies")
-        }).collect(),
+        scenarios: plan
+            .scenarios
+            .iter()
+            .map(|scenario| PlanScenario {
+                outcomes: scenario
+                    .outcomes
+                    .iter()
+                    .map(|outcome| PlanOutcome {
+                        state: outcome.state.clone(),
+                        probability: outcome.probability.fixture_copy(),
+                        monitors: outcome.monitors.clone(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+        steps: plan
+            .steps
+            .iter()
+            .map(|step| {
+                step.checked_copy(&exec)
+                    .expect("the fixture plan step copies")
+            })
+            .collect(),
     }
 }
 
@@ -1001,9 +1009,7 @@ fn run_with(
     cancel: &Cancel,
 ) -> Result<PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, PlanSearchError<RuleStop>>
 {
-    let mut checker = TestOnlyCertificateChecker {
-        fault,
-    };
+    let mut checker = TestOnlyCertificateChecker { fault };
     search(
         system,
         &mut TestRoot::with_cancel(cancel).exec(),
@@ -1071,7 +1077,14 @@ fn search_source_for_populations<R: PlanRules>(
         checker_stop_cause,
         fsl_replay::check_plan_certificate,
     );
-    search(system, &mut TestRoot::with_cancel(request.cancel).exec(), rules, &NativePlanOperations, &mut checker, request)
+    search(
+        system,
+        &mut TestRoot::with_cancel(request.cancel).exec(),
+        rules,
+        &NativePlanOperations,
+        &mut checker,
+        request,
+    )
 }
 
 fn operations(
@@ -1087,8 +1100,17 @@ fn operations(
 }
 
 /// Whether the original kernel stop carries the expected cancellation.
-fn stopped_by(stop: &filament_exact::Stop, cause: CancelCause) -> bool {
-    matches!(stop, filament_exact::Stop::Cancelled { cause: actual } if *actual == cause)
+fn stopped_by(stop: &fsl_foundation::stop_record::StopRecord, cause: CancelCause) -> bool {
+    matches!(
+        (stop.cause, cause),
+        (
+            fsl_foundation::stop_record::StopCause::Cancelled,
+            CancelCause::Requested
+        ) | (
+            fsl_foundation::stop_record::StopCause::Deadline,
+            CancelCause::Deadline
+        )
+    )
 }
 
 fn cancelled_fixture(cause: CancelCause) -> FixtureContext {
@@ -1314,14 +1336,13 @@ fn search_and_replay_keep_the_original_identity_byte_allowance() {
         let mut request = world.subject(&["c"]).simulation;
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
-        let native_joins = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-            exec.bounds(), exec.builder(),
-        ));
+        let native_joins = std::sync::Arc::new(
+            fsl_eval::simulation::model::ReferenceExecution::new(exec.bounds(), exec.builder()),
+        );
         request.input = request
             .input
             .with_reference_budget(std::sync::Arc::clone(&native_joins), identity);
-        let system = ModelSystem::new(request, &mut exec)
-            .expect("the native model admits");
+        let system = ModelSystem::new(request, &mut exec).expect("the native model admits");
         assert_eq!(system.identity_limits(), identity);
         let (original_owner, _) = system.input().reference_budget().unwrap();
         assert!(std::sync::Arc::ptr_eq(original_owner, &native_joins));
@@ -1428,14 +1449,8 @@ fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
     let synthesis = &original.package.checker_record().syntheses()[0];
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let mut rules = CheckedPlanReader::new(
-        &original.package,
-        synthesis,
-        &system,
-        vec![],
-        &mut exec,
-    )
-    .unwrap();
+    let mut rules =
+        CheckedPlanReader::new(&original.package, synthesis, &system, vec![], &mut exec).unwrap();
     assert!(rules.probabilistic());
     let plan = ReportedPlan {
         states: vec![initial.clone()],
@@ -1953,9 +1968,7 @@ fn run_under(
     exec: &mut EvalContext<'_>,
 ) -> Result<PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, PlanSearchError<RuleStop>>
 {
-    let mut checker = TestOnlyCertificateChecker {
-        fault,
-    };
+    let mut checker = TestOnlyCertificateChecker { fault };
     search(
         system,
         exec,
@@ -2234,14 +2247,8 @@ fn timed_replay_checks_a_recorded_delay_against_the_native_guard() {
     let synthesis = &world.package.checker_record().syntheses()[0];
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let mut rules = CheckedPlanReader::new(
-        &world.package,
-        synthesis,
-        &system,
-        vec![],
-        &mut exec,
-    )
-    .unwrap();
+    let mut rules =
+        CheckedPlanReader::new(&world.package, synthesis, &system, vec![], &mut exec).unwrap();
     let lengths = PlanLengths::new(1, 1).unwrap();
     let result = search_source_with(
         &world,
@@ -2260,7 +2267,10 @@ fn timed_replay_checks_a_recorded_delay_against_the_native_guard() {
     assert_eq!(plan.steps[0].delay(), &integer(2));
     let kind = rules.objective_kind();
 
-    plan.steps[0] = plan.steps[0].checked_copy(&TestRoot::new().exec()).expect("the plan step copies").with_delay(integer(3));
+    plan.steps[0] = plan.steps[0]
+        .checked_copy(&TestRoot::new().exec())
+        .expect("the plan step copies")
+        .with_delay(integer(3));
     assert_eq!(
         fsl_engine_plan::plan_search::replay::replay(
             &system,
@@ -2274,7 +2284,10 @@ fn timed_replay_checks_a_recorded_delay_against_the_native_guard() {
         .unwrap(),
         integer(1),
     );
-    plan.steps[0] = plan.steps[0].checked_copy(&TestRoot::new().exec()).expect("the plan step copies").with_delay(integer(1));
+    plan.steps[0] = plan.steps[0]
+        .checked_copy(&TestRoot::new().exec())
+        .expect("the plan step copies")
+        .with_delay(integer(1));
     assert!(matches!(
         fsl_engine_plan::plan_search::replay::replay(
             &system,
@@ -2487,7 +2500,12 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
 
     let mut identities = copy_plan(&plan);
     for step in &mut identities.steps {
-        *step = PlanStep::new(step.invocation().clone(), step.outcome_ordinal(), &TestRoot::new().exec()).unwrap();
+        *step = PlanStep::new(
+            step.invocation().clone(),
+            step.outcome_ordinal(),
+            &TestRoot::new().exec(),
+        )
+        .unwrap();
     }
     rules.begin_replay();
     assert_eq!(
@@ -2512,7 +2530,12 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
     )
     .unwrap();
     let mut inconsistent = copy_plan(&plan);
-    inconsistent.steps[0] = PlanStep::new(forged, plan.steps[0].outcome_ordinal(), &TestRoot::new().exec()).unwrap();
+    inconsistent.steps[0] = PlanStep::new(
+        forged,
+        plan.steps[0].outcome_ordinal(),
+        &TestRoot::new().exec(),
+    )
+    .unwrap();
     rules.begin_replay();
     assert!(matches!(
         replay::replay(
@@ -2663,14 +2686,8 @@ fn finite_arguments_keep_mixed_receiver_types_and_source_union_cases() {
     assert_eq!(synthesis.plan().unwrap().shape().receiver_cases().len(), 2);
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let mut rules = CheckedPlanReader::new(
-        &world.package,
-        synthesis,
-        &system,
-        vec![],
-        &mut exec,
-    )
-    .unwrap();
+    let mut rules =
+        CheckedPlanReader::new(&world.package, synthesis, &system, vec![], &mut exec).unwrap();
     let result = search_source_for_populations(
         &world,
         &system,
@@ -2846,14 +2863,14 @@ fn finite_reference_arguments_preserve_subtypes_and_canonical_identity_order() {
     let expected_pairs: Vec<_> = expected
         .iter()
         .flat_map(|receiver| {
-            expected
-                .iter()
-                .map(move |target| (
+            expected.iter().map(move |target| {
+                (
                     fsl_eval::simulation::model::reference_canonical_text(receiver)
                         .expect("the expected receiver reference encodes"),
                     fsl_eval::simulation::model::reference_canonical_text(target)
                         .expect("the expected argument reference encodes"),
-                ))
+                )
+            })
         })
         .collect();
     assert_eq!(values, expected_pairs);
@@ -3209,7 +3226,10 @@ fn native_outcomes_keep_all_results_in_result_then_state_order() {
             panic!("native frame enumeration must use the actual admitted bounded type");
         };
         assert_eq!(
-            (bounds.lower().fixture_to_string(), bounds.upper().fixture_to_string()),
+            (
+                bounds.lower().fixture_to_string(),
+                bounds.upper().fixture_to_string()
+            ),
             ("0".to_owned(), "2".to_owned())
         );
         let system = world_system(&world);
@@ -3324,7 +3344,12 @@ fn native_replay_and_certificate_bind_each_multiple_outcome_ordinal() {
     );
     for ordinal in [None, Some(0), Some(4)] {
         let mut forged = copy_plan(&plan);
-        forged.steps[0] = PlanStep::new(plan.steps[0].invocation().clone(), ordinal, &TestRoot::new().exec()).unwrap();
+        forged.steps[0] = PlanStep::new(
+            plan.steps[0].invocation().clone(),
+            ordinal,
+            &TestRoot::new().exec(),
+        )
+        .unwrap();
         assert!(
             matches!(
                 replay::replay(
@@ -3394,7 +3419,12 @@ fn native_replay_refuses_single_outcome_ordinals_and_wrong_receivers() {
     let plan = result.plan.expect("a reported plan");
     assert_eq!(plan.steps[0].outcome_ordinal(), None);
     let mut ordinal = copy_plan(&plan);
-    ordinal.steps[0] = PlanStep::new(plan.steps[0].invocation().clone(), Some(0), &TestRoot::new().exec()).unwrap();
+    ordinal.steps[0] = PlanStep::new(
+        plan.steps[0].invocation().clone(),
+        Some(0),
+        &TestRoot::new().exec(),
+    )
+    .unwrap();
     assert!(
         matches!(
             replay::replay(
@@ -3629,14 +3659,9 @@ fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
     let root = TestRoot::new();
     let mut exec = root.exec();
     {
-        let mut rules = CheckedPlanReader::new(
-            &world.package,
-            synthesis,
-            &system,
-            vec![],
-            &mut exec,
-        )
-        .expect("the original plan owner admits");
+        let mut rules =
+            CheckedPlanReader::new(&world.package, synthesis, &system, vec![], &mut exec)
+                .expect("the original plan owner admits");
         assert!(!rules
             .goal(
                 &PlanView {
@@ -3649,14 +3674,8 @@ fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
             )
             .expect("the same goal has a native Boolean under its actual owner"));
     }
-    let mut rules = CheckedPlanReader::new(
-        &foreign.package,
-        synthesis,
-        &system,
-        vec![],
-        &mut exec,
-    )
-    .expect("the native reader reaches original expression evaluation");
+    let mut rules = CheckedPlanReader::new(&foreign.package, synthesis, &system, vec![], &mut exec)
+        .expect("the native reader reaches original expression evaluation");
     let cancel = Cancel::new();
     let result = search_source(
         &world,
@@ -3697,14 +3716,8 @@ fn lambda_objective_arithmetic_keeps_requested_and_deadline_cancellation() {
     let synthesis = &world.package.checker_record().syntheses()[0];
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let mut rules = CheckedPlanReader::new(
-        &world.package,
-        synthesis,
-        &system,
-        vec![],
-        &mut exec,
-    )
-    .unwrap();
+    let mut rules =
+        CheckedPlanReader::new(&world.package, synthesis, &system, vec![], &mut exec).unwrap();
     let result = search_source(
         &world,
         &system,
@@ -3727,7 +3740,9 @@ fn lambda_objective_arithmetic_keeps_requested_and_deadline_cancellation() {
     assert_eq!(certificate.outcome, CertificateOutcome::Accepted);
     assert_eq!(
         result.objective,
-        Some(fsl_replay_base::test_support::prelude::fixture_rational(1, 4))
+        Some(fsl_replay_base::test_support::prelude::fixture_rational(
+            1, 4
+        ))
     );
     let plan = result.plan.unwrap();
     let first = PlanView {
@@ -3758,14 +3773,9 @@ fn lambda_objective_arithmetic_keeps_requested_and_deadline_cancellation() {
             let fixture = cancelled_fixture(cause);
             let cancelled = TestRoot::with_cancel(fixture.bounds().cancel());
             let mut cancelled_exec = cancelled.exec();
-            let mut rules = CheckedPlanReader::new(
-                &world.package,
-                synthesis,
-                &system,
-                vec![],
-                leaked_exec(),
-            )
-            .unwrap();
+            let mut rules =
+                CheckedPlanReader::new(&world.package, synthesis, &system, vec![], leaked_exec())
+                    .unwrap();
             let outcome = match operation {
                 "typed-add" => rules
                     .extend_step_sum(
@@ -4155,50 +4165,51 @@ fn native_tick_plan_preparation_keeps_original_period_and_cancellation() {
         assert_eq!(time.time_dimension(), native.time_dimension());
         assert_eq!(time.tick_operation_key(), native.tick_operation_key());
         assert_eq!(time.tick_operation_anchor(), native.tick_operation_anchor());
-        let selector = CheckedPlanReader::new(
-            &world.package,
-            synthesis,
-            &system,
-            vec![],
-            leaked_exec(),
-        )
-        .unwrap();
+        let selector =
+            CheckedPlanReader::new(&world.package, synthesis, &system, vec![], leaked_exec())
+                .unwrap();
         let operations = selector
             .native_operations()
             .expect("actual declared operations");
         let mut candidates = Vec::new();
         system
-            .visit_plan_candidates(&initial, &operations, &mut |event| {
-                match event {
-                    Event::Completed {
-                        transition,
-                        receiver,
-                        arguments,
-                        state,
-                        outcome,
-                    } => {
-                        let name = selector
-                            .operation_name(transition)
-                            .expect("declared native operation")
-                            .to_owned();
-                        let exec = leaked_exec();
-                        let step = PlanStep::from_native(
-                            transition.clone(),
-                            outcome,
+            .visit_plan_candidates(
+                &initial,
+                &operations,
+                &mut |event| {
+                    match event {
+                        Event::Completed {
+                            transition,
                             receiver,
-                            copy_arguments(arguments, exec).expect("the fixture arguments copy"),
-                            exec,
-                        )
-                        .expect("original native step");
-                        candidates.push((name, step, state.clone()));
+                            arguments,
+                            state,
+                            outcome,
+                        } => {
+                            let name = selector
+                                .operation_name(transition)
+                                .expect("declared native operation")
+                                .to_owned();
+                            let exec = leaked_exec();
+                            let step = PlanStep::from_native(
+                                transition.clone(),
+                                outcome,
+                                receiver,
+                                copy_arguments(arguments, exec)
+                                    .expect("the fixture arguments copy"),
+                                exec,
+                            )
+                            .expect("original native step");
+                            candidates.push((name, step, state.clone()));
+                        }
+                        Event::Undetermined { outcome, .. } => {
+                            panic!("native setup must decide: {outcome:?}")
+                        }
+                        Event::Begin(_) | Event::Disabled(_) => {}
                     }
-                    Event::Undetermined { outcome, .. } => {
-                        panic!("native setup must decide: {outcome:?}")
-                    }
-                    Event::Begin(_) | Event::Disabled(_) => {}
-                }
-                Control::Continue
-            }, &mut TestRoot::new().exec())
+                    Control::Continue
+                },
+                &mut TestRoot::new().exec(),
+            )
             .expect("actual native successor relation");
         assert_eq!(candidates.len(), 2, "right and left are both enabled");
         for (name, step, post) in candidates {
@@ -4208,19 +4219,18 @@ fn native_tick_plan_preparation_keeps_original_period_and_cancellation() {
                 scenarios: &[],
                 probability: None,
             };
-            let mut reader = CheckedPlanReader::new(
-                &world.package,
-                synthesis,
-                &system,
-                vec![],
-                leaked_exec(),
-            )
-            .unwrap();
+            let mut reader =
+                CheckedPlanReader::new(&world.package, synthesis, &system, vec![], leaked_exec())
+                    .unwrap();
             let prepared = reader
                 .prepare_step(&prefix, &step, &post, leaked_exec())
                 .unwrap()
                 .expect("native timed step");
-            assert_eq!(prepared.delay(), &integer(0), "tick time is not a dense delay");
+            assert_eq!(
+                prepared.delay(),
+                &integer(0),
+                "tick time is not a dense delay"
+            );
             let completed_states = [initial.clone(), post.clone()];
             let completed = PlanView {
                 states: &completed_states,
@@ -4487,14 +4497,9 @@ fn step_profile_plan_tails_reject_a_policy_breaking_reported_candidate() {
         let system = world_system(&world);
         let synthesis = &world.package.checker_record().syntheses()[0];
         let node = &world.package.checked().temporal_clauses()[0];
-        let mut unrestricted = CheckedPlanReader::new(
-            &world.package,
-            synthesis,
-            &system,
-            vec![],
-            leaked_exec(),
-        )
-        .unwrap();
+        let mut unrestricted =
+            CheckedPlanReader::new(&world.package, synthesis, &system, vec![], leaked_exec())
+                .unwrap();
         let candidate = search_source(
             &world,
             &system,
@@ -4598,25 +4603,30 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
                 .to_owned()
         };
         system
-            .visit_plan_candidates(&state, &order, &mut |event| {
-                match event {
-                    Event::Completed {
-                        transition, state, ..
-                    } => {
-                        completed.push((
-                            name(transition),
-                            world.extra.domain.integer(state, "c", "number"),
-                        ));
-                        pending.push(state.clone());
+            .visit_plan_candidates(
+                &state,
+                &order,
+                &mut |event| {
+                    match event {
+                        Event::Completed {
+                            transition, state, ..
+                        } => {
+                            completed.push((
+                                name(transition),
+                                world.extra.domain.integer(state, "c", "number"),
+                            ));
+                            pending.push(state.clone());
+                        }
+                        Event::Disabled(transition) => disabled.push(name(transition)),
+                        Event::Undetermined { outcome, .. } => {
+                            panic!("inline scalar contract must decide: {outcome:?}")
+                        }
+                        Event::Begin(_) => {}
                     }
-                    Event::Disabled(transition) => disabled.push(name(transition)),
-                    Event::Undetermined { outcome, .. } => {
-                        panic!("inline scalar contract must decide: {outcome:?}")
-                    }
-                    Event::Begin(_) => {}
-                }
-                Control::Continue
-            }, &mut TestRoot::new().exec())
+                    Control::Continue
+                },
+                &mut TestRoot::new().exec(),
+            )
             .unwrap();
         completed.sort();
         disabled.sort();
@@ -4641,20 +4651,30 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
         .unwrap()
         .remove(0);
     let visited = system
-        .visit_plan_candidates(&start, &order, &mut |event| {
-            assert!(matches!(event, Event::Begin(_)));
-            Control::Stop
-        }, &mut TestRoot::new().exec())
+        .visit_plan_candidates(
+            &start,
+            &order,
+            &mut |event| {
+                assert!(matches!(event, Event::Begin(_)));
+                Control::Stop
+            },
+            &mut TestRoot::new().exec(),
+        )
         .unwrap();
     assert_eq!(visited, NativeCandidateVisit::Stopped);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         let stopped = system
-            .visit_plan_candidates(&start, &order, &mut |event| {
-                assert!(matches!(event, Event::Begin(_)));
-                cancel.cancel(cause);
-                Control::Continue
-            }, &mut TestRoot::with_cancel(&cancel).exec())
+            .visit_plan_candidates(
+                &start,
+                &order,
+                &mut |event| {
+                    assert!(matches!(event, Event::Begin(_)));
+                    cancel.cancel(cause);
+                    Control::Continue
+                },
+                &mut TestRoot::with_cancel(&cancel).exec(),
+            )
             .unwrap_err();
         assert!(
             matches!(stopped, NativeCandidateError::Cancelled(original) if original == cause),
@@ -4816,7 +4836,10 @@ fn assert_policy_diamond(unit_contracts: bool) {
             panic!("actual admitted native interval");
         };
         assert_eq!(
-            (bounds.lower().fixture_to_string(), bounds.upper().fixture_to_string()),
+            (
+                bounds.lower().fixture_to_string(),
+                bounds.upper().fixture_to_string()
+            ),
             ("0".to_owned(), "4".to_owned())
         );
         let system = world_system(&world);
@@ -5625,8 +5648,8 @@ fn native_plan_invocation_keeps_the_operation_identity_refusal() {
         )),
         identity,
     );
-    let system = ModelSystem::new(request, &mut exec)
-        .expect("admit the constructor's original allowance");
+    let system =
+        ModelSystem::new(request, &mut exec).expect("admit the constructor's original allowance");
     let mut visits = 0;
     let refusal = system
         .visit_plan_candidates(
@@ -5919,8 +5942,7 @@ fn native_policy_timestamps_keep_distinct_times_and_cancellation() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let fixture = cancelled_fixture(cause);
         let cancelled = TestRoot::with_cancel(fixture.bounds().cancel());
-        let result =
-            append_policy_stamp(&mut Vec::new(), &integer(1), &cancelled.exec());
+        let result = append_policy_stamp(&mut Vec::new(), &integer(1), &cancelled.exec());
         assert!(
             matches!(&result, Err(PolicyStateError::Stopped(record)) if stopped_by(record, cause)),
             "{result:?}"

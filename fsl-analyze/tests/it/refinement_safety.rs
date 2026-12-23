@@ -10,7 +10,7 @@ use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::{
     CounterexampleKind, IncompleteCause, MappingRowRef, MappingSite, ModelCheckLimit,
-    ModelCheckLimits, ObjectKey, ReachedLimit, RefinementFailure, RefinementOutcome, SafetyOutcome,
+    ModelCheckLimits, ObjectKey, RefinementFailure, RefinementOutcome, SafetyOutcome,
     StepRejection, TemporalCounterexample, UndefinedLocus,
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
@@ -66,7 +66,7 @@ fn violated(outcome: SafetyOutcome) -> TemporalCounterexample<fsl_replay::Concre
 /// The operations of `counterexample`'s prefix, by name.
 fn operations(
     counterexample: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
-) -> Result<Vec<String>, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Vec<String>, fsl_eval::simulation::ExpansionFailure> {
     let names = [
         "beginA", "beginB", "commitA", "commitB", "retryA", "retryB", "peek",
     ];
@@ -84,11 +84,12 @@ fn operations(
             identities
                 .iter()
                 .find(|(_, identity)| {
-                    identity.as_str() == step
-                        .transition
-                        .application()
-                        .expect("model step")
-                        .operation()
+                    identity.as_str()
+                        == step
+                            .transition
+                            .application()
+                            .expect("model step")
+                            .operation()
                 })
                 .map(|(name, _)| (*name).to_owned())
                 .expect("a step of the concrete model")
@@ -198,18 +199,11 @@ fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
         },
         ..ModelCheckLimits::default()
     };
-    let SafetyOutcome::Stopped { cause, limit, .. } = run_with(&world, few, None, &Cancel::new())
-    else {
+    let SafetyOutcome::Stopped { stop, .. } = run_with(&world, few, None, &Cancel::new()) else {
         panic!("the run is stopped");
     };
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-    assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 5
-        })
-    );
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxStates.setting()));
+    assert_eq!(stop.bound, Some(5));
 
     let SafetyOutcome::BoundReached { depth, .. } =
         run_with(&world, ModelCheckLimits::default(), Some(2), &Cancel::new())
@@ -221,7 +215,7 @@ fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let fixture = FixtureContext::new().with_cancel(cancel);
-    let SafetyOutcome::Stopped { cause, limit, .. } = run_with(
+    let SafetyOutcome::Stopped { stop, .. } = run_with(
         &world,
         ModelCheckLimits::default(),
         None,
@@ -229,13 +223,10 @@ fn a_limit_a_horizon_and_a_cancellation_end_the_run() {
     ) else {
         panic!("the run is cancelled");
     };
-    assert!(matches!(
-        cause,
-        IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        }
-    ));
-    assert_eq!(limit, None);
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
 }
 
 /// FR-142-AC-7 (TC-547 step 7): the outcome and the counterexample are a

@@ -27,7 +27,7 @@ use super::super::state_predicate::PredicateReading;
 use super::super::walk::stop;
 use super::super::BROKEN;
 use super::{ClockValuation, PlaceConstraint, TimedState, TimedSystem};
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::temporal::Numbers;
 
 /// One interval of delays `d > 0`: its lower end, whether it holds that
@@ -374,7 +374,7 @@ impl TimedSystem<'_, '_> {
         state: &TimedState,
         predicates: &[(&CheckedPredicate, Option<&ObjectReference>)],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<TimedReading>, ExpansionStop> {
+    ) -> Result<Vec<TimedReading>, ExpansionFailure> {
         let predicates = predicates
             .iter()
             .map(|(predicate, over)| (*predicate, *over, Vec::new()))
@@ -398,10 +398,10 @@ impl TimedSystem<'_, '_> {
             Vec<filament_exact::Value>,
         )],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<TimedReading>, ExpansionStop> {
+    ) -> Result<Vec<TimedReading>, ExpansionFailure> {
         let mut readings = Vec::with_capacity(predicates.len());
         for (predicate, over, arguments) in predicates {
-            ctx.bounds().poll().map_err(super::super::walk::stopped)?;
+            ctx.bounds().poll().map_err(ExpansionFailure::from)?;
             let Some(parts) = predicate.clock_parts() else {
                 let reading = self
                     .system
@@ -461,16 +461,16 @@ impl TimedSystem<'_, '_> {
 }
 
 /// A copy of each of `values` under the bounds of `ctx`.
-fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, ExpansionStop> {
+fn copied_values(values: &[Value], ctx: &EvalContext<'_>) -> Result<Vec<Value>, ExpansionFailure> {
     let mut copies = Vec::new();
     copies.try_reserve_exact(values.len()).map_err(|_| {
-        ExpansionStop::allocation(values.len().saturating_mul(std::mem::size_of::<Value>()))
+        ExpansionFailure::allocation(values.len().saturating_mul(std::mem::size_of::<Value>()))
     })?;
     for value in values {
         copies.push(
             value
                 .checked_copy(ctx.bounds(), ctx.builder())
-                .map_err(ExpansionStop::from_stop)?,
+                .map_err(ExpansionFailure::from_stop)?,
         );
     }
     Ok(copies)

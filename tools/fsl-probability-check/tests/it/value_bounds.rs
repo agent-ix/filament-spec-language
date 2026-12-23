@@ -264,7 +264,8 @@ fn hint(state: &Value, action: &Value) -> Result<Value, Stop> {
     let parsed = super::bounded::with_route(&filament_exact::Cancel::new(), |ctx| {
         fsl_replay::ProductAction::parse(&body, ctx.bounds(), ctx.builder())
     })?;
-    let parsed = parsed.unwrap_or_else(|refusal| panic!("the fixture action is canonical: {refusal:?}"));
+    let parsed =
+        parsed.unwrap_or_else(|refusal| panic!("the fixture action is canonical: {refusal:?}"));
     let fsl_replay::ProductAction::Identity(schedule) = parsed else {
         panic!("an identity action: {action}");
     };
@@ -401,11 +402,9 @@ fn a_partial_chain_that_settles_nothing_stops_at_max_states() {
     assert!(
         matches!(
             record.value().incomplete_cause(),
-            Some(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
-                value: 2,
-                required: None,
-            })
+            Some(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::ExactProbMaxStates.setting())
+                    && stop.bound == Some(2) && stop.needed.is_none()
         ),
         "the complete original max-states cause is retained: {record:?}"
     );
@@ -1384,22 +1383,19 @@ fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states
         limits,
         domain().as_bytes(),
         &|certificate| {
-            let unnamed = certificate
-                .values
-                .iter()
-                .position(|row| {
-                    if comparison_stop.borrow().is_some() {
-                        return false;
+            let unnamed = certificate.values.iter().position(|row| {
+                if comparison_stop.borrow().is_some() {
+                    return false;
+                }
+                let outcome = fixture_rational_order(&row.value, &zero);
+                match outcome {
+                    filament_exact::Outcome::Completed(order) => order.is_eq(),
+                    filament_exact::Outcome::Stopped(stop) => {
+                        *comparison_stop.borrow_mut() = Some(stop);
+                        false
                     }
-                    let outcome = fixture_rational_order(&row.value, &zero);
-                    match outcome {
-                        filament_exact::Outcome::Completed(order) => order.is_eq(),
-                        filament_exact::Outcome::Stopped(stop) => {
-                            *comparison_stop.borrow_mut() = Some(stop);
-                            false
-                        }
-                    }
-                });
+                }
+            });
             let Some(unnamed) = unnamed else {
                 if comparison_stop.borrow().is_none() {
                     panic!("a state of value 0");
@@ -1474,11 +1470,7 @@ fn explored(source: &str, max_states: usize) -> (Vec<Value>, AnalysisSettlement)
 
 /// The one claim-side document of a partial proof of `source`, whose upper
 /// end is `upper`.
-fn partial_proof(
-    source: &str,
-    max_states: usize,
-    upper: (i64, i64),
-) -> Result<Value, Stop> {
+fn partial_proof(source: &str, max_states: usize, upper: (i64, i64)) -> Result<Value, Stop> {
     let (requests, settlement) = explored(source, max_states);
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial proof settles: {settlement:?}");
@@ -1699,8 +1691,8 @@ fn a_measure_prefix_that_settles_nothing_stops_at_max_states() {
         assert!(
             matches!(
                 record.value(),
-                TerminalValue::Incomplete(IncompleteCause::LimitReached { value, .. })
-                    if *value == u64::try_from(max_states).unwrap()
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.bound == Some(u64::try_from(max_states).unwrap())
             ),
             "{source}: {:?}",
             record.value()
@@ -1805,8 +1797,7 @@ fn tight_zero(proof: Value) -> Result<Value, Stop> {
         let part = |name: &str| row["value"][name].as_str().unwrap().parse::<i64>().unwrap();
         let numerator = part("numerator");
         let denominator = part("denominator");
-        let shifted =
-            super::fixture_rational(numerator * 30 + 17 * denominator, denominator * 30)?;
+        let shifted = super::fixture_rational(numerator * 30 + 17 * denominator, denominator * 30)?;
         shifted_values.push(json!({
             "numerator": super::fixture_integer_text(shifted.numerator())?,
             "denominator": super::fixture_integer_text(shifted.denominator())?

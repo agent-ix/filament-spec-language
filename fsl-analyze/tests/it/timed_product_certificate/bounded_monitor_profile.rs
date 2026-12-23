@@ -1695,11 +1695,9 @@ fn a_given_workload_nested_window_reads_its_closed_end_and_real_limits() {
         let terminal = stopped.terminal().expect("the configured stop is terminal");
         assert!(matches!(
             terminal.value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxStates,
-                value: 1,
-                required: None,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                    && stop.bound == Some(1)
         ));
         assert!(terminal.exact_certificate_document().is_none());
         assert!(stopped.probabilistic_counterexample.is_none());

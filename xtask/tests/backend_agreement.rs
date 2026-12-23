@@ -233,7 +233,11 @@ mod backend_agreement {
                 context.bounds(),
                 context.builder(),
             )
-            .map_err(|stop| Error::QualificationStopped(Box::new(stop)))?;
+            .map_err(|stop| {
+                Error::QualificationRefusal(format!(
+                    "parameter key serialization stopped outside a canonical stop: {stop:?}"
+                ))
+            })?;
             let record = json!({
                 "request_index":item.claim.item.request_index.get(),
                 "category":if result == "proved" {"success"} else if result == "refuted" {"violation"} else {"inconclusive"},

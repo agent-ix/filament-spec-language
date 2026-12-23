@@ -2361,19 +2361,33 @@ struct ClaimReads<'e, 'r, 'a> {
     source_observation: Option<&'r fsl_semantics::model::observation::DocumentRef>,
 }
 
+/// The run's error for a failed expansion.
+fn expansion_failure(failure: fsl_eval::simulation::ExpansionFailure) -> AnalyzeDocumentError {
+    match failure {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            super::stopped_record(Box::new(record))
+        }
+        fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+            AnalyzeDocumentError::NativeConstruction(Box::new(
+                fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                    requested: requested_bytes,
+                    location: None,
+                },
+            ))
+        }
+        fsl_eval::simulation::ExpansionFailure::Fault(_) => AnalyzeDocumentError::Fault,
+    }
+}
+
 impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
     /// The run's stop for a kernel `stop` under this route.
     fn stopped(&self, stop: filament_exact::Stop) -> PackageRunError {
         super::stopped(self.exec, stop).into()
     }
 
-    /// The run's stop for a shared resolver's stopped selection: its kernel
-    /// stop, else the route's own stop.
-    fn expansion_stopped(&self, stop: fsl_eval::simulation::ExpansionStop) -> PackageRunError {
-        match stop.kernel {
-            Some(kernel) => self.stopped(*kernel),
-            None => self.refused(),
-        }
+    /// The run's stop for a shared resolver's stopped selection.
+    fn expansion_stopped(&self, stop: fsl_eval::simulation::ExpansionFailure) -> PackageRunError {
+        expansion_failure(stop).into()
     }
 
     /// The error for a read whose refusal carries no stop of its own: the
@@ -2772,6 +2786,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         )
         .map_err(|refusal| match refusal {
             ClauseItemRefusal::Stopped(stop) => self.stopped(stop),
+            ClauseItemRefusal::Native(failure) => self.expansion_stopped(failure),
             ClauseItemRefusal::Use(refusal) => {
                 PackageRunError::from(AnalyzeDocumentError::ReferenceOutput(Box::new(
                     fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal)),
@@ -5204,6 +5219,9 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
         PendingPackageForm::SourceModel(fault) if fault.operation_effect_cause().is_some() => {
             PackageRunError::SourceOperationEffect(fault)
         }
+        PendingPackageForm::Stopped(_)
+        | PendingPackageForm::Allocation { .. }
+        | PendingPackageForm::Fault(_) => PackageRunError::Input(refusal),
         refusal @ (PendingPackageForm::InvalidBinding
         | PendingPackageForm::World(_)
         | PendingPackageForm::ImportedUse(_)
@@ -5612,7 +5630,7 @@ fn append_protocol_defaults(
         ) {
             Ok(input) => input,
             Err(error) => match error.into_stop() {
-                Ok(stop) => return Err(stop),
+                Ok(record) => return Err(super::stopped_record(Box::new(record))),
                 Err(_) => return Ok(None),
             },
         };
@@ -5626,16 +5644,11 @@ fn append_protocol_defaults(
             &protocol,
             exec,
         )
+        .map_err(expansion_failure)
     };
-    let candidate = has_race_candidate()
-        .map_err(|stop| super::stopped(exec, stop))?
-        .transpose()
-        .map_err(|(stop, bound)| {
-            AnalyzeDocumentError::from(super::super::AnalyzeRefusal::ProtocolSelection {
-                stop,
-                bound,
-            })
-        })?;
+    let candidate = has_race_candidate()?.transpose().map_err(|(stop, bound)| {
+        AnalyzeDocumentError::from(super::super::AnalyzeRefusal::ProtocolSelection { stop, bound })
+    })?;
     if candidate == Some(true) {
         items.push(derived(
             protocol.to_owned(),

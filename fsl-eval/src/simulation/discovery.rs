@@ -31,14 +31,14 @@ use filament_exact::{length_amount, Stop, StorageBudget, StorageLease};
 use filament_semantic_value::identity_limits::IdentityLimits;
 
 use crate::context::EvalContext;
-use crate::simulation::explore::{TransitionSystem, CANCELLED_STOP};
+use crate::simulation::explore::{cancelled_stop, TransitionSystem};
 use crate::simulation::key::{canonical_bytes, StateKey, StateKeyMap};
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
 use crate::simulation::trace::Trace;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::TypeEnvironment;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The bounds of one enumeration (FSpec FR-181), each a positive count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -360,7 +360,7 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
                 successors
             }
             Expanded::Stopped(stop) => {
-                if stop.allocation_requested.is_some() {
+                if stop.allocation_requested().is_some() {
                     return Err(NotSimulated::native_construction(stop));
                 }
                 // FR-634 "Stopped expansion": the state's invariants are
@@ -373,13 +373,13 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
                         }
                         stop
                     }
-                    Err(later) if later.allocation_requested.is_some() => {
+                    Err(later) if later.allocation_requested().is_some() => {
                         return Err(NotSimulated::native_construction(later));
                     }
                     Err(later) => later,
                 };
                 frontier.push(position);
-                end = Some(EnumerationEnd::Stopped(stop.cause, stop.limit));
+                end = Some(EnumerationEnd::Stopped(stop.catalog_code(), stop.limit()));
                 break;
             }
         };
@@ -444,7 +444,7 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
             // can stop in turn; that stop ends the walk, and the states not
             // yet evaluated keep no findings.
             let named = if poll() {
-                Some(system.stopped_findings(state, CANCELLED_STOP, ctx))
+                Some(system.stopped_findings(state, cancelled_stop(), ctx))
             } else {
                 match system.state_findings(state, ctx) {
                     None => None,
@@ -455,11 +455,11 @@ pub fn enumerate_request<S: TransitionSystem, R: Root>(
             let findings = match named {
                 None => continue,
                 Some(Ok(findings)) => findings,
-                Some(Err(stop)) if stop.allocation_requested.is_some() => {
+                Some(Err(stop)) if stop.allocation_requested().is_some() => {
                     return Err(NotSimulated::native_construction(stop));
                 }
                 Some(Err(stop)) => {
-                    end = Some(EnumerationEnd::Stopped(stop.cause, stop.limit));
+                    end = Some(EnumerationEnd::Stopped(stop.catalog_code(), stop.limit()));
                     break;
                 }
             };
@@ -531,7 +531,7 @@ pub fn sampled_coverage<S: TransitionSystem, F>(
             let current = state.as_ref().unwrap_or(&start.state);
             let successors = match expand(system, current, identity, ctx)? {
                 Expanded::Successors { successors, .. } => successors,
-                Expanded::Stopped(stop) if stop.allocation_requested.is_some() => {
+                Expanded::Stopped(stop) if stop.allocation_requested().is_some() => {
                     return Err(NotSimulated::native_construction(stop));
                 }
                 Expanded::Stopped(_) => break,

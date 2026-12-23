@@ -30,7 +30,7 @@ use super::declaration::{
     DerivedSlot, EnvSupplies, EnvironmentMember, ItemRole, PlannerDeclaration, SlotBacking,
     SlotRole,
 };
-use super::entry::{read_result_entry, LimitFacts, ProviderParty, ResultEntry, ResultEntryRefusal};
+use super::entry::{read_result_entry, ProviderParty, ResultEntry, ResultEntryRefusal};
 use super::item::{read_premise_item, PremiseItem};
 use super::json::{
     array, check_members, count, object, parse_strict, require, string, Cause, Fault, Parsed,
@@ -84,8 +84,6 @@ pub struct PremiseResult {
     pub(crate) assumptions_used: Vec<u64>,
     /// The entry's FR-272 diagnostic, kept as written.
     pub(crate) diagnostic: Option<Value>,
-    /// The limit an `incomplete` entry's `limit-reached` cause names.
-    pub(crate) limit_reached: Option<LimitFacts>,
     /// Exact request/result pair when read from a settlement request.
     pub(crate) wire: Option<Value>,
 }
@@ -133,7 +131,6 @@ impl PremiseResult {
             model_claim_assumptions: BTreeSet::new(),
             assumptions_used: Vec::new(),
             diagnostic: None,
-            limit_reached: None,
             wire: None,
         }
     }
@@ -149,7 +146,6 @@ impl PremiseResult {
             model_claim_assumptions: BTreeSet::new(),
             assumptions_used: Vec::new(),
             diagnostic: entry.diagnostic,
-            limit_reached: entry.limit_reached,
             record: PremiseRecord::Supplied(entry.record),
             wire: Some(wire),
         }
@@ -719,7 +715,9 @@ fn unbound_structural_value(
     let (bounds, storage, identity) = super::accounting::default_wire_context();
     graph
         .structural_value_with_identity_bounds(value, identity, bounds, storage)
-        .map_err(|error| AccountingContext::bounded_graph_error(error, pointer, identity.input_bytes))
+        .map_err(|error| {
+            AccountingContext::bounded_graph_error(error, pointer, identity.input_bytes)
+        })
 }
 
 #[implements("FSpec-FR-492-AC-17", "FSpec-FR-492-AC-18")]
@@ -1424,7 +1422,11 @@ fn admit_limits(top: &Map<String, Value>) -> Result<Option<u64>, Fault> {
         return Ok(None);
     };
     let members = object(limits, "/limits")?;
-    count(require(members, "max_steps", "/limits")?, "/limits/max_steps").map(Some)
+    count(
+        require(members, "max_steps", "/limits")?,
+        "/limits/max_steps",
+    )
+    .map(Some)
 }
 
 #[implements("FSpec-FR-492-AC-2")]
@@ -1740,10 +1742,16 @@ fn source_sccs(
             (bounds, storage)
         }
     };
-    let components = strongly_connected_components_bounded(&successors, bounds, storage)
-        .map_err(|failure| match failure {
-            BoundedCompositionGraphRefusal::Stopped(stop) => RequestRefusal::stopped(stop, None),
-            BoundedCompositionGraphRefusal::Graph(_) => Fault::invalid("/item/node".to_owned()).into(),
+    let components =
+        strongly_connected_components_bounded(&successors, bounds, storage).map_err(|failure| {
+            match failure {
+                BoundedCompositionGraphRefusal::Stopped(stop) => {
+                    RequestRefusal::stopped(stop, None)
+                }
+                BoundedCompositionGraphRefusal::Graph(_) => {
+                    Fault::invalid("/item/node".to_owned()).into()
+                }
+            }
         })?;
     let mut groups = components
         .into_iter()
@@ -2221,22 +2229,25 @@ pub fn dependency_graphs(
             refusal: Box::new(refusal),
         })?;
         let graph = read_context_dependency_graph(
-            emission.package().bytes(), bounds, storage, identity_limits,
+            emission.package().bytes(),
+            bounds,
+            storage,
+            identity_limits,
         )
-            .map_err(|refusal| match refusal {
-                RequestRefusal::Cancelled(cause) => DependencyGraphsRefusal::Stopped {
-                    package: name.clone(),
-                    stop: filament_exact::Stop::Cancelled { cause },
-                },
-                RequestRefusal::Stopped { stop, .. } => DependencyGraphsRefusal::Stopped {
-                    package: name.clone(),
-                    stop,
-                },
-                other => DependencyGraphsRefusal::Unreadable {
-                    package: name.clone(),
-                    message: other.to_string(),
-                },
-            })?;
+        .map_err(|refusal| match refusal {
+            RequestRefusal::Cancelled(cause) => DependencyGraphsRefusal::Stopped {
+                package: name.clone(),
+                stop: filament_exact::Stop::Cancelled { cause },
+            },
+            RequestRefusal::Stopped { stop, .. } => DependencyGraphsRefusal::Stopped {
+                package: name.clone(),
+                stop,
+            },
+            other => DependencyGraphsRefusal::Unreadable {
+                package: name.clone(),
+                message: other.to_string(),
+            },
+        })?;
         graphs.insert(name, graph);
     }
     Ok(graphs)
@@ -2365,7 +2376,11 @@ fn resolve_held_slots(
                             storage,
                         )
                         .map_err(|error| {
-                            AccountingContext::bounded_graph_error(error, &pointer, limits.input_bytes)
+                            AccountingContext::bounded_graph_error(
+                                error,
+                                &pointer,
+                                limits.input_bytes,
+                            )
                         })?
                     }
                 };
@@ -2506,9 +2521,13 @@ mod original_context_tests {
         let bare = fixture
             .bare(native.bounds(), native.storage())
             .expect("actual admitted owner");
-        let mut admitted =
-            PlannerDeclaration::from_admitted_node(&bare, source.node(), native.bounds(), native.storage())
-                .expect("actual admitted declaration");
+        let mut admitted = PlannerDeclaration::from_admitted_node(
+            &bare,
+            source.node(),
+            native.bounds(),
+            native.storage(),
+        )
+        .expect("actual admitted declaration");
         admitted
             .bind_original_requests(
                 &originals,
@@ -2566,7 +2585,11 @@ mod original_context_tests {
                 bytes,
                 &ReadLimits::default(),
                 Budget::default(),
-                AccountingContext::new(native.bounds(), native.storage(), IdentityLimits::default()),
+                AccountingContext::new(
+                    native.bounds(),
+                    native.storage(),
+                    IdentityLimits::default(),
+                ),
             )
             .expect("source bound admission");
             let admitted_request = SettlementRequest::read_bound_admitted(
@@ -2576,7 +2599,11 @@ mod original_context_tests {
                 bytes,
                 &ReadLimits::default(),
                 Budget::default(),
-                AccountingContext::new(native.bounds(), native.storage(), IdentityLimits::default()),
+                AccountingContext::new(
+                    native.bounds(),
+                    native.storage(),
+                    IdentityLimits::default(),
+                ),
             )
             .expect("package bound admission");
             for request in [&source_request, &admitted_request] {
@@ -2627,7 +2654,11 @@ mod original_context_tests {
                 &serde_json::to_vec(value).expect("bytes"),
                 &ReadLimits::default(),
                 Budget::default(),
-                AccountingContext::new(native.bounds(), native.storage(), IdentityLimits::default()),
+                AccountingContext::new(
+                    native.bounds(),
+                    native.storage(),
+                    IdentityLimits::default(),
+                ),
             )
         };
         for (pointer, value) in [
@@ -2764,7 +2795,10 @@ mod original_context_tests {
         // A cancelled original operation stops the binding with its cause,
         // and stays stopped on a second binding.
         let cancelled = execution(100_000_000);
-        cancelled.bounds().cancel().cancel(filament_exact::CancelCause::Deadline);
+        cancelled
+            .bounds()
+            .cancel()
+            .cancel(filament_exact::CancelCause::Deadline);
         for _ in 0..2 {
             let error = declaration
                 .clone()

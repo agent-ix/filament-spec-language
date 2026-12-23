@@ -26,17 +26,17 @@ use super::document::{
 use super::helpers::object_reference;
 use super::relationships::{first_link_change, LinkFinding, RawEntry};
 use super::{
-    caller_budget_record, fault, refuse, view_of, AdmissionFailure, AdmissionRecord, DocumentRef,
-    FrameChange, FrameVerdict, FrameWitness, LinkDifference, ModelView, PopulationKey,
-    SelectedObject, SnapshotValue,
+    fault, refuse, view_of, AdmissionFailure, AdmissionRecord, DocumentRef, FrameChange,
+    FrameVerdict, FrameWitness, LinkDifference, ModelView, PopulationKey, SelectedObject,
+    SnapshotValue,
 };
 use crate::model::accounting::{
-    StepVisit, ModelNormalizationLimits, NormalizationStage, NormalizationStepLimit,
-    NormalizationSteps, NormalizationVisitFailure,
+    ModelNormalizationLimits, NormalizationStage, NormalizationSteps, NormalizationVisitFailure,
+    StepVisit,
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
 use crate::model::population::{
-    decide_frame, FrameVisit, FrameDecision, FrameObject, FrameStop as DecisionStop,
+    decide_frame, FrameDecision, FrameObject, FrameStop as DecisionStop, FrameVisit,
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::OperationEffect;
@@ -255,7 +255,7 @@ fn field_name<'a>(pre: &'a WireSide<'_>, object: &str, field: &'a DeclarationKey
 /// Why [`decide_frame`] stopped before a decision: a denied frame charge,
 /// or the kernel stop of a field comparison.
 enum FrameDenial {
-    StepVisit(NormalizationStepLimit),
+    StepVisit(fsl_foundation::stop_record::StopRecord),
     Stopped(Stop),
 }
 
@@ -277,7 +277,7 @@ enum FrameStop<'a> {
     /// [`decide_frame`]'s first finding.
     Decision(Box<Decision<'a>>),
     /// A `frame.write` or `frame.redefines-link` charge the meter denied.
-    Denied(NormalizationStepLimit),
+    Denied(fsl_foundation::stop_record::StopRecord),
     /// Step 5's first changed relationship instance.
     Link(Box<LinkFinding>),
 }
@@ -347,8 +347,8 @@ fn run<'a>(
         context.storage,
     )
     .map_err(|stop| FrameStop::Admission(Box::new(AdmissionFailure::Stopped(stop))))?;
-    let mut meter = NormalizationSteps::new(context.limits)
-        .with_cancel(context.bounds.cancel().clone());
+    let mut meter =
+        NormalizationSteps::new(context.limits).with_cancel(context.bounds.cancel().clone());
     let mut created = Vec::new();
     let mut deleted = Vec::new();
     for name in order {
@@ -468,7 +468,7 @@ pub(super) fn enforce(
             decision.population,
             &decision.pre,
         )),
-        FrameStop::Denied(incomplete) => refuse(budget_record(&incomplete)),
+        FrameStop::Denied(incomplete) => AdmissionFailure::Recorded(incomplete),
         FrameStop::Link(link) => refuse(
             super::admission_record(Code::FrameViolation, "unauthorized-change")
                 .with("population", link.source.population.as_str())
@@ -497,16 +497,15 @@ pub(super) fn enforce_contexts<'a>(
 ) -> Result<(), AdmissionFailure> {
     const RECEIVER: &str = "context";
     let side = |snapshot: &'a SnapshotDocument| -> Result<_, AdmissionFailure> {
-        let (raw, effective) =
-            read_context(
-                context.views,
-                context.types,
-                snapshot,
-                machine.clone(),
-                context.bounds,
-                context.storage,
-            )?
-            .ok_or_else(|| fault("frame-read-context-missing"))?;
+        let (raw, effective) = read_context(
+            context.views,
+            context.types,
+            snapshot,
+            machine.clone(),
+            context.bounds,
+            context.storage,
+        )?
+        .ok_or_else(|| fault("frame-read-context-missing"))?;
         let type_identity = view_of(context.views, effective.clone())
             .and_then(|view| view.declaration_key(effective.clone()))
             .cloned()
@@ -539,8 +538,8 @@ pub(super) fn enforce_contexts<'a>(
         receiver: Some(RECEIVER),
         arguments: &[],
     };
-    let mut meter = NormalizationSteps::new(context.limits)
-        .with_cancel(context.bounds.cancel().clone());
+    let mut meter =
+        NormalizationSteps::new(context.limits).with_cancel(context.bounds.cancel().clone());
     match decide_frame(
         &frame,
         &[pre_object],
@@ -567,7 +566,7 @@ pub(super) fn enforce_contexts<'a>(
     ) {
         Ok(_) => Ok(()),
         Err(DecisionStop::Denied(FrameDenial::StepVisit(incomplete))) => {
-            Err(refuse(budget_record(&incomplete)))
+            Err(AdmissionFailure::Recorded(incomplete))
         }
         Err(DecisionStop::Denied(FrameDenial::Stopped(stop))) => {
             Err(AdmissionFailure::Stopped(stop))
@@ -646,15 +645,14 @@ pub(super) fn verdict(
                     "frame-check-incomplete",
                 )))
             }
+            AdmissionFailure::Recorded(record) => return Ok(FrameVerdict::Stopped(record)),
             failure @ (AdmissionFailure::Fault(_) | AdmissionFailure::Stopped(_)) => {
                 return Err(failure)
             }
         },
         // The first denied charge ends the check with the caller's budget
         // record and no frame verdict.
-        FrameStop::Denied(incomplete) => {
-            return Ok(FrameVerdict::Refused(budget_record(&incomplete)))
-        }
+        FrameStop::Denied(incomplete) => return Ok(FrameVerdict::Stopped(incomplete)),
         FrameStop::Link(link) => {
             let LinkFinding {
                 relationship,
@@ -753,12 +751,6 @@ pub(super) fn verdict(
         population: PopulationKey::decode(population.to_owned()),
         change,
     })))
-}
-
-/// `incomplete` as the admission record of the caller-budget refusal
-/// [`enforce`] raises for it.
-fn budget_record(incomplete: &NormalizationStepLimit) -> AdmissionRecord {
-    caller_budget_record(&incomplete.denial())
 }
 
 /// A wire field value with the type its slot declares.

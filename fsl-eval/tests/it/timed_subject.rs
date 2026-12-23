@@ -3990,7 +3990,7 @@ fn a_collection_write_read_in_the_post_state_refuses_its_step() {
         panic!("the step is refused");
     };
     assert_eq!(
-        stop.cause,
+        stop.catalog_code(),
         CatalogCode::new("unsupported_construct", "collection-write-not-computed")
     );
 }
@@ -4213,7 +4213,7 @@ fn a_family_product_is_charged_against_max_candidates() {
         panic!("the product stops: {:?}", expanded(4));
     };
     assert_eq!(
-        stop.limit,
+        stop.limit(),
         Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
     );
 }
@@ -5863,7 +5863,7 @@ fn every_candidate_of_a_record_product_is_charged() {
         panic!("431 candidates stop: {stopped:?}");
     };
     assert_eq!(
-        stop.limit,
+        stop.limit(),
         Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates)
     );
 }

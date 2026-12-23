@@ -10,7 +10,8 @@ use fsl_eval::simulation::model::{
     Action, ClauseOutcome, Draw, ModelKeyError, ModelSimState, ModelSystem, ScheduledIdentity,
     SharedClauseOutcome,
 };
-use fsl_eval::simulation::{ExpansionStop, StateKeyError};
+use fsl_eval::simulation::{ExpansionFailure, StateKeyError};
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use super::types::{copy_monitors, PlanOutcome, PlanScenario, RetainedPlanSemanticIncomplete};
@@ -21,27 +22,34 @@ pub(crate) enum DistributionKeyError {
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     Limit,
     /// A kernel stop while encoding a key, carried unchanged.
-    Stopped(Stop),
-}
-
-impl From<Stop> for DistributionKeyError {
-    fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
-    }
+    Stopped(Box<StopRecord>),
+    Failure(ExpansionFailure),
 }
 
 impl From<StateKeyError> for DistributionKeyError {
     fn from(original: StateKeyError) -> Self {
         match original {
             StateKeyError::Encoding(original) => Self::Encoding(original),
-            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::Stopped(stop) => Self::Stopped(Box::new(stop)),
+            StateKeyError::NotAStop(failure) => Self::Failure(crate::state_key_failure(failure)),
+        }
+    }
+}
+
+impl From<Stop> for DistributionKeyError {
+    fn from(stop: Stop) -> Self {
+        match ExpansionFailure::from_stop(stop) {
+            ExpansionFailure::Stopped(record) => Self::Stopped(Box::new(record)),
+            failure @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+                Self::Failure(failure)
+            }
         }
     }
 }
 
 #[derive(Debug)]
 pub(crate) enum AdvanceError {
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     Invocation(PolicyStateError),
     Preparation(fsl_eval::simulation::model::PendingPackageForm),
     RetainedNativeEvaluation(SharedClauseOutcome),
@@ -55,7 +63,14 @@ pub(crate) enum AdvanceError {
 
 impl From<Stop> for AdvanceError {
     fn from(stop: Stop) -> Self {
-        Self::Invocation(PolicyStateError::Stopped(stop))
+        match ExpansionFailure::from_stop(stop) {
+            ExpansionFailure::Stopped(record) => {
+                Self::Invocation(PolicyStateError::Stopped(record))
+            }
+            failure @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+                Self::Expansion(failure)
+            }
+        }
     }
 }
 
@@ -75,7 +90,8 @@ impl From<StateKeyError> for AdvanceError {
     fn from(original: StateKeyError) -> Self {
         match original {
             StateKeyError::Encoding(original) => Self::StateKey(original),
-            StateKeyError::Stopped(stop) => stop.into(),
+            StateKeyError::Stopped(stop) => Self::Invocation(PolicyStateError::from(stop)),
+            StateKeyError::NotAStop(failure) => Self::Expansion(crate::state_key_failure(failure)),
         }
     }
 }
@@ -233,15 +249,9 @@ pub(crate) fn actions_at_with_guards(
             match grouped {
                 Ok(true) => Control::Continue,
                 Ok(false) => {
-                    failure = Some(AdvanceError::Expansion(ExpansionStop {
-                        cause: CatalogCode::new(
-                            "runtime_invariant",
-                            "established-invariant-broken",
-                        ),
-                        limit: None,
-                        allocation_requested: None,
-                        kernel: None,
-                    }));
+                    failure = Some(AdvanceError::Expansion(ExpansionFailure::Fault(
+                        CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    )));
                     Control::Stop
                 }
                 Err(error) => {
@@ -260,13 +270,12 @@ pub(crate) fn actions_at_with_guards(
                     undecided = Some(clause.to_owned());
                     None
                 }
-                ClauseOutcome::KernelStopped(stop) => Some(stop.clone().into()),
-                ClauseOutcome::Stopped(cause) => Some(AdvanceError::Expansion(ExpansionStop {
-                    cause: *cause,
-                    limit: None,
-                    allocation_requested: None,
-                    kernel: None,
-                })),
+                ClauseOutcome::KernelStopped(stop) => Some(AdvanceError::Expansion(
+                    ExpansionFailure::Stopped(stop.clone()),
+                )),
+                ClauseOutcome::Stopped(cause) => {
+                    Some(AdvanceError::Expansion(ExpansionFailure::Fault(*cause)))
+                }
                 ClauseOutcome::FamilyIncomplete(_) => {
                     Some(match RetainedPlanSemanticIncomplete::new(outcome) {
                         Ok(retained) => AdvanceError::RetainedFamilyIncomplete(retained),
@@ -299,9 +308,13 @@ pub(crate) fn actions_at_with_guards(
         fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
             AdvanceError::Invocation(original)
         }
-        fsl_eval::simulation::model::NativeCandidateError::ContractStopped(stop) => stop.into(),
+        fsl_eval::simulation::model::NativeCandidateError::ContractStopped(stop) => {
+            AdvanceError::Expansion(ExpansionFailure::Stopped(stop))
+        }
         fsl_eval::simulation::model::NativeCandidateError::Cancelled(cause) => {
-            AdvanceError::Invocation(PolicyStateError::Cancelled(cause))
+            AdvanceError::Invocation(PolicyStateError::Stopped(
+                fsl_foundation::stop_record::StopRecord::interruption(cause),
+            ))
         }
         fsl_eval::simulation::model::NativeCandidateError::Preparation(original) => {
             AdvanceError::Preparation(original)

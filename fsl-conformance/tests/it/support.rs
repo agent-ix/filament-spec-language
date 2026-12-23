@@ -196,9 +196,7 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
                 assert_same_item(left, right, &wire, label);
             }
         }
-        (Report::Item(left), Report::Item(right)) => {
-            assert_same_item(left, right, &wire, label)
-        }
+        (Report::Item(left), Report::Item(right)) => assert_same_item(left, right, &wire, label),
         _ => panic!("{label}: document/item variants differ"),
     }
     assert_eq!(left.exit_code(), right.exit_code(), "{label}");
@@ -212,7 +210,9 @@ pub fn assert_same_outcome(left: &CaseOutcome, right: &CaseOutcome, label: &str)
     );
     assert_eq!(left.records().len(), right.records().len(), "{label}");
     for (left, right) in left.records().iter().zip(right.records()) {
-        wire.bounds.poll().expect("fixture terminal comparison runs");
+        wire.bounds
+            .poll()
+            .expect("fixture terminal comparison runs");
         assert_eq!(left.request_index(), right.request_index(), "{label}");
         assert_eq!(left.backend(), right.backend(), "{label}");
         assert_eq!(left.diagnostic(), right.diagnostic(), "{label}");
@@ -559,7 +559,7 @@ pub fn assert_same_item(
         0,
         "{label}: all fixture witnesses are retained"
     );
-    assert_eq!(left.reached_limit(), right.reached_limit(), "{label}");
+    assert_eq!(left.stop(), right.stop(), "{label}");
     assert_eq!(
         left.has_counterexample(),
         right.has_counterexample(),
@@ -593,7 +593,10 @@ pub fn assert_same_item(
 }
 
 fn assert_same_number(operands: OrderedOperands<'_>, wire: &WireLimits<'_>, label: &str) {
-    for operator in [OrderingOperator::LessOrEqual, OrderingOperator::GreaterOrEqual] {
+    for operator in [
+        OrderingOperator::LessOrEqual,
+        OrderingOperator::GreaterOrEqual,
+    ] {
         assert!(
             fsl_eval::value::stop::into_stop(order_numbers(
                 operator,
@@ -613,7 +616,11 @@ fn assert_rational(
     wire: &WireLimits<'_>,
     label: &str,
 ) {
-    assert_same_number(OrderedOperands::Rationals(left.value(), right.value()), wire, label);
+    assert_same_number(
+        OrderedOperands::Rationals(left.value(), right.value()),
+        wire,
+        label,
+    );
 }
 
 fn assert_basis(
@@ -663,18 +670,8 @@ fn assert_value(
     }
     if let (Some(left), Some(right)) = (left.incomplete_cause(), right.incomplete_cause()) {
         match (left, right) {
-            (IncompleteCause::TimedOut, IncompleteCause::TimedOut) | (IncompleteCause::ResourceExhausted, IncompleteCause::ResourceExhausted) => {},
-            (IncompleteCause::Cancelled { source: left }, IncompleteCause::Cancelled { source: right }) => assert_eq!(left, right, "{label}"),
+            (IncompleteCause::ResourceExhausted, IncompleteCause::ResourceExhausted) => {},
             (IncompleteCause::Stopped { stop: left }, IncompleteCause::Stopped { stop: right }) => assert_eq!(left, right, "{label}"),
-            (IncompleteCause::LimitReached { limit: left, value: lv, required: lr }, IncompleteCause::LimitReached { limit: right, value: rv, required: rr }) => {
-                assert_eq!(left, right, "{label}"); assert_eq!(lv, rv, "{label}");
-                match (lr, rr) {
-                    (Some(left), Some(right)) => {
-                        assert_same_number(OrderedOperands::Integers(left, right), wire, label);
-                    }
-                    _ => assert_eq!(lr.is_some(), rr.is_some(), "{label}"),
-                }
-            }
             _ => panic!("{label}: fixture incomplete cause needs explicit field assertions: {left:?}/{right:?}"),
         }
         return;

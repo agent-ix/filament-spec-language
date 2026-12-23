@@ -579,7 +579,7 @@ pub fn policy_timed_initial(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
     ctx: &EvalContext<'_>,
 ) -> Result<
-    Result<Vec<crate::simulation::model::TimedState>, crate::simulation::ExpansionStop>,
+    Result<Vec<crate::simulation::model::TimedState>, crate::simulation::ExpansionFailure>,
     PolicyStateError,
 > {
     match timed.initial_with_budget(timed.system().identity_limits(), ctx) {

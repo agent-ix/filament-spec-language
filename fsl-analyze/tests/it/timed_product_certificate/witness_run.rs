@@ -116,9 +116,8 @@ pub(super) fn copy_witness(
     system: &ModelSystem<'_>,
     witness: &ProbabilisticCounterexample,
 ) -> ProbabilisticCounterexample {
-    let copy_reference = |reference: &filament_exact::ObjectReference| {
-        super::copy_object_reference(reference)
-    };
+    let copy_reference =
+        |reference: &filament_exact::ObjectReference| super::copy_object_reference(reference);
     ProbabilisticCounterexample {
         item: witness.item.clone(),
         binding: witness.binding.as_ref().map(copy_reference),
@@ -800,7 +799,8 @@ fn the_search_of_a_tie_is_cancellable() {
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Incomplete(IncompleteCause::Cancelled { source })) if *source == cause
+            Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{record:#?}"
     );

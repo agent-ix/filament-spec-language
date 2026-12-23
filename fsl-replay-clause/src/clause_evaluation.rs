@@ -437,10 +437,18 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
             failure: AdmissionFailure::Stopped(stop),
             ..
         } => ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Stopped {
-            code: match stop {
-                filament_exact::Stop::Cancelled { .. } => Code::Cancelled.as_str(),
-                _ => Code::ResourceExhausted.as_str(),
-            },
+            code: fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop)
+                .0
+                .as_str(),
+        })),
+        ClauseDisposition::Admit(AdmissionFailure::Recorded(record))
+        | ClauseDisposition::SnapshotAdmission {
+            failure: AdmissionFailure::Recorded(record),
+            ..
+        } => ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Stopped {
+            code: fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record)
+                .0
+                .as_str(),
         })),
         // A refusal of the evaluation's own inputs (a dangling reference, a
         // value of the wrong kind, a supplied-value or storage stop): its
@@ -519,7 +527,10 @@ mod tests {
                 packages: {
                     let fixture = fsl_replay_base::test_support::FixtureContext::new();
                     fsl_model_intake::package_input(
-                        [include_bytes!("../../examples/config-version/model.semantic-ir.json").as_slice()],
+                        [
+                            include_bytes!("../../examples/config-version/model.semantic-ir.json")
+                                .as_slice(),
+                        ],
                         fixture.bounds(),
                         fixture.storage(),
                     )

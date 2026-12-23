@@ -88,11 +88,7 @@ fn stopped(error: &ReferenceCodecError, cause: StopCause) -> bool {
     matches!(
         error,
         ReferenceCodecError::Key { source: ModelKeyError::Stopped(record), .. }
-            if matches!((record, cause),
-                (filament_exact::Stop::Cancelled { cause: CancelCause::Requested }, StopCause::Cancelled)
-                | (filament_exact::Stop::Cancelled { cause: CancelCause::Deadline }, StopCause::Deadline)
-                | (filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }), StopCause::StorageLimit)
-            )
+            if record.cause == cause
     )
 }
 

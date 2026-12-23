@@ -113,16 +113,12 @@ fn source_transition_stops_under_bounds(
     let refused = scope.restore_task_transition(transition).unwrap_err();
     assert!(
         matches!(
-            refused,
+            &refused,
             ReferenceCodecError::Key {
-                source: ModelKeyError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                    class: StorageClass::Builder,
-                    bound: 1,
-                    ..
-                })),
+                source: ModelKeyError::Stopped(record),
                 ..
-            }
-        ),
+            } if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+            && record.bound == Some(1)),
         "{refused:?}"
     );
 
@@ -137,14 +133,11 @@ fn source_transition_stops_under_bounds(
     let refused = scope.restore_task_transition(transition).unwrap_err();
     assert!(
         matches!(
-            refused,
+            &refused,
             ReferenceCodecError::Key {
-                source: ModelKeyError::Stopped(Stop::Cancelled {
-                    cause: CancelCause::Requested
-                }),
+                source: ModelKeyError::Stopped(record),
                 ..
-            }
-        ),
+            } if record.cause == fsl_foundation::stop_record::StopCause::Cancelled),
         "{refused:?}"
     );
 }

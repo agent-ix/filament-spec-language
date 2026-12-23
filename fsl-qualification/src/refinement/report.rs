@@ -5,10 +5,9 @@
 //! gate's exit code is chosen.
 
 use fsl_foundation::source::provenance::RawSourceRef;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::{Setting, SettingLimits};
-use fsl_replay::spine::{
-    Classification, ClauseRunStage, ReachedLimit, RefinementClass, RefusalCause,
-};
+use fsl_replay::spine::{Classification, ClauseRunStage, RefinementClass, RefusalCause};
 use fsl_replay::ModelNormalizationLimits;
 use fsl_semantics::model::key::PopulationKey;
 use ix_trace_rs::implements;
@@ -173,8 +172,8 @@ impl LimitMember {
     /// The member that raises `limit`: an accounting counter has no stage
     /// setting; the three observation settings belong to `observation_limits`
     /// and the model normalization settings to `model_limits`.
-    pub fn of(limit: &ReachedLimit) -> Self {
-        let Some(setting) = Setting::from_name(limit.name) else {
+    pub fn of(limit: &StopRecord) -> Self {
+        let Some(setting) = limit.setting.and_then(Setting::from_name) else {
             return Self::Accounting;
         };
         let observation = matches!(
@@ -285,14 +284,15 @@ pub const fn stage_name(stage: ClauseRunStage) -> &'static str {
 /// The limits one side's `incomplete` class reached.
 pub fn limit_reports(side: SideName, classification: &Classification) -> Vec<LimitReport> {
     classification
-        .limits()
+        .stops()
         .iter()
         .map(|limit| {
-            let name = limit.name.strip_prefix("value.").unwrap_or(limit.name);
+            let setting = limit.setting.unwrap_or("search-limit");
+            let name = setting.strip_prefix("value.").unwrap_or(setting);
             LimitReport {
                 side,
                 name,
-                bound: limit.bound,
+                bound: limit.bound.unwrap_or_default(),
                 member: LimitMember::of(limit),
             }
         })

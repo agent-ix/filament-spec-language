@@ -99,7 +99,10 @@ fn model_bytes(
         Ok((bytes, _)) => Ok(Some(bytes)),
         Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => Ok(None),
         Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
-            Err(meter.stop_error(stop).into())
+            Err(meter.stop_record_error(stop).into())
+        }
+        Err(fsl_eval::simulation::StateKeyError::NotAStop(failure)) => {
+            Err(crate::state_key_failure(failure).into())
         }
     }
 }

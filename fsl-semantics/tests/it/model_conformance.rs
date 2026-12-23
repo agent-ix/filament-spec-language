@@ -202,100 +202,10 @@ fn fixture_h_base() -> Vec<DomainPackageRecord> {
     ]
 }
 
-#[trace("FR-151-AC-4", "FSpec-FR-151-AC-11", "FSpec-TC-196")]
-#[test]
-fn operation_axes_and_effects_count_actual_visits() {
-    use fsl_semantics::model::accounting::NormalizationLimitKind;
-
-    for (row, expected_work, expected_failures) in
-        [(2, 10, 0), (3, 9, 5), (4, 8, 1), (9, 10, 0)]
-    {
-        let mut records = fixture_h_base();
-        if row == 9 {
-            records.push(field_member_redefining(
-                "model.B.w",
-                "model.B",
-                "model.A",
-                mult(0, Some(1)),
-                Some("model.A.x"),
-                vec![],
-            ));
-        }
-        records.push(operation_redefining(
-            "model.B.op",
-            "model.B",
-            if row == 4 {
-                vec![]
-            } else {
-                vec![(
-                    "model.B.op.p1",
-                    if row == 3 { "model.B" } else { "model.A" },
-                    if row == 3 {
-                        mult(1, Some(1))
-                    } else {
-                        mult(0, Some(2))
-                    },
-                )]
-            },
-            Some((
-                if row == 3 { "model.A" } else { "model.B" },
-                if row == 3 {
-                    mult(0, Some(1))
-                } else {
-                    mult(1, Some(1))
-                },
-            )),
-            if row == 3 {
-                vec!["model.B.y"]
-            } else if row == 9 {
-                vec!["model.B.w"]
-            } else {
-                vec![]
-            },
-            if [2, 4].contains(&row) {
-                vec!["model.B"]
-            } else {
-                vec![]
-            },
-            vec![],
-            Some("model.A.op"),
-        ));
-        let package = DomainPackage::new(DomainPackageRef::fixture("bundle.h"), records);
-        let view = match crate::kernel::normalize(&package, ModelNormalizationLimits::UNLIMITED) {
-            NormalizeOutcome::Completed(view) => view,
-            other => panic!("structural normalization must admit R{row}: {other:?}"),
-        };
-        let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
-        let result = check_operation_redefinition(
-            view.model_index(),
-            &DeclarationKey::fixture("model.B.op"),
-            &DeclarationKey::fixture("model.A.op"),
-            &mut meter,
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        );
-        let failures = match result {
-            ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible) => 0,
-            ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures)) => {
-                failures.len()
-            }
-            other => panic!("all charges must complete: {other:?}"),
-        };
-        assert_eq!(failures, expected_failures, "R{row} independent failures");
-        assert_eq!(
-            meter.consumed(NormalizationLimitKind::Steps),
-            expected_work,
-            "R{row} discrete visit count"
-        );
-    }
-}
-
 #[trace("FR-082-AC-3", "FSpec-TC-196")]
 #[test]
 fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record() {
-    use fsl_semantics::model::accounting::{
-        NormalizationStepLimit, NormalizationLimitKind,
-    };
+    use filament_exact::{Needed, StopCause, StopUnit};
 
     for branching in [false, true] {
         let mut records = vec![
@@ -339,13 +249,15 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
             if limit == edges {
                 assert!(matches!(normalized, NormalizeOutcome::Completed(_)));
             } else {
+                let NormalizeOutcome::Incomplete(stop) = normalized else {
+                    panic!("expected a named ancestor search stop: {normalized:?}");
+                };
+                assert_eq!(stop.cause, StopCause::SearchLimit);
+                assert_eq!(stop.setting, Some("model.ancestor_steps"));
+                assert_eq!(stop.bound, Some(limit));
                 assert_eq!(
-                    normalized,
-                    NormalizeOutcome::Incomplete(NormalizationStepLimit {
-                        limit_kind: NormalizationLimitKind::AncestorSteps,
-                        limit,
-                        actual: u128::from(limit) + 1,
-                    })
+                    stop.needed.map(|needed| (needed.amount, needed.unit)),
+                    Some((Needed::Exact(limit + 1), StopUnit::Edges))
                 );
             }
             let mut meter = NormalizationSteps::new(ModelNormalizationLimits {
@@ -365,86 +277,19 @@ fn ancestor_availability_is_per_walk_and_preserves_the_exact_denied_edge_record(
                     result,
                     ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
                 );
-                assert_eq!(
-                    meter.consumed(NormalizationLimitKind::Steps),
-                    2 + edges,
-                    "one type axis, each visited edge, then multiplicity"
-                );
             } else {
+                let ConformanceCheckOutcome::Incomplete(stop) = result else {
+                    panic!("expected a named ancestor search stop: {result:?}");
+                };
+                assert_eq!(stop.cause, StopCause::SearchLimit);
+                assert_eq!(stop.setting, Some("model.ancestor_steps"));
+                assert_eq!(stop.bound, Some(limit));
                 assert_eq!(
-                    result,
-                    ConformanceCheckOutcome::Incomplete(NormalizationStepLimit {
-                        limit_kind: NormalizationLimitKind::AncestorSteps,
-                        limit,
-                        actual: u128::from(limit) + 1,
-                    })
-                );
-                assert_eq!(
-                    meter.consumed(NormalizationLimitKind::Steps),
-                    1 + limit,
-                    "admitted owning axis is retained before the denied edge"
+                    stop.needed.map(|needed| (needed.amount, needed.unit)),
+                    Some((Needed::Exact(limit + 1), StopUnit::Edges))
                 );
             }
         }
-    }
-}
-
-#[trace("FR-082-AC-3", "FSpec-TC-196")]
-#[test]
-fn an_unavailable_owning_axis_wins_before_an_unavailable_ancestor_edge() {
-    use fsl_semantics::model::accounting::{
-        NormalizationStepLimit, NormalizationLimitKind,
-    };
-    let package = DomainPackage::new(
-        DomainPackageRef::fixture("test/ancestor-precedence"),
-        vec![
-            object_type("model.A", vec![]),
-            object_type("model.B", vec!["model.A"]),
-            field_member("model.A.n", "model.A", "model.A", mult(0, Some(1))),
-            field_member_redefining(
-                "model.B.n",
-                "model.B",
-                "model.B",
-                mult(0, Some(1)),
-                Some("model.A.n"),
-                vec![],
-            ),
-        ],
-    );
-    let index = ModelIndex::build(package);
-    for steps in [0, 2] {
-        let mut meter = NormalizationSteps::new(ModelNormalizationLimits {
-            ancestor_steps: 0,
-            steps,
-            ..ModelNormalizationLimits::UNLIMITED
-        });
-        let result = check_field_redefinition(
-            &index,
-            &DeclarationKey::fixture("model.B.n"),
-            &DeclarationKey::fixture("model.A.n"),
-            &mut meter,
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        );
-        let expected = if steps == 0 {
-            NormalizationStepLimit {
-                limit_kind: NormalizationLimitKind::Steps,
-                limit: 0,
-                actual: 1,
-            }
-        } else {
-            NormalizationStepLimit {
-                limit_kind: NormalizationLimitKind::AncestorSteps,
-                limit: 0,
-                actual: 1,
-            }
-        };
-        assert_eq!(result, ConformanceCheckOutcome::Incomplete(expected));
-        let expected_steps = if steps == 0 { 0 } else { 1 };
-        assert_eq!(
-            meter.consumed(NormalizationLimitKind::Steps),
-            expected_steps
-        );
     }
 }
 
@@ -816,66 +661,6 @@ fn r03_an_incompatible_operation_redefinition_reports_every_failing_axis() {
         }
         other => panic!("expected Refused, got {other:?}"),
     }
-}
-
-/// TC-196 R02, R03 and R04: every applicable conformance axis is charged,
-/// and the visit total includes actual effect lineage checks. A compatible
-/// or fully failing operation redefinition charges eight base axes; an arity
-/// mismatch skips the two parameter axes and charges six. Effect checks add
-/// only the visits they actually perform.
-///
-/// Mutation used (derived by reading, not executed): checking the parameter
-/// axes after an arity mismatch, or skipping an axis charge on failure, moves
-/// the R04 or R03 count off six or eight.
-#[trace("FSpec-TC-196", "FSpec-FR-151-AC-4")]
-#[test]
-fn r02_r03_r04_count_axis_and_effect_visits() {
-    let axes_charged = |redefinition: DomainPackageRecord| {
-        let domain_package = bundle_h(vec![redefinition]);
-        let mut meter = NormalizationSteps::new(ModelNormalizationLimits::UNLIMITED);
-        let _ = check_operation_redefinition(
-            &ModelIndex::build(domain_package),
-            &DeclarationKey::fixture("model.B.op"),
-            &DeclarationKey::fixture("model.A.op"),
-            &mut meter,
-            &crate::kernel::bounds(),
-            &crate::kernel::storage(),
-        );
-        meter.consumed(fsl_semantics::model::accounting::NormalizationLimitKind::Steps)
-    };
-    let r02 = operation_redefining(
-        "model.B.op",
-        "model.B",
-        vec![("model.B.op.p1", "model.A", mult(0, Some(2)))],
-        Some(("model.B", mult(1, Some(1)))),
-        vec![],
-        vec!["model.B"],
-        vec![],
-        Some("model.A.op"),
-    );
-    let r03 = operation_redefining(
-        "model.B.op",
-        "model.B",
-        vec![("model.B.op.p1", "model.B", mult(1, Some(1)))],
-        Some(("model.A", mult(0, Some(1)))),
-        vec!["model.B.y"],
-        vec![],
-        vec![],
-        Some("model.A.op"),
-    );
-    let r04 = operation_redefining(
-        "model.B.op",
-        "model.B",
-        vec![],
-        Some(("model.B", mult(1, Some(1)))),
-        vec![],
-        vec!["model.B"],
-        vec![],
-        Some("model.A.op"),
-    );
-    assert_eq!(axes_charged(r02), 10, "R02");
-    assert_eq!(axes_charged(r03), 9, "R03");
-    assert_eq!(axes_charged(r04), 8, "R04");
 }
 
 #[trace("TC-239", "FR-082-AC-5")]
@@ -1846,13 +1631,15 @@ fn an_ancestor_chain_at_the_configured_bound_is_admitted_and_one_longer_refuses(
 
     match check_chain(BOUND + 1, limits) {
         ConformanceCheckOutcome::Incomplete(incomplete) => {
+            assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+            assert_eq!(incomplete.setting, Some("model.ancestor_steps"));
+            assert_eq!(incomplete.bound, Some(BOUND));
             assert_eq!(
-                incomplete,
-                fsl_semantics::model::accounting::NormalizationStepLimit {
-                    limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::AncestorSteps,
-                    limit: BOUND,
-                    actual: u128::from(BOUND) + 1,
-                }
+                incomplete.needed.map(|needed| (needed.amount, needed.unit)),
+                Some((
+                    filament_exact::Needed::Exact(BOUND + 1),
+                    filament_exact::StopUnit::Edges
+                ))
             );
         }
         other => panic!("expected Incomplete(AncestorSteps), got {other:?}"),
@@ -1878,75 +1665,16 @@ fn c08_a_zero_ancestor_steps_limit_denies_the_first_followed_edge() {
     let ConformanceCheckOutcome::Incomplete(incomplete) = check_chain(3, limits) else {
         panic!("a nonempty walk at ancestor_steps 0 must be denied at its first edge");
     };
+    assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+    assert_eq!(incomplete.setting, Some("model.ancestor_steps"));
+    assert_eq!(incomplete.bound, Some(0));
     assert_eq!(
-        incomplete,
-        fsl_semantics::model::accounting::NormalizationStepLimit {
-            limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::AncestorSteps,
-            limit: 0,
-            actual: 1,
-        }
+        incomplete.needed.map(|needed| (needed.amount, needed.unit)),
+        Some((
+            filament_exact::Needed::Exact(1),
+            filament_exact::StopUnit::Edges
+        ))
     );
-    let cause = fsl_semantics::check::CheckCause::ModelIncomplete(incomplete);
-    assert_eq!(
-        (cause.code(), cause.cause()),
-        (
-            incomplete.denial().code(),
-            Some(incomplete.denial().catalog_code().cause()),
-        )
-    );
-}
-
-/// TC-196 C09: when the owning axis work charge and the first ancestor edge
-/// are both unavailable, the ordered work-unit denial wins. The result is
-/// `incomplete(steps, 0, 0, <axis price>, conformance.axis)`, not the edge denial,
-/// and no edge is followed. The denied amount is the axis's priced work.
-///
-/// Mutation used (derived by reading, not executed): walking the supertypes
-/// before charging the axis turns this outcome into the `ancestor_steps`
-/// refusal and fails the `Incomplete` match.
-#[trace("FSpec-TC-196", "FSpec-FR-150-AC-11")]
-#[test]
-fn c09_an_unavailable_axis_work_charge_wins_before_a_simultaneous_edge_denial() {
-    let limits = ModelNormalizationLimits {
-        steps: 0,
-        ancestor_steps: 0,
-        ..ModelNormalizationLimits::UNLIMITED
-    };
-    match check_chain(3, limits) {
-        ConformanceCheckOutcome::Incomplete(incomplete) => {
-            assert_eq!(
-                incomplete.limit_kind,
-                fsl_semantics::model::accounting::NormalizationLimitKind::Steps
-            );
-            assert_eq!(incomplete.limit, 0);
-            assert_eq!(incomplete.actual, 1);
-        }
-        other => panic!("expected Incomplete(steps) at conformance.axis, got {other:?}"),
-    }
-}
-
-/// FR-255-AC-1: model conformance counts the axis and each ancestry edge as
-/// it is visited. With one visit left after the type axis, the second edge is
-/// the denied visit; the whole ancestry is not precharged from its size.
-#[trace("FR-255-AC-1", "FR-082-AC-3")]
-#[test]
-fn conformance_step_bound_counts_visited_ancestry_edges() {
-    let limits = ModelNormalizationLimits {
-        steps: 2,
-        ancestor_steps: 3,
-        ..ModelNormalizationLimits::UNLIMITED
-    };
-    match check_chain(3, limits) {
-        ConformanceCheckOutcome::Incomplete(incomplete) => {
-            assert_eq!(
-                incomplete.limit_kind,
-                fsl_semantics::model::accounting::NormalizationLimitKind::Steps
-            );
-            assert_eq!(incomplete.limit, 2);
-            assert_eq!(incomplete.actual, 3);
-        }
-        other => panic!("expected the second ancestry edge to exceed model.steps: {other:?}"),
-    }
 }
 
 /// End to end: a model with more than 128 ancestors on one
@@ -1987,21 +1715,15 @@ fn normalization_admits_an_ancestor_path_at_the_bound_and_refuses_one_longer() {
     ));
     match crate::kernel::normalize(&ancestor_chain_package(BOUND + 1), limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            let cause = fsl_semantics::check::CheckCause::ModelIncomplete(incomplete);
+            assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+            assert_eq!(incomplete.setting, Some("model.ancestor_steps"));
+            assert_eq!(incomplete.bound, Some(BOUND));
             assert_eq!(
-                (cause.code(), cause.cause()),
-                (
-                    incomplete.denial().code(),
-                    Some(incomplete.denial().catalog_code().cause()),
-                )
-            );
-            assert_eq!(
-                incomplete,
-                fsl_semantics::model::accounting::NormalizationStepLimit {
-                    limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::AncestorSteps,
-                    limit: BOUND,
-                    actual: u128::from(BOUND) + 1,
-                }
+                incomplete.needed.map(|needed| (needed.amount, needed.unit)),
+                Some((
+                    filament_exact::Needed::Exact(BOUND + 1),
+                    filament_exact::StopUnit::Edges
+                ))
             );
         }
         other => panic!("expected Refused(AncestorSteps), got {other:?}"),

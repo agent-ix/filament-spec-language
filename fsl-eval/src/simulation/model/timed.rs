@@ -91,7 +91,7 @@ use super::state_predicate::PredicateReading;
 use super::walk::stop;
 use super::BROKEN;
 use super::{ModelSimState, ModelSystem};
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::reduction::Permutation;
 use crate::temporal::Numbers;
 use crate::temporal::UndefinedCause;
@@ -173,7 +173,7 @@ impl ClockPlace {
         &self,
         state: &'s ModelState,
         policy: Option<&dyn KeyPolicy>,
-    ) -> Result<Option<&'s fsl_semantics::model::state::StateObject>, ExpansionStop> {
+    ) -> Result<Option<&'s fsl_semantics::model::state::StateObject>, ExpansionFailure> {
         let key = self.object.object().as_str();
         for population in self.populations.iter() {
             visit(policy)?;
@@ -717,7 +717,7 @@ pub enum TimedSite {
 #[derive(Clone, Debug)]
 pub enum TimedStop {
     /// The model state could not be expanded or observed.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// A native timed predicate stopped on a kernel value, storage or
     /// cancellation stop, kept as observed.
     PredicateStopped(filament_exact::Stop),
@@ -816,15 +816,21 @@ impl TimedStop {
     }
 }
 
-impl From<ExpansionStop> for TimedStop {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for TimedStop {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Expansion(stop)
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for TimedStop {
+    fn from(record: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Expansion(ExpansionFailure::Stopped(record))
     }
 }
 
 impl From<Stop> for TimedStop {
     fn from(stop: Stop) -> Self {
-        Self::Expansion(ExpansionStop::from_stop(stop))
+        Self::Expansion(ExpansionFailure::from_stop(stop))
     }
 }
 
@@ -832,8 +838,8 @@ impl From<Stop> for TimedStop {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TimedSubjectRefusal {
     /// A caller-owned budget stopped placement before expansion.
-    #[error("timed placement stopped: {cause}", cause = .0.cause)]
-    Construction(ExpansionStop),
+    #[error("timed placement failed: {0:?}")]
+    Construction(ExpansionFailure),
     /// The original signal interrupted clock placement.
     #[error("timed placement was cancelled")]
     Cancelled(filament_exact::CancelCause),
@@ -859,7 +865,13 @@ pub enum TimedSubjectRefusal {
 
 impl From<Stop> for TimedSubjectRefusal {
     fn from(stop: Stop) -> Self {
-        Self::Construction(ExpansionStop::from_stop(stop))
+        Self::Construction(ExpansionFailure::from_stop(stop))
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for TimedSubjectRefusal {
+    fn from(record: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Construction(ExpansionFailure::Stopped(record))
     }
 }
 
@@ -868,10 +880,12 @@ impl From<Stop> for TimedSubjectRefusal {
 /// allocation stop, and a checked key with no text is a broken invariant.
 fn subject_key_stop(error: super::ModelKeyError) -> TimedSubjectRefusal {
     match error {
-        super::ModelKeyError::Stopped(stopped) => TimedSubjectRefusal::from(stopped),
+        super::ModelKeyError::Stopped(stopped) => {
+            TimedSubjectRefusal::Construction(ExpansionFailure::Stopped(stopped))
+        }
         super::ModelKeyError::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-        ) => TimedSubjectRefusal::Construction(ExpansionStop::allocation(requested)),
+        ) => TimedSubjectRefusal::Construction(ExpansionFailure::allocation(requested)),
         _ => TimedSubjectRefusal::Construction(stop(BROKEN)),
     }
 }
@@ -1175,6 +1189,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
                             TimedSubjectRefusal::from(stop)
                         }
+                        fsl_semantics::model::observation::AdmissionFailure::Recorded(record) => {
+                            TimedSubjectRefusal::from(record)
+                        }
                         _ => unbounded(),
                     })?;
                 references.push(reference.clone());
@@ -1362,7 +1379,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         ctx: &EvalContext<'_>,
-    ) -> Result<u64, ExpansionStop> {
+    ) -> Result<u64, ExpansionFailure> {
         initial_nested::funded(ctx, |policy| self.count_live(state, policy, false))
     }
 
@@ -1372,7 +1389,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         funded: &dyn KeyPolicy,
         stop_at_excess: bool,
-    ) -> Result<u64, ExpansionStop> {
+    ) -> Result<u64, ExpansionFailure> {
         let policy = Some(funded);
         visit(policy)?;
         if self.free_delay {
@@ -1670,7 +1687,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         pre: &ModelSimState,
         post: &ModelSimState,
         policy: &dyn KeyPolicy,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let clauses: Vec<_> = self
             .model()
             .resets()
@@ -1802,7 +1819,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelState,
         scope: &dyn KeyPolicy,
-    ) -> Result<PlacePresences, ExpansionStop> {
+    ) -> Result<PlacePresences, ExpansionFailure> {
         let policy = Some(scope);
         visit(policy)?;
         let mut slots = std::collections::BTreeMap::new();
@@ -1890,7 +1907,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         post: &ModelSimState,
         writes: &[usize],
         policy: &dyn KeyPolicy,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let bits =
             |state: &ModelSimState, place: &ClockPlace, field: &DeclarationKey| match &**place
                 .stored(state)?
@@ -1943,7 +1960,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         presences: impl IntoIterator<Item = (ClockId, bool)>,
         funded: &dyn KeyPolicy,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let policy = Some(funded);
         for (clock, present) in presences {
             visit(policy)?;
@@ -1969,7 +1986,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         presences: &[(ClockId, ClockElementBinding, bool)],
         policy: &dyn KeyPolicy,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         for (clock, binding, present) in presences {
             visit(Some(policy))?;
             let ClockSlotRef::Held(slot) = binding.slot() else {
@@ -2002,7 +2019,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         clock: ClockId,
         policy: Option<&dyn KeyPolicy>,
-    ) -> Result<Option<usize>, ExpansionStop> {
+    ) -> Result<Option<usize>, ExpansionFailure> {
         for (at, place) in self.places.iter().enumerate() {
             visit(policy)?;
             if place.bank.is_none()
@@ -2045,7 +2062,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         place: &ClockPlace,
         state: &ModelSimState,
         ctx: &EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         initial_nested::funded(ctx, |policy| {
             self.live_in_policy(place, state.state(), policy)
         })
@@ -2075,7 +2092,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         place: &ClockPlace,
         state: &ModelState,
         funded: &dyn KeyPolicy,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let policy = Some(funded);
         visit(policy)?;
         if let Some((_, rank)) = place.bank {
@@ -2200,7 +2217,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// The initial timed states: each initial model state with every clock 0.
     #[implements("FR-230-AC-48")]
-    pub fn initial(&self, ctx: &EvalContext<'_>) -> Result<Vec<TimedState>, ExpansionStop> {
+    pub fn initial(&self, ctx: &EvalContext<'_>) -> Result<Vec<TimedState>, ExpansionFailure> {
         self.initial_in_scope(None, ctx)
     }
 
@@ -2224,13 +2241,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         policy: Option<&dyn super::key_budget::KeyPolicy>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<TimedState>, ExpansionStop> {
+    ) -> Result<Vec<TimedState>, ExpansionFailure> {
         if !self.free_delay && !self.system.nested_counts.is_empty() {
             return self.collect_nested(policy, ctx);
         }
         let initial = self.system.initial_states(ctx)?;
         let mut result = Vec::new();
-        let stopped = ExpansionStop::from_stop;
+        let stopped = ExpansionFailure::from_stop;
         if self.free_delay {
             let none =
                 ClockValuation::new(Vec::new(), ctx.bounds(), ctx.builder()).map_err(stopped)?;
@@ -2288,7 +2305,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         funded: &dyn KeyPolicy,
-    ) -> Result<Vec<(u64, ModelSimState)>, ExpansionStop> {
+    ) -> Result<Vec<(u64, ModelSimState)>, ExpansionFailure> {
         let policy = Some(funded);
         let mut holders = Vec::<(&DeclarationKey, &str, &DeclarationKey, u64)>::new();
         if !self.free_delay {
@@ -2355,7 +2372,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                                 funded.bounds(),
                                 funded.storage(),
                             )
-                            .map_err(|stop| funded.fail(super::ModelKeyError::Stopped(stop)))?,
+                            .map_err(|stop| funded.fail(super::ModelKeyError::from(stop)))?,
                         ),
                     );
                 }
@@ -2390,7 +2407,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         reading: PredicateReading,
         object: Option<&ObjectReference>,
-        site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
+        site: &dyn Fn() -> Result<TimedSite, ExpansionFailure>,
         policy: Option<&dyn KeyPolicy>,
     ) -> Result<bool, TimedStop> {
         match reading {
@@ -2453,7 +2470,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         predicate: &CheckedTimedPredicate,
         context: &EffectiveId,
-        site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
+        site: &dyn Fn() -> Result<TimedSite, ExpansionFailure>,
         policy: Option<&dyn KeyPolicy>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<(ObjectReference, bool)>, TimedStop> {
@@ -2504,7 +2521,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         state: &ModelSimState,
         predicate: &CheckedTimedPredicate,
-        site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
+        site: &dyn Fn() -> Result<TimedSite, ExpansionFailure>,
         policy: Option<&dyn KeyPolicy>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<bool, TimedStop> {
@@ -2634,7 +2651,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     |bound| {
                         bound
                             .holds(&state.clocks, ctx.bounds(), ctx.builder())
-                            .map_err(ExpansionStop::from_stop)
+                            .map_err(ExpansionFailure::from_stop)
                     },
                 )? {
                     return Ok(Some(invariant.name().to_owned()));
@@ -2653,7 +2670,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         alternatives: &[filament_checked::model::timed::CheckedClockAlternative],
         context: &EffectiveId,
-        site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
+        site: &dyn Fn() -> Result<TimedSite, ExpansionFailure>,
         policy: Option<&dyn KeyPolicy>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ObjectReference>, TimedStop> {
@@ -2679,7 +2696,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         alternatives: &[filament_checked::model::timed::CheckedClockAlternative],
         context: &EffectiveId,
-        site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
+        site: &dyn Fn() -> Result<TimedSite, ExpansionFailure>,
         policy: Option<&dyn KeyPolicy>,
         ctx: &mut EvalContext<'_>,
     ) -> Result<Holding, TimedStop> {
@@ -2722,7 +2739,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
         let objects = self.objects.get(context).map_or(&[][..], Vec::as_slice);
         if let Some(policy) = policy {
-            let position = |object: &ObjectReference| -> Result<Option<usize>, ExpansionStop> {
+            let position = |object: &ObjectReference| -> Result<Option<usize>, ExpansionFailure> {
                 for (at, held) in objects.iter().enumerate() {
                     policy.poll()?;
                     if held == object {
@@ -2755,8 +2772,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         constraints: &[CheckedClockConstraint],
         state: &ModelSimState,
         funded: &dyn KeyPolicy,
-        mut receive: impl FnMut(PlaceConstraint) -> Result<bool, ExpansionStop>,
-    ) -> Result<bool, ExpansionStop> {
+        mut receive: impl FnMut(PlaceConstraint) -> Result<bool, ExpansionFailure>,
+    ) -> Result<bool, ExpansionFailure> {
         let policy = Some(funded);
         let layout = self.layout(state, funded)?;
         for constraint in constraints {
@@ -3196,7 +3213,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         ctx: &mut EvalContext<'_>,
     ) -> Result<
         Result<Vec<super::probabilistic::Action>, super::probabilistic::UndecidedSuccessor>,
-        ExpansionStop,
+        ExpansionFailure,
     > {
         let scope = super::key_budget::KeyScope::new(Default::default(), ctx);
         let post_presence = |candidate: &ModelState| self.place_presences_in(candidate, &scope);
@@ -3703,7 +3720,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .map_err(|_| stop(BROKEN))?;
                 Ok((key, step))
             })
-            .collect::<Result<Vec<_>, ExpansionStop>>()?;
+            .collect::<Result<Vec<_>, ExpansionFailure>>()?;
         keyed.sort_by(|left, right| left.0.cmp(&right.0));
         let steps = keyed.into_iter().map(|(_, step)| step).collect();
         Ok(GuardedSteps {
@@ -3796,7 +3813,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .map_err(|_| stop(BROKEN))?;
                 Ok((key, step))
             })
-            .collect::<Result<Vec<_>, ExpansionStop>>()?;
+            .collect::<Result<Vec<_>, ExpansionFailure>>()?;
         keyed.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(GuardedSteps {
             steps: keyed.into_iter().map(|(_, step)| step).collect(),
@@ -3820,7 +3837,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &ModelSimState,
         layout: &Layout,
         policy: &dyn KeyPolicy,
-    ) -> Result<Vec<Vec<(usize, usize)>>, ExpansionStop> {
+    ) -> Result<Vec<Vec<(usize, usize)>>, ExpansionFailure> {
         let Some(declaration) = self
             .system
             .operations
@@ -4112,7 +4129,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         instance: &[(usize, usize)],
         layout: &Layout,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<Vec<PlaceConstraint>>, ExpansionStop> {
+    ) -> Result<Option<Vec<PlaceConstraint>>, ExpansionFailure> {
         let (parameters, own): (Vec<&CheckedClockConstraint>, Vec<&CheckedClockConstraint>) =
             constraints
                 .iter()
@@ -4142,7 +4159,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let bound = constraint
                 .bound()
                 .checked_copy(ctx.bounds(), ctx.builder())
-                .map_err(ExpansionStop::from_stop)?;
+                .map_err(ExpansionFailure::from_stop)?;
             placed.push(PlaceConstraint::new(place, constraint.op(), bound));
         }
         Ok(Some(placed))
@@ -4189,7 +4206,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     ///
-    /// A broken-invariant [`ExpansionStop`] when a reference field does not
+    /// A broken-invariant [`ExpansionFailure`] when a reference field does not
     /// resolve to a present object of the universe, which FR-120's closure
     /// of a required single reference rules out.
     #[implements("FR-230-AC-78")]
@@ -4200,13 +4217,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         constraints: impl IntoIterator<Item = &'c CheckedClockConstraint>,
         layout: &Layout,
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<PlaceConstraint>, ExpansionStop> {
+    ) -> Result<Vec<PlaceConstraint>, ExpansionFailure> {
         constraints
             .into_iter()
             .map(|constraint| {
                 let place = self
                     .holder(state, receiver, constraint.via(), ctx)
-                    .map_err(ExpansionStop::from_stop)?
+                    .map_err(ExpansionFailure::Stopped)?
                     .and_then(|holder| {
                         layout.find(
                             &self.places,
@@ -4226,7 +4243,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let bound = constraint
                     .bound()
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(ExpansionStop::from_stop)?;
+                    .map_err(ExpansionFailure::from_stop)?;
                 Ok(PlaceConstraint::new(place, constraint.op(), bound))
             })
             .collect()
@@ -4318,7 +4335,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         path: &[String],
         ctx: &EvalContext<'_>,
-    ) -> Result<usize, Stop> {
+    ) -> Result<usize, ExpansionFailure> {
         Ok(self
             .collection(state, object, path, ctx)?
             .map_or(0, |collection| collection.elements().len()))
@@ -4334,7 +4351,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         slot: u64,
         layout: &Layout,
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<PlaceConstraint>, ExpansionStop> {
+    ) -> Result<Vec<PlaceConstraint>, ExpansionFailure> {
         constraints
             .iter()
             .map(|constraint| {
@@ -4348,7 +4365,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     .collect();
                 let place = self
                     .holder(state, receiver, constraint.via(), ctx)
-                    .map_err(ExpansionStop::from_stop)?
+                    .map_err(ExpansionFailure::Stopped)?
                     .and_then(|holder| {
                         layout.find(&self.places, &holder, constraint.clock(), &slots)
                     })
@@ -4356,7 +4373,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 let bound = constraint
                     .bound()
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(ExpansionStop::from_stop)?;
+                    .map_err(ExpansionFailure::from_stop)?;
                 Ok(PlaceConstraint::new(place, constraint.op(), bound))
             })
             .collect()
@@ -4438,7 +4455,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         path: &[String],
         slot: u64,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&'t Value>, Stop> {
+    ) -> Result<Option<&'t Value>, ExpansionFailure> {
         let Some(collection) = self.collection(state, object, path, ctx)? else {
             return Ok(None);
         };
@@ -4455,11 +4472,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         path: &[String],
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&'t filament_exact::CollectionValue>, Stop> {
+    ) -> Result<Option<&'t filament_exact::CollectionValue>, ExpansionFailure> {
         let Some(first) = path.first() else {
             return Ok(None);
         };
-        let Some(stored) = self.stored(state, object, ctx)? else {
+        let Some(stored) = self
+            .stored(state, object, ctx)
+            .map_err(ExpansionFailure::Stopped)?
+        else {
             return Ok(None);
         };
         self.collection_in(stored, first, &path[1..], ctx)
@@ -4473,7 +4493,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         first: &str,
         below: &[String],
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&'t filament_exact::CollectionValue>, Stop> {
+    ) -> Result<Option<&'t filament_exact::CollectionValue>, ExpansionFailure> {
         let Some(fields) = self.system.fields.get(&stored.type_identity) else {
             return Ok(None);
         };
@@ -4485,8 +4505,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             return Ok(None);
         };
         for name in below {
-            ctx.bounds().poll()?;
-            let Some(next) = typing.component(value, name, ctx.bounds(), ctx.builder())? else {
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
+            let Some(next) = typing
+                .component(value, name, ctx.bounds(), ctx.builder())
+                .map_err(ExpansionFailure::from_stop)?
+            else {
                 return Ok(None);
             };
             value = next;
@@ -4518,7 +4541,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         state: &'t ModelSimState,
         object: &ObjectReference,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&'t fsl_semantics::model::state::StateObject>, Stop> {
+    ) -> Result<
+        Option<&'t fsl_semantics::model::state::StateObject>,
+        fsl_foundation::stop_record::StopRecord,
+    > {
         let model = &self.system.model;
         let key = object.object().as_str();
         for objects in state.state().populations.values() {
@@ -4532,10 +4558,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 ctx.builder(),
             ) {
                 Ok(reference) => reference,
-                Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-                    return Err(stop)
-                }
-                Err(_) => continue,
+                Err(failure) => match failure.stop_record() {
+                    Some(record) => return Err(record),
+                    None => continue,
+                },
             };
             if reference.universe() == object.universe() {
                 return Ok(Some(stored.as_ref()));
@@ -4552,7 +4578,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         object: &ObjectReference,
         via: &[ClockPlaceStep],
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<ObjectReference>, Stop> {
+    ) -> Result<Option<ObjectReference>, fsl_foundation::stop_record::StopRecord> {
         let mut at = object.clone();
         for step in via {
             let ClockPlaceStep::Field(name) = step else {
@@ -4757,7 +4783,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         }
         let clocks = step
             .reset(&state.clocks, ctx.bounds(), ctx.builder())
-            .map_err(super::walk::stopped)?;
+            .map_err(TimedStop::from)?;
         let invariants = self.invariants_in(&step.post, policy, ctx)?;
         if !all_hold(&invariants, &clocks, ctx)? {
             return Ok(None);
@@ -4871,9 +4897,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         scope.settle()?;
         // A layout that is no clock state of this subject has no encoding;
         // a kernel stop keeps its cause.
-        let (layout, live) = read.map_err(|stop: ExpansionStop| match stop.into_kernel_stop() {
-            Ok(stop) => super::ModelKeyError::Stopped(stop),
-            Err(_) => fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
+        let (layout, live) = read.map_err(|stop: ExpansionFailure| match stop {
+            ExpansionFailure::Stopped(stop) => super::ModelKeyError::Stopped(stop),
+            ExpansionFailure::Allocation { requested_bytes } => {
+                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                }
+                .into()
+            }
+            ExpansionFailure::Fault(_) => fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
                 "nested clock layout".to_owned(),
             )
             .into(),
@@ -4923,7 +4955,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             (Some((_, period)), true) => period.checked_copy(ctx.bounds(), ctx.builder()),
             _ => Numbers::of(ctx).zero(),
         }
-        .map_err(super::ModelKeyError::Stopped)
+        .map_err(super::ModelKeyError::from)
     }
 
     /// The model system the subject is read over.
@@ -4945,7 +4977,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 fn place_presence_key(
     path: &[ClockPlaceStep],
     policy: Option<&dyn KeyPolicy>,
-) -> Result<Option<(String, Option<String>)>, ExpansionStop> {
+) -> Result<Option<(String, Option<String>)>, ExpansionFailure> {
     let [ClockPlaceStep::Field(field), suffix @ ..] = path else {
         return Ok(None);
     };
@@ -5239,15 +5271,15 @@ fn policy_or<'p, 'a: 'p>(
 }
 
 /// The rational 0, built under the bounds of `ctx`.
-fn zero(ctx: &EvalContext<'_>) -> Result<Rational, ExpansionStop> {
-    Numbers::of(ctx).zero().map_err(ExpansionStop::from_stop)
+fn zero(ctx: &EvalContext<'_>) -> Result<Rational, ExpansionFailure> {
+    Numbers::of(ctx).zero().map_err(ExpansionFailure::from_stop)
 }
 
 /// A copy of `value` made under the bounds of `ctx`.
-fn copied(value: &Rational, ctx: &EvalContext<'_>) -> Result<Rational, ExpansionStop> {
+fn copied(value: &Rational, ctx: &EvalContext<'_>) -> Result<Rational, ExpansionFailure> {
     value
         .checked_copy(ctx.bounds(), ctx.builder())
-        .map_err(ExpansionStop::from_stop)
+        .map_err(ExpansionFailure::from_stop)
 }
 
 /// Whether `cause` is the absent-key undefinedness of an object the state
@@ -5469,14 +5501,14 @@ use slot_distribution::{distributions_in_scope, slot_vectors};
 
 #[cfg(test)]
 mod diagnostic_text_tests {
-    use super::{ExpansionStop, TimedSubjectRefusal};
+    use super::{ExpansionFailure, TimedSubjectRefusal};
     use filament_exact::CancelCause;
     use ix_trace_rs::trace;
 
     #[trace("FR-120-AC-6")]
     #[test]
     fn timed_refusal_messages_omit_debug_variants() {
-        let construction = TimedSubjectRefusal::Construction(ExpansionStop::allocation(42));
+        let construction = TimedSubjectRefusal::Construction(ExpansionFailure::allocation(42));
         let construction_message = construction.to_string();
         assert!(
             construction_message.starts_with("timed placement stopped: "),
@@ -5491,7 +5523,7 @@ mod diagnostic_text_tests {
             "{construction_message}"
         );
         assert!(
-            !construction_message.contains("ExpansionStop"),
+            !construction_message.contains("ExpansionFailure"),
             "{construction_message}"
         );
 

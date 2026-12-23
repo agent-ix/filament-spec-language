@@ -20,6 +20,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     GuardedStep, ModelSystem, PlaceConstraint, TimedStop, TimedSystem,
 };
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_eval::simulation::StateKeyError;
 use fsl_semantics::model::state::ModelState;
 
@@ -138,7 +139,7 @@ impl ClockReadError {
 /// route, which is carried as it is.
 enum Unread {
     Fault(ClockReadError),
-    Stopped(Stop),
+    Stopped(ExpansionFailure),
 }
 
 impl From<ClockReadError> for Unread {
@@ -149,7 +150,7 @@ impl From<ClockReadError> for Unread {
 
 impl From<Stop> for Unread {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        Self::Stopped(ExpansionFailure::from_stop(stop))
     }
 }
 
@@ -158,7 +159,7 @@ impl From<Stop> for Unread {
 fn exact(fault: ClockReadError) -> impl Fn(Stop) -> Unread {
     move |stop| match stop {
         Stop::Semantic(_) => Unread::Fault(fault),
-        stop => Unread::Stopped(stop),
+        stop => Unread::Stopped(ExpansionFailure::from_stop(stop)),
     }
 }
 
@@ -554,7 +555,7 @@ pub(crate) fn loop_segments(
     taken: &[Taken],
     delays: &[Option<Rational>],
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<Option<LoopSegments>, ClockReadError>, Stop> {
+) -> Result<Result<Option<LoopSegments>, ClockReadError>, ExpansionFailure> {
     match read_loop(abstract_system, timed, (candidates, taken, delays), ctx) {
         Ok(segments) => Ok(Ok(segments)),
         Err(Unread::Fault(fault)) => Ok(Err(fault)),
@@ -645,8 +646,8 @@ fn read_loop(
 mod tests {
     use super::*;
     use crate::certificate::exact_ops::RouteParts;
-    use fsl_replay_base::test_support::prelude::FixtureContext;
     use filament_exact::IntegerArithmetic;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
 
     fn route(fixture: &FixtureContext) -> RouteParts<'_> {

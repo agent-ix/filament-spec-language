@@ -5,7 +5,7 @@
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, ModelSystem};
-use fsl_eval::simulation::{Expansion, ExpansionStop, TransitionSystem};
+use fsl_eval::simulation::{Expansion, ExpansionFailure, TransitionSystem};
 use ix_trace_rs::implements;
 
 use super::{fail, operation, AxisError};
@@ -125,11 +125,11 @@ impl<'a> Prepared<'a> {
     /// Expand the prepared initial state once, without intake or state preparation.
     ///
     /// # Errors
-    /// The engine's original [`ExpansionStop`] if the expansion exhausts its budget.
+    /// The engine's original [`ExpansionFailure`] if the expansion exhausts its budget.
     #[implements("FR-120-AC-33")]
     pub fn expand(
         &self,
-    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+    ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionFailure> {
         let bounds = crate::route::bounds(crate::world::AMPLE);
         let mut context = crate::route::root(&bounds);
         self.system.successors(&self.initial, &mut context)
@@ -172,7 +172,7 @@ mod tests {
                 short
                     .expand()
                     .expect_err("one missing charge must stop")
-                    .limit,
+                    .limit(),
                 Some(ExpansionLimit::MaxCandidates)
             );
             let successors: Vec<_> = expansion

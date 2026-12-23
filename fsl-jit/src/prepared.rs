@@ -437,12 +437,8 @@ fn stopped_before_entry(
     if let Stop::Cancelled { cause } = stop {
         return Err(CallFailure::Cancelled(cause));
     }
-    stopped(
-        stop,
-        Some(site.clone()),
-        Box::new(exec.stop_record(None)),
-        peak_live_occurrences,
-    )
+    let record = Box::new(exec.stop_record(Some(&stop), None));
+    stopped(stop, Some(site.clone()), record, peak_live_occurrences)
 }
 
 impl PreparedEntries for PreparedJit<'_> {
@@ -734,7 +730,10 @@ fn drive(
 ) -> Result<Evaluation, CallFailure> {
     let registers = registers(compiled, arguments, &mut frame)?;
     let status = compiled.entry.call(&mut frame, &registers);
-    let value = result_value(compiled, &frame).map_err(|stop| (stop, frame.stop_record()));
+    let value = result_value(compiled, &frame).map_err(|stop| {
+        let record = frame.stop_record(Some(&stop));
+        (stop, record)
+    });
     let losses = frame.take_losses();
     let peak_live_occurrences = frame.peak_live_occurrences();
     let halt = frame.into_halt();
@@ -877,7 +876,8 @@ fn unsupported_copy(
                 UnsupportedCause::Untranslatable { location, .. } => Some(location.clone()),
                 _ => None,
             };
-            stopped(stop, site, Box::new(ctx.stop_record(None)), 0)
+            let record = Box::new(ctx.stop_record(Some(&stop), None));
+            stopped(stop, site, record, 0)
         }
     }
 }

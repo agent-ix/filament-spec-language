@@ -2,10 +2,10 @@
 //! FR-820's transfer-item settlement after its checked declaration and two
 //! premises have been admitted.
 
+use super::key::node_value;
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::provenance::OccurrenceKey;
-use super::key::node_value;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::certificate::subject::vocabulary::SubjectBinding;
@@ -27,8 +27,7 @@ use super::{
     Budget, PlannerCause, PlannerValue,
 };
 use fsl_replay_base::proof_result::{
-    Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome,
-    TransferReason,
+    Certification, CertificationPolicy, InconclusiveCause, PremiseOutcome, TransferReason,
 };
 
 /// The visits in one transfer: one for each premise slot (FSpec FR-492
@@ -239,9 +238,9 @@ pub enum TransferSettlementRefusal {
     #[error(transparent)]
     Universe(#[from] fsl_replay_base::proof_result::subject_universes::AmbiguousUniversePopulation),
     /// The route's bounds, storage or cancellation stopped a subject's
-    /// admission; the kernel stop is kept as it arose.
+    /// admission; its stop record is kept.
     #[error("transfer subject admission stopped: {0:?}")]
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
 /// The declaration identities requested for one transfer settlement.
@@ -412,14 +411,8 @@ pub fn settle_transfer(
         &facts,
         stutter_closure,
         [
-            (
-                facts.refinement_identity.clone(),
-                refinement_record.value(),
-            ),
-            (
-                facts.abstract_claim_identity.clone(),
-                claim_record.value(),
-            ),
+            (facts.refinement_identity.clone(), refinement_record.value()),
+            (facts.abstract_claim_identity.clone(), claim_record.value()),
         ],
     );
     settle_transfer_facts(&settled, budget, policy).map_err(TransferSettlementRefusal::Key)
@@ -573,11 +566,7 @@ fn admit_record(
             }
             Ok((context.stutter_closure(), original_subject))
         }
-        None if matches!(
-            record.value(),
-            TransferPremiseValue::Other(_)
-        ) =>
-        {
+        None if matches!(record.value(), TransferPremiseValue::Other(_)) => {
             Ok((temporal.stutter_closure, selected_subject))
         }
         None => Err(TransferSettlementRefusal::Binding(

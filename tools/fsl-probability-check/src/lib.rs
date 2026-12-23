@@ -192,9 +192,7 @@ fn check<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Value, String
         DefinitionSourceRef::from_wire((source.authority.clone(), source.identity.clone()))
     });
     let model_packages = checker_package_input(request.documents.iter().map(Vec::as_slice))
-        .map_err(|refusal| {
-            fsl_replay::ReplayRefusal::DomainPackages(refusal).to_string()
-        })?;
+        .map_err(|refusal| fsl_replay::ReplayRefusal::DomainPackages(refusal).to_string())?;
     let provision = ByteProvision::admit(
         request.byte_provision,
         request.documents,
@@ -450,9 +448,15 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
             .into_value();
     let packages = checker_package_input(document_bytes.iter().map(Vec::as_slice))
         .map_err(|error| format!("domain package refused: {error:?}"))?;
-    let models = spine::select(&parsed, &packages, spine_limits.model, &bounds, ctx.pending())
-        .map_err(|error| format!("model selection refused: {error:?}"))?
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &packages,
+        spine_limits.model,
+        &bounds,
+        ctx.pending(),
+    )
+    .map_err(|error| format!("model selection refused: {error:?}"))?
+    .into_value();
     let mut reply = None;
     C::compile(ProbabilityWork::kernel(
         fsl_replay::spine::CheckSubject {
@@ -549,9 +553,8 @@ fn check_undefined<C: Compiler>(request: Request, cancel: &Cancel) -> Result<Val
             emit: spine_limits.package.emit(),
         },
     };
-    let checker =
-        ProbabilityCheckSubject::from_checked(checked.package(), checker_input, &mut ctx)
-            .map_err(|error| format!("probability checker subject refused: {error:?}"))?;
+    let checker = ProbabilityCheckSubject::from_checked(checked.package(), checker_input, &mut ctx)
+        .map_err(|error| format!("probability checker subject refused: {error:?}"))?;
     let system = ModelSystem::new(simulation, &mut ctx)
         .map_err(|error| format!("probability subject refused: {error:?}"))?;
     let graph = checked.package().checker_record();
@@ -734,6 +737,7 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             AdmissionFailure::Refused(_) => "refused",
             AdmissionFailure::Incomplete(_)
             | AdmissionFailure::Stopped(_)
+            | AdmissionFailure::Recorded(_)
             | AdmissionFailure::Fault(_) => "stopped",
         },
         // FR-201 "Instancing outcomes": refusals of the entry, not stops.
@@ -972,8 +976,8 @@ impl<C: Compiler> Termination for Command<C> {
 mod tests {
     use super::*;
     use filament_exact::Integer;
-    use fsl_replay::{ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus};
     use fsl_replay::test_support::prelude::*;
+    use fsl_replay::{ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus};
     use ix_trace_rs::trace;
 
     #[test]
@@ -1139,9 +1143,9 @@ mod tests {
                 "stopped",
             ),
             (
-                AdmissionFailure::Stopped(filament_exact::Stop::Cancelled {
-                    cause: CancelCause::Requested,
-                }),
+                AdmissionFailure::Recorded(fsl_foundation::stop_record::StopRecord::interruption(
+                    CancelCause::Requested,
+                )),
                 "stopped",
             ),
         ] {
@@ -1165,20 +1169,21 @@ mod tests {
     #[trace("FR-201-AC-86", "FR-277-AC-4")]
     #[test]
     fn a_raw_compile_stop_is_not_classified_as_refused_or_faulted() {
-        let stop = filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::Allocation {
-                requested_bytes: 37,
-            },
-        );
+        let stop = filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: 37,
+        });
         let output = source_failure(ProbabilitySourceError::Compile(Box::new(
             fsl_foundation::diagnostic::StageFailure::Stopped(stop),
         )))
         .expect("the raw stop diagnostic serializes");
         assert_eq!(output["status"], "stopped", "{output}");
-        assert!(output["reason"]
-            .as_str()
-            .expect("the reason is text")
-            .contains("requested_bytes: 37"), "{output}");
+        assert!(
+            output["reason"]
+                .as_str()
+                .expect("the reason is text")
+                .contains("requested_bytes: 37"),
+            "{output}"
+        );
         assert!(output["limit"].is_null(), "{output}");
     }
 

@@ -21,13 +21,13 @@ use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use std::collections::{BTreeMap, VecDeque};
 
-use filament_exact::{Cancel, CancelCause, ValueLimits};
+use crate::route::TestRoot;
 use filament_exact::ValueType;
+use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_semantic_value::bound::DomainKey;
 use fsl_analyze::model_check::{
     check_model as check_model_in, ModelCheckRefusal, ModelCheckRequest,
 };
-use crate::route::TestRoot;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, PopulationUniverse, TerminalClass};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
@@ -36,11 +36,11 @@ use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     CallerLimits, CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit,
-    ModelCheckLimits, ModelCheckOutcome, ProofCertificate, ReachedLimit, TemporalCounterexample,
-    UndecidedCause, UndefinedLocus, DEFAULT_MAX_AUTOMATON_STATES,
+    ModelCheckLimits, ModelCheckOutcome, ProofCertificate, TemporalCounterexample, UndecidedCause,
+    UndefinedLocus, DEFAULT_MAX_AUTOMATON_STATES,
 };
-use fsl_route::reductions::Reductions;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_storage};
+use fsl_route::reductions::Reductions;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -457,37 +457,16 @@ fn workers_preserve_counter_lassos_certificates_and_state_limit() {
             workers,
         )
         .expect("the bounded worker request is admitted");
-        let ModelCheckOutcome::Stopped {
-            cause,
-            limit,
-            stats,
-        } = outcome
-        else {
+        let ModelCheckOutcome::Stopped { stop, stats } = outcome else {
             panic!("expected the five-state stop, got {outcome:?}");
         };
-        assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-        assert_eq!(
-            limit,
-            Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: 5,
-            })
-        );
-        if let Some((expected_stats, expected_cause, expected_limit)) = &stopped {
+        assert_eq!(stop.setting, Some(ModelCheckLimit::MaxStates.setting()));
+        assert_eq!(stop.bound, Some(5));
+        if let Some((expected_stats, expected_stop)) = &stopped {
             assert_eq!(&stats, expected_stats, "workers={workers}");
-            assert!(
-                matches!(
-                    (&cause, expected_cause),
-                    (
-                        IncompleteCause::ResourceExhausted,
-                        IncompleteCause::ResourceExhausted
-                    )
-                ),
-                "workers={workers}"
-            );
-            assert_eq!(&limit, expected_limit, "workers={workers}");
+            assert_eq!(&stop, expected_stop, "workers={workers}");
         } else {
-            stopped = Some((stats, cause, limit));
+            stopped = Some((stats, stop));
         }
     }
 }
@@ -652,7 +631,9 @@ fn positions(
         .clone();
     let mut states = vec![current.clone()];
     for step in &counterexample.prefix {
-        let expansion = system.successors(&current, &mut crate::route::TestRoot::new().exec()).expect("the state expands");
+        let expansion = system
+            .successors(&current, &mut crate::route::TestRoot::new().exec())
+            .expect("the state expands");
         current = expansion
             .successors
             .into_iter()
@@ -714,7 +695,9 @@ fn the_terminal_state_is_deadlocked_only_without_a_declaration_covering_it() {
             .iter()
             .enumerate()
         {
-            let expansion = system.successors(state, &mut crate::route::TestRoot::new().exec()).expect("the state expands");
+            let expansion = system
+                .successors(state, &mut crate::route::TestRoot::new().exec())
+                .expect("the state expands");
             let class = system
                 .terminal_class(
                     state,
@@ -837,7 +820,8 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
         population: crate::counter::key("gates"),
         keys: vec!["g1".to_owned()],
     });
-    let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec()).expect("two-population subject");
+    let system = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+        .expect("two-population subject");
     let mut queue: VecDeque<_> = system
         .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
@@ -858,7 +842,9 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
         ) {
             continue;
         }
-        let expansion = system.successors(&state, &mut crate::route::TestRoot::new().exec()).expect("expands");
+        let expansion = system
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
+            .expect("expands");
         if expansion.successors.is_empty() {
             terminals += 1;
             assert_eq!(value(&state, "c1"), 3);
@@ -868,7 +854,9 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
                 filament_exact::Value::Boolean(true)
             ));
             assert_eq!(
-                system.terminal_class(&state, false, &mut TestRoot::new().exec()).expect("classifies"),
+                system
+                    .terminal_class(&state, false, &mut TestRoot::new().exec())
+                    .expect("classifies"),
                 TerminalClass::Intended
             );
         }
@@ -1335,45 +1323,30 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
         CounterexampleKind::Deadlock
     );
     let stopped = |outcome: ModelCheckOutcome| match outcome {
-        ModelCheckOutcome::Stopped { cause, limit, .. } => (cause, limit),
+        ModelCheckOutcome::Stopped { stop, .. } => stop,
         other => panic!("expected a stopped run, got {other:?}"),
     };
     let mut states = defaults;
     states.limits.max_states = 2;
-    let (cause, limit) = stopped(with(None, states, UNLIMITED));
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-    assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 2
-        })
-    );
+    let stop = stopped(with(None, states, UNLIMITED));
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxStates.setting()));
+    assert_eq!(stop.bound, Some(2));
     let raised_states = CallerLimits::from_operands(["model_check.max_states=3"])
         .expect("the settings operation accepts the model-check limit")
         .engines
         .model_check;
     assert_eq!(raised_states.limits.max_states, 3);
-    let (cause, limit) = stopped(with(None, raised_states, UNLIMITED));
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-    assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 3
-        })
-    );
+    let stop = stopped(with(None, raised_states, UNLIMITED));
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxStates.setting()));
+    assert_eq!(stop.bound, Some(3));
     let mut transitions = defaults;
     transitions.limits.max_transitions = 1;
-    let (cause, limit) = stopped(with(None, transitions, UNLIMITED));
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
+    let stop = stopped(with(None, transitions, UNLIMITED));
     assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxTransitions,
-            value: 1
-        })
+        stop.setting,
+        Some(ModelCheckLimit::MaxTransitions.setting())
     );
+    assert_eq!(stop.bound, Some(1));
     let mut candidate_subject = subject(
         &world.package,
         &world.documents,
@@ -1398,12 +1371,9 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
         &Cancel::new(),
     )
     .expect("checked");
-    let (cause, limit) = stopped(candidate_stop);
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-    let reached = limit.expect("candidate bound stopped expansion");
-    assert_eq!(reached.limit, ModelCheckLimit::MaxCandidates);
-    assert_eq!(reached.value, 1);
-    assert_eq!(reached.limit.setting(), "expansion.max_candidates");
+    let reached = stopped(candidate_stop);
+    assert_eq!(reached.setting, Some("expansion.max_candidates"));
+    assert_eq!(reached.bound, Some(1));
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let cancelled = check_model(
@@ -1428,14 +1398,11 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
         &cancel,
     )
     .expect("checked");
-    let (cause, limit) = stopped(cancelled);
-    assert!(matches!(
-        cause,
-        IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        }
-    ));
-    assert_eq!(limit, None);
+    let stop = stopped(cancelled);
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
 }
 
 /// FR-126-AC-19: the settings operation given `expansion.max_candidates=1000000`
@@ -1474,13 +1441,10 @@ fn raising_the_reached_bound_lets_the_run_continue() {
         .expect("checked")
     };
     let limit = match candidates(1) {
-        ModelCheckOutcome::Stopped { limit, .. } => limit,
+        ModelCheckOutcome::Stopped { stop, .. } => stop,
         other => panic!("max_candidates 1 stops the run: {other:?}"),
     };
-    assert_eq!(
-        limit.expect("the candidate bound").limit.setting(),
-        "expansion.max_candidates"
-    );
+    assert_eq!(limit.setting, Some("expansion.max_candidates"));
     let raised_candidates = CallerLimits::from_operands(["expansion.max_candidates=1000000"])
         .expect("the settings operation accepts the expansion limit")
         .engines
@@ -1537,14 +1501,11 @@ fn a_cancelled_handle_stops_a_tp1_clause_run_rather_than_refusing() {
     .expect("a cancelled handle is an outcome, not a refusal");
     assert!(
         matches!(
-            outcome,
+            &outcome,
             ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::Cancelled {
-                    source: CancelCause::Requested
-                },
-                limit: None,
+                stop,
                 ..
-            }
+            } if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{outcome:?}"
     );
@@ -1580,15 +1541,13 @@ fn the_limits_publish_their_defaults() {
     .expect("checked");
     assert!(
         matches!(
-            outcome,
+            &outcome,
             ModelCheckOutcome::Stopped {
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxAutomatonStates,
-                    value: 1
-                }),
+                stop,
                 ..
             }
-        ),
+        if stop.setting == Some(ModelCheckLimit::MaxAutomatonStates.setting())
+            && stop.bound == Some(1)),
         "{outcome:?}"
     );
 }
@@ -1874,7 +1833,8 @@ fn system_without_universe(world: &World) -> ModelSystem<'_> {
     )
     .simulation;
     simulation.universes = Vec::new();
-    ModelSystem::new(simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits")
+    ModelSystem::new(simulation, &mut crate::route::TestRoot::new().exec())
+        .expect("the subject admits")
 }
 
 fn unbounded_roots(refusal: &ModelCheckRefusal) -> Vec<(DomainKey, DomainKind)> {
@@ -1903,8 +1863,7 @@ fn unbounded_roots(refusal: &ModelCheckRefusal) -> Vec<(DomainKey, DomainKind)> 
 #[test]
 fn a_population_with_no_universe_is_refused_before_exploring() {
     let world = self::world("", &[&[("c", 0)]]);
-    let refusal =
-        run_with(&world, Vec::new(), Vec::new(), UNLIMITED).expect_err("no universe");
+    let refusal = run_with(&world, Vec::new(), Vec::new(), UNLIMITED).expect_err("no universe");
     let roots = unbounded_roots(&refusal);
     assert_eq!(roots.len(), 1, "{roots:?}");
     assert_eq!(roots[0].1, DomainKind::Population);

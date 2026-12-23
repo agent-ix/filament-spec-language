@@ -14,14 +14,17 @@ impl<S> ReplayFault<S> {
     /// the kernel stop. Any other stop is carried as the expansion's stop.
     #[implements("FR-941-AC-16")]
     pub(super) fn expansion(
-        stop: fsl_eval::simulation::ExpansionStop,
+        stop: fsl_eval::simulation::ExpansionFailure,
         formula: &super::Formula<'_, '_>,
     ) -> Self {
-        use fsl_eval::simulation::ExpansionLimit;
-        let (limit, bound) = match (stop.limit, stop.kernel.as_deref()) {
-            (Some(limit @ ExpansionLimit::MaxCandidates), _) => (limit, formula.max_candidates),
-            (Some(limit @ ExpansionLimit::ValueLimit(_)), Some(Stop::ValueLimit { bound, .. })) => {
-                (limit, *bound)
+        use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit};
+        let (limit, bound) = match (&stop, stop.limit()) {
+            (_, Some(limit @ ExpansionLimit::MaxCandidates)) => (limit, formula.max_candidates),
+            (ExpansionFailure::Stopped(record), Some(limit @ ExpansionLimit::ValueLimit(_))) => {
+                match record.bound {
+                    Some(bound) => (limit, bound),
+                    None => return Self::Stopped(stop),
+                }
             }
             _ => return Self::Stopped(stop),
         };
@@ -31,8 +34,7 @@ impl<S> ReplayFault<S> {
     #[implements("FR-255-AC-70", "FR-941-AC-16")]
     pub(super) fn policy(error: PolicyStateError) -> Self {
         match error {
-            PolicyStateError::Stopped(stop) => Self::kernel(stop),
-            PolicyStateError::Cancelled(cause) => Self::Cancelled(cause),
+            PolicyStateError::Stopped(record) => Self::Incomplete(Box::new(record)),
             PolicyStateError::Instances(error) => Self::instancing(error),
             PolicyStateError::Encoding(filament_canonical::Error::Allocation { requested }) => {
                 Self::Identity(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
@@ -46,9 +48,11 @@ impl<S> ReplayFault<S> {
     /// A kernel stop of the route: a cancellation keeps its own cause.
     #[implements("FR-941-AC-16")]
     pub(super) fn kernel(stop: Stop) -> Self {
-        match stop {
-            Stop::Cancelled { cause } => Self::Cancelled(cause),
-            stop => Self::Kernel(stop),
+        match fsl_eval::simulation::ExpansionFailure::from_stop(stop) {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                Self::Incomplete(Box::new(record))
+            }
+            other => Self::Stopped(other),
         }
     }
 }

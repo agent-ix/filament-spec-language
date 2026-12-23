@@ -24,8 +24,7 @@
 use std::collections::HashMap;
 
 use crate::model::accounting::{
-    NormalizationStage, NormalizationStepLimit, NormalizationSteps, NormalizationVisitFailure,
-    StepVisit,
+    NormalizationStage, NormalizationSteps, NormalizationVisitFailure, StepVisit,
 };
 use crate::model::admitted::AdmittedModelPackage;
 use crate::model::domain_package::DomainPackageRecord;
@@ -87,7 +86,7 @@ pub enum ResolveFailure {
     /// condition, in table order.
     Connection(Vec<ConditionFailure>),
     /// A charge was denied.
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The caller's cancellation stopped resolution.
     Stopped(Stop),
 }

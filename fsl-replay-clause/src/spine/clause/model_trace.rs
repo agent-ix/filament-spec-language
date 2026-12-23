@@ -23,7 +23,7 @@ use fsl_eval::simulation::model::{
     ClaimInstances, ExpansionLimits, ModelSimulationRequest, ModelSystem, NoClaimInstances,
     PopulationUniverse,
 };
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit};
 use fsl_eval::temporal::{DecisiveStop, TemporalOutcome, TemporalRefusal};
 use fsl_semantics::model::observation::{admit_trace_snapshot, AdmissionUsage};
 use ix_trace_rs::implements;
@@ -36,7 +36,7 @@ use super::{ClauseDisposition, ClauseRunUsage, CompiledRun};
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, UndefinedEvaluation, UndefinedSite,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceEnd, ModelTraceRefusal, ModelTraceRun,
 };
@@ -326,7 +326,10 @@ pub(super) fn run_model(
             return stopped(ClauseDisposition::Admit(failure), admitted);
         }
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return stopped(super::temporal::carried_stop(ctx, stop), admitted);
+            return stopped(
+                ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop))),
+                admitted,
+            );
         }
         Err(_) => return faulted_run("model-clause-has-letters"),
     };
@@ -522,7 +525,7 @@ pub(super) fn run_behaviours(
     let letters = match system.clause_letters(node, ctx) {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return super::temporal::carried_stop(ctx, stop);
+            return ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop)));
         }
         Err(_) => return faulted_run("model-clause-has-letters").disposition,
     };
@@ -557,9 +560,9 @@ fn listed_instances(
     system
         .instances(over, ctx.bounds(), ctx.builder())
         .map_err(|refusal| match refusal {
-            fsl_eval::simulation::NotSimulated::Stopped(stop) => {
-                Box::new(super::temporal::carried_stop(ctx, stop))
-            }
+            fsl_eval::simulation::NotSimulated::Stopped(stop) => Box::new(
+                ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop))),
+            ),
             _ => Box::new(faulted_run("model-instances-are-listed").disposition),
         })
 }
@@ -659,7 +662,9 @@ pub fn run_package_behaviours(
     let letters = match system.package_clause_letters(clause, key, ctx) {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return Err(Box::new(super::temporal::carried_stop(ctx, stop)));
+            return Err(Box::new(ClauseDisposition::Temporal(
+                TemporalVerdict::Incomplete(Box::new(stop)),
+            )));
         }
         Err(_) => {
             return Err(Box::new(
@@ -695,24 +700,30 @@ fn behaviour_valuation_refusal(refusal: ReplayRefusal, ctx: &EvalContext<'_>) ->
 /// in the run, or the kernel stop it carries, carried as the route's stop.
 /// A stop that names neither is a fault, never a completed run.
 pub(super) fn expansion_stop(
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     max_candidates: u64,
     ctx: &EvalContext<'_>,
 ) -> ClauseDisposition {
-    if let Some(ExpansionLimit::MaxCandidates) = stop.limit {
-        return ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: max_candidates,
-        }));
+    if let Some(ExpansionLimit::MaxCandidates) = stop.limit() {
+        return ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(
+            ModelCheckLimit::MaxCandidates.stop_record(max_candidates, None),
+        ));
     }
-    match stop.kernel {
-        Some(kernel) => super::temporal::carried_stop(ctx, *kernel),
-        None => {
-            ClauseDisposition::EvaluateFault(filament_semantic_value::catalog::InternalFault::new(
-                "temporal",
-                "model-expansion-stops-at-a-named-limit",
+    match stop {
+        ExpansionFailure::Stopped(record) => {
+            ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(record)))
+        }
+        ExpansionFailure::Allocation { requested_bytes } => {
+            ClauseDisposition::TemporalRefusal(super::TemporalTraceRefusal::NativeConstruction(
+                NativeConstructionFailure::Allocation {
+                    requested: requested_bytes,
+                    location: None,
+                },
             ))
         }
+        ExpansionFailure::Fault(code) => ClauseDisposition::EvaluateFault(
+            filament_semantic_value::catalog::InternalFault::new(code.code(), code.cause()),
+        ),
     }
 }
 
@@ -795,7 +806,11 @@ pub(super) fn claim_instances(
             let refusal = match refusal {
                 NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(
                     stop,
-                )) => return Box::new(super::temporal::carried_stop(ctx, stop)),
+                )) => {
+                    return Box::new(ClauseDisposition::Temporal(TemporalVerdict::Incomplete(
+                        Box::new(stop),
+                    )))
+                }
                 NoClaimInstances::NotSimulated(refusal) => {
                     ModelTraceRefusal::NotSimulated(Box::new(refusal))
                 }
@@ -869,43 +884,37 @@ fn faulted_run(invariant: &'static str) -> ModelRun {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay_base::test_support::prelude::*;
     use filament_semantic_value::catalog::CatalogCode;
+    use fsl_replay_base::test_support::prelude::*;
 
     /// FR-255: the candidate bound is reported as `max_candidates`, raised by
     /// `expansion.max_candidates`, with the value the run ran under.
     #[test]
     fn a_stop_at_the_candidate_bound_names_max_candidates() {
-        let stop = ExpansionStop {
-            allocation_requested: None,
-            cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-            limit: Some(ExpansionLimit::MaxCandidates),
-            kernel: None,
-        };
+        let stop = ExpansionFailure::Stopped(ModelCheckLimit::MaxCandidates.stop_record(7, None));
         let fixture = FixtureContext::new();
         let ctx = fsl_replay_spine::route::route_ctx(
             fixture.bounds(),
             filament_eval::StorageLimits::default(),
         );
+        let disposition = expansion_stop(stop, 7, &ctx);
         let ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(reached)) =
-            expansion_stop(stop, 7, &ctx)
+            &disposition
         else {
             panic!("a stop at the candidate bound is a limit");
         };
-        assert_eq!(reached.limit.as_str(), "max_candidates");
-        assert_eq!(reached.limit.setting(), "expansion.max_candidates");
-        assert_eq!(reached.value, 7);
+        assert_eq!(reached.setting, Some("expansion.max_candidates"));
+        assert_eq!(reached.bound, Some(7));
+        assert_eq!(reached.needed, None);
     }
 
     /// A stop that names no bound is a fault, never a completed run.
     #[test]
     fn a_stop_with_no_named_limit_is_a_fault() {
-        let stop = ExpansionStop {
-            allocation_requested: None,
-            cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-            limit: None,
-            kernel: None,
-        };
+        let stop = ExpansionFailure::Fault(CatalogCode::new(
+            "resource_exhausted",
+            "insufficient-next-charge",
+        ));
         let fixture = FixtureContext::new();
         let ctx = fsl_replay_spine::route::route_ctx(
             fixture.bounds(),

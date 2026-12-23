@@ -2,19 +2,19 @@
 //! Terminal records that carry a scalar claim's agreement.
 
 use super::{scalar_agreement, ScalarAgreementView, ScalarClaim, ScalarOutcome};
+use filament_contract_model::Std001Code;
+use filament_semantic_value::catalog::Category;
+use fsl_foundation::diagnostic::Code;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
+use fsl_foundation::RequestIndex;
 use fsl_replay_base::bounds::DEFAULT_INPUT_BYTES;
+use fsl_replay_base::model_check::bound::verdict::Decision;
 use fsl_replay_base::proof_result::scalar_agreement::ScalarAgreement;
 use fsl_replay_base::proof_result::tests::{source, verdict_of};
 use fsl_replay_base::proof_result::*;
-use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
-use fsl_replay_base::model_check::bound::verdict::Decision;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
 use fsl_replay_base::witness::{CanonicalAssignment, WitnessValue};
-use filament_contract_model::Std001Code;
-use filament_exact::CancelCause;
-use filament_semantic_value::catalog::Category;
-use fsl_foundation::diagnostic::Code;
-use fsl_foundation::RequestIndex;
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
@@ -22,7 +22,11 @@ fn function_claim(assignments: Vec<CanonicalAssignment>) -> ScalarClaim {
     let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     ScalarClaim::Function(Box::new(crate::scalar::ValueIdentity {
-        obligation: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(1), None, 0),
+        obligation: fsl_package_base::ObligationIdentity::new(
+            fsl_replay_base::test_support::fixture_node(1),
+            None,
+            0,
+        ),
         package: crate::request_fixture::raw_package_descriptor("fixture", &[]),
         function: Some(
             fsl_foundation::QualifiedName::unqualified("f", &bounds, exec.storage().budget())
@@ -62,20 +66,18 @@ fn agreement() -> ScalarAgreement {
 fn a_different_exact_outcome_cannot_supply_an_agreement() {
     let bounds = fsl_replay_spine::route::test_bounds();
     let exec = fsl_replay_spine::route::route_exec(&bounds);
-    assert!(
-        scalar_agreement(
-            function_claim(Vec::new()),
-            ScalarOutcome::OtherRefusal,
-            &fsl_foundation::identity_text::WireLimits::new(&bounds, exec.storage().budget()),
-        )
-        .expect("the comparison read stays within bounds")
-        .unwrap_err()
-        .same_as(
-            &ScalarOutcome::OtherRefusal,
-            &fsl_foundation::identity_text::WireLimits::new(&bounds, exec.storage().budget()),
-        )
-        .expect("the outcome comparison stays within bounds")
-    );
+    assert!(scalar_agreement(
+        function_claim(Vec::new()),
+        ScalarOutcome::OtherRefusal,
+        &fsl_foundation::identity_text::WireLimits::new(&bounds, exec.storage().budget()),
+    )
+    .expect("the comparison read stays within bounds")
+    .unwrap_err()
+    .same_as(
+        &ScalarOutcome::OtherRefusal,
+        &fsl_foundation::identity_text::WireLimits::new(&bounds, exec.storage().budget()),
+    )
+    .expect("the outcome comparison stays within bounds"));
 }
 
 /// FR-357-AC-10: the retained claim and outcome are measured and printed.
@@ -84,7 +86,10 @@ fn a_different_exact_outcome_cannot_supply_an_agreement() {
 fn tc_904_an_agreement_names_its_claim_and_outcome() {
     let original = agreement();
     assert!(matches!(original.claim(), Some(ScalarClaim::Function(_))));
-    assert!(matches!(original.outcome(), Some(ScalarOutcome::OutOfRange)));
+    assert!(matches!(
+        original.outcome(),
+        Some(ScalarOutcome::OutOfRange)
+    ));
     assert!(original.measured_bytes() > 0);
     let printed = format!("{original:?}");
     assert!(
@@ -183,14 +188,34 @@ fn tc_177_every_fr331_value_maps_to_its_exact_category() {
         ),
         (
             "incomplete",
-            TerminalValue::Incomplete(IncompleteCause::TimedOut),
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(StopRecord {
+                    cause: StopCause::Deadline,
+                    setting: Some("deadline"),
+                    bound: None,
+                    needed: None,
+                    location: None,
+                    call_stack: Vec::new(),
+                    position: None,
+                    steps: None,
+                }),
+            }),
             Category::Incomplete,
             None,
         ),
         (
             "incomplete",
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(StopRecord {
+                    cause: StopCause::Cancelled,
+                    setting: None,
+                    bound: None,
+                    needed: None,
+                    location: None,
+                    call_stack: Vec::new(),
+                    position: None,
+                    steps: None,
+                }),
             }),
             Category::Incomplete,
             None,
@@ -255,7 +280,9 @@ fn tc_177_every_fr331_value_maps_to_its_exact_category() {
         .map(|(i, (_, value, _, _))| TerminalRecord::from_value(RequestIndex::new(i), value))
         .collect();
     let input = source(items);
-    let envelopes = read_backend_provider_envelope(&input, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
+    let envelopes =
+        read_backend_provider_envelope(&input, fsl_replay_base::bounds::ReplayLimits::default())
+            .unwrap();
     for (i, (envelope, (_, expected_category, expected_cause))) in
         envelopes.iter().zip(expected.iter()).enumerate()
     {
@@ -365,10 +392,14 @@ fn tc_179_source_transport_preserves_backend_and_dispositions() {
         ),
     ];
     let original = source(items);
-    let first = read_backend_provider_envelope(&original, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
+    let first =
+        read_backend_provider_envelope(&original, fsl_replay_base::bounds::ReplayLimits::default())
+            .unwrap();
     let retained = ProofResultEnvelope::to_source(&first).unwrap();
     assert!(std::ptr::eq(retained, &original));
-    let second = read_backend_provider_envelope(retained, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
+    let second =
+        read_backend_provider_envelope(retained, fsl_replay_base::bounds::ReplayLimits::default())
+            .unwrap();
     assert_eq!(first.len(), second.len());
     for (left, right) in first.iter().zip(&second) {
         assert!(std::ptr::eq(left.record(), right.record()));

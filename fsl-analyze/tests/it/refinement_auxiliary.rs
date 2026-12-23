@@ -582,19 +582,12 @@ fn the_open_field_assignments_count_against_the_candidate_bound() {
     )
     .expect("the stop is an outcome, not a refusal");
     assert!(liveness.is_none());
-    let SafetyOutcome::Stopped {
-        cause,
-        limit: Some(reached),
-        ..
-    } = safety
-    else {
+    let SafetyOutcome::Stopped { stop, .. } = safety else {
         panic!("the opening stops on the candidate bound: {safety:?}");
     };
-    assert!(matches!(
-        cause,
-        fsl_replay::IncompleteCause::ResourceExhausted
-    ));
-    assert_eq!(reached.limit, fsl_replay::ModelCheckLimit::MaxCandidates);
-    assert_eq!(reached.value, 1);
-    assert_eq!(reached.limit.setting(), "expansion.max_candidates");
+    assert_eq!(
+        stop.setting,
+        Some(fsl_replay::ModelCheckLimit::MaxCandidates.setting())
+    );
+    assert_eq!(stop.bound, Some(1));
 }

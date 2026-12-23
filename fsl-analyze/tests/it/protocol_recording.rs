@@ -309,7 +309,8 @@ fn origin_empty_recording_still_requires_selection_and_closure_omits_instance() 
 
 #[test]
 #[trace("FSpec-FR-520-AC-23")]
-fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_observations() -> Result<(), filament_exact::Stop> {
+fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_observations(
+) -> Result<(), filament_exact::Stop> {
     use fsl_analyze::protocol_analysis::recording::recording_assessment_native_prefixes;
     use fsl_analyze::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
     use fsl_eval::simulation::model::ModelSystem;
@@ -357,10 +358,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .model
         .simulation
         .input
-        .with_reference_budget(
-            Arc::clone(&budget.0),
-            budget.1,
-        );
+        .with_reference_budget(Arc::clone(&budget.0), budget.1);
     let root = crate::route::TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
     let model = match ModelSystem::new(subject.model.simulation.clone(), &mut exec) {
@@ -372,24 +370,10 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
     };
     let system = match ProtocolSystem::new(model, &subject, Sc, &mut exec) {
         Ok(system) => system.with_identity_limits(budget.1),
-        Err(fsl_eval::simulation::protocol::ProtocolRefusal::InitialStop(failure)) => {
-            let detail = format!("{failure:?}");
-            if let Some(stop) = failure.kernel {
-                return Err(*stop);
-            }
-            panic!("genuine on-each protocol refusal: {detail}");
-        }
         Err(refusal) => panic!("genuine on-each protocol refusal: {refusal:?}"),
     };
     let initial_states = match system.try_initial(&mut exec) {
         Ok(states) => states,
-        Err(fsl_eval::simulation::protocol::ProtocolRefusal::InitialStop(failure)) => {
-            let detail = format!("{failure:?}");
-            if let Some(stop) = failure.kernel {
-                return Err(*stop);
-            }
-            panic!("genuine initial state refusal: {detail}");
-        }
         Err(refusal) => panic!("genuine initial state refusal: {refusal:?}"),
     };
     let (initial_selector, initial) = initial_states
@@ -399,13 +383,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .expect("the genuine protocol has an initial state");
     let initial_expansion = match system.successors(&initial, &mut exec) {
         Ok(expansion) => expansion,
-        Err(failure) => {
-            let detail = format!("{failure:?}");
-            match failure.kernel {
-                Some(stop) => return Err(*stop),
-                None => panic!("the initial state expands: {detail}"),
-            }
-        }
+        Err(failure) => std::panic::panic_any(failure),
     };
     let (activation, mut state) = initial_expansion
         .successors
@@ -417,42 +395,38 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .expect("actual started instance");
     let mut prefix = Vec::new();
     let activation_index = prefix.len();
-    let activation_step = match crate::recording_fixture::native_prefix_step(
-        &system,
-        &activation,
-        &state,
-    ) {
-        Ok(Some(step)) => step,
-        Ok(None) | Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => {
-            panic!("the real activation step has a wire form")
-        }
-        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => return Err(stop),
-    };
+    let activation_step =
+        match crate::recording_fixture::native_prefix_step(&system, &activation, &state) {
+            Ok(Some(step)) => step,
+            Ok(None) | Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => {
+                panic!("the real activation step has a wire form")
+            }
+            Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => std::panic::panic_any(stop),
+            Err(failure @ fsl_eval::simulation::StateKeyError::NotAStop(_)) => {
+                std::panic::panic_any(failure)
+            }
+        };
     prefix.push(activation_step);
     let mut native_bindings = Vec::new();
     for (original, kind) in [(1, StepKind::Send), (0, StepKind::Receive)] {
         let observation = &run["observations"][original];
         let expansion = match system.successors(&state, &mut exec) {
             Ok(expansion) => expansion,
-            Err(failure) => {
-                let detail = format!("{failure:?}");
-                match failure.kernel {
-                    Some(stop) => return Err(*stop),
-                    None => panic!("the current protocol state expands: {detail}"),
-                }
-            }
+            Err(failure) => std::panic::panic_any(failure),
         };
         let mut selected = None;
         for (transition, next) in expansion.successors {
-            let step = match crate::recording_fixture::native_prefix_step(
-                &system,
-                &transition,
-                &next,
-            ) {
-                Ok(Some(step)) => step,
-                Ok(None) | Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => continue,
-                Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => return Err(stop),
-            };
+            let step =
+                match crate::recording_fixture::native_prefix_step(&system, &transition, &next) {
+                    Ok(Some(step)) => step,
+                    Ok(None) | Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => continue,
+                    Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
+                        std::panic::panic_any(stop)
+                    }
+                    Err(failure @ fsl_eval::simulation::StateKeyError::NotAStop(_)) => {
+                        std::panic::panic_any(failure)
+                    }
+                };
             if transition
                 .thread()
                 .is_some_and(|thread| thread.instance == native_instance)

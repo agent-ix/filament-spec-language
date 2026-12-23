@@ -2019,7 +2019,7 @@ fn enumerate_stages(
                         budget.meter.bounds(),
                         budget.meter.storage(),
                     )
-                    .map_err(|stop| budget.meter.stop_error(stop))?
+                    .map_err(|stop| budget.meter.stop_record_error(stop))?
                     .map_err(|_| {
                         crate::probability_certificate::ExactProbabilityGraphError::ExpansionRefused
                     })?;

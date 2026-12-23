@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::spine::{run,Call, CallArgument, CallOutcome, CallSnapshot, CallValue, DependencyInput, RunRefusal, SpineLimits, WireArgument};
-use crate::Operation;
 use crate::spine::call_fixtures::{fixture_unit, lookup_driver_context, lookup_driver_fixture};
+use crate::spine::{
+    run, Call, CallArgument, CallOutcome, CallSnapshot, CallValue, DependencyInput, RunRefusal,
+    SpineLimits, WireArgument,
+};
+use crate::Operation;
 use filament_exact::{Cancel, Value};
 use filament_semantic_value::catalog::Category;
 use ix_trace_rs::trace;
@@ -24,7 +27,7 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
         crate::test_support::fixture_bounds(),
         crate::test_support::fixture_storage(),
     )
-        .expect("the config-version model admits");
+    .expect("the config-version model admits");
     let population = format!("ix://{PACKAGE}/config_history");
     let snapshot = |members: &[(&str, i64)]| {
         let objects: Vec<_> = members
@@ -106,6 +109,7 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
     let [diagnostic] = projected.diagnostics() else {
         panic!("one population admission diagnostic");
     };
+    let refusal_code = refusal.code();
     let RunRefusal::PopulationIncomplete {
         position: 0,
         incomplete,
@@ -113,15 +117,22 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
     else {
         panic!("population admission must preserve its typed incomplete result");
     };
-    let denial = incomplete.denial();
-    assert_eq!(refusal.code(), denial.code());
-    assert_eq!(denial.catalog_code().cause(), "node-count-exceeded");
     assert_eq!(
-        diagnostic.details(),
-        serde_json::to_value(denial.catalog_fields())
-            .unwrap()
-            .as_object()
+        refusal_code,
+        fsl_foundation::diagnostic::Code::ResourceExhausted
     );
+    assert_eq!(
+        incomplete.cause,
+        fsl_foundation::stop_record::StopCause::LiveFrames
+    );
+    assert_eq!(incomplete.setting, Some("admission.population_members"));
+    assert_eq!(incomplete.bound, Some(0));
+    let needed = incomplete.needed.expect("one member exceeds a zero bound");
+    assert_eq!(needed.unit, fsl_foundation::stop_record::StopUnit::Count);
+    assert_eq!(needed.amount, filament_exact::Needed::AtLeast(1));
+    assert!(diagnostic
+        .details()
+        .is_some_and(|details| details.contains_key("setting")));
 
     let empty = invoke(&[], PopulationAdmissionLimits::default())
         .expect("an empty complete population is admissible");
@@ -224,8 +235,8 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
 #[trace("TC-781", "FR-296-AC-2")]
 fn an_unsupplied_backend_refusal_reaches_the_outcome_document() {
     use crate::outcome::OutcomeDocument;
-    use fsl_foundation::{Code, SourceIdentity};
     use filament_eval::ExecutionBackendChoice;
+    use fsl_foundation::{Code, SourceIdentity};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     // No stage runs: empty bytes would refuse at the source stage.
     let mut call = Call::new(

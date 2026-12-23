@@ -22,6 +22,7 @@ use crate::model_check::settle::{
     row_failed, row_incomplete, row_inconclusive, row_of_check, row_proof, row_proved, row_refused,
     row_refuted, row_stopped_run, row_stopped_shared_run, settlement_stop, stop_row,
 };
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::identity::{ClauseRootRefusal, StateGraphIdentity};
 use fsl_replay_base::model_check::settle::vocabulary::Row;
@@ -38,7 +39,7 @@ use fsl_replay_base::proof_result::{
 };
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
 use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
 use fsl_replay_certificate_check::certificate::state_graph::{
@@ -313,7 +314,7 @@ pub fn settle_graph_refutation(
 fn stopped_timed_replay(
     method: &StateGraphMethod,
     witness_samples: u64,
-    reached: ReachedLimit,
+    reached: StopRecord,
 ) -> StateGraphRecord {
     let mut record = record_of(replay_limit_row(reached), 0, method, None, None);
     record.witness_samples = witness_samples;
@@ -329,8 +330,14 @@ fn retain_graph_context(
     claim: &filament_checked::model::state_graph::CheckedStateGraphClaim,
     ctx: &EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
-    retain_graph_binding_context(record, subject.package, &subject.binding,
-        &subject.proof_bounds, claim, ctx)
+    retain_graph_binding_context(
+        record,
+        subject.package,
+        &subject.binding,
+        &subject.proof_bounds,
+        claim,
+        ctx,
+    )
 }
 
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]
@@ -363,8 +370,14 @@ pub(super) fn retain_graph_binding_context(
         SubjectPackage::Package(input) => input.package().package().name(),
     };
     let storage = crate::settling::reserve_transfer_context(
-        package_name, occurrence, binding, None, ctx.bounds(), ctx.builder(),
-    ).map_err(ReplayRefusal::ValueMaterialization)?;
+        package_name,
+        occurrence,
+        binding,
+        None,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(ReplayRefusal::ValueMaterialization)?;
     let owner = match package {
         SubjectPackage::Source { package, .. } => TransferOwner::Source(package.shared_graph()),
         SubjectPackage::Package(input) => TransferOwner::Admitted {
@@ -532,7 +545,9 @@ fn settle_shared_state_graph(
             ) {
                 let row = match refusal {
                     ClauseRootRefusal::Cancelled(source) => {
-                        row_incomplete(IncompleteCause::Cancelled { source }, None)
+                        row_incomplete(IncompleteCause::Stopped {
+                            stop: Box::new(crate::settling::cancellation_stop(source)),
+                        })
                     }
                     ClauseRootRefusal::Stopped(stop) => graph_setup_stop(ctx, stop)?,
                     // The claim-root read reached a caller `i2.*` limit: the row
@@ -541,10 +556,7 @@ fn settle_shared_state_graph(
                         match ModelCheckLimit::from_setting(limit.setting()) {
                             Some(reached) => row_stopped_run(
                                 IncompleteCause::ResourceExhausted,
-                                Some(ReachedLimit {
-                                    limit: reached,
-                                    value: limit.configured_bound(),
-                                }),
+                                Some(reached.stop_record(limit.configured_bound(), None)),
                             ),
                             None => row_failed(),
                         }
@@ -566,7 +578,13 @@ fn settle_shared_state_graph(
         Ok(copy) => copy,
         Err(stop) => {
             return Ok((
-                record_of(graph_setup_stop(ctx, stop)?, walks_stopped, method, None, None),
+                record_of(
+                    graph_setup_stop(ctx, stop)?,
+                    walks_stopped,
+                    method,
+                    None,
+                    None,
+                ),
                 false,
             ))
         }
@@ -611,18 +629,20 @@ fn settle_shared_state_graph(
                 })
             })?
         }
-        StateGraphOutcome::Holds { certificate } => check.row(certificate, output, ctx, |_, _| {
-            checked_decision = true;
-            Ok(if method.state_constraint {
-                row_proof(
-                    ProofBasis::Exhaustive,
-                    Certification::Uncertified,
-                    SettlementBasis::ClosedScope,
-                )
-            } else {
-                row_proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
-            })
-        })?,
+        StateGraphOutcome::Holds { certificate } => {
+            check.row(certificate, output, ctx, |_, _| {
+                checked_decision = true;
+                Ok(if method.state_constraint {
+                    row_proof(
+                        ProofBasis::Exhaustive,
+                        Certification::Uncertified,
+                        SettlementBasis::ClosedScope,
+                    )
+                } else {
+                    row_proved(ProofBasis::Exhaustive, SettlementBasis::ClosedScope)
+                })
+            })?
+        }
         StateGraphOutcome::HoldsReduced {
             reductions,
             witnesses: Some(_),
@@ -668,22 +688,12 @@ fn settle_shared_state_graph(
         } => {
             let replay_result = replay(instance, output, ctx);
             replayed(replay_result, ctx, || {
-                let limit_reached = match &run_end {
-                    RunEnd::StoppedShared { limit, .. } => *limit,
-                    RunEnd::Completed => None,
-                    RunEnd::Stopped { .. } => {
-                        unreachable!("the owned entry normalizes native run ends")
-                    }
-                };
                 // Only a `WellDefinednessUnchecked` record states the run's end
-                // and the limit that stopped it.
+                // record.
                 end = Some(shared_end(run_end));
-                Row {
-                    limit_reached,
-                    ..row_inconclusive(InconclusiveCause::WellDefinednessUnchecked {
-                        sources: sources(paths),
-                    })
-                }
+                row_inconclusive(InconclusiveCause::WellDefinednessUnchecked {
+                    sources: sources(paths),
+                })
             })?
         }
         StateGraphOutcome::Trapped { .. } => replayed(replay(instance, output, ctx), ctx, || {
@@ -702,15 +712,24 @@ fn settle_shared_state_graph(
             row_refuted(SettlementBasis::DecisiveCounterexample)
         })?,
         StateGraphOutcome::NoDecision {
-            end: RunEnd::StoppedShared { cause, limit },
+            end: RunEnd::StoppedShared { stop },
             ..
-        } => row_stopped_shared_run(cause, *limit),
+        } => row_stopped_run(
+            IncompleteCause::ResourceExhausted,
+            Some(stop.as_ref().as_ref().clone()),
+        ),
         StateGraphOutcome::NoDecision {
-            end: RunEnd::Stopped { .. },
+            end: RunEnd::Stopped(stop),
             ..
-        } => {
-            unreachable!("the owned entry normalizes native run ends")
-        }
+        } => row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop.clone())),
+        StateGraphOutcome::NoDecision {
+            end: RunEnd::Incomplete(cause),
+            ..
+        } => row_stopped_run(super::settle::copy_incomplete_cause(cause), None),
+        StateGraphOutcome::NoDecision {
+            end: RunEnd::IncompleteShared { cause },
+            ..
+        } => row_stopped_shared_run(&cause, None),
         StateGraphOutcome::NoDecision {
             end: RunEnd::Completed,
             open,
@@ -768,11 +787,13 @@ fn graph_setup_stop(
 fn shared_end(end: &RunEnd) -> RunEnd {
     match end {
         RunEnd::Completed => RunEnd::Completed,
-        RunEnd::StoppedShared { cause, limit } => RunEnd::StoppedShared {
-            cause: std::sync::Arc::clone(cause),
-            limit: *limit,
+        RunEnd::StoppedShared { stop } => RunEnd::StoppedShared {
+            stop: std::sync::Arc::clone(stop),
         },
-        RunEnd::Stopped { .. } => unreachable!("the owned entry normalizes native run ends"),
+        RunEnd::Stopped(stop) => RunEnd::Stopped(stop.clone()),
+        RunEnd::Incomplete(_) | RunEnd::IncompleteShared { .. } => {
+            unreachable!("shared end forwards only an already retained run stop")
+        }
     }
 }
 
@@ -796,7 +817,6 @@ pub(super) fn record_of(
         method: crate::model_check::settle::EXPLICIT_STATE,
         max_depth: method.max_depth,
         limits: method.limits.used(),
-        limit_reached: row.limit_reached,
         seed: method.seed,
         witness_samples: method.limits.witness_samples,
         walks_stopped,
@@ -854,13 +874,19 @@ fn replayed(
             GraphReplaySettlement::Stopped(reached) => replay_limit_row(reached),
         },
         Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(stop))) => {
-            graph_setup_stop(ctx, stop)?
+            super::settle::stop_row(ctx, stop)
         }
+        Err(ReplayRefusal::Admission(AdmissionFailure::Recorded(record))) => row_stopped_run(
+            IncompleteCause::Stopped {
+                stop: Box::new(record),
+            },
+            None,
+        ),
         Err(refusal) => row_refused(refusal)?,
     })
 }
 
-fn replay_limit_row(reached: ReachedLimit) -> Row {
+fn replay_limit_row(reached: StopRecord) -> Row {
     row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
 }
 
@@ -906,16 +932,11 @@ mod stop_custody_tests {
             fixture.storage(),
         )
         .expect("the original incomplete cause fits the fixture");
-        let end = RunEnd::StoppedShared {
+        let end = RunEnd::IncompleteShared {
             cause: Arc::clone(&cause),
-            limit: None,
         };
         let forwarded = shared_end(&end);
-        let RunEnd::StoppedShared {
-            cause: held,
-            limit: None,
-        } = forwarded
-        else {
+        let RunEnd::IncompleteShared { cause: held } = forwarded else {
             panic!("evidence forwards the existing stop handle")
         };
         assert!(Arc::ptr_eq(&cause, &held));
@@ -924,7 +945,6 @@ mod stop_custody_tests {
         assert_eq!(row.execution, Execution::ResourceIncomplete);
         assert_eq!(row.truth, Truth::Unavailable);
         assert_eq!(row.basis, SettlementBasis::Unavailable);
-        assert_eq!(row.limit_reached, None);
         let TerminalValue::IncompleteShared(terminal) = row.value.native_value() else {
             panic!("family incompleteness forwards the source instead of reconstructing it")
         };
@@ -945,21 +965,17 @@ mod stop_custody_tests {
             fixture.storage(),
         )
         .expect("the original incomplete cause fits the fixture");
-        let reached = ReachedLimit {
-            limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
-            value: 3,
-        };
+        let reached = ModelCheckLimit::MaxStates.stop_record(3, None);
         let row = row_stopped_shared_run(&cause, Some(reached));
-        assert_eq!(row.limit_reached, Some(reached));
         assert!(matches!(
             row.value.native_value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
-                value: 3,
-                required: None,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some("model.max_states") && stop.bound == Some(3)
         ));
-        assert!(matches!(cause.as_ref().as_ref(), IncompleteCause::ResourceExhausted));
+        assert!(matches!(
+            cause.as_ref().as_ref(),
+            IncompleteCause::ResourceExhausted
+        ));
         let row = row_stopped_shared_run(&cause, None);
         let TerminalValue::IncompleteShared(terminal) = row.value.native_value() else {
             panic!("an unnamed resource stop preserves its original shared source")
@@ -989,10 +1005,7 @@ mod replay_refusal_tests {
     #[test]
     #[trace("FR-169-AC-5", "FSpec-FR-331-AC-87")]
     fn a_native_graph_replay_stop_keeps_its_exact_bound_without_a_verdict() {
-        let reached = ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 4,
-        };
+        let reached = ModelCheckLimit::MaxStates.stop_record(4, None);
         let row = replayed(
             Ok(GraphReplayResult {
                 settlement: GraphReplaySettlement::Stopped(reached),
@@ -1007,15 +1020,12 @@ mod replay_refusal_tests {
         .expect("the private stopped-row map retains no witness");
         assert!(matches!(
             row.value.native_value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxStates,
-                value: 4,
-                required: None,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                    && stop.bound == Some(4)
         ));
         assert_eq!(row.label, ResultLabel::Failed);
         assert_eq!(row.execution, Execution::ResourceIncomplete);
-        assert_eq!(row.limit_reached, Some(reached));
     }
 
     #[test]

@@ -87,15 +87,26 @@ pub(super) fn environment_refusal(
     failure: AdmissionFailure,
     ctx: &EvalContext<'_>,
 ) -> ReplayRefusal {
-    environment_refusal_or_stop(failure).unwrap_or_else(|stop| stop_refusal(ctx, stop))
+    environment_refusal_or_stop(failure).unwrap_or_else(|stop| match stop {
+        AdmissionStop::Kernel(stop) => stop_refusal(ctx, stop),
+        AdmissionStop::Recorded(record) => ReplayRefusal::Stopped(Box::new(record)),
+    })
+}
+
+/// The stop an admission ended on: the kernel's, or one FSL holds only as
+/// its record.
+pub(super) enum AdmissionStop {
+    Kernel(filament_exact::Stop),
+    Recorded(fsl_foundation::stop_record::StopRecord),
 }
 
 /// [`environment_refusal`] for a caller that carries the stop itself.
 pub(super) fn environment_refusal_or_stop(
     failure: AdmissionFailure,
-) -> Result<ReplayRefusal, Stop> {
+) -> Result<ReplayRefusal, AdmissionStop> {
     match failure {
-        AdmissionFailure::Stopped(stop) => Err(stop),
+        AdmissionFailure::Stopped(stop) => Err(AdmissionStop::Kernel(stop)),
+        AdmissionFailure::Recorded(record) => Err(AdmissionStop::Recorded(record)),
         AdmissionFailure::Fault(_) => Ok(ReplayRefusal::Admission(failure)),
         AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => Ok(
             ReplayRefusal::ObjectEnvironment(ObjectEnvironmentFailure::Admission(failure)),

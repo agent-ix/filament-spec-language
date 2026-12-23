@@ -27,7 +27,7 @@ use super::walk::{
 };
 use super::{contracts, frames, Application, ModelFinding, ModelSimState, ModelSystem, BROKEN};
 use crate::context::EvalContext;
-use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
+use crate::simulation::expansion::{ExpansionFailure, ExpansionLimit};
 
 /// The operation an attempt applies (FR-114): the type that declares it, its
 /// name, and the type of the attempt's receiver.
@@ -158,7 +158,7 @@ impl<'a> ModelSystem<'a> {
         state: &ModelSimState,
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<Vec<filament_exact::Value>>, ExpansionStop> {
+    ) -> Result<Option<Vec<filament_exact::Value>>, ExpansionFailure> {
         let references: Vec<_> = rows_of(self, state.state(), ctx)?
             .into_iter()
             .map(|row| row.reference)
@@ -194,7 +194,7 @@ impl<'a> ModelSystem<'a> {
         while let Some(value) = domain.nth(index, ctx).map_err(construction_stop)? {
             budget.charge(ctx)?;
             values.try_reserve(1).map_err(|_| {
-                ExpansionStop::from_stop(filament_exact::Stop::Physical(
+                ExpansionFailure::from_stop(filament_exact::Stop::Physical(
                     filament_exact::PhysicalStop::Allocation {
                         requested_bytes: size_of::<Value>(),
                     },
@@ -212,7 +212,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         value_type: &filament_exact::ValueType,
         ctx: &EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         if !super::domain::enumerable_in(value_type, self.types, ctx).map_err(construction_stop)? {
             return Ok(false);
         }
@@ -225,7 +225,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         value_type: &filament_exact::ValueType,
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<Vec<u32>>, ExpansionStop> {
+    ) -> Result<Vec<Vec<u32>>, ExpansionFailure> {
         let mut paths = super::domain::unenumerable_paths(value_type, self.types, ctx)
             .map_err(construction_stop)?;
         if !self.clock_candidates_exist(value_type, ctx)? {
@@ -258,7 +258,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Observation, ExpansionStop> {
+    ) -> Result<Observation, ExpansionFailure> {
         Ok(walk_of(self, state, None, ctx)?.observation.into_owned())
     }
 
@@ -266,12 +266,12 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when an evaluation stops.
+    /// An [`ExpansionFailure`] when an evaluation stops.
     pub(crate) fn invariant_findings(
         &self,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelFinding>, ExpansionStop> {
+    ) -> Result<Vec<ModelFinding>, ExpansionFailure> {
         contracts::invariants(&walk_of(self, state, None, ctx)?)
     }
 
@@ -280,12 +280,12 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the state cannot be read.
+    /// An [`ExpansionFailure`] when the state cannot be read.
     pub(crate) fn invariant_findings_alone(
         &self,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelFinding>, ExpansionStop> {
+    ) -> Result<Vec<ModelFinding>, ExpansionFailure> {
         contracts::invariants_alone(&walk_of(self, state, None, ctx)?)
     }
 
@@ -295,7 +295,7 @@ impl<'a> ModelSystem<'a> {
         state: &ModelSimState,
         name: &str,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelFinding>, ExpansionStop> {
+    ) -> Result<Vec<ModelFinding>, ExpansionFailure> {
         contracts::invariant_alone(&walk_of(self, state, None, ctx)?, name)
     }
 
@@ -306,7 +306,7 @@ impl<'a> ModelSystem<'a> {
         state: &ModelSimState,
         selected: Option<&str>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<(ObjectReference, contracts::ClauseEvaluationVerdict)>, ExpansionStop> {
+    ) -> Result<Vec<(ObjectReference, contracts::ClauseEvaluationVerdict)>, ExpansionFailure> {
         contracts::invariant_values(&walk_of(self, state, None, ctx)?, selected)
     }
 
@@ -322,7 +322,7 @@ impl<'a> ModelSystem<'a> {
         row: &Row,
         operation: &OperationRef<'_>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Option<&Application<'_>>, ExpansionStop> {
+    ) -> Result<Option<&Application<'_>>, ExpansionFailure> {
         if !self
             .types
             .conforms(
@@ -331,7 +331,7 @@ impl<'a> ModelSystem<'a> {
                 ctx.bounds(),
                 ctx.builder(),
             )
-            .map_err(ExpansionStop::from_stop)?
+            .map_err(ExpansionFailure::from_stop)?
         {
             return Ok(None);
         }
@@ -352,7 +352,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the successor set cannot be known.
+    /// An [`ExpansionFailure`] when the successor set cannot be known.
     pub(crate) fn apply_operation(
         &self,
         observed: &ModelSimState,
@@ -360,7 +360,7 @@ impl<'a> ModelSystem<'a> {
         select: &dyn Fn(NodeKey) -> bool,
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Applications, ExpansionStop> {
+    ) -> Result<Applications, ExpansionFailure> {
         self.apply_operation_matching(observed, operation, select, None, budget, ctx)
     }
 
@@ -373,7 +373,7 @@ impl<'a> ModelSystem<'a> {
         operation: &OperationRef<'_>,
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(bool, Applications), ExpansionStop> {
+    ) -> Result<(bool, Applications), ExpansionFailure> {
         let dispatched = std::cell::Cell::new(false);
         let visit = |_: &ObjectReference, _: &[(String, Value)], _: &ModelTransition| {
             dispatched.set(true);
@@ -393,7 +393,7 @@ impl<'a> ModelSystem<'a> {
         observed: &ModelSimState,
         operation: &OperationRef<'_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelTransition>, ExpansionStop> {
+    ) -> Result<Vec<ModelTransition>, ExpansionFailure> {
         let transitions = std::cell::RefCell::new(Vec::new());
         let visit = |_: &ObjectReference, _: &[(String, Value)], transition: &ModelTransition| {
             transitions.borrow_mut().push(transition.clone());
@@ -414,7 +414,7 @@ impl<'a> ModelSystem<'a> {
         select: &dyn Fn(NodeKey) -> bool,
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Recommendations, ExpansionStop> {
+    ) -> Result<Recommendations, ExpansionFailure> {
         let walk = walk_of(self, observed, None, ctx)?;
         let mut applications = Vec::new();
         let findings =
@@ -438,7 +438,7 @@ impl<'a> ModelSystem<'a> {
         inputs: DiagnosticOperationInputs<'_, '_, '_, '_>,
         visitor: &super::walk::DiagnosticRecommendationVisitor<'_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelFinding>, ExpansionStop> {
+    ) -> Result<Vec<ModelFinding>, ExpansionFailure> {
         let DiagnosticOperationInputs {
             observed,
             observation,
@@ -483,7 +483,7 @@ impl<'a> ModelSystem<'a> {
         select: &dyn Fn(NodeKey) -> bool,
         budget: &mut CandidateCount,
         mut recommendations: Option<&mut Vec<RecommendedApplication>>,
-    ) -> Result<Vec<ModelFinding>, ExpansionStop> {
+    ) -> Result<Vec<ModelFinding>, ExpansionFailure> {
         let mut contract = Vec::new();
         let mut successors = Vec::new();
         for row in &walk.rows {
@@ -522,7 +522,7 @@ impl<'a> ModelSystem<'a> {
         selected_transitions: Option<&std::collections::BTreeSet<ModelTransition>>,
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Applications, ExpansionStop> {
+    ) -> Result<Applications, ExpansionFailure> {
         let walk = walk_of(self, observed, None, ctx)?;
         self.apply_walk(&walk, operation, select, selected_transitions, budget, None)
     }
@@ -544,7 +544,7 @@ impl<'a> ModelSystem<'a> {
         dispatch: &super::walk::DispatchVisitor<'_>,
         visitor: &super::walk::DiagnosticOutcomeVisitor<'_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelFinding>, ExpansionStop> {
+    ) -> Result<Vec<ModelFinding>, ExpansionFailure> {
         let DiagnosticOperationInputs {
             observed,
             observation,
@@ -597,9 +597,9 @@ impl<'a> ModelSystem<'a> {
             Value,
             fsl_semantics::model::object_environment::ReferenceOrigins,
             &mut CandidateCount,
-        ) -> Result<(), ExpansionStop>,
+        ) -> Result<(), ExpansionFailure>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let DiagnosticValueInputs {
             observed,
             observation,
@@ -651,9 +651,9 @@ impl<'a> ModelSystem<'a> {
         visitor: &dyn Fn(
             Value,
             fsl_semantics::model::object_environment::ReferenceOrigins,
-        ) -> Result<(), ExpansionStop>,
+        ) -> Result<(), ExpansionFailure>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         self.visit_diagnostic_over_values_with_counter(
             domain,
             candidates,
@@ -681,9 +681,9 @@ impl<'a> ModelSystem<'a> {
             Value,
             fsl_semantics::model::object_environment::ReferenceOrigins,
             &mut CandidateCount,
-        ) -> Result<(), ExpansionStop>,
+        ) -> Result<(), ExpansionFailure>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         if self.diagnostic_budget.is_none() {
             return Err(stop(BROKEN));
         }
@@ -720,7 +720,7 @@ impl<'a> ModelSystem<'a> {
         selected_transitions: Option<&std::collections::BTreeSet<ModelTransition>>,
         budget: &mut CandidateCount,
         mut charged: Option<&mut Vec<(ModelTransition, u64)>>,
-    ) -> Result<Applications, ExpansionStop> {
+    ) -> Result<Applications, ExpansionFailure> {
         let mut contract = Vec::new();
         let mut successors = Vec::new();
         for row in &walk.rows {
@@ -762,7 +762,7 @@ impl<'a> ModelSystem<'a> {
         select: &dyn Fn(NodeKey) -> bool,
         selected_transitions: Option<&std::collections::BTreeSet<ModelTransition>>,
         budget: &mut CandidateCount,
-    ) -> Result<Vec<ModelTransition>, ExpansionStop> {
+    ) -> Result<Vec<ModelTransition>, ExpansionFailure> {
         let mut contract = Vec::new();
         let mut successors = Vec::new();
         let mut transitions = Vec::new();
@@ -797,14 +797,14 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when an evaluation stops.
+    /// An [`ExpansionFailure`] when an evaluation stops.
     pub(crate) fn first_application(
         &self,
         observed: &ModelSimState,
         operation: &OperationRef<'_>,
         select: &dyn Fn(NodeKey) -> bool,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<FirstApplication, ExpansionStop> {
+    ) -> Result<FirstApplication, ExpansionFailure> {
         let rows = rows_of(self, observed.state(), ctx)?;
         let walk: Walk<'_, '_, '_> = walk_of(self, observed, None, ctx)?;
         for row in rows {
@@ -1028,7 +1028,7 @@ fn restricted(
     all: &Applications,
     selected: &BTreeSet<ModelTransition>,
     ctx: &EvalContext<'_>,
-) -> Result<Applications, ExpansionStop> {
+) -> Result<Applications, ExpansionFailure> {
     let mut findings = Vec::new();
     for finding in &all.findings {
         let ModelFinding::ContractUndetermined { transition, .. } = finding else {
@@ -1073,7 +1073,7 @@ type BoundedAt = (Vec<u8>, String, Option<NodeKey>, bool);
 /// and the candidates charged toward it are the state's and the selection's
 /// alone, so expanding one again only rebuilds up to the bound to reach the
 /// same stop.
-type BoundedExpansions = BTreeMap<BoundedAt, ExpansionStop>;
+type BoundedExpansions = BTreeMap<BoundedAt, ExpansionFailure>;
 
 /// The synthesized observations of one run, by observed state identity.
 type ObservationsByIdentity = BTreeMap<(Vec<u8>, String), Arc<Observation>>;
@@ -1109,7 +1109,7 @@ impl<'a> ModelSystem<'a> {
         &'s self,
         observed: &'s Observed<'_>,
         ctx: &'s mut EvalContext<'b>,
-    ) -> Result<Walk<'s, 'a, 'b>, ExpansionStop> {
+    ) -> Result<Walk<'s, 'a, 'b>, ExpansionFailure> {
         match self.remembered_observation(observed) {
             Some(observation) => {
                 let rows = rows_of(self, observed.state().state(), ctx)?;
@@ -1195,7 +1195,7 @@ impl<'a> ModelSystem<'a> {
         state: Cow<'s, ModelSimState>,
         identities: &ObservedIdentities<'_>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Observed<'s>, ExpansionStop> {
+    ) -> Result<Observed<'s>, ExpansionFailure> {
         let Some(departure) =
             departure(identities.base, state.state(), ctx.bounds(), ctx.builder())?
         else {
@@ -1226,7 +1226,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         observed: &'o Observed<'_>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<&'o Observation, ExpansionStop> {
+    ) -> Result<&'o Observation, ExpansionFailure> {
         if let Some(observation) = self.remembered_observation(observed) {
             return Ok(observation);
         }
@@ -1255,7 +1255,7 @@ impl<'a> ModelSystem<'a> {
         ),
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Arc<Applications>, ExpansionStop> {
+    ) -> Result<Arc<Applications>, ExpansionFailure> {
         let at = (attempt.to_owned(), selected_transitions.cloned(), false);
         if let Some((AppliedKind::Applications(found, _), charged)) =
             self.remembered(&observed.identity, &at)
@@ -1326,7 +1326,7 @@ impl<'a> ModelSystem<'a> {
         ),
         budget: &mut CandidateCount,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<ModelTransition>, ExpansionStop> {
+    ) -> Result<Vec<ModelTransition>, ExpansionFailure> {
         let at = (attempt.to_owned(), selected_transitions.cloned(), true);
         if let Some((AppliedKind::Enabled(found), charged)) =
             self.remembered(&observed.identity, &at)
@@ -1397,8 +1397,8 @@ impl<'a> ModelSystem<'a> {
         omitted_clause: Option<&NodeKey>,
         omit_invariants: bool,
         ctx: &mut EvalContext<'_>,
-        expand: impl FnOnce(&mut EvalContext<'_>) -> Result<T, ExpansionStop>,
-    ) -> Result<T, ExpansionStop> {
+        expand: impl FnOnce(&mut EvalContext<'_>) -> Result<T, ExpansionFailure>,
+    ) -> Result<T, ExpansionFailure> {
         if self.diagnostic_budget.is_some() {
             return expand(ctx);
         }
@@ -1409,13 +1409,13 @@ impl<'a> ModelSystem<'a> {
         // No state is keyed until some expansion of the run has stopped.
         if !self.lock_bounded().is_empty() {
             if let Some(stopped) = at().and_then(|at| self.lock_bounded().get(&at).cloned()) {
-                ctx.bounds().poll().map_err(ExpansionStop::from_stop)?;
+                ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
                 return Err(stopped);
             }
         }
         let expanded = expand(ctx);
         if let Err(stop) = &expanded {
-            if stop.limit == Some(ExpansionLimit::MaxCandidates) {
+            if stop.limit() == Some(ExpansionLimit::MaxCandidates) {
                 if let Some(at) = at() {
                     self.lock_bounded().insert(at, stop.clone());
                 }
@@ -1612,7 +1612,7 @@ mod tests {
             &mut ctx,
         );
         assert_eq!(
-            stopped.err().map(|stop| stop.limit),
+            stopped.err().map(|stop| stop.limit()),
             Some(Some(ExpansionLimit::MaxCandidates))
         );
     }

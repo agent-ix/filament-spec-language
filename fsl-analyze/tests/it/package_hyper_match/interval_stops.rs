@@ -14,13 +14,13 @@ use fsl_eval::simulation::model::{
     CheckedHyperLetters, ModelSimState, ModelSimulationRequest, ModelSystem, PackageModelInput,
 };
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
+use fsl_foundation::stop_record::StopCause;
 use fsl_package::{AnalysisView, BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 use fsl_replay::{
     replay_hyper_trace_tuple, HyperCounterexample, HyperCounterexampleKind, HyperLocus,
     HyperOutcome, IncompleteCause, ModelCheckLimits, ModelTraceObservation, ModelTraceValue,
     ReplayRefusal,
 };
-use fsl_foundation::stop_record::StopCause;
 use fsl_replay_base::test_support::{fixture_origin, FixtureContext};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -92,8 +92,7 @@ impl IntervalRoute<'_> {
     ) -> (HyperOutcome, usize) {
         let root = TestRoot::with_cancel(cancel);
         let mut exec = root.exec();
-        let system =
-            ModelSystem::new(self.simulation.clone(), &mut exec).expect("admitted model");
+        let system = ModelSystem::new(self.simulation.clone(), &mut exec).expect("admitted model");
         let evaluator = self.simulation.input.evaluator;
         let letters =
             CheckedHyperLetters::for_evaluator(evaluator, self.clause, vec![&system], &exec)
@@ -181,11 +180,7 @@ fn check_interval_stops(route: IntervalRoute<'_>) {
     let cancel = Cancel::new();
     let (stopped, _) = route.produce(tight(), &cancel, CancelAt::Never);
     assert_eq!(cancel.cause(), None);
-    let HyperOutcome::Stopped {
-        cause: IncompleteCause::Stopped { stop },
-        ..
-    } = stopped
-    else {
+    let HyperOutcome::Stopped { stop, .. } = stopped else {
         panic!("{stopped:?}");
     };
     assert_eq!(stop.cause, StopCause::ValueLimit);
@@ -199,22 +194,20 @@ fn check_interval_stops(route: IntervalRoute<'_>) {
     assert!(
         matches!(
             stopped,
-            HyperOutcome::Stopped {
-                cause: IncompleteCause::Cancelled {
-                    source: CancelCause::Deadline
-                },
-                limit: None,
-                ..
-            }
+            HyperOutcome::Stopped { ref stop, .. }
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ),
         "{stopped:?}"
     );
 
     let live = Cancel::new();
     let root = TestRoot::with_limits(UNLIMITED, &live);
-    let accepted =
-        replay_hyper_trace_tuple(&route.replay(UNLIMITED, &live), &candidate, &mut root.exec())
-            .expect("the independent replay accepts ample limits");
+    let accepted = replay_hyper_trace_tuple(
+        &route.replay(UNLIMITED, &live),
+        &candidate,
+        &mut root.exec(),
+    )
+    .expect("the independent replay accepts ample limits");
     assert!(
         matches!(accepted.observation(), ModelTraceObservation::Reproduced {
         value: ModelTraceValue::HyperUndefined(found), trace_position: Some(0),
@@ -242,8 +235,11 @@ fn check_interval_stops(route: IntervalRoute<'_>) {
     let fixture = FixtureContext::new().with_deadline();
     let cancel = fixture.bounds().cancel();
     let root = TestRoot::with_limits(UNLIMITED, cancel);
-    let cancelled =
-        replay_hyper_trace_tuple(&route.replay(UNLIMITED, cancel), &candidate, &mut root.exec());
+    let cancelled = replay_hyper_trace_tuple(
+        &route.replay(UNLIMITED, cancel),
+        &candidate,
+        &mut root.exec(),
+    );
     match cancelled {
         Err(ReplayRefusal::Stopped(stop)) => assert_eq!(stop.cause, StopCause::Deadline),
         Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(Stop::Cancelled {
@@ -303,8 +299,10 @@ fn package_hyper_interval_keeps_the_original_undefined_atom_and_caller_stops() {
     let admitted = fsl_package::admit_checked_package(&bytes, simulation.packages, limits).unwrap();
     let root = TestRoot::new();
     let exec = root.exec();
-    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
-    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
+    let witness_bounds =
+        filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let witness_storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).unwrap(),
         &admitted,

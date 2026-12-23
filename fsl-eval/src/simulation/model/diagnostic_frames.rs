@@ -14,7 +14,7 @@ use ix_trace_rs::implements;
 use super::domain::values::Values;
 use super::walk::{Row, Walk};
 use super::{ClauseInfo, ModelKeyExpansionError};
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 
 /// This owns exactly the invocation bindings the old state-clause shell owned;
 /// it borrows the SAME original O instead of cloning its maps for each clause.
@@ -26,7 +26,7 @@ pub(super) fn pre_observations<'observation>(
     arguments: &[(String, Value)],
     self_population: Option<&NodeKey>,
     value_origins: AdmittedValueOrigins,
-) -> Result<AdmittedObservations<&'observation Observation>, ExpansionStop> {
+) -> Result<AdmittedObservations<&'observation Observation>, ExpansionFailure> {
     let (identity, receiver, parameters, population) =
         walk.prepare_native_values(&mut |values| {
             let admitted = values.node_copy_room(&clause.identity);
@@ -69,7 +69,7 @@ pub(super) fn operation_observations<'observation>(
     result: Option<&Value>,
     self_population: Option<&NodeKey>,
     value_origins: AdmittedValueOrigins,
-) -> Result<OperationContractObservations<&'observation Observation>, ExpansionStop> {
+) -> Result<OperationContractObservations<&'observation Observation>, ExpansionFailure> {
     let (pre, post) = observations;
     let (receiver, parameters, result, population) = walk.prepare_native_values(&mut |values| {
         let receiver = values.reference_copy(receiver);
@@ -108,7 +108,7 @@ pub(super) fn post_observations<'observation>(
         Option<&Value>,
         &super::StepEffect,
     ),
-) -> Result<AdmittedObservations<&'observation Observation>, ExpansionStop> {
+) -> Result<AdmittedObservations<&'observation Observation>, ExpansionFailure> {
     let (post, result, effect) = post;
     let mut observations =
         pre_observations(walk, clause, row, arguments, self_population, value_origins)?;
@@ -188,7 +188,7 @@ pub(super) fn operation_frame<O: std::borrow::Borrow<Observation>>(
     observations: &OperationContractObservations<O>,
     has_result: bool,
     slots: usize,
-) -> Result<fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>, ExpansionStop> {
+) -> Result<fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>, ExpansionFailure> {
     binding_frame(
         walk,
         observations,
@@ -209,7 +209,7 @@ pub(super) fn state_frame<'name, O: std::borrow::Borrow<Observation>>(
     has_result: bool,
     slots: usize,
     parameters: impl ExactSizeIterator<Item = &'name str>,
-) -> Result<fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>, ExpansionStop> {
+) -> Result<fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>, ExpansionFailure> {
     binding_frame(walk, observations, has_result, slots, parameters)
 }
 
@@ -265,7 +265,7 @@ fn binding_frame<'name>(
     has_result: bool,
     slots: usize,
     parameters: impl ExactSizeIterator<Item = &'name str>,
-) -> Result<fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>, ExpansionStop> {
+) -> Result<fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>, ExpansionFailure> {
     let receiver_origin = observations
         .population()
         .map(|population| {
@@ -394,7 +394,7 @@ fn text_comparison(values: &mut Values<'_>) -> Result<(), ModelKeyExpansionError
 pub(super) fn copied_origins(
     walk: &Walk<'_, '_, '_>,
     original: &AdmittedValueOrigins,
-) -> Result<AdmittedValueOrigins, ExpansionStop> {
+) -> Result<AdmittedValueOrigins, ExpansionFailure> {
     walk.prepare_native_values(&mut |values| {
         // A copy shares the original origin backings; it owns only its
         // handles and its parameter-name index, reserved before it grows.

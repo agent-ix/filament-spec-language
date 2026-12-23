@@ -9,7 +9,7 @@ use crate::exec_fixture::Root;
 use crate::refinement_cas::{cas_refines_counter, World};
 use filament_exact::{Cancel, CancelCause, Stop};
 use fsl_eval::simulation::model::{LettersRefusal, TimedSubjectRefusal};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::stop_record::StopCause;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use ix_trace_rs::trace;
@@ -63,7 +63,7 @@ fn a_stopped_timed_reading_is_a_stopped_verdict() {
     let ctx = root.ctx();
     for refusal in [
         TimedSubjectRefusal::Cancelled(CancelCause::Deadline),
-        TimedSubjectRefusal::Construction(ExpansionStop::from_stop(DEADLINE)),
+        TimedSubjectRefusal::Construction(ExpansionFailure::from_stop(DEADLINE)),
     ] {
         assert_deadline_verdict(timed_subject_refused(refusal, &ctx));
     }
@@ -84,7 +84,13 @@ fn a_stopped_timed_reading_is_a_stopped_verdict() {
 fn stopped_letter_preparation_is_a_stopped_verdict() {
     let root = Root::new();
     let ctx = root.ctx();
-    assert_deadline_verdict(letters_refused(LettersRefusal::Stopped(DEADLINE), &ctx));
+    assert_deadline_verdict(letters_refused(
+        LettersRefusal::Stopped(
+            fsl_foundation::stop_record::StopRecord::from_kernel(DEADLINE, "storage.session_bytes")
+                .expect("a deadline is a stop record"),
+        ),
+        &ctx,
+    ));
     let other: Settled = letters_refused(LettersRefusal::OverNotReference, &ctx);
     assert!(
         matches!(&other, Err(ZoneCertificateRefusal::Undecided)),

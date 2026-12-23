@@ -9,8 +9,9 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::family::{classify_extent_at, ClaimExtent, ClassifyFailure, UnboundedDomains};
 
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::protocol::UnboundCapacity;
+use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 
 /// The type positions the requires-bound pre-check visits at most, for every
 /// caller that classifies a subject's roots: the model check, the closure
@@ -114,12 +115,23 @@ pub enum NotSimulated {
     /// The kernel stopped the request under the caller's bounds or storage
     /// before it was decided: a stop, never a verdict about the request.
     #[error("the request stopped: {0:?}")]
-    Stopped(filament_exact::Stop),
+    Stopped(StopRecord),
+    /// A physical or semantic kernel failure occurred while building a key.
+    #[error("the request key operation failed outside a stop: {0:?}")]
+    KernelFailure(crate::simulation::ExpansionFailure),
 }
 
 impl From<filament_exact::Stop> for NotSimulated {
     fn from(stop: filament_exact::Stop) -> Self {
-        Self::Stopped(stop)
+        match crate::simulation::ExpansionFailure::from_stop(stop) {
+            crate::simulation::ExpansionFailure::Stopped(stop) => Self::Stopped(stop),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::KeyEncoding(EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                })
+            }
+            failure @ crate::simulation::ExpansionFailure::Fault(_) => Self::KernelFailure(failure),
+        }
     }
 }
 
@@ -128,15 +140,6 @@ impl NotSimulated {
     pub fn allocation_requested(&self) -> Option<usize> {
         match self {
             Self::KeyEncoding(EncodingRefusal::Allocation { requested }) => Some(*requested),
-            Self::ProtocolInitial(refusal) => match refusal.as_ref() {
-                crate::simulation::protocol::ProtocolRefusal::InitialStop(stop) => {
-                    stop.allocation_requested
-                }
-                _ => None,
-            },
-            Self::Stopped(stop) | Self::Extent(ClassifyFailure::Stopped(stop)) => {
-                crate::simulation::ExpansionStop::from_stop(stop.clone()).allocation_requested
-            }
             _ => None,
         }
     }
@@ -145,11 +148,12 @@ impl NotSimulated {
     /// stays the stop.
     pub(crate) fn initial(refusal: crate::simulation::protocol::ProtocolRefusal) -> Self {
         match refusal {
-            crate::simulation::protocol::ProtocolRefusal::InitialStop(stop)
-                if stop.kernel_stop().is_some() || stop.allocation_requested.is_some() =>
-            {
-                Self::native_construction(stop)
+            crate::simulation::protocol::ProtocolRefusal::Stopped(stop) => {
+                Self::native_construction(crate::simulation::ExpansionFailure::Stopped(stop))
             }
+            crate::simulation::protocol::ProtocolRefusal::Encoding(
+                EncodingRefusal::Allocation { requested },
+            ) => Self::KeyEncoding(EncodingRefusal::Allocation { requested }),
             other => Self::ProtocolInitial(Box::new(other)),
         }
     }
@@ -158,14 +162,15 @@ impl NotSimulated {
     /// stop stays the stop and a physical allocation failure without one keeps
     /// its bytes; anything else is a no-quota reservation denial, an internal
     /// invariant failure.
-    pub fn native_construction(stop: crate::simulation::ExpansionStop) -> Self {
-        let stop = match stop.into_kernel_stop() {
-            Ok(kernel) => return Self::Stopped(kernel),
-            Err(stop) => stop,
-        };
-        match stop.allocation_requested {
-            Some(requested) => Self::KeyEncoding(EncodingRefusal::Allocation { requested }),
-            None => Self::Extent(ClassifyFailure::Fault(
+    pub fn native_construction(stop: crate::simulation::ExpansionFailure) -> Self {
+        match stop {
+            crate::simulation::ExpansionFailure::Stopped(stop) => Self::Stopped(stop),
+            crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Self::KeyEncoding(EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                })
+            }
+            crate::simulation::ExpansionFailure::Fault(_) => Self::Extent(ClassifyFailure::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "simulation",
                     "ordinary-native-reservation-never-denies",
@@ -213,9 +218,23 @@ impl NotSimulated {
             Self::Extent(ClassifyFailure::Limit(exceeded))
             | Self::KeyEncoding(EncodingRefusal::Limit(exceeded)) => Some(exceeded.catalog_code()),
             Self::Extent(ClassifyFailure::Fault(fault)) => Some(fault.catalog_code()),
-            Self::Stopped(stop) | Self::Extent(ClassifyFailure::Stopped(stop)) => {
-                Some(crate::simulation::ExpansionStop::from_stop(stop.clone()).cause)
-            }
+            Self::Stopped(stop) => Some(match stop.cause {
+                StopCause::ValueLimit
+                | StopCause::StorageLimit
+                | StopCause::SearchLimit
+                | StopCause::LiveFrames
+                | StopCause::InputLimit => {
+                    CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+                }
+                StopCause::Deadline | StopCause::Cancelled => {
+                    CatalogCode::new("cancelled", "caller-cancelled")
+                }
+            }),
+            Self::KernelFailure(failure) => Some(failure.catalog_code()),
+            Self::Extent(ClassifyFailure::Stopped(_)) => Some(CatalogCode::new(
+                "resource_exhausted",
+                "insufficient-next-charge",
+            )),
         }
     }
 
@@ -229,6 +248,12 @@ impl NotSimulated {
     /// request.rs:179`).
     pub fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         match self {
+            Self::KernelFailure(crate::simulation::ExpansionFailure::Allocation {
+                requested_bytes,
+            }) => Some(std::collections::BTreeMap::from([(
+                "requested",
+                requested_bytes.to_string(),
+            )])),
             Self::KeyEncoding(EncodingRefusal::Allocation { requested }) => Some(
                 std::collections::BTreeMap::from([("requested", requested.to_string())]),
             ),
@@ -243,6 +268,10 @@ impl NotSimulated {
             | Self::Extent(ClassifyFailure::Fault(_))
             | Self::GeneratorMismatch { .. }
             | Self::Stopped(_)
+            | Self::KernelFailure(
+                crate::simulation::ExpansionFailure::Fault(_)
+                | crate::simulation::ExpansionFailure::Stopped(_),
+            )
             | Self::Extent(ClassifyFailure::Stopped(_)) => None,
         }
     }
@@ -318,7 +347,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::NotSimulated;
-    use crate::simulation::ExpansionStop;
+    use crate::simulation::ExpansionFailure;
 
     #[test]
     #[trace("FR-262-AC-14")]
@@ -328,7 +357,11 @@ mod tests {
             bound: 1,
             needed: Needed::Unrepresentable,
         };
-        let refusal = NotSimulated::native_construction(ExpansionStop::from_stop(kernel.clone()));
-        assert_eq!(refusal, NotSimulated::Stopped(kernel));
+        let stop = match ExpansionFailure::from_stop(kernel) {
+            ExpansionFailure::Stopped(stop) => stop,
+            other => panic!("expected a typed stop record, got {other:?}"),
+        };
+        let refusal = NotSimulated::native_construction(ExpansionFailure::Stopped(stop.clone()));
+        assert_eq!(refusal, NotSimulated::Stopped(stop));
     }
 }

@@ -5,7 +5,9 @@ use filament_canonical::{Error, Limits, Node, NodeRef, Sink, Writer};
 use filament_checked::model::temporal::{
     Activation, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
-use filament_exact::{CancelCause, NodeKey, NodePathIter, Origin, Stop};
+use filament_exact::{
+    NodeKey, NodePathIter, Origin, PhysicalStop, Stop, StopCause, StopRecord, StorageClass,
+};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
@@ -65,7 +67,7 @@ pub struct PolicyContext<'a> {
 /// Stable category of a policy representation refusal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PolicyStateCode {
-    /// A kernel value-limit, storage or physical stop.
+    /// A caller bound, deadline or cancellation stop.
     Stopped,
     /// Original cancellation.
     Cancelled,
@@ -85,12 +87,9 @@ pub enum PolicyStateError {
     /// A continuous goal contains a comparison outside the exact clock region.
     #[error("the goal reads continuous time outside a supported clock comparison")]
     UnsupportedGoalComparison,
-    /// A kernel value-limit, storage or physical stop, unchanged.
+    /// A caller bound, deadline or cancellation stop.
     #[error("policy operation stopped: {0:?}")]
-    Stopped(Stop),
-    /// Original cancellation cause.
-    #[error("policy operation cancelled: {0:?}")]
-    Cancelled(CancelCause),
+    Stopped(StopRecord),
     /// The original timed policy translation or automaton stop.
     #[error(transparent)]
     Automaton(#[from] super::AutomatonError),
@@ -119,17 +118,39 @@ impl From<super::TimedClaimError> for PolicyStateError {
     fn from(original: super::TimedClaimError) -> Self {
         match original {
             super::TimedClaimError::Automaton(super::AutomatonError::Cancelled(cause)) => {
-                Self::Cancelled(cause)
+                Self::Stopped(StopRecord::interruption(cause))
             }
             super::TimedClaimError::Automaton(original) => Self::Automaton(original),
-            super::TimedClaimError::Stopped(stop) => Self::Stopped(stop),
+            super::TimedClaimError::Stopped(stop) => Self::from(stop),
         }
     }
 }
 
 impl From<Stop> for PolicyStateError {
     fn from(stop: Stop) -> Self {
-        Budget::<Self>::stop(stop)
+        let setting = match &stop {
+            Stop::ValueLimit { limit, .. } => filament_exact::limit_setting(*limit),
+            Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => match class {
+                StorageClass::Workspace => "storage.workspace_bytes",
+                StorageClass::Builder => "storage.builder_bytes",
+                StorageClass::Pending => "storage.pending_bytes",
+                StorageClass::Retained => "storage.retained_bytes",
+                StorageClass::Cache => "storage.cache_bytes",
+            },
+            _ => "policy.encoding",
+        };
+        match StopRecord::from_kernel(stop, setting) {
+            Ok(record) => Self::Stopped(record),
+            Err(filament_exact::NotAStop(stop)) => {
+                Self::NativeKey(crate::simulation::model::ModelKeyError::from(stop))
+            }
+        }
+    }
+}
+
+impl From<StopRecord> for PolicyStateError {
+    fn from(record: StopRecord) -> Self {
+        Self::Stopped(record)
     }
 }
 
@@ -145,11 +166,11 @@ impl PolicyBudgetFailure for PolicyStateError {
     }
 
     fn cancelled(cause: filament_exact::CancelCause) -> Self {
-        Self::Cancelled(cause)
+        Self::Stopped(StopRecord::interruption(cause))
     }
 
     fn stopped(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        Self::from(stop)
     }
 
     fn encoding(error: Error) -> Self {
@@ -162,16 +183,22 @@ impl PolicyStateError {
     #[implements("FR-1012-AC-19")]
     pub const fn code(&self) -> PolicyStateCode {
         match self {
+            Self::Stopped(record)
+                if matches!(record.cause, StopCause::Cancelled | StopCause::Deadline) =>
+            {
+                PolicyStateCode::Cancelled
+            }
             Self::Stopped(_) => PolicyStateCode::Stopped,
-            Self::Cancelled(_) => PolicyStateCode::Cancelled,
             Self::Invalid | Self::Automaton(_) | Self::UnsupportedGoalComparison => {
                 PolicyStateCode::Invalid
             }
             Self::Instances(_) => PolicyStateCode::Instances,
             Self::IdentityLimit { .. } => PolicyStateCode::IdentityLimit,
-            Self::NativeKey(crate::simulation::model::ModelKeyError::Stopped(
-                filament_exact::Stop::Cancelled { .. },
-            )) => PolicyStateCode::Cancelled,
+            Self::NativeKey(crate::simulation::model::ModelKeyError::Stopped(record))
+                if matches!(record.cause, StopCause::Cancelled | StopCause::Deadline) =>
+            {
+                PolicyStateCode::Cancelled
+            }
             Self::NativeKey(crate::simulation::model::ModelKeyError::Stopped(_)) => {
                 PolicyStateCode::Stopped
             }

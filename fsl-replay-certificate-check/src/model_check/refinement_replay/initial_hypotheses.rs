@@ -5,13 +5,13 @@ use filament_checked::model::refinement::CheckedRefinement;
 use filament_checked::model::state_clause::CheckedStateClause;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_eval::simulation::{ConstraintValue, ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::{ConstraintValue, ExpansionFailure, ExpansionLimit};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::Code;
 use fsl_package_base::CheckedPackage;
 use ix_trace_rs::implements;
 
-use super::{ModelCheckLimit, ReachedLimit, RefinementTraceSettlement, ReplayRefusal};
+use super::{ModelCheckLimit, RefinementTraceSettlement, ReplayRefusal, StopRecord};
 
 /// `None` admits this candidate; a reading without a true defined antecedent
 /// cannot refute the Base query. Native interruptions remain interruptions.
@@ -56,7 +56,10 @@ fn selected<'a>(
 ) -> Result<(Vec<&'a CheckedStateClause>, filament_exact::StorageLease), ReplayRefusal> {
     use super::super::replay::{reserve_scratch, stop_refusal};
     let mut rows: Vec<&CheckedStateClause> = Vec::new();
-    let mut held = ctx.builder().reserve(0).map_err(|stop| stop_refusal(ctx, stop))?;
+    let mut held = ctx
+        .builder()
+        .reserve(0)
+        .map_err(|stop| stop_refusal(ctx, stop))?;
     let contexts = refinement.concrete_object_types();
     for clause in package.checked().state_clauses() {
         super::super::replay::poll_cancel(ctx)?;
@@ -87,38 +90,21 @@ fn selected<'a>(
 /// Preserve the first native refusal before observing a later cancellation.
 #[implements("FR-1051-AC-43", "FR-1051-AC-44")]
 fn stopped(
-    max_candidates: u64,
-    stop: ExpansionStop,
+    _max_candidates: u64,
+    stop: ExpansionFailure,
     ctx: &EvalContext<'_>,
 ) -> Result<Option<RefinementTraceSettlement>, ReplayRefusal> {
-    if stop.allocation_requested.is_some() {
-        return Err(ReplayRefusal::NativeExpansion(stop));
-    }
-    if stop
-        .kernel
-        .as_deref()
-        .is_some_and(|kernel| !matches!(kernel, filament_exact::Stop::Semantic(_)))
-    {
-        return Err(crate::model_check::graph_replay::expansion_fault(
-            ctx,
-            stop,
-            "a-kernel-stop-is-carried",
-        ));
-    }
-    if stop.cause.code() == Code::Cancelled.as_str() {
-        super::super::replay::poll_cancel(ctx)?;
-        return Err(ReplayRefusal::NativeExpansion(stop));
-    }
-    let reached = if stop.cause.code() == Code::ResourceExhausted.as_str() {
-        match stop.limit {
-            Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: max_candidates,
-            },
-            Some(_) | None => return Err(ReplayRefusal::NativeExpansion(stop)),
+    let reached = match &stop {
+        ExpansionFailure::Stopped(record)
+            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+        {
+            super::super::replay::poll_cancel(ctx)?;
+            return Err(ReplayRefusal::NativeExpansion(stop));
         }
-    } else {
-        return Err(ReplayRefusal::NativeExpansion(stop));
+        ExpansionFailure::Stopped(record) if record.setting == Some("expansion.max_candidates") => {
+            record.clone()
+        }
+        _ => return Err(ReplayRefusal::NativeExpansion(stop)),
     };
     Ok(Some(RefinementTraceSettlement::Stopped(reached)))
 }
@@ -154,7 +140,8 @@ mod tests {
                 projected_nodes: 100_000,
             });
             let root = crate::exec_fixture::Root::new();
-            let (rows, _storage) = selected(world.package(), declared, &root.ctx(), &mut owner).unwrap();
+            let (rows, _storage) =
+                selected(world.package(), declared, &root.ctx(), &mut owner).unwrap();
             assert_eq!(
                 rows.iter().map(|row| row.name()).collect::<Vec<_>>(),
                 ["Aaa", "Zzz"]
@@ -211,26 +198,17 @@ mod tests {
         let root = crate::exec_fixture::Root::with_cancel(&cancel);
         let ctx = root.ctx();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        let physical = stopped(19, ExpansionStop::allocation(123_457), &ctx);
+        let physical = stopped(19, ExpansionFailure::allocation(123_457), &ctx);
         assert!(
             matches!(physical, Err(ReplayRefusal::NativeExpansion(native))
-            if native.allocation_requested == Some(123_457) && native.limit.is_none()
-                && native.cause == fsl_foundation::diagnostic::ALLOCATION_FAILED)
+            if native.allocation_requested() == Some(123_457) && native.limit().is_none()
+                && native.catalog_code().cause() == fsl_foundation::diagnostic::ALLOCATION_FAILED.cause())
         );
         let cause = CatalogCode::new("runtime_invariant", "established-invariant-broken");
-        let refused = stopped(
-            19,
-            ExpansionStop {
-                cause,
-                limit: None,
-                allocation_requested: None,
-                kernel: None,
-            },
-            &ctx,
-        );
+        let refused = stopped(19, ExpansionFailure::Fault(cause), &ctx);
         assert!(
             matches!(refused, Err(ReplayRefusal::NativeExpansion(native))
-            if native.cause == cause && native.limit.is_none() && native.allocation_requested.is_none())
+            if native.catalog_code() == cause && native.limit().is_none() && native.allocation_requested().is_none())
         );
     }
 
@@ -241,20 +219,20 @@ mod tests {
         let ctx = root.ctx();
         let reading = stopped(
             19,
-            ExpansionStop {
-                cause: CatalogCode::new("resource_exhausted", "max-candidates"),
-                limit: Some(ExpansionLimit::MaxCandidates),
-                allocation_requested: None,
-                kernel: None,
-            },
+            ExpansionFailure::Stopped(
+                fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates
+                    .stop_record(7, None),
+            ),
             &ctx,
         )
         .unwrap();
         assert!(matches!(
             reading,
-            Some(RefinementTraceSettlement::Stopped(ReachedLimit {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: 19,
+            Some(RefinementTraceSettlement::Stopped(StopRecord {
+                setting: Some("expansion.max_candidates"),
+                bound: Some(19),
+                needed: None,
+                ..
             }))
         ));
     }

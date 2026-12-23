@@ -202,12 +202,15 @@ pub fn admit_in_scope<'a>(
             }
             fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(
                 AdmissionFailure::Stopped(stop),
-            ) => kernel_stop_refusal(item, stop),
+            ) => kernel_failure_refusal(item, stop),
+            fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(
+                AdmissionFailure::Recorded(record),
+            ) => kernel_stop_refusal(record),
             fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
                 ProductRefusal::Admission(failure)
             }
             fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(stop) => {
-                kernel_stop_refusal(item, stop)
+                kernel_stop_refusal(stop)
             }
         }
     })
@@ -216,14 +219,23 @@ pub fn admit_in_scope<'a>(
 /// A kernel stop raised in the item as the build's stop. A semantic refusal or
 /// a physical failure is no stop, so the operation that raised it was not
 /// defined.
-pub(super) fn kernel_stop_refusal(
+pub(super) fn kernel_stop_refusal(stop: fsl_foundation::stop_record::StopRecord) -> ProductRefusal {
+    ProductRefusal::Stopped(ProductStop::Record(Box::new(stop)))
+}
+
+/// Project a raw kernel error at the operation boundary that observed it.
+/// Allocation and semantic failures remain faults because they have no stop
+/// record in the kernel's common vocabulary.
+pub(super) fn kernel_failure_refusal(
     item: &ItemExec<'_>,
     stop: filament_exact::Stop,
 ) -> ProductRefusal {
-    item.stop_record(stop).map_or_else(
-        |_| crate::exact_probabilistic::product_fault("kernel-stop-is-a-stop"),
-        |record| ProductRefusal::Stopped(ProductStop::Record(record)),
-    )
+    match item.stop_record(stop) {
+        Ok(record) => ProductRefusal::Stopped(ProductStop::Record(record)),
+        Err(filament_exact::NotAStop(_)) => {
+            crate::exact_probabilistic::product_fault("kernel-failure-is-a-stop")
+        }
+    }
 }
 
 /// An owned copy of a scheduled identity, for a refusal that carries it by
@@ -268,7 +280,7 @@ fn plan_refusal(
             )
         }
         PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Stopped(stop)) => {
-            kernel_stop_refusal(item, *stop)
+            kernel_failure_refusal(item, *stop)
         }
         PlanFault::Broken(invariant)
         | PlanFault::Measure(fsl_eval::probabilistic::MeasureError::Broken(invariant)) => {
@@ -975,9 +987,15 @@ impl Builder<'_, '_, '_, '_> {
     /// refusal is a fault of the build.
     fn state_key_halt(&self, error: StateKeyError) -> Halt {
         match error {
-            StateKeyError::Stopped(stop) => self.item.fail(stop).into(),
+            StateKeyError::Stopped(stop) => {
+                ProductRefusal::Stopped(ProductStop::Record(Box::new(stop))).into()
+            }
             StateKeyError::Encoding(_) => {
                 crate::exact_probabilistic::product_fault("state-key-encodes").into()
+            }
+            StateKeyError::NotAStop(stop) => {
+                ProductRefusal::Expansion(fsl_eval::simulation::ExpansionFailure::from_stop(stop.0))
+                    .into()
             }
         }
     }

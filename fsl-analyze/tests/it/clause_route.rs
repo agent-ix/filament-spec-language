@@ -8,7 +8,6 @@
 
 use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
-use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_origin, fixture_storage, FixtureCheckedCopy};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -26,6 +25,9 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     DeclineCode, IncompleteCause, ModelCheckLimit, ProofRefusalCause, TerminalRecord,
     TerminalValue, UnavailabilityCause,
+};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_integer_value, fixture_origin, fixture_storage, FixtureCheckedCopy,
 };
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use ix_trace_rs::trace;
@@ -55,7 +57,7 @@ fn work(world: &World, backend: &str, run: ClauseExplorationLimits) -> Negotiate
         fixture.bounds(),
         fixture.storage(),
     )
-        .expect("fixture clause identity copies within bounds");
+    .expect("fixture clause identity copies within bounds");
     let role = filament_exact::Role::construct(
         node.claim().role().as_str().to_owned(),
         fixture.bounds(),
@@ -169,7 +171,10 @@ fn analyze_routes_an_authored_clause_to_en1_and_settles_refuted_with_replay() {
             work(&world, "en-1", ClauseExplorationLimits::default()),
         ),
     ] {
-        assert!(matches!(record.value().native_value(), TerminalValue::Refuted));
+        assert!(matches!(
+            record.value().native_value(),
+            TerminalValue::Refuted
+        ));
         assert_eq!(record.value().category(), Category::Violation);
         assert_eq!(record.backend().map(BackendId::as_str), Some("en-1"));
         // FR-281: exactly one ItemCounterexample per refuted record, the
@@ -205,11 +210,9 @@ fn analyze_settles_an_authored_clause_under_one_state_incomplete() {
     let record = through_analyze(&world, work(&world, "en-1", run));
     assert!(matches!(
         record.value().native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(1)
     ));
 }
 
@@ -282,7 +285,11 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
     );
 
     let subject = world.subject(&["c"]);
-    let system = ModelSystem::new(subject.simulation, &mut crate::route::TestRoot::new().exec()).expect("the model subject admits");
+    let system = ModelSystem::new(
+        subject.simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model subject admits");
     let (node, path, _) = system
         .rooted_domains(&crate::route::TestRoot::new().exec())
         .expect("the root domains classify")
@@ -298,7 +305,7 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
             fixture_bounds(),
             fixture_storage(),
         )
-            .expect("the proof range is nonempty"),
+        .expect("the proof range is nonempty"),
     )
     .expect("integer fields take integer-range proof bounds");
 
@@ -361,7 +368,10 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
     assert_eq!(proved.backend().map(BackendId::as_str), Some("en-1"));
     let provider_result = through_run(&world, configured(true));
     assert!(
-        matches!(provider_result.value().native_value(), TerminalValue::Proved { .. }),
+        matches!(
+            provider_result.value().native_value(),
+            TerminalValue::Proved { .. }
+        ),
         "the bounded provider EN-1 search must settle a verdict: {:?}",
         provider_result.value()
     );

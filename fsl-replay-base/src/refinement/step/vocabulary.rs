@@ -4,7 +4,7 @@
 
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::ModelSimState;
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_semantics::model::state::ModelState;
 
 use crate::certificate::simulation::vocabulary::{ConcreteTransition, ProtocolCandidate};
@@ -135,7 +135,7 @@ pub enum ProtocolStateRelation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProtocolRelationError {
     /// A checked predicate or bounded protocol expansion stopped.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// An admitted identity or encoding invariant failed.
     Fault(InternalFault),
 }

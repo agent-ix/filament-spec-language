@@ -5,6 +5,8 @@
 //! halves, split across crates by the orphan rule -- see that module's own
 //! doc for why the impl lives here).
 
+use fsl_foundation::diagnostic::Code;
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
@@ -15,7 +17,8 @@ use filament_checked::CheckedGraph;
 use filament_eval::SessionLimits;
 use filament_eval::{EvalOutcome, FamilyOutcome, FamilyResult};
 use filament_exact::{NodeKey, Outcome, Value};
-use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::admission::AdmissionRecord;
+use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::check::ProtocolClauseFamily;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -223,12 +226,15 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
                     .ok_or_else(|| {
                         InternalFault::new("S6a", "checked-identity-not-resolved-by-package")
                     })?;
-                let (outcome, witness) = frame_outcome(
+                let (outcome, witness, bound) = frame_outcome(
                     invocation,
                     frame.operation().declaration().effect(),
                     ctx.bounds(),
                     ctx.builder(),
                 )?;
+                if let Some(record) = bound {
+                    env.stop = Some(Box::new(bound_stop(ctx, record)));
+                }
                 env.witness = witness;
                 return Ok(outcome);
             }
@@ -285,6 +291,39 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
     }
 }
 
+/// The refusal a frame check returns when it reaches one of its own search
+/// bounds: no kernel stop exists for one, so the outcome names the bound.
+fn bound_refusal(record: &StopRecord) -> EvalOutcome<Value> {
+    let mut fields = std::collections::BTreeMap::new();
+    if let Some(setting) = record.setting {
+        fields.insert("setting", setting.to_owned());
+    }
+    if let Some(bound) = record.bound {
+        fields.insert("bound", bound.to_string());
+    }
+    if let Some(filament_exact::Needed::Exact(actual)) = record.needed.map(|needed| needed.amount) {
+        fields.insert("actual", actual.to_string());
+    }
+    EvalOutcome::Family(FamilyResult::Refused(Box::new(
+        ProtocolClauseFrameRefusal {
+            record: AdmissionRecord {
+                catalog: CatalogCode::new(Code::StageLimitExceeded.as_str(), "search-limit"),
+                fields,
+                path: Vec::new(),
+                kernel: None,
+            },
+        },
+    )))
+}
+
+/// The evaluator's record of `record`'s stop, carrying it as the canonical
+/// record of the evaluation.
+pub(crate) fn bound_stop(ctx: &EvalContext<'_>, record: StopRecord) -> filament_eval::StopRecord {
+    let mut at = ctx.stop_record(None, None);
+    at.canonical = Some(record);
+    at
+}
+
 /// FR-106 check 11 over `invocation` with the frame `effect`, as the S6a
 /// outcome: nothing outside the frame is `Completed(true)`, a change outside
 /// it `Completed(false)` with its witness, and an invocation the frame cannot
@@ -297,13 +336,23 @@ pub(crate) fn frame_outcome(
     effect: &filament_checked::model::domain_package::OperationEffect,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
-) -> Result<(EvalOutcome<Value>, Option<Box<FrameWitness>>), InternalFault> {
+) -> Result<
+    (
+        EvalOutcome<Value>,
+        Option<Box<FrameWitness>>,
+        Option<StopRecord>,
+    ),
+    InternalFault,
+> {
     let verdict = match invocation.check_frame(effect, bounds, storage) {
         Ok(verdict) => verdict,
         Err(AdmissionFailure::Stopped(stop)) => {
-            return Ok((EvalOutcome::Kernel(Outcome::Stopped(stop)), None));
+            return Ok((EvalOutcome::Kernel(Outcome::Stopped(stop)), None, None));
         }
         Err(AdmissionFailure::Fault(fault)) => return Err(fault),
+        Err(AdmissionFailure::Recorded(record)) => {
+            return Ok((bound_refusal(&record), None, Some(record)));
+        }
         Err(AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_)) => {
             return Err(InternalFault::new("S6a", "admitted-invocation-unreadable"));
         }
@@ -312,16 +361,20 @@ pub(crate) fn frame_outcome(
         FrameVerdict::Holds => (
             EvalOutcome::Kernel(Outcome::Completed(Value::Boolean(true))),
             None,
+            None,
         ),
         FrameVerdict::Violation(witness) => (
             EvalOutcome::Kernel(Outcome::Completed(Value::Boolean(false))),
             Some(witness),
+            None,
         ),
         FrameVerdict::Refused(record) => (
             EvalOutcome::Family(FamilyResult::Refused(Box::new(
                 ProtocolClauseFrameRefusal { record },
             ))),
             None,
+            None,
         ),
+        FrameVerdict::Stopped(record) => (bound_refusal(&record), None, Some(record)),
     })
 }

@@ -741,10 +741,10 @@ pub(crate) fn carried_stop(ctx: &EvalContext<'_>, stop: Stop) -> ClauseDispositi
             Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(physical))) => {
                 ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
                     NativeConstructionFailure::Allocation {
-                        requested: fsl_eval::simulation::ExpansionStop::from_stop(Stop::Physical(
-                            physical,
-                        ))
-                        .allocation_requested
+                        requested: fsl_eval::simulation::ExpansionFailure::from_stop(
+                            Stop::Physical(physical),
+                        )
+                        .allocation_requested()
                         .unwrap_or(usize::MAX),
                         location: None,
                     },
@@ -1635,7 +1635,9 @@ fn evaluate_finite_sampled(
                 }
                 Refusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
                 Refusal::Selection(error) => return Err(error),
-                Refusal::Stopped(stop) => carried_stop(ctx, stop),
+                Refusal::Stopped(stop) => {
+                    ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop)))
+                }
             };
             return Ok(disposition_report(disposition, ClauseRunUsage::default()));
         }
@@ -4378,10 +4380,10 @@ fn verdict_view(outcome: TemporalOutcomeView) -> TemporalVerdict {
 #[cfg(test)]
 mod package_admission_tests {
     use super::*;
-    use fsl_replay_base::test_support::prelude::*;
     use filament_eval::{
         CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure,
     };
+    use fsl_replay_base::test_support::prelude::*;
 
     /// The report retains checked-package attribution without claiming a
     /// source location in the native result before one is available.

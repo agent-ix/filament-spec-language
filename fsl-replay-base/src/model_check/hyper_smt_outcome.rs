@@ -23,7 +23,7 @@ use ix_trace_rs::implements;
 
 use crate::model_check::hyper_counterexample::HyperCounterexample;
 use crate::model_check::subject_identity::SubjectIdentity;
-use crate::result::terminal_data::ReachedLimit;
+use fsl_foundation::stop_record::StopRecord;
 
 /// FR-315's request for one instance of an HP-2 clause.
 ///
@@ -248,6 +248,9 @@ fn check_instance(
             Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
                 return Err(stop.into())
             }
+            Err(fsl_semantics::model::observation::AdmissionFailure::Recorded(record)) => {
+                return Err(record.into())
+            }
             Err(_) => subject
                 .simulation
                 .universes
@@ -306,7 +309,7 @@ pub enum HyperSmtResult {
     /// A request limit stopped a query.
     LimitStopped {
         /// The request limit that stopped the query.
-        limit: ReachedLimit,
+        limit: StopRecord,
         /// The query that stopped.
         method: SmtMethod,
     },

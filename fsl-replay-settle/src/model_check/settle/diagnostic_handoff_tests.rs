@@ -170,8 +170,7 @@ fn native_model_terminal_handoff_moves_zero_grant_stream_on_genuine_cancellation
     let source = caller.cause().expect("actual verdict cancellation");
     let snapshot = VerdictCancellation::capture(&caller);
     let outcome = ModelCheckOutcome::<ModelTransition>::Stopped {
-        cause: IncompleteCause::Cancelled { source },
-        limit: None,
+        stop: crate::settling::cancellation_stop(source),
         stats: RunStats::default(),
     };
     let mut request_owner = unlimited_test_output_owner();
@@ -215,9 +214,8 @@ fn native_model_terminal_handoff_moves_zero_grant_stream_on_genuine_cancellation
     assert_eq!(terminal.verdict_cancellation(), Some(snapshot));
     assert!(matches!(
         terminal.value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     let stream = terminal
         .load_buffering_diagnostics()
@@ -249,8 +247,7 @@ fn native_model_terminal_handoff_keeps_genuine_verdict_cancellation() {
     caller.cancel(CancelCause::Requested);
     let source = caller.cause().expect("original verdict-phase denial");
     let outcome = ModelCheckOutcome::<ModelTransition>::Stopped {
-        cause: IncompleteCause::Cancelled { source },
-        limit: None,
+        stop: crate::settling::cancellation_stop(source),
         stats: RunStats::default(),
     };
     let mut request_owner = unlimited_test_output_owner();
@@ -278,9 +275,8 @@ fn native_model_terminal_handoff_keeps_genuine_verdict_cancellation() {
         .expect("cancelled native settlement projects unchanged");
     assert!(matches!(
         terminal.value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     assert_eq!(terminal.verdict_cancellation(), Some(snapshot));
     assert_eq!(
@@ -299,17 +295,15 @@ fn native_model_terminal_handoff_keeps_genuine_verdict_cancellation() {
 #[trace("FR-1051-AC-42", "FR-1051-AC-43")]
 #[test]
 fn warning_precheck_stop_returns_original_holds_source_and_typed_stop() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_foundation::stop_record::StopCause;
     use fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest;
     use fsl_replay_base::certificate::subject::vocabulary::{
         CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage,
     };
     use fsl_replay_base::model_check::item::OwnedCheckItem;
-    use fsl_replay_base::proof_result::proof_certificate::{
-        ClosureCertificate, ProofCertificate,
-    };
-    use fsl_foundation::stop_record::StopCause;
+    use fsl_replay_base::proof_result::proof_certificate::{ClosureCertificate, ProofCertificate};
     use fsl_replay_base::test_support::prelude::FixtureContext;
-    use filament_exact::{Cancel, CancelCause};
 
     let package_fixture = FixtureContext::new();
     let packages = fsl_model_intake::package_input(
@@ -439,7 +433,9 @@ fn warning_precheck_stop_returns_original_holds_source_and_typed_stop() {
     let ModelCheckOutcome::Holds { certificate, stats } = original else {
         panic!("the original holding outcome is returned intact");
     };
-    assert!(matches!(certificate, ProofCertificate::Closure(ClosureCertificate { states }) if states.is_empty()));
+    assert!(
+        matches!(certificate, ProofCertificate::Closure(ClosureCertificate { states }) if states.is_empty())
+    );
     assert_eq!(stats.product_states, 7);
     assert!(matches!(
         error,

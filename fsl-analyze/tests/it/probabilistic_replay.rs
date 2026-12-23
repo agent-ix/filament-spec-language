@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Typed checked-subject replay and EN-5 refutation integration.
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
+use super::state_probabilistic_replay::copy_witness;
 use crate::prob_world::{self, World};
 use crate::provider_schema_support::{assert_valid, provider_definition};
-use crate::source_value_support::source_color;
 use crate::route::TestRoot;
-use super::state_probabilistic_replay::copy_witness;
+use crate::source_value_support::source_color;
 use filament_checked::model::scope::CheckedEnumBinding;
 use filament_exact::{Cancel, CancelCause, Rational, Undefined, Value};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -21,6 +20,7 @@ use fsl_replay::{
     ProbabilityUndefinedWitness, ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_replay_certificate_check::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -129,11 +129,8 @@ fn a_refuted_exact_probabilistic_item_is_spelled_and_its_path_set_replays() {
     )
     .expect("the explicit analysis request admits its output");
     let split_root = crate::route::TestRoot::new();
-    let (mut terminals, counterexamples) = fsl_analyze::analyze::split_records(
-        records,
-        &world.package,
-        &split_root.exec(),
-    );
+    let (mut terminals, counterexamples) =
+        fsl_analyze::analyze::split_records(records, &world.package, &split_root.exec());
     let [item] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
@@ -290,8 +287,7 @@ fn randomized_scheduler_entry_without_a_fairness_set_has_no_token() {
     let witness = evidence(&world, "TooMuch");
     let limits = ExactProbLimits::default();
     assert!(replay(&world, &witness, &limits, &Cancel::new()).is_ok());
-    let fsl_replay::ProbabilisticSchedulerChoice::Deterministic(action) =
-        &witness.scheduler[0].1
+    let fsl_replay::ProbabilisticSchedulerChoice::Deterministic(action) = &witness.scheduler[0].1
     else {
         panic!("the produced scheduler is deterministic");
     };
@@ -321,14 +317,15 @@ fn path_set_replay_selects_one_failing_initial() {
     delivered["delivered"] = serde_json::json!({"boolean": true});
     let multiple_initials = World::with_initials(&model, &[model.initial.clone(), delivered]);
     let witness = evidence(&multiple_initials, "TooMuch");
-    assert!(
-        fixture_less(&ratio(1, 2), &mass(replay(
+    assert!(fixture_less(
+        &ratio(1, 2),
+        &mass(replay(
             &multiple_initials,
             &witness,
             &ExactProbLimits::default(),
             &Cancel::new()
-        )))
-    );
+        ))
+    ));
 }
 
 /// FR-202-AC-48 (TC-637): path-set replay still rejects multiple `over` bindings.
@@ -341,12 +338,14 @@ fn multiple_over_bindings_remain_unsupported() {
         let root = TestRoot::new();
         let system = ModelSystem::new(world.subject().simulation, &mut root.exec())
             .expect("the model admits");
-        let item = fsl_analyze::exact_probabilistic::ItemExec::new(
-            root.exec(),
-            limits.state_edge_visits,
-        );
+        let item =
+            fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits.state_edge_visits);
         fsl_analyze::analyze::admit_cyclic_eventual_subject(
-            &system, world.claim("TooMuch"), limits, &Cancel::new(), &item,
+            &system,
+            world.claim("TooMuch"),
+            limits,
+            &Cancel::new(),
+            &item,
         )
     };
     assert!(admit(&World::new(&model)).is_ok());
@@ -363,9 +362,7 @@ fn duplicate_paths_live_prefixes_and_threshold_equality_have_no_token() {
     let witness = evidence(&world, "TooMuch");
     let mut changed = copy_witness(&world, &witness);
     let mut copy = copy_witness(&world, &witness);
-    changed.paths[0]
-        .steps
-        .push(copy.paths[0].steps.remove(0));
+    changed.paths[0].steps.push(copy.paths[0].steps.remove(0));
     assert!(
         matches!(
             replay(
@@ -465,7 +462,7 @@ fn witness_limits_and_cancellation_never_yield_tokens() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
-            output_limits.value,
+                output_limits.value,
             )],
             cancel,
             &TestRoot::with_cancel(cancel).exec(),
@@ -476,7 +473,8 @@ fn witness_limits_and_cancellation_never_yield_tokens() {
         .remove(0);
         assert!(matches!(
             &(record.terminal().unwrap().value()),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::from(cause)
         ));
         assert!(record.probabilistic_counterexample.is_none());
     }
@@ -497,10 +495,8 @@ fn workload_replay_preserves_weight_shares_and_emits_no_scheduler() {
     let request = world.request("TooMuch", ModelCheckLimits::default());
     let limits = request.limits;
     let root = TestRoot::new();
-    let item = fsl_analyze::exact_probabilistic::ItemExec::new(
-        root.exec(),
-        limits.max_state_edge_visits,
-    );
+    let item =
+        fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits.max_state_edge_visits);
     let ProbBuild::Built(product) = build_product(
         request,
         &item,
@@ -511,14 +507,8 @@ fn workload_replay_preserves_weight_shares_and_emits_no_scheduler() {
         panic!("defined product");
     };
     let target = product.labels.iter().map(|row| row[0]).collect::<Vec<_>>();
-    let solved = decide_reachability(
-        &product,
-        &target,
-        UnboundedObjective::Min,
-        &limits,
-        &item,
-    )
-    .expect("workload solver");
+    let solved = decide_reachability(&product, &target, UnboundedObjective::Min, &limits, &item)
+        .expect("workload solver");
     assert_eq!(
         solved.values[product.initial[0].2.index()],
         fsl_analyze::exact_probabilistic::ExtRational::Finite(
@@ -724,13 +714,16 @@ fn graph_arithmetic_limits_and_cyclic_models_cannot_reproduce() {
         ..ExactProbLimits::default()
     };
     let arithmetic_limit = replay(&world, &witness, &limits, &Cancel::new());
-    assert!(matches!(
-        &arithmetic_limit,
-        Err(ProbabilityWitnessError::Limit {
-            limit: ModelCheckLimit::ExactProbMaxRationalBits,
-            value: 3
-        })
-    ), "arithmetic replay result: {arithmetic_limit:?}");
+    assert!(
+        matches!(
+            &arithmetic_limit,
+            Err(ProbabilityWitnessError::Limit {
+                limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                value: 3
+            })
+        ),
+        "arithmetic replay result: {arithmetic_limit:?}"
+    );
     let broad_limits = ExactProbLimits::default();
     let mut scoped_document_limits = ProbabilityDocumentLimits::for_exact(&broad_limits);
     scoped_document_limits.scalar_bits = 3;
@@ -833,7 +826,7 @@ fn cancelled_en5_replay_has_no_evidence() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
-            output_limits.value,
+                output_limits.value,
             )],
             cancel,
             &TestRoot::with_cancel(cancel).exec(),
@@ -853,7 +846,8 @@ fn cancelled_en5_replay_has_no_evidence() {
         let record = run(fixture.bounds().cancel());
         assert!(matches!(
             &(record.terminal().unwrap().value()),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::from(cause)
         ));
         assert!(record.probabilistic_counterexample.is_none());
         assert!(record.exact_probabilistic.is_none());
@@ -920,11 +914,9 @@ fn merged_draws_expand_into_actual_vectors_with_a_witness_storage_limit() {
     .remove(0);
     assert!(matches!(
         &(record.terminal().unwrap().value()),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxWitnessPaths.setting())
+                && stop.bound == Some(1)
     ));
     assert!(record.probabilistic_counterexample.is_none());
 }
@@ -991,11 +983,9 @@ fn fix_round_producer_path_exhaustion_settles_incomplete_without_evidence() {
             .terminal()
             .expect("producer exhaustion must settle an incomplete terminal record")
             .value()),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ExactProbMaxWitnessPaths,
-            value: 0,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ExactProbMaxWitnessPaths.setting())
+                && stop.bound == Some(0)
     ));
     assert!(record.probabilistic_counterexample.is_none());
     assert!(record.exact_probabilistic.is_none());
@@ -1033,10 +1023,8 @@ fn fix_round_producer_frontier_and_rational_stops_follow_a_successful_real_solve
     let request = world.request("TooMuch", ModelCheckLimits::default());
     let ample = request.limits;
     let root = TestRoot::new();
-    let item = fsl_analyze::exact_probabilistic::ItemExec::new(
-        root.exec(),
-        ample.max_state_edge_visits,
-    );
+    let item =
+        fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), ample.max_state_edge_visits);
     let ProbBuild::Built(product) = build_product(
         request,
         &item,
@@ -1047,14 +1035,8 @@ fn fix_round_producer_frontier_and_rational_stops_follow_a_successful_real_solve
         panic!("defined product");
     };
     let target = product.labels.iter().map(|row| row[0]).collect::<Vec<_>>();
-    let solved = decide_reachability(
-        &product,
-        &target,
-        UnboundedObjective::Max,
-        &ample,
-        &item,
-    )
-    .expect("the real product solves before producer-only limits apply");
+    let solved = decide_reachability(&product, &target, UnboundedObjective::Max, &ample, &item)
+        .expect("the real product solves before producer-only limits apply");
     let start = product.initial[0].2;
     let produce = |limits: &ExactProbLimits| {
         let root = TestRoot::new();
@@ -1303,9 +1285,9 @@ fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
             })
             .collect::<Vec<_>>();
         assert_eq!(probabilities, [ratio(1, 2), ratio(1, 2)]);
-        let total = probabilities
-            .iter()
-            .fold(ratio(0, 1), |sum, probability| fixture_add(&sum, probability));
+        let total = probabilities.iter().fold(ratio(0, 1), |sum, probability| {
+            fixture_add(&sum, probability)
+        });
         assert_eq!(total, ratio(1, 1));
     }
 
@@ -1390,18 +1372,18 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
         .expect("a witness step");
     step.draw = Some(vec![source_color(&world.package, "red")]);
     let mut identity = step.action.take().expect("an identity step");
-    let system = ModelSystem::new(
-        world.subject().simulation,
-        &mut TestRoot::new().exec(),
-    )
-    .unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let fixture = FixtureContext::new();
-    step.action = Some(system.clone_scheduled_identity_within(
-        &identity,
-        Default::default(),
-        fixture.bounds(),
-        fixture.storage(),
-    ).expect("an identity copies within fixture bounds"));
+    step.action = Some(
+        system
+            .clone_scheduled_identity_within(
+                &identity,
+                Default::default(),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("an identity copies within fixture bounds"),
+    );
     identity.arguments = vec![source_color(&world.package, "blue")];
     let at = StateKey::from_canonical_bytes(b"at".to_vec());
     let scheduler = [(at.clone(), identity)];
@@ -1417,12 +1399,17 @@ fn source_enum_draws_and_arguments_are_spelled_in_probabilistic_counterexamples(
                 .1,
         )
     };
-    let bound = fsl_replay::shared_wire::ProbabilisticBound::of_verdict(&fsl_replay::statistical::VerdictBound {
+    let bound = fsl_replay::shared_wire::ProbabilisticBound::of_verdict(
+        &fsl_replay::statistical::VerdictBound {
             form: fsl_replay::statistical::ClaimForm::Probability,
             comparison: fsl_replay::statistical::BoundComparison::LessOrEqual,
             threshold: ratio(1, 2),
             level: None,
-        }, fixture_bounds(), fixture_storage()).expect("bounded claim bound");
+        },
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded claim bound");
     let scope = world.package.checked().scope();
     let color = |member: &str| {
         json!({"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,

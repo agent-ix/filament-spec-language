@@ -69,7 +69,29 @@ pub enum PackageSelectionNotRead {
     Attribution(Box<fsl_replay_spine::spine::PackageAtomAttributionFailure>),
     /// The route stopped on a bound or an interruption while the selection
     /// or its attribution was read: no finding about the package.
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
+}
+
+pub(super) fn selection_stop(stop: Stop) -> PackageSelectionNotRead {
+    match fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        "package_selection.storage_bytes",
+    ) {
+        Ok(record) => PackageSelectionNotRead::Stopped(record),
+        Err(filament_exact::NotAStop(stop)) => PackageSelectionNotRead::Run(Box::new(
+            fsl_replay_spine::spine::RunRefusal::KernelStop(stop),
+        )),
+    }
+}
+
+fn selection_stop_record(stop: Stop) -> Option<fsl_foundation::stop_record::StopRecord> {
+    match fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        "package_selection.storage_bytes",
+    ) {
+        Ok(record) => Some(record),
+        Err(filament_exact::NotAStop(_)) => None,
+    }
 }
 
 impl PackageSelectionNotRead {
@@ -101,18 +123,15 @@ pub fn package_subject_binding(
                 "the selected clause has no admitted name row",
             )
         })?;
-    let role = Role::construct("claim".to_owned(), bounds, storage)
-        .map_err(PackageSelectionNotRead::Stopped)?;
-    let origin = Origin::construct(role, row.occurrence, bounds, storage)
-        .map_err(PackageSelectionNotRead::Stopped)?;
+    let role = Role::construct("claim".to_owned(), bounds, storage).map_err(selection_stop)?;
+    let origin =
+        Origin::construct(role, row.occurrence, bounds, storage).map_err(selection_stop)?;
     let selected = OccurrenceKey::new(key.clone(), origin);
     let declaration_node =
         package
             .temporal_clause_node(key, bounds, storage)
             .map_err(|refusal| match refusal {
-                fsl_package::BareClauseRefusal::Stopped(stop) => {
-                    PackageSelectionNotRead::Stopped(stop)
-                }
+                fsl_package::BareClauseRefusal::Stopped(stop) => selection_stop(stop),
                 _ => package_attribution_failure(
                     &selected,
                     None,
@@ -163,7 +182,7 @@ pub fn package_attribution_failure(
 ) -> PackageSelectionNotRead {
     let reason = reason.into();
     if let Some(stop) = reason.stop() {
-        return PackageSelectionNotRead::Stopped(stop.clone());
+        return selection_stop(stop.clone());
     }
     PackageSelectionNotRead::Attribution(Box::new(PackageAtomAttributionFailure {
         selector: claim.clone(),
@@ -179,12 +198,16 @@ pub fn package_attribution_failure(
 }
 
 /// The route's stop a package selection `failure` carries, if any.
-fn selection_stop(failure: &fsl_package::BareSelectionFailure) -> Option<Stop> {
+fn selection_stop_record_from_failure(
+    failure: &fsl_package::BareSelectionFailure,
+) -> Option<fsl_foundation::stop_record::StopRecord> {
     match failure {
         fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Stopped(
             stop,
-        )) => Some(stop.clone()),
-        fsl_package::BareSelectionFailure::NativeJoin(join) => join.stop().cloned(),
+        )) => selection_stop_record(stop.clone()),
+        fsl_package::BareSelectionFailure::NativeJoin(join) => {
+            join.stop().cloned().and_then(selection_stop_record)
+        }
         _ => None,
     }
 }
@@ -199,7 +222,7 @@ pub fn admitted_binding(
     storage: &StorageBudget,
 ) -> Result<Box<crate::run_binding::RunBinding>, PackageSelectionNotRead> {
     let mut binding = crate::run_binding::RunBinding::of_admitted(package, name, bounds, storage)
-        .map_err(PackageSelectionNotRead::Stopped)?
+        .map_err(selection_stop)?
         .ok_or_else(|| {
             PackageSelectionNotRead::selection(
                 "clause.selection",
@@ -225,7 +248,7 @@ pub enum PackageFiniteSubjectRefusal {
     Selection(PackageSelectionNotRead),
     /// The route stopped on a bound or an interruption while a sample was
     /// admitted: no evaluation ran.
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
 /// One native finite evaluation, retaining its original samples through reporting.
@@ -333,7 +356,12 @@ pub fn run_package_finite_subject<'request, 'package>(
     )
     .map_err(|failure| match failure {
         RecordFailure::Record(record) => Refusal::Admission(record),
-        RecordFailure::Stopped(stop) => Refusal::Stopped(stop),
+        RecordFailure::Stopped(stop) => match ctx.route().stop_record(stop) {
+            Ok(record) => Refusal::Stopped(*record),
+            Err(filament_exact::NotAStop(stop)) => Refusal::Selection(
+                PackageSelectionNotRead::Run(Box::new(RunRefusal::KernelStop(stop))),
+            ),
+        },
     })?;
     let context = PackageSubjectContext::new(
         PackageSubjectSelection {

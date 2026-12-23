@@ -1124,9 +1124,9 @@ fn key_stop(error: ModelKeyError) -> TimedStop {
     match error {
         ModelKeyError::Stopped(stop) => TimedStop::from(stop),
         ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }) => {
-            TimedStop::Expansion(crate::simulation::ExpansionStop::allocation(requested))
+            TimedStop::Expansion(crate::simulation::ExpansionFailure::allocation(requested))
         }
-        _ => TimedStop::Expansion(crate::simulation::ExpansionStop::allocation(usize::MAX)),
+        _ => TimedStop::Expansion(crate::simulation::ExpansionFailure::allocation(usize::MAX)),
     }
 }
 
@@ -1149,8 +1149,8 @@ impl<'a, 'b> CallerFunding<'a, 'b> {
     const fn new(ctx: &'a EvalContext<'b>) -> Self {
         Self { ctx, lease: None }
     }
-    const fn stopped(stop: Stop) -> ModelKeyError {
-        ModelKeyError::Stopped(stop)
+    fn stopped(stop: Stop) -> ModelKeyError {
+        ModelKeyError::from(stop)
     }
     fn poll(&self) -> Result<(), ModelKeyError> {
         self.ctx.bounds().poll().map_err(Self::stopped)
@@ -1299,7 +1299,7 @@ fn raise_caps<T: Clone>(
             let (Some(after), Some(before)) = (largest.get(into), largest.get(from)) else {
                 continue;
             };
-            if above(after, before).map_err(ModelKeyError::Stopped)? {
+            if above(after, before).map_err(ModelKeyError::from)? {
                 funding.work(1)?;
                 let after = after.clone();
                 if let Some(entry) = largest.get_mut(from) {
@@ -1573,9 +1573,8 @@ mod tests {
                 std::iter::once(invariant.as_slice()),
                 &mut CallerFunding::new(&none)
             ),
-            Err(ModelKeyError::Stopped(Stop::Physical(
-                PhysicalStop::WorkspaceLimit { .. }
-            )))
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ));
         assert_eq!(none.builder().live(), 0);
     }
@@ -1681,9 +1680,8 @@ mod tests {
                 std::iter::once(std::iter::once(("b", &write))),
                 &mut CallerFunding::new(&none)
             ),
-            Err(ModelKeyError::Stopped(Stop::Physical(
-                PhysicalStop::WorkspaceLimit { .. }
-            )))
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ));
         assert_eq!(none.builder().live(), 0);
 
@@ -1692,11 +1690,12 @@ mod tests {
         cancelled.cancel(CancelCause::Deadline);
         let stopped = bounds(cancelled);
         let ctx = EvalContext::route_root(&stopped, storage(1024), SETTINGS);
-        assert_eq!(
-            raise_caps(&mut caps, &[(1, 0)], above, &mut CallerFunding::new(&ctx)),
-            Err(ModelKeyError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Deadline
-            })),
+        assert!(
+            matches!(
+                raise_caps(&mut caps, &[(1, 0)], above, &mut CallerFunding::new(&ctx)),
+                Err(ModelKeyError::Stopped(record))
+                    if record.cause == fsl_foundation::stop_record::StopCause::Deadline
+            ),
             "the observed cause is kept, never a bound"
         );
         assert_eq!(
@@ -1709,27 +1708,25 @@ mod tests {
         requested.cancel(CancelCause::Requested);
         let requested = bounds(requested);
         let ctx = EvalContext::route_root(&requested, storage(1024), SETTINGS);
-        assert_eq!(
+        assert!(matches!(
             carry_moves(
                 clocks,
                 std::iter::once(std::iter::once(("b", &write))),
                 &mut CallerFunding::new(&ctx)
             ),
-            Err(ModelKeyError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            }))
-        );
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ));
         let guards = [vec![part(vec![constraint(0, 1)])]];
-        assert_eq!(
+        assert!(matches!(
             collect_constraints(
                 guards.iter().map(Vec::as_slice),
                 std::iter::empty(),
                 &mut CallerFunding::new(&ctx)
             ),
-            Err(ModelKeyError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            }))
-        );
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ));
     }
 
     #[trace("FR-196-AC-20", "FSpec-FR-725-AC-16")]

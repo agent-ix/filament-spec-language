@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-202 native finite-horizon producer and independent replay controls.
+use super::state_probabilistic_replay::copy_witness;
 use crate::prob_world::{Model, Operation, World, BOOLEAN};
 use crate::route::TestRoot;
+use crate::statistical_witness_support::{copy_step, copy_witness_with_system};
 use filament_exact::{Rational, Value};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::analyze::{claim_identity, monitor_context};
@@ -12,8 +14,6 @@ use fsl_replay::{
     ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue,
 };
 use fsl_replay_base::test_support::prelude::*;
-use super::state_probabilistic_replay::copy_witness;
-use crate::statistical_witness_support::{copy_step, copy_witness_with_system};
 use ix_trace_rs::trace;
 
 fn bounded_object_reference(
@@ -161,7 +161,11 @@ fn bounded_always_health_replays_exact_rejecting_and_accepting_cylinders() {
                 Ok(ProbabilityWitnessReplay::Parity)
             ));
             let mut model_only = copy_witness(&world, &rejecting);
-            let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+            let system = ModelSystem::new(
+                world.subject().simulation,
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .unwrap();
             model_only.initial_key = fsl_replay::model_state_product_key(
                 model_only.binding.as_ref(),
                 &system
@@ -288,7 +292,11 @@ fn cyclic_model_has_finite_debt_products_and_replays_both_bounds_and_workload() 
         if claim == "Min" {
             let path = &witness.paths[0];
             assert_eq!(path.steps.len(), 2);
-            let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+            let system = ModelSystem::new(
+                world.subject().simulation,
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .unwrap();
             assert_eq!(
                 system
                     .state_key(
@@ -371,7 +379,11 @@ fn full_key_source_and_semantic_cylinder_mutations_never_reproduce() {
     let mut changed = copy_witness(&world, &original);
     changed.initial_key = ProbabilityProductKey::from_canonical_bytes(b"null".to_vec());
     no_token(&world, &changed);
-    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let mut changed = copy_witness(&world, &original);
     changed.initial_key = fsl_replay::model_state_product_key(
         original.binding.as_ref(),
@@ -514,7 +526,11 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
     use filament_checked::model::probabilistic::Event;
     use filament_checked::model::probabilistic::ProbForm;
     use fsl_eval::automaton::QualifiedBoundedMonitor;
-    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let claim = world.claim(name);
     let root = TestRoot::new();
     let binding = crate::prob_world::fixture_claim_binding(&system, claim);
@@ -557,9 +573,8 @@ fn rekey(world: &World, name: &str, witness: &mut ProbabilisticCounterexample) {
         .unwrap()
     };
     let fixture = FixtureContext::new();
-    witness.binding = reference.map(|reference| {
-        bounded_object_reference(reference, fixture.bounds(), fixture.storage())
-    });
+    witness.binding = reference
+        .map(|reference| bounded_object_reference(reference, fixture.bounds(), fixture.storage()));
     witness.scheduler.clear();
     let mut scheduler = std::collections::BTreeMap::new();
     for path in &mut witness.paths {
@@ -596,7 +611,12 @@ fn cancellation_and_configured_native_limits_never_return_a_token() {
         cancel.cancel(CancelCause::Requested);
         let context = FixtureContext::new().with_cancel(cancel);
         assert!(matches!(
-            replay(&world, &witness, &ExactProbLimits::default(), context.bounds().cancel()),
+            replay(
+                &world,
+                &witness,
+                &ExactProbLimits::default(),
+                context.bounds().cancel()
+            ),
             Err(ProbabilityWitnessError::Graph(
                 ExactProbabilityGraphError::Cancelled(CancelCause::Requested)
             ))
@@ -626,7 +646,7 @@ fn cancellation_and_configured_native_limits_never_return_a_token() {
                 Err(ProbabilityWitnessError::Build(issue))
                     if matches!(issue.as_ref(), ExactProbBuildIssue::Expansion(stop)
                         if matches!(
-                            stop.limit,
+                            stop.limit(),
                             Some(fsl_eval::simulation::ExpansionLimit::Storage(StorageClass::Builder))
                         ))
             ),
@@ -654,12 +674,22 @@ fn deadline_cancellation_has_no_truth_or_evidence() {
         let world = World::new(&fixture);
         let witness = evidence(&world, "Min");
         assert!(matches!(
-            replay(&world, &witness, &ExactProbLimits::default(), &Cancel::new()),
+            replay(
+                &world,
+                &witness,
+                &ExactProbLimits::default(),
+                &Cancel::new()
+            ),
             Ok(ProbabilityWitnessReplay::Reproduced(_))
         ));
         let context = FixtureContext::new().with_deadline();
         assert!(matches!(
-            replay(&world, &witness, &ExactProbLimits::default(), context.bounds().cancel()),
+            replay(
+                &world,
+                &witness,
+                &ExactProbLimits::default(),
+                context.bounds().cancel()
+            ),
             Err(ProbabilityWitnessError::Graph(
                 fsl_replay::ExactProbabilityGraphError::Cancelled(CancelCause::Deadline)
             ))
@@ -674,7 +704,11 @@ fn all_workload_first_hit_cylinders_have_exact_mass_fifty_five_over_sixty_four()
     let failures = evidence(&world, "WorkMin");
     assert_eq!(mass(&world, &failures), ratio(9, 64));
     assert_eq!(failures.paths.len(), 4);
-    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let mut accepting = copy_witness(&world, &failures);
     accepting.item = claim_identity(world.claim("WorkMax")).unwrap();
     accepting.paths.clear();
@@ -701,16 +735,24 @@ fn all_workload_first_hit_cylinders_have_exact_mass_fifty_five_over_sixty_four()
                 .find(|draw| matches!(draw.random.as_slice(), [Value::Boolean(false)]))
                 .unwrap();
             let (transition, post) = draw.successors.into_iter().next().unwrap();
-            let mut steps = path.steps[..length].iter()
+            let mut steps = path.steps[..length]
+                .iter()
                 .map(|step| copy_step(&system, step, &fixture))
                 .collect::<Vec<_>>();
             steps.push(fsl_replay::ProbabilityWitnessStep {
                 choice: fsl_replay::ProductAction::Identity(
                     fsl_replay::Schedule::of(&system, identity).unwrap(),
                 ),
-                action: Some(system.clone_scheduled_identity_within(
-                    identity, identity_limits, fixture.bounds(), fixture.storage(),
-                ).expect("the scheduled identity is admitted")),
+                action: Some(
+                    system
+                        .clone_scheduled_identity_within(
+                            identity,
+                            identity_limits,
+                            fixture.bounds(),
+                            fixture.storage(),
+                        )
+                        .expect("the scheduled identity is admitted"),
+                ),
                 transition: Some(transition),
                 draw: Some(draw.random),
                 post,
@@ -787,7 +829,11 @@ fn adapter_exhaustion_preserves_incomplete_without_accepted_evidence() {
                     crate::analyze_cli_support::output_admission_for_limits(&output_limits);
                 analyze_items(
                     &Engines::fsl().unwrap(),
-                    vec![exact_probabilistic_item(RequestIndex::new(0), request, value)],
+                    vec![exact_probabilistic_item(
+                        RequestIndex::new(0),
+                        request,
+                        value,
+                    )],
                     &Cancel::new(),
                     &crate::route::TestRoot::new().exec(),
                     fsl_replay::CertificationPolicy::AdmitAny,
@@ -800,9 +846,7 @@ fn adapter_exhaustion_preserves_incomplete_without_accepted_evidence() {
             assert!(
                 matches!(
                     record.terminal().unwrap().value(),
-                    TerminalValue::Incomplete(
-                        IncompleteCause::LimitReached { .. } | IncompleteCause::Stopped { .. }
-                    )
+                    TerminalValue::Incomplete(IncompleteCause::Stopped { .. })
                 ),
                 "{budget}: {:?}",
                 record.terminal().unwrap().value()
@@ -838,7 +882,11 @@ fn a_decided_initial_path_cannot_continue_and_policy_keys_keep_horizons_distinct
     let source = CLAIMS.replace(">= 0.8", ">= 0.9");
     let varying = World::new(&model(&source));
     let mut witness = evidence(&varying, "Min");
-    let system = ModelSystem::new(varying.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(
+        varying.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let state = &witness.paths[0].steps[0].post;
     let action = system
         .actions(state, &mut TestRoot::new().exec())
@@ -892,7 +940,11 @@ fn interval_bounds_and_precision_budget_cannot_be_cast_into_bounded_refutations(
                     crate::analyze_cli_support::output_admission_for_limits(&output_limits);
                 analyze_items(
                     &Engines::fsl().unwrap(),
-                    vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
+                    vec![exact_probabilistic_item(
+                        RequestIndex::new(0),
+                        request,
+                        crate::route::value_limits(),
+                    )],
                     &Cancel::new(),
                     &crate::route::TestRoot::new().exec(),
                     fsl_replay::CertificationPolicy::AdmitAny,
@@ -911,11 +963,9 @@ fn interval_bounds_and_precision_budget_cannot_be_cast_into_bounded_refutations(
                 // the rational budget, which is `incomplete` naming it.
                 assert!(matches!(
                     record.terminal().unwrap().value(),
-                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                        limit: fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits,
-                        value: 1,
-                        required: None,
-                    })
+                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                        if stop.setting == Some(fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits.setting())
+                            && stop.bound == Some(1)
                 ));
             }
             assert!(record.probabilistic_counterexample.is_none());
@@ -935,7 +985,11 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
     request.subject.simulation.universes[0]
         .keys
         .retain(|key| key == "m");
-    let system = ModelSystem::new(request.subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(
+        request.subject.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let subject = world.checker_with(fsl_replay::ProbabilitySubjectInput {
         universes: request.subject.simulation.universes.clone(),
         ..world.subject_input()
@@ -948,7 +1002,11 @@ fn one_admitted_over_binding_uses_the_actual_s3_parameter_node() {
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                request,
+                crate::route::value_limits(),
+            )],
             &Cancel::new(),
             &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1195,9 +1253,7 @@ fn check_document(
 ) -> fsl_replay::ExactProbabilityCertificateCheck {
     let subject = world.checker();
     let item = claim_identity(world.claim(claim)).unwrap();
-    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
-        &ExactProbLimits::default(),
-    );
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default());
     subject
         .check_document(
             world.package.checked().probabilistic_model().claims(),
@@ -1272,9 +1328,7 @@ fn an_unwindowed_atom_claim_is_proved_exactly_as_eventually_at_horizon_zero() {
             );
             let parsed = fsl_replay::read_probability_proof_document(
                 &bytes,
-                fsl_replay::ProbabilityDocumentLimits::for_exact(
-                    &ExactProbLimits::default(),
-                ),
+                fsl_replay::ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default()),
                 &Cancel::new(),
             )
             .unwrap();

@@ -21,7 +21,9 @@ use filament_contract_model::{
     SelectedSourceOperationRow, SelectedSourceOperations, SelectedSourceRecordRow,
     SelectedSourceUnionRow,
 };
-use filament_exact::{Bounds, EffectiveId, MemberId, MemberOwner, NodeKey, Stop, StorageBudget, UnitId};
+use filament_exact::{
+    Bounds, EffectiveId, MemberId, MemberOwner, NodeKey, Stop, StorageBudget, UnitId,
+};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use ix_trace_rs::implements;
@@ -360,7 +362,8 @@ impl<'p> BarePackage<'p> {
             bounds,
             storage,
         )?;
-        let caller = crate::reader_protocol_projection::PreparationCaller::borrowing(bounds, storage);
+        let caller =
+            crate::reader_protocol_projection::PreparationCaller::borrowing(bounds, storage);
         let result = (|| {
             let mut projection = walker.project_clause_function_with(function, &caller)?;
             projection.bind_prepared_owner(self.owner());
@@ -771,14 +774,21 @@ impl<'p> BarePackage<'p> {
             Err(filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop)) => {
                 return Err(crate::row_ledger::stopped("admitted_unit_rows")(stop).into());
             }
-            Err(filament_contract_model::ExactTypeProjectionBoundedError::Refused(_)) =>
-                return Ok((Err(IdentityWitnessRefusal::Unknown), none)),
+            Err(filament_contract_model::ExactTypeProjectionBoundedError::Refused(_)) => {
+                return Ok((Err(IdentityWitnessRefusal::Unknown), none))
+            }
         };
         use crate::bare_units::UnitTableReadFailure;
-        match crate::bare_units::read_unit_table(self.package, equality.source_units(), bounds, storage) {
+        match crate::bare_units::read_unit_table(
+            self.package,
+            equality.source_units(),
+            bounds,
+            storage,
+        ) {
             Ok(units) => Ok((Ok(extended), units)),
-            Err(UnitTableReadFailure::Stopped(stop)) =>
-                Err(crate::row_ledger::stopped("unit_definitions")(stop).into()),
+            Err(UnitTableReadFailure::Stopped(stop)) => {
+                Err(crate::row_ledger::stopped("unit_definitions")(stop).into())
+            }
             Err(UnitTableReadFailure::Refused(_)) => {
                 Ok((Err(IdentityWitnessRefusal::Unknown), none))
             }
@@ -817,7 +827,10 @@ impl<'p> BarePackage<'p> {
             for node in &self.package.resolved_graph().nodes {
                 use filament_contract_model::ExactTypeProjectionBoundedError::{Refused, Stopped};
                 let projection = match self.package.project_exact_type_bounded(
-                    &node.node_id, identities, bounds, storage,
+                    &node.node_id,
+                    identities,
+                    bounds,
+                    storage,
                 ) {
                     Ok(projection) => Ok(projection),
                     Err(Refused(refusal)) => Err(refusal),
@@ -930,7 +943,9 @@ impl<'p> BarePackage<'p> {
                     has_clocks |= !object.declared_clock_fields().is_empty();
                     let mut attributes = Vec::new();
                     for field in object.declared_fields() {
-                        let value_type = field.value_type().checked_copy(bounds, storage)
+                        let value_type = field
+                            .value_type()
+                            .checked_copy(bounds, storage)
                             .map_err(crate::row_ledger::stopped("model_object_world"))?;
                         attributes.push(
                             filament_semantic_value::declaration::FieldDeclaration::new(
@@ -972,15 +987,21 @@ impl<'p> BarePackage<'p> {
         storage: &filament_exact::StorageBudget,
     ) -> Result<(), fsl_package_base::NativeJoinFailure> {
         use filament_contract_model::CheckedModelPopulationCatalogBoundedError as CatalogError;
-        let catalog = match self.package.selected_model_population_catalog_bounded(bounds, storage) {
+        let catalog = match self
+            .package
+            .selected_model_population_catalog_bounded(bounds, storage)
+        {
             Ok(catalog) => catalog,
             Err(CatalogError::Stopped(stop)) => {
                 return Err(fsl_package_base::NativeJoinFailure::Rows(
                     crate::row_ledger::stopped("population_catalog")(stop),
                 ));
             }
-            Err(CatalogError::MissingRoot { .. } | CatalogError::MissingMembers { .. }
-                | CatalogError::UnresolvedMember { .. }) => {
+            Err(
+                CatalogError::MissingRoot { .. }
+                | CatalogError::MissingMembers { .. }
+                | CatalogError::UnresolvedMember { .. },
+            ) => {
                 self.populations = Err(());
                 return Ok(());
             }
@@ -993,11 +1014,7 @@ impl<'p> BarePackage<'p> {
                     node: population.original_identity().to_owned(),
                 };
                 let node = crate::exact::unless_refused(
-                    fsl_semantics::model::key::population_node_key(
-                        &declaration,
-                        bounds,
-                        storage,
-                    ),
+                    fsl_semantics::model::key::population_node_key(&declaration, bounds, storage),
                     |stop| matches!(stop, filament_exact::SemanticStop::NodeKey(_)),
                 )
                 .map_err(|stop| {
@@ -2307,10 +2324,12 @@ impl ReadIdentityRows {
             source_enum::copy_rows(&self.source_enums, &mut ledger)?
         };
         let failed = |error| match error {
-            filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal) =>
-                IdentityRowsJoinError::Projection(refusal),
-            filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) =>
-                IdentityRowsJoinError::Rows(crate::row_ledger::stopped("identity_join")(stop)),
+            filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal) => {
+                IdentityRowsJoinError::Projection(refusal)
+            }
+            filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) => {
+                IdentityRowsJoinError::Rows(crate::row_ledger::stopped("identity_join")(stop))
+            }
         };
         let identities = SelectedExactIdentities::from_stage_rows_bounded(
             package,
@@ -2320,11 +2339,26 @@ impl ReadIdentityRows {
             storage,
         )
         .map_err(failed)?
-        .with_source_record_rows_bounded(package, self.source_records.iter().cloned(), bounds, storage)
+        .with_source_record_rows_bounded(
+            package,
+            self.source_records.iter().cloned(),
+            bounds,
+            storage,
+        )
         .map_err(failed)?
-        .with_source_tuple_rows_bounded(package, self.source_tuples.iter().cloned(), bounds, storage)
+        .with_source_tuple_rows_bounded(
+            package,
+            self.source_tuples.iter().cloned(),
+            bounds,
+            storage,
+        )
         .map_err(failed)?
-        .with_source_union_rows_bounded(package, self.source_unions.iter().cloned(), bounds, storage)
+        .with_source_union_rows_bounded(
+            package,
+            self.source_unions.iter().cloned(),
+            bounds,
+            storage,
+        )
         .map_err(failed)?
         .with_source_enum_rows_bounded(package, source_enums, bounds, storage)
         .map_err(failed)?
@@ -2344,14 +2378,16 @@ impl ReadIdentityRows {
         if self.model_tuples.is_empty() && self.model_unions.is_empty() {
             return Ok(identities);
         }
-        identities.with_model_union_rows_bounded(
-            package,
-            &self.model_tuples,
-            &self.model_unions,
-            filament_contract_model::ModelUnionScope::Full,
-            bounds,
-            storage,
-        ).map_err(failed)
+        identities
+            .with_model_union_rows_bounded(
+                package,
+                &self.model_tuples,
+                &self.model_unions,
+                filament_contract_model::ModelUnionScope::Full,
+                bounds,
+                storage,
+            )
+            .map_err(failed)
     }
 
     /// The package the rows were produced for.
@@ -2436,10 +2472,8 @@ impl ReadIdentityRows {
         package: &'a CheckedPackageV2,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<
-        SelectedSourceObjects<'a>,
-        Box<filament_contract_model::SelectedSourceObjectError>,
-    > {
+    ) -> Result<SelectedSourceObjects<'a>, Box<filament_contract_model::SelectedSourceObjectError>>
+    {
         SelectedSourceObjects::from_stage_rows_bounded(
             package,
             self.source_objects.iter().cloned(),
@@ -2464,8 +2498,7 @@ impl ReadIdentityRows {
     ) -> Result<
         filament_contract_model::SelectedSourceOperationsBounded<'a>,
         filament_contract_model::SelectedSourceOperationBoundedError,
-    >
-    {
+    > {
         SelectedSourceOperations::from_stage_rows_bounded(
             package,
             self.source_operations.iter().cloned(),
@@ -2505,12 +2538,13 @@ impl ReadIdentityRows {
             return Err(IdentityFileRefusal::Format(file.format));
         }
         let rows = Self::decode(file, package, bounds, storage)?;
-        rows.join(package, bounds, storage).map_err(|error| match error {
-            IdentityRowsJoinError::Projection(error) => {
-                IdentityFileRefusal::Native(Box::new(error))
-            }
-            IdentityRowsJoinError::Rows(error) => IdentityFileRefusal::Rows(error),
-        })?;
+        rows.join(package, bounds, storage)
+            .map_err(|error| match error {
+                IdentityRowsJoinError::Projection(error) => {
+                    IdentityFileRefusal::Native(Box::new(error))
+                }
+                IdentityRowsJoinError::Rows(error) => IdentityFileRefusal::Rows(error),
+            })?;
         let mut ledger = crate::native_row::NativeLedger::new(bounds, storage)
             .map_err(crate::row_ledger::stopped("identity-model-aliases"))?;
         rows.validate_model_aliases(package, &mut ledger)?;
@@ -2524,14 +2558,19 @@ impl ReadIdentityRows {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<(), IdentityFileRefusal> {
-        let poll = || bounds.poll().map_err(identity_stopped("identity-file-source-rows"));
+        let poll = || {
+            bounds
+                .poll()
+                .map_err(identity_stopped("identity-file-source-rows"))
+        };
         poll()?;
         let objects = self.selected_source_objects(package, bounds, storage);
         poll()?;
         match objects {
             Ok(_) => {}
             Err(error)
-                if error.code == filament_contract_model::SelectedSourceObjectErrorCode::Stopped =>
+                if error.code
+                    == filament_contract_model::SelectedSourceObjectErrorCode::Stopped =>
             {
                 if let Some(stop) = error.stop.clone() {
                     return Err(IdentityFileRefusal::Stopped(stop));
@@ -3082,6 +3121,7 @@ mod model_enum;
 mod model_tuple;
 mod model_union;
 mod observation;
+pub(crate) use observation::observation_stop;
 mod refinement;
 pub use observation::{ModelDocuments, PreparedProtocolModel, SnapshotProvision};
 mod state_model;

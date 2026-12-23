@@ -53,3 +53,4 @@ pub mod variant_declaration;
 mod variant_type;
 pub mod view_declarations;
 mod view_rows;
+pub use fsl_foundation::stop_record::StopRecord;

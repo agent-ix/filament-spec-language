@@ -68,7 +68,7 @@ fn child() {
     let package = chain();
     #[cfg(target_os = "linux")]
     let baseline = peak_resident_bytes();
-    let (elapsed, declarations, facts, work, outcome) = std::thread::scope(|scope| {
+    let (elapsed, declarations, facts, outcome) = std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(STACK_BYTES)
             .spawn_scoped(scope, || {
@@ -82,7 +82,6 @@ fn child() {
                     elapsed,
                     meter.consumed(NormalizationLimitKind::EffectiveDeclarations),
                     meter.consumed(NormalizationLimitKind::DerivationFacts),
-                    meter.consumed(NormalizationLimitKind::Steps),
                     outcome,
                 )
             })
@@ -96,7 +95,6 @@ fn child() {
     assert_eq!(view.declarations().len(), EDGES + 1);
     println!("DECLARATIONS={declarations}");
     println!("FACTS={facts}");
-    println!("WORK={work}");
     println!("WALL_MS={}", elapsed.as_millis());
     #[cfg(target_os = "linux")]
     {
@@ -221,7 +219,6 @@ fn ten_thousand_edge_chain() {
     assert!(child_succeeded, "the child failed: {stderr}\n{stdout}");
     assert_eq!(measured(&stdout, "DECLARATIONS"), 10_001);
     assert_eq!(measured(&stdout, "FACTS"), 20_001);
-    assert_eq!(measured(&stdout, "WORK"), 50_003);
     let wall_ms = measured(&stdout, "WALL_MS");
     let stderr = String::from_utf8_lossy(&output.stderr);
     #[cfg(target_os = "linux")]

@@ -33,7 +33,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 
 use crate::automaton::AutomatonError;
 use crate::hyper::product::{HyperKey, HyperProduct, HyperProductHalt, HyperState, Property};
-use crate::simulation::{ExpansionStop, Permutation, SymmetryClass, SymmetryGroup};
+use crate::simulation::{ExpansionFailure, Permutation, SymmetryClass, SymmetryGroup};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The population whose "keys" are a clause's trace variables.
@@ -142,7 +142,7 @@ impl HyperProduct<'_, '_> {
         state: &HyperState,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<(HyperState, Permutation), ExpansionStop> {
+    ) -> Result<(HyperState, Permutation), ExpansionFailure> {
         let mut orbit = vec![OrbitMember {
             key: self.key_bytes(state)?,
             state: state.clone(),
@@ -196,7 +196,7 @@ impl HyperProduct<'_, '_> {
         generator: &Permutation,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<OrbitMember, ExpansionStop> {
+    ) -> Result<OrbitMember, ExpansionFailure> {
         let components = self
             .joint
             .systems
@@ -219,7 +219,7 @@ impl HyperProduct<'_, '_> {
         member: &OrbitMember,
         index: usize,
         generator: &CopyGenerator,
-    ) -> Result<OrbitMember, ExpansionStop> {
+    ) -> Result<OrbitMember, ExpansionFailure> {
         let mut components = member.state.components.clone();
         components.swap(generator.first(), generator.second());
         let property = match &member.state.property {
@@ -254,7 +254,7 @@ impl HyperProduct<'_, '_> {
         &self,
         atom: FormulaNodeId,
         generator: &CopyGenerator,
-    ) -> Result<FormulaNodeId, ExpansionStop> {
+    ) -> Result<FormulaNodeId, ExpansionFailure> {
         let automaton = self.automaton.borrow();
         let atoms = automaton.atoms();
         atoms
@@ -305,7 +305,7 @@ impl HyperProduct<'_, '_> {
     }
 
     /// The canonical encoding of `state`'s key: what orders an orbit.
-    fn key_bytes(&self, state: &HyperState) -> Result<Vec<u8>, ExpansionStop> {
+    fn key_bytes(&self, state: &HyperState) -> Result<Vec<u8>, ExpansionFailure> {
         let identity = IdentityLimits::default();
         filament_canonical::to_vec(
             &HyperKey::of(&self.joint.systems, state, Some(&self.automaton.borrow())),
@@ -319,7 +319,7 @@ impl HyperProduct<'_, '_> {
         })
     }
 
-    fn automaton_stop(&self, error: &AutomatonError) -> ExpansionStop {
+    fn automaton_stop(&self, error: &AutomatonError) -> ExpansionFailure {
         match error {
             AutomatonError::StateLimit { limit } => {
                 self.joint.record(HyperProductHalt::Automaton(*limit))
@@ -331,7 +331,7 @@ impl HyperProduct<'_, '_> {
         }
     }
 
-    fn fault(&self, invariant: &'static str) -> ExpansionStop {
+    fn fault(&self, invariant: &'static str) -> ExpansionFailure {
         self.joint
             .record(HyperProductHalt::Fault(InternalFault::new(
                 "hyper-copy-swap",

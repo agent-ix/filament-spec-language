@@ -140,7 +140,11 @@ impl Error {
             | Self::UnknownClause { .. }
             | Self::AmbiguousClause { .. }
             | Self::DuplicateClause { .. } => None,
-            Self::Stopped(stop) => Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0),
+            Self::Stopped(stop) => {
+                fsl_foundation::stop_record::StopRecord::from_kernel(stop.clone(), "package.input")
+                    .ok()
+                    .map(|record| fsl_replay_base::shared_wire::diagnostic::stop_catalog(&record).0)
+            }
         };
         code.map_or(Category::Refusal.exit_code(), |code| {
             code.category().exit_code()
@@ -596,7 +600,10 @@ pub(crate) fn compile_inputs_with_cancel(
     inputs: Inputs,
     cancel: &Cancel,
 ) -> Result<EmittedPackageInputs, Error> {
-    let bounds = fsl_replay_spine::route::route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     compile_inputs_using(parser, inputs, &exec, |_| false)
 }
@@ -609,7 +616,10 @@ pub(crate) fn compile_synthesis_inputs(
     declaration: Option<&str>,
     cancel: &Cancel,
 ) -> Result<EmittedPackageInputs, Error> {
-    let bounds = fsl_replay_spine::route::route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
     let exec = fsl_replay_spine::route::route_exec(&bounds);
     compile_inputs_using(parser, inputs, &exec, |checked| {
         let graph = checked.package().checker_record();
@@ -703,9 +713,7 @@ fn compile_inputs_using(
         fsl_replay::source_inventory::fsl_inventory(Some(&parsed), &outcome, &formal)
             .map_err(InventoryError::Refused)
     });
-    let checked = outcome
-        .map_err(refusal)?
-        .into_value();
+    let checked = outcome.map_err(refusal)?.into_value();
     let selections = clock_selections_using(
         &checked,
         &temporal_selections,
@@ -958,9 +966,9 @@ pub fn emit(request: &Request) -> Result<Vec<u8>, Error> {
 #[cfg(test)]
 mod refusal_tests {
     use super::{refusal, Error, ReplayRefusal};
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
     use fsl_foundation::diagnostic::StageFailure;
     use fsl_replay::spine::FrontEndFailure;
-    use filament_exact::{CancelCause, PhysicalStop, Stop};
     use ix_trace_rs::trace;
 
     #[test]
@@ -983,12 +991,11 @@ mod refusal_tests {
             Error::Stopped(actual) if actual == kernel_stop
         ));
 
-        let failed: FrontEndFailure = StageFailure::Fault(
-            filament_semantic_value::catalog::InternalFault::new(
+        let failed: FrontEndFailure =
+            StageFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
                 "package-inputs-test",
                 "front-end-fault",
-            ),
-        );
+            ));
         let Error::Producer(refusal) = refusal(failed) else {
             panic!("a front-end fault remains a typed producer refusal");
         };

@@ -285,7 +285,7 @@ fn materialize_inner<'exec>(
             Some(
                 system
                     .written_reference(object.clone(), selected, exec.bounds(), exec.storage())
-                    .map_err(|stop| model_graph::kernel_stop(&exec.ctx(), cancel, stop))?
+                    .map_err(|record| ProbabilityDocumentError::Stopped(Box::new(record)))?
                     .map_err(|_| ProbabilityWitnessError::Refused)?,
             )
         }
@@ -1009,6 +1009,9 @@ fn witness_key_failure(
         fsl_eval::simulation::StateKeyError::Encoding(_) => ProbabilityWitnessError::Refused,
         fsl_eval::simulation::StateKeyError::Stopped(stop) => {
             ProbabilityWitnessError::from(super::candidate::stop_error(exec, stop))
+        }
+        fsl_eval::simulation::StateKeyError::NotAStop(stop) => {
+            ProbabilityWitnessError::from(super::candidate::stop_error(exec, stop.0))
         }
     }
 }

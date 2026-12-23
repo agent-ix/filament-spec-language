@@ -275,19 +275,13 @@ fn non_proof_stop_status_keeps_a_non_decisive_primary_as_it_is() {
         !matches!(base, TerminalValue::Proved { .. } | TerminalValue::Refuted),
         "the control begins non-decisive, got {base:?}"
     );
-    let TerminalValue::Incomplete(IncompleteCause::Cancelled {
-        source: base_source,
-    }) = &base
-    else {
+    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop: base_stop }) = &base else {
         panic!("the explicitly deadline-cancelled control retains its native source: {base:?}");
     };
     for (status, outcome) in outcomes {
         match outcome {
-            Ok(TerminalValue::Incomplete(IncompleteCause::Cancelled { source })) => {
-                assert_eq!(
-                    source, *base_source,
-                    "{status:?} keeps the AnalyzeRun record"
-                );
+            Ok(TerminalValue::Incomplete(IncompleteCause::Stopped { stop })) => {
+                assert_eq!(stop, *base_stop, "{status:?} keeps the AnalyzeRun record");
             }
             actual => panic!("{status:?} keeps the AnalyzeRun record: {actual:?}"),
         }

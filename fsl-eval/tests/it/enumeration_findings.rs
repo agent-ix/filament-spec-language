@@ -9,8 +9,8 @@ use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-    enumerate_request, EnumerationBounds, EnumerationEnd, EnumerationRequest, Expansion,
-    ExpansionStop, InitialStream, Plain, TransitionSystem, CANCELLED_STOP,
+    cancelled_stop, enumerate_request, EnumerationBounds, EnumerationEnd, EnumerationRequest,
+    Expansion, ExpansionFailure, InitialStream, Plain, TransitionSystem,
 };
 use ix_trace_rs::trace;
 use serde::Serialize;
@@ -30,7 +30,7 @@ struct Step {
 struct Chain {
     evaluate: bool,
     /// The stop `state_findings` returns instead of findings, when set.
-    stops: Option<fn() -> ExpansionStop>,
+    stops: Option<fn() -> ExpansionFailure>,
     /// Set once state 0 has been expanded.
     expanded: std::cell::Cell<bool>,
 }
@@ -55,7 +55,7 @@ impl TransitionSystem for Chain {
         &self,
         state: &u64,
         _ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<Step, u64, String>, ExpansionStop> {
+    ) -> Result<Expansion<Step, u64, String>, ExpansionFailure> {
         if *state == 0 {
             self.expanded.set(true);
         }
@@ -80,7 +80,7 @@ impl TransitionSystem for Chain {
         &self,
         state: &u64,
         _ctx: &mut EvalContext<'_>,
-    ) -> Option<Result<Vec<String>, ExpansionStop>> {
+    ) -> Option<Result<Vec<String>, ExpansionFailure>> {
         self.evaluate.then(|| match self.stops {
             Some(stop) => Err(stop()),
             None => Ok(vec![format!("evaluated {state}")]),
@@ -90,10 +90,13 @@ impl TransitionSystem for Chain {
     fn stopped_findings(
         &self,
         state: &u64,
-        stop: ExpansionStop,
+        stop: ExpansionFailure,
         _ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<String>, ExpansionStop> {
-        Ok(vec![format!("undetermined {state}: {}", stop.cause.code())])
+    ) -> Result<Vec<String>, ExpansionFailure> {
+        Ok(vec![format!(
+            "undetermined {state}: {}",
+            stop.catalog_code().code()
+        )])
     }
 }
 
@@ -174,16 +177,11 @@ fn the_state_at_the_horizon_is_evaluated_without_expanding_it() {
 #[trace("TC-2976", "FR-634-AC-6")]
 #[test]
 fn a_stopped_or_cancelled_horizon_evaluation_is_reported_undetermined() {
-    fn broken() -> ExpansionStop {
-        ExpansionStop {
-            allocation_requested: None,
-            cause: filament_semantic_value::catalog::CatalogCode::new(
-                "runtime_invariant",
-                "established-invariant-broken",
-            ),
-            limit: None,
-            kernel: None,
-        }
+    fn broken() -> ExpansionFailure {
+        ExpansionFailure::fault(filament_semantic_value::catalog::CatalogCode::new(
+            "runtime_invariant",
+            "established-invariant-broken",
+        ))
     }
     let run = walk(
         &Chain {
@@ -211,5 +209,5 @@ fn a_stopped_or_cancelled_horizon_evaluation_is_reported_undetermined() {
     assert_eq!(run.end, EnumerationEnd::MaxSteps);
     assert_eq!(run.states[0].findings, ["expanded 0"]);
     assert_eq!(run.states[1].findings, ["undetermined 1: cancelled"]);
-    assert_eq!(CANCELLED_STOP.cause.code(), "cancelled");
+    assert_eq!(cancelled_stop().catalog_code().code(), "cancelled");
 }

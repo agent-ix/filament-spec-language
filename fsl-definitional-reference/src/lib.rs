@@ -20,9 +20,9 @@ use ix_trace_rs::implements;
 
 use crate::exact::{copy_all, exact};
 
+mod exact;
 mod export_prism;
 mod export_tchecker;
-mod exact;
 mod fragment;
 mod interpreter;
 mod model;
@@ -180,8 +180,7 @@ impl TinyMdp {
                         _ => sum,
                     });
                 }
-                next[state] =
-                    best.expect("construction requires at least one action per state");
+                next[state] = best.expect("construction requires at least one action per state");
             }
             values = next;
         }
@@ -295,7 +294,8 @@ impl RewardEvaluator for ReferenceRewardEvaluator {
         arguments: Vec<Value>,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Result<Value, RewardEvaluationFailure>, Stop> {
+    ) -> Result<Result<Value, RewardEvaluationFailure>, fsl_foundation::stop_record::StopRecord>
+    {
         let expression = reward.body().root();
         match expression.kind() {
             NodeKind::Literal(literal)
@@ -304,7 +304,37 @@ impl RewardEvaluator for ReferenceRewardEvaluator {
                     Value::Integer(_) | Value::Rational(_) | Value::Quantity(_)
                 ) && arguments.len() == reward.parameters().len() =>
             {
-                literal.0.checked_copy(bounds, storage).map(Ok)
+                match literal.0.checked_copy(bounds, storage) {
+                    Ok(value) => Ok(Ok(value)),
+                    Err(filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::Allocation { requested_bytes },
+                    )) => Ok(Err(RewardEvaluationFailure {
+                        diagnostic_code: Code::ResourceExhausted,
+                        catalog: CatalogCode::new("resource_exhausted", "allocation-failed"),
+                        fields: vec![("requested_bytes", requested_bytes.to_string())],
+                        semantic_incomplete: None,
+                    })),
+                    Err(filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::Capacity { .. },
+                    )) => Ok(Err(RewardEvaluationFailure {
+                        diagnostic_code: Code::ResourceExhausted,
+                        catalog: CatalogCode::new(
+                            "resource_exhausted",
+                            "reservation-size-overflow",
+                        ),
+                        fields: vec![],
+                        semantic_incomplete: None,
+                    })),
+                    Err(stop) => match fsl_foundation::stop_record::StopRecord::from_kernel(
+                        stop,
+                        "storage.session_bytes",
+                    ) {
+                        Ok(record) => Err(record),
+                        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                            unreachable!("handled non-stop physical failures: {stop:?}")
+                        }
+                    },
+                }
             }
             _ => Ok(Err(RewardEvaluationFailure {
                 diagnostic_code: Code::UnsupportedConstruct,

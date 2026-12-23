@@ -13,8 +13,10 @@ use crate::context::EvalContext;
 use filament_checked::model::protocol::{EdgeKind, Port, ProtocolNodeId};
 use filament_eval::CallFailure;
 use filament_exact::{NodeKey, Stop, StorageBox};
+use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_package_read::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
     ProtocolExecutionView, ProtocolRoleModel, QueueCapacity,
@@ -291,10 +293,19 @@ fn literal_value<'t>(
     term: &'t filament_contract_model::CheckedTerm,
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
-) -> Result<Option<filament_contract_model::CheckedLiteralValue<'t>>, Stop> {
-    Ok(term
-        .literal_read(bounds, storage)?
-        .map(|literal| literal.value))
+) -> Result<Option<filament_contract_model::CheckedLiteralValue<'t>>, PackageProgramRefusal> {
+    let literal =
+        term.literal_read(bounds, storage).map_err(|stop| {
+            match StopRecord::from_kernel(stop, fsl_foundation::Setting::StorageBuilderBytes.name())
+            {
+                Ok(stop) => PackageProgramRefusal::Stopped(stop),
+                Err(_) => PackageProgramRefusal::Fault(InternalFault::new(
+                    "package-protocol",
+                    "literal-read-refusal-is-a-stop-or-typed-package-error",
+                )),
+            }
+        })?;
+    Ok(literal.map(|literal| literal.value))
 }
 
 fn channels(
@@ -438,24 +449,85 @@ pub enum PackageProgramRefusal {
     /// The caller's bounds, storage or cancellation stopped reading the
     /// package form: a stop, never a refusal of the protocol.
     #[error("package protocol construction stopped: {0:?}")]
-    Stopped(Stop),
+    Stopped(StopRecord),
+    /// A native allocation failed while reading the admitted package form.
+    #[error("package protocol allocation failed ({requested_bytes} bytes)")]
+    Allocation {
+        /// The measured request that failed.
+        requested_bytes: usize,
+    },
+    /// A non-stop kernel failure while reading the package's admitted form.
+    #[error("package protocol construction fault: {0:?}")]
+    Fault(InternalFault),
+    /// A semantic expansion fault whose catalog code must remain observable.
+    #[error("package protocol construction fault: {0:?}")]
+    CatalogFault(filament_semantic_value::catalog::CatalogCode),
 }
 
-impl From<Stop> for PackageProgramRefusal {
-    fn from(stop: Stop) -> Self {
+impl From<StopRecord> for PackageProgramRefusal {
+    fn from(stop: StopRecord) -> Self {
         Self::Stopped(stop)
     }
 }
 
+impl From<crate::simulation::expansion::ExpansionFailure> for PackageProgramRefusal {
+    fn from(failure: crate::simulation::expansion::ExpansionFailure) -> Self {
+        use crate::simulation::expansion::ExpansionFailure;
+        match failure {
+            ExpansionFailure::Stopped(stop) => Self::Stopped(stop),
+            ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Allocation { requested_bytes }
+            }
+            ExpansionFailure::Fault(code) => Self::CatalogFault(code),
+        }
+    }
+}
+
+impl From<Stop> for PackageProgramRefusal {
+    fn from(stop: Stop) -> Self {
+        match record_from_kernel(stop.clone()) {
+            Some(record) => Self::Stopped(record),
+            None => match stop {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation { requested_bytes }) => {
+                    Self::Allocation { requested_bytes }
+                }
+                _ => Self::Fault(InternalFault::new(
+                    "package-protocol",
+                    "package-stop-is-canonical-or-allocation",
+                )),
+            },
+        }
+    }
+}
+
 /// The caller's stop a selection failure carries when its read stopped.
-pub(super) fn selection_stop(failure: &fsl_package_read::BareSelectionFailure) -> Option<Stop> {
+pub(super) fn selection_stop(
+    failure: &fsl_package_read::BareSelectionFailure,
+) -> Option<StopRecord> {
     match failure {
         fsl_package_read::BareSelectionFailure::Slot(
             fsl_package_read::SlotSelectionFailure::Stopped(stop),
-        ) => Some(stop.clone()),
-        fsl_package_read::BareSelectionFailure::NativeJoin(join) => join.stop().cloned(),
+        ) => record_from_kernel(stop.clone()),
+        fsl_package_read::BareSelectionFailure::NativeJoin(join) => {
+            join.stop().cloned().and_then(record_from_kernel)
+        }
         _ => None,
     }
+}
+
+pub(super) fn record_from_kernel(stop: Stop) -> Option<StopRecord> {
+    let setting = match &stop {
+        Stop::ValueLimit { limit, .. } => fsl_foundation::stop_record::limit_setting(*limit),
+        Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { class, .. }) => match class {
+            filament_exact::StorageClass::Workspace => "storage.workspace_bytes",
+            filament_exact::StorageClass::Builder => "storage.builder_bytes",
+            filament_exact::StorageClass::Pending => "storage.pending_bytes",
+            filament_exact::StorageClass::Retained => "storage.retained_bytes",
+            filament_exact::StorageClass::Cache => "storage.cache_bytes",
+        },
+        _ => "storage.session_bytes",
+    };
+    StopRecord::from_kernel(stop, setting).ok()
 }
 
 impl PackageProgramRefusal {
@@ -1408,12 +1480,14 @@ impl<'a> PackageProtocolProgram<'a> {
                         let Some(term) = member(replication, name) else {
                             return Ok(None);
                         };
-                        Ok::<_, Stop>(match literal_value(term, bounds, storage)? {
-                            Some(filament_contract_model::CheckedLiteralValue::Text(text)) => {
-                                Some(text)
-                            }
-                            _ => None,
-                        })
+                        Ok::<_, PackageProgramRefusal>(
+                            match literal_value(term, bounds, storage)? {
+                                Some(filament_contract_model::CheckedLiteralValue::Text(text)) => {
+                                    Some(text)
+                                }
+                                _ => None,
+                            },
+                        )
                     };
                     lifetime = match text("lifetime")? {
                         Some("workflow") => PackageLifetime::Workflow,

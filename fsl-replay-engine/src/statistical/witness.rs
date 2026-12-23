@@ -89,7 +89,7 @@ pub enum SampledWitnessReplay {
 pub enum SampledWitnessRefusal {
     /// The original native initial-domain construction failed physically.
     #[error("{0:?}")]
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// The provenance records no test of the witness's index.
     #[error("the provenance records no test {test}")]
     UnknownTest {
@@ -154,7 +154,7 @@ impl SampledWitnessRefusal {
     #[implements("FR-090-AC-27")]
     pub fn catalog_code(&self) -> Option<CatalogCode> {
         Some(match self {
-            Self::NativeConstruction(stop) => stop.cause,
+            Self::NativeConstruction(stop) => expansion_code(stop),
             Self::UnknownTest { .. } | Self::UnknownInitial { .. } => INVALID_VALUE,
             // A kernel stop carries its own cause; a code would narrow it.
             Self::Stopped(_) => return None,
@@ -178,7 +178,7 @@ fn refusal_code(refusal: &SampledReplayRefusal) -> CatalogCode {
     refusal.catalog_code().unwrap_or_else(|| match refusal {
         SampledReplayRefusal::Sample(stop) => stop_code(stop),
         SampledReplayRefusal::Timed(fsl_eval::simulation::model::TimedStop::Expansion(stop)) => {
-            stop.cause
+            expansion_code(stop)
         }
         SampledReplayRefusal::Timed(_) => BROKEN,
         SampledReplayRefusal::OutsideSupport { .. }
@@ -192,13 +192,27 @@ fn refusal_code(refusal: &SampledReplayRefusal) -> CatalogCode {
 fn stop_code(stop: &SampleStop) -> CatalogCode {
     match stop {
         SampleStop::TotalAboveDrawRange(_) => INVALID_VALUE,
-        SampleStop::Expansion(stop) => stop.cause,
+        SampleStop::Expansion(stop) => expansion_code(stop),
         SampleStop::GeneratorMismatch { .. } => UNSUPPORTED,
         SampleStop::NotMarkov(_) => NOT_MARKOV,
         SampleStop::Cancelled(_) => CANCELLED,
         // A replayed step is one the sampler already took, so an undecided
         // successor there is a broken invariant.
         SampleStop::UndecidedSuccessor | SampleStop::UndefinedContract(_) => BROKEN,
+    }
+}
+
+fn expansion_code(stop: &fsl_eval::simulation::ExpansionFailure) -> CatalogCode {
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            let (code, cause) =
+                fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
+            CatalogCode::new(code.as_str(), cause)
+        }
+        fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+            fsl_foundation::diagnostic::ALLOCATION_FAILED
+        }
+        fsl_eval::simulation::ExpansionFailure::Fault(code) => *code,
     }
 }
 

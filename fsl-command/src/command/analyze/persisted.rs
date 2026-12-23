@@ -141,9 +141,11 @@ impl From<fsl_replay::OutcomeItemError> for AnalyzeReadError {
         use fsl_replay::{CauseCodecError, OutcomeItemError};
         match error {
             OutcomeItemError::PathComparison(RuntimeValuePathCompareFailure::Stopped(stop))
-            | OutcomeItemError::Unspelled(CounterexampleWireError::Stopped(stop))
             | OutcomeItemError::CauseProjection(CauseCodecError::Stopped(stop)) => {
                 Self::Stopped(stop)
+            }
+            OutcomeItemError::Unspelled(CounterexampleWireError::Stopped(stop)) => {
+                Self::ReplayStopped(fsl_replay_base::outcome::Stop::Stopped(Box::new(stop)))
             }
             refusal => Self::Item(Box::new(refusal)),
         }
@@ -742,14 +744,13 @@ fn validate_search_accounting(
 ) -> Result<(), AnalyzeReadError> {
     let spill = accounting.and_then(|record| record.spill_memory_ceiling_bytes());
     let fingerprint = accounting.and_then(|record| record.fingerprint());
-    let stopped = matches!(
-        terminal,
-        TerminalValue::SpillStorageFailed(_)
-            | TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
-                ..
-            })
-    );
+    let stopped = matches!(terminal, TerminalValue::SpillStorageFailed(_))
+        || matches!(
+            terminal,
+            TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.setting
+                    == Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
+        );
     let collision = match terminal {
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::FingerprintCollisionBound {
             fingerprint_bits,
@@ -1123,12 +1124,11 @@ impl<'a> AnalyzeReadContext<'a> {
         // Every RFC6901 escaped source byte takes at most two bytes. The
         // original outer entry attribution has at most usize decimal digits
         // plus its fixed /items/ prefix; 2*usize::BITS bounds those digits.
-        let capacity = recording_read_detail_capacity(bytes)
-            .ok_or_else(|| {
-                AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
-                    fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
-                ))
-            })?;
+        let capacity = recording_read_detail_capacity(bytes).ok_or_else(|| {
+            AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Key(
+                fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+            ))
+        })?;
         let mut storage = owner
             .failure_storage
             .try_borrow_mut()
@@ -1527,10 +1527,6 @@ impl<'a> AnalyzeReadContext<'a> {
             )??;
             let search =
                 AnalyzeSelection::is_state_search(self.selection(), entry.record.request_index());
-            if let Some(reached) = &entry.limit_reached {
-                self.inputs
-                    .validate_reached_limit(expected, reached, provider, search)?;
-            }
             let record = entry.record;
             validate_search_accounting(
                 self.inputs.limits.effective_model_check_search(),
@@ -1677,7 +1673,9 @@ impl<'a> AnalyzeReadContext<'a> {
             )
             .map_err(|error| match error {
                 fsl_replay::value_check::ValueCheckSelection::Stopped(stop) => {
-                    AnalyzeReadError::Stopped(stop)
+                    AnalyzeReadError::ReplayStopped(fsl_replay_base::outcome::Stop::Stopped(
+                        Box::new(stop),
+                    ))
                 }
                 refusal => AnalyzeReadError::SourceTarget(Box::new(refusal)),
             })?,
@@ -1694,7 +1692,9 @@ impl<'a> AnalyzeReadContext<'a> {
                 .map_err(|error| match error {
                     fsl_replay::value_check::PackageSelection::Selection(
                         fsl_replay::value_check::ValueCheckSelection::Stopped(stop),
-                    ) => AnalyzeReadError::Stopped(stop),
+                    ) => AnalyzeReadError::ReplayStopped(fsl_replay_base::outcome::Stop::Stopped(
+                        Box::new(stop),
+                    )),
                     refusal => AnalyzeReadError::PackageTarget(Box::new(refusal)),
                 })?
             }

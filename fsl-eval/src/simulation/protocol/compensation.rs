@@ -36,7 +36,7 @@ use super::{
     undetermined, Bound, Compensating, Instance, ProtocolRefusal, ProtocolState, ProtocolSystem,
     ProtocolThreadDisposition, Registered, Registration, Status, Thread,
 };
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::model::encode::{reference_enc, value_enc};
 use crate::simulation::model::{
     verdict, ClauseEvaluationVerdict, FirstApplication, ModelFinding, ModelSimState, OperationRef,
@@ -144,7 +144,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         if self.program.activation_slot.is_none() {
             return Ok(None);
         }
-        let value = instance.trigger.as_ref().and_then(|bound| bound.value.as_ref());
+        let value = instance
+            .trigger
+            .as_ref()
+            .and_then(|bound| bound.value.as_ref());
         super::frame_value(value, ctx).map(Some)
     }
 
@@ -173,7 +176,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         frame: Vec<Option<Value>>,
         next: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Decided, ExpansionStop> {
+    ) -> Result<Decided, ExpansionFailure> {
         self.decide_expression(&template.name, body, frame, &next.model, ctx)
     }
 
@@ -188,7 +191,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         frame: Vec<Option<Value>>,
         model: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Decided, ExpansionStop> {
+    ) -> Result<Decided, ExpansionFailure> {
         self.decide_expression(owner, &Expression::Source(body), frame, model, ctx)
     }
 
@@ -200,10 +203,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         frame: Vec<Option<Value>>,
         model: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Decided, ExpansionStop> {
+    ) -> Result<Decided, ExpansionFailure> {
         let evaluation = self.evaluate_expression(body, frame, model, ctx)?;
         let outcome = match evaluation.outcome {
-            FamilyOutcome::Evaluated(Outcome::Completed(value)) => return Ok(Decided::Value(value)),
+            FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
+                return Ok(Decided::Value(value))
+            }
             outcome => outcome,
         };
         match verdict(outcome, evaluation.location.as_ref()) {
@@ -228,7 +233,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         next: &ProtocolState<M>,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<bool>, ExpansionStop> {
+    ) -> Result<Option<bool>, ExpansionFailure> {
         match self.decide_template(template, body, frame, next, ctx)? {
             Decided::Value(Value::Boolean(value)) => Ok(Some(value)),
             Decided::Value(_) => Err(super::broken()),
@@ -257,7 +262,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         if self.program.templates.is_empty() {
             return Ok(true);
         }
@@ -303,7 +308,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         forward: &StorageBox<Value>,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let template = self.program.template(index)?;
         // `[forward, over, activation binder, protocol captures, ...]`.
         let leading: Vec<Option<Value>> = {
@@ -369,7 +374,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         trigger: &Value,
         findings: &mut Vec<ModelFinding>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let waiting: Vec<(Registered, Registration)> = Self::instance(next, ordinal)?
             .lifecycle
             .registrations
@@ -382,10 +387,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let count = template.registration.len();
         let (protocol, instance_over) = {
             let instance = Self::instance(next, ordinal)?;
-            (
-                Self::protocol_values(instance, ctx)?,
-                instance.over.clone(),
-            )
+            (Self::protocol_values(instance, ctx)?, instance.over.clone())
         };
         for (key, mut registration) in waiting {
             // `[trigger, protocol captures, registration captures, over]`.
@@ -410,7 +412,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 match self.decide_template(template, initializer, frame, next, ctx)? {
                     Decided::Value(value) => {
                         let enc = value_enc(&value, self.model.typing());
-                        registration.captures.push(Bound::retained(value, enc, ctx)?);
+                        registration
+                            .captures
+                            .push(Bound::retained(value, enc, ctx)?);
                     }
                     Decided::Undecided(finding) => {
                         findings.push(*finding);
@@ -490,7 +494,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         rest: Rest,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let (index, retry) = match rest {
             Rest::Compensate(index) => (index, false),
             Rest::Retry(index) => (index, true),
@@ -528,7 +532,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             expired,
         ));
         if retry {
-            self.cend(state, ordinal, path, (template, registration), gathered, ctx)?;
+            self.cend(
+                state,
+                ordinal,
+                path,
+                (template, registration),
+                gathered,
+                ctx,
+            )?;
         }
         if compensating.count >= template.attempts || Self::closed(instance, template) {
             return Ok(());
@@ -658,7 +669,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         retry: bool,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<Bound>, ExpansionStop> {
+    ) -> Result<Vec<Bound>, ExpansionFailure> {
         let AttemptOf {
             instance,
             compensating,
@@ -666,7 +677,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         } = of;
         let values = self
             .model
-            .values_of(&template.attempt_type, &state.model, &mut gathered.budget, ctx)?
+            .values_of(
+                &template.attempt_type,
+                &state.model,
+                &mut gathered.budget,
+                ctx,
+            )?
             .ok_or_else(|| ProtocolRefusal::fault("an-attempt-type-is-bounded"))?;
         let earlier = if retry && template.keeps_attempt {
             let held = compensating
@@ -717,10 +733,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         (template, registration): (&Template<'_>, &Registration),
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let records = if template.reads_recovery {
             self.model
-                .values_of(&template.recovery_type, &state.model, &mut gathered.budget, ctx)?
+                .values_of(
+                    &template.recovery_type,
+                    &state.model,
+                    &mut gathered.budget,
+                    ctx,
+                )?
                 .ok_or_else(|| ProtocolRefusal::fault("a-recovery-type-is-bounded"))?
                 .into_iter()
                 .map(Some)
@@ -789,7 +810,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         index: usize,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<WaitCause, ExpansionStop> {
+    ) -> Result<WaitCause, ExpansionFailure> {
         let template = self.program.template(index)?;
         if let Some(cause) = self.no_role_instance(instance, template.role) {
             return Ok(cause);

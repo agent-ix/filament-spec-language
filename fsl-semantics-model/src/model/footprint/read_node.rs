@@ -451,7 +451,12 @@ pub fn pre_observed_locations<'a, N: ReadNode<'a>>(
 pub fn reference_literals_of<'a, N: ReadNode<'a>>(root: N) -> Vec<(EffectiveId, Vec<u8>)> {
     match super::reference_literals_using(root, &super::LegacyFootprint) {
         Ok(found) => found,
-        Err(FootprintDerivationError::Refused(_) | FootprintDerivationError::Stopped(_)) => {
+        Err(
+            FootprintDerivationError::Refused(_)
+            | FootprintDerivationError::Stopped(_)
+            | FootprintDerivationError::Allocation { .. }
+            | FootprintDerivationError::Fault(_),
+        ) => {
             unreachable!("the unbounded literal collection neither refuses nor stops")
         }
     }

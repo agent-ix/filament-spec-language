@@ -64,7 +64,7 @@ fn combine_instances(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_replay::{IncompleteCause, RunStats};
+    use fsl_replay::{RunStats, StopRecord};
     use ix_trace_rs::trace;
 
     #[test]
@@ -81,10 +81,7 @@ mod tests {
                     }),
                     2 => InstanceVerdict::RunStop {
                         outcome: ModelCheckOutcome::Stopped {
-                            cause: IncompleteCause::Cancelled {
-                                source: filament_exact::CancelCause::Requested,
-                            },
-                            limit: None,
+                            stop: StopRecord::interruption(filament_exact::CancelCause::Requested),
                             stats: RunStats::default(),
                         },
                         cancel: true,
@@ -101,13 +98,10 @@ mod tests {
             Combined::Stopped {
                 index: 1,
                 outcome: ModelCheckOutcome::Stopped {
-                    cause: IncompleteCause::Cancelled {
-                        source: filament_exact::CancelCause::Requested,
-                    },
-                    limit: None,
+                    stop,
                     ..
                 },
-            }
+            } if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 }

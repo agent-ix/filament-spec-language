@@ -235,7 +235,7 @@ pub fn conditions(
     timed: &TimedSystem<'_, '_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     item: &super::item::ItemExec<'_>,
-) -> Result<Option<RouteConditions>, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Option<RouteConditions>, fsl_eval::simulation::ExpansionFailure> {
     let Some(delays) = delay_class(system, claim) else {
         return Ok(None);
     };
@@ -664,7 +664,7 @@ fn holds_at_every_initial(
     claim: fsl_semantics::source::ClaimRef<'_>,
     from: &CheckedPredicate,
     item: &super::item::ItemExec<'_>,
-) -> Result<bool, fsl_eval::simulation::ExpansionStop> {
+) -> Result<bool, fsl_eval::simulation::ExpansionFailure> {
     let bindings = match &claim.over() {
         None => vec![None],
         Some(over) => {
@@ -703,9 +703,10 @@ fn holds_at_every_initial(
                     if !readings
                         .iter()
                         .any(|reading| matches!(reading, PredicateReading::False)) => {}
-                Err(stop) if stop.allocation_requested.is_some() || stop.kernel.is_some() => {
-                    return Err(stop)
-                }
+                Err(
+                    stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                    | fsl_eval::simulation::ExpansionFailure::Stopped(_)),
+                ) => return Err(stop),
                 _ => return Ok(false),
             }
         }

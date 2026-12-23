@@ -101,7 +101,7 @@ impl ReplayDerivation {
         ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<
         Option<fsl_eval::simulation::model::ModelSystem<'_>>,
-        fsl_eval::simulation::ExpansionStop,
+        fsl_eval::simulation::ExpansionFailure,
     > {
         let Some(initial) = self.initial.as_ref() else {
             return Ok(None);
@@ -168,7 +168,7 @@ impl ReplayDerivation {
         ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<
         Option<fsl_eval::simulation::model::ModelSystem<'a>>,
-        fsl_eval::simulation::ExpansionStop,
+        fsl_eval::simulation::ExpansionFailure,
     > {
         let Some(request) = self.simulation_for(reference, snapshots) else {
             return Ok(None);

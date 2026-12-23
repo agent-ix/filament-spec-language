@@ -225,11 +225,9 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     .expect("the original state ceiling is a typed stop");
     assert!(matches!(
         cut.value(),
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::MaxStates,
-            value: 0,
-            ..
-        })
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(0)
     ));
     assert!(cut.counterexample().is_none());
     let transitions = ModelCheckLimits {
@@ -249,20 +247,17 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     .expect("the original transition ceiling is a typed stop");
     assert!(matches!(
         cut.value(),
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-            value: 0,
-            ..
-        })
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting())
+                && stop.bound == Some(0)
     ));
     assert!(cut.counterexample().is_none());
     request.limits = &limits;
     let stopped = fsl_replay::settle_global_conformance(
         ModelCheckOutcome::Stopped {
-            cause: fsl_replay::IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested,
-            },
-            limit: None,
+            stop: fsl_foundation::stop_record::StopRecord::interruption(
+                filament_exact::CancelCause::Requested,
+            ),
             stats: RunStats::default(),
         },
         &request,
@@ -272,9 +267,8 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     .expect("an existing native stop has precedence");
     assert!(matches!(
         stopped.value(),
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Requested
-        })
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     assert!(stopped.counterexample().is_none());
     let undecided = fsl_replay::settle_global_conformance(
@@ -365,9 +359,8 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     .expect("the original cancellation interrupts the positive join");
     assert!(matches!(
         cancelled.value(),
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Requested
-        })
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     assert!(cancelled.counterexample().is_none());
 }

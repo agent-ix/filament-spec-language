@@ -472,8 +472,8 @@ fn general_proof(world: &World, name: &str, expected: &Rational) -> Value {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     let initial = timed
         .initial(&exec)
         .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -525,8 +525,8 @@ fn general_refutation_with_initial_key(
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     initial(&timed, &mut exec);
     world.checker();
     let record = settle(world, name);
@@ -615,8 +615,8 @@ fn persistent_offset_source_keeps_distinct_concrete_continuation_gains() {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     let origin = initial(&timed, &mut exec);
     assert!(timed
         .steps(&origin, &mut exec)
@@ -733,8 +733,8 @@ fn fresh_grid_source_executes_one_then_half_millisecond_cycle() {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     let origin = initial(&timed, &mut exec);
     assert_eq!(
         live_clocks(&timed, &origin, &exec),
@@ -806,8 +806,8 @@ fn fair_limit_source_keeps_b_c_excursions_and_the_strong_b_obligation() {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     let origin = initial(&timed, &mut exec);
     assert!(timed
         .steps(&origin, &mut exec)
@@ -932,8 +932,8 @@ fn observation_core_source_preserves_held_letters_through_finite_timer_return_cy
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     world.checker();
     let origin = initial(&timed, &mut exec);
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Upper");
@@ -1095,8 +1095,8 @@ fn clock_predicate_source_tail_reads_advanced_ages_with_an_enabled_free_operatio
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     let origin = initial(&timed, &mut exec);
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Upper");
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
@@ -1367,8 +1367,8 @@ fn given_minimum_source_repeats_a_while_physical_b_remains_enabled() {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     world.checker();
     let origin = initial(&timed, &mut exec);
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Fair");
@@ -1545,9 +1545,10 @@ fn general_each_keeps_over_binding_distinct_from_the_activation_instance() {
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
     let mut swapped = copy_witness(&world.system(), witness);
-    swapped.instance = swapped.binding.as_ref().map(|reference| {
-        super::copy_object_reference(reference)
-    });
+    swapped.instance = swapped
+        .binding
+        .as_ref()
+        .map(|reference| super::copy_object_reference(reference));
     assert!(
         !matches!(
             world.checker().replay_witness(
@@ -1861,7 +1862,8 @@ fn general_each_limits_stop_at_the_original_paid_source_prefix_without_numeric_e
         .remove(0);
         let terminal = record.terminal().unwrap();
         assert!(
-            matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) if *limit == expected),
+            matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(expected.setting())),
             "setting {setting}: {record:#?}"
         );
         assert!(terminal.exact_certificate_document().is_none());
@@ -1958,7 +1960,8 @@ fn general_each_waiting_lock_can_end_or_continue_before_activation() {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     let initials = timed
         .initial(&exec)
         .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -2220,8 +2223,8 @@ fn general_losing_race_post_does_not_observe_an_undefined_predicate() {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     let first = wait(&timed, &initial(&timed, &mut exec), &ratio(1, 1), &mut exec);
     let steps = timed
         .steps(&first, &mut exec)
@@ -2282,8 +2285,8 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     let expected = take(
         &timed,
         &wait(&timed, &initial(&timed, &mut exec), &ratio(1, 1), &mut exec),
@@ -2607,8 +2610,8 @@ fn general_virtual_wait_clock_changes_do_not_create_predicate_observations() {
     let system = world.system();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let timed = TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let timed =
+        TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Source");
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("original fraction predicate");

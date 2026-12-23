@@ -409,16 +409,14 @@ fn recording_finite_native_stop_shapes_retain_actual_terminal_and_require_contex
     let backend = || BackendId::new("fsl-analyze");
     let terminal = |cause| TerminalRecord::incomplete(RequestIndex::new(0), backend(), cause);
     let terminals = vec![
-        terminal(IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Requested,
-        }),
-        terminal(IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Deadline,
-        }),
-        terminal(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::IdentityInputBytes,
-            value: 17,
-            required: None,
+        terminal(super::super::interrupted_incomplete(
+            filament_exact::CancelCause::Requested,
+        )),
+        terminal(super::super::interrupted_incomplete(
+            filament_exact::CancelCause::Deadline,
+        )),
+        terminal(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::IdentityInputBytes.stop_record(17, None)),
         }),
         TerminalRecord::allocation_failed(RequestIndex::new(0), backend(), 127),
         terminal(IncompleteCause::ResourceExhausted),

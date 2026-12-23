@@ -14,10 +14,10 @@
 //! canonical bounded state yet (Remaining work: QSL-878).
 
 use filament_exact::Cancel;
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::automaton::{AutomatonStateKey, BoundedState, BoundedTranslation, StateContext};
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
@@ -31,9 +31,9 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use crate::counter::{reference, subject, value, Letters};
-use fsl_replay_base::test_support::{fixture_key, fixture_rational, FixtureContext};
 use crate::lasso_support::{bounded_fixture, bounded_fixture_on, bounded_fixture_over_with_mode};
 use crate::liveness_support::Fixture;
+use fsl_replay_base::test_support::{fixture_key, fixture_rational, FixtureContext};
 
 /// The letters of a clause over the one counter `c`: its `holds` atom and,
 /// for a guarded `on each`, its `when` condition, each a predicate of the
@@ -394,28 +394,9 @@ fn assert_certificate_locus(actual: &CertificateLocus, expected: &CertificateLoc
 
 fn assert_fixed_check_stop(actual: &IncompleteCause, expected: &IncompleteCause) {
     match (actual, expected) {
-        (
-            IncompleteCause::LimitReached {
-                limit,
-                value,
-                required,
-            },
-            IncompleteCause::LimitReached {
-                limit: expected_limit,
-                value: expected_value,
-                required: expected_required,
-            },
-        ) => {
-            assert_eq!(limit, expected_limit);
-            assert_eq!(value, expected_value);
-            assert_eq!(required, expected_required);
+        (IncompleteCause::Stopped { stop }, IncompleteCause::Stopped { stop: expected }) => {
+            assert_eq!(stop, expected);
         }
-        (
-            IncompleteCause::Cancelled { source },
-            IncompleteCause::Cancelled {
-                source: expected_source,
-            },
-        ) => assert_eq!(source, expected_source),
         _ => panic!("the fixture requires its exact fixed native stop: {actual:?}, {expected:?}"),
     }
 }
@@ -698,11 +679,9 @@ fn a_stopped_bounded_check_names_what_stopped_it() {
     let clause = bounded("eventually[0,1] holds(c.value >= 1)", is_at_least_one);
     let proof = certificate(&clause.run());
     let request = clause.request();
-    let stop = |limit, value| {
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
+    let stop = |limit: ModelCheckLimit, value: u64| {
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(limit.stop_record(value, None)),
         })
     };
     let mut states = ModelCheckLimits::default();
@@ -714,7 +693,13 @@ fn a_stopped_bounded_check_names_what_stopped_it() {
         (transitions, stop(ModelCheckLimit::MaxTransitions, 1)),
     ] {
         assert_temporal_check!(
-            check_closure(&request, &proof, &limits, &mut crate::route::TestRoot::new().exec()).expect("checked"),
+            check_closure(
+                &request,
+                &proof,
+                &limits,
+                &mut crate::route::TestRoot::new().exec()
+            )
+            .expect("checked"),
             expected
         );
     }

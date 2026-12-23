@@ -539,12 +539,10 @@ fn an_untimed_subjects_deadlock_item_settles_on_en1() {
         settle(&one),
         (
             backend,
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxStates,
-                value: 1,
-                required: None,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
         ) if backend == en1::BACKEND_ID
+            && stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+            && stop.bound == Some(1)
     ));
 
     let opted_out = case(&counter_body("terminal Halt using v on M any;\n"), &[0]);
@@ -962,12 +960,28 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
         )
     };
     assert_eq!(
-        deadlock(&written_none, &none, &none_provision, &when_timed, &swap, &mut output_owner).err(),
+        deadlock(
+            &written_none,
+            &none,
+            &none_provision,
+            &when_timed,
+            &swap,
+            &mut output_owner
+        )
+        .err(),
         refused,
         "the reduced run's package alone differs"
     );
     assert_eq!(
-        deadlock(&written_none, &when, &when_provision, &none_timed, &plain, &mut output_owner).err(),
+        deadlock(
+            &written_none,
+            &when,
+            &when_provision,
+            &none_timed,
+            &plain,
+            &mut output_owner
+        )
+        .err(),
         refused,
         "the certificate's package alone differs"
     );
@@ -1012,10 +1026,15 @@ fn a_timed_deadlock_verdict_is_joined_on_the_run_and_check_packages() {
         "a package of another model holds no `model_root` at the timers item's anchor"
     );
     let records = analyzed(
-        vec![
-            deadlock(&written_when, &when, &when_provision, &when_timed, &swap, &mut output_owner)
-                .expect("the reduced run"),
-        ],
+        vec![deadlock(
+            &written_when,
+            &when,
+            &when_provision,
+            &when_timed,
+            &swap,
+            &mut output_owner,
+        )
+        .expect("the reduced run")],
         &mut output_owner,
     );
     let (backend, value) = settled(&records[0]);

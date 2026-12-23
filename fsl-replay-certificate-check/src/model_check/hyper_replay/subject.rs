@@ -179,7 +179,10 @@ fn read_instance<T>(
         ctx,
     )
     .map_err(|refusal| match refusal {
-        super::letters::LettersRefusal::Stopped(stop) => stop_refusal(ctx, stop),
+        super::letters::LettersRefusal::Stopped(stop) => match ctx.portable_stop(stop, None) {
+            Ok(record) => ReplayRefusal::Stopped(record),
+            Err(_) => shape_error("checked hyper atom bindings do not admit"),
+        },
         _ => shape_error("checked hyper atom bindings do not admit"),
     })?;
     let matcher = super::matcher::MatchReader::new(&package, evaluator_clause);

@@ -187,19 +187,15 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
         )
         .expect("fixed-N preflight is a stopped outcome");
         let StatisticalOutcome::Stopped {
-            stop:
-                StatisticalStop::PreflightLimit {
-                    limit: StatisticalLimit::MaxSamples,
-                    value: 1_000_000,
-                    required,
-                },
+            stop: StatisticalStop::Stopped(stop),
             partial,
             ..
         } = &outcome
         else {
             panic!("fixed-N preflight stops exactly: {outcome:?}");
         };
-        assert_eq!(*required, fixture_integer_value(i128::from(expected_count)));
+        assert_eq!(stop.setting, Some(StatisticalLimit::MaxSamples.setting()));
+        assert_eq!(stop.bound, Some(1_000_000));
         assert_eq!((partial.samples, partial.draws), (0, 0));
         assert_eq!(probe.calls, 0);
         let root = TestRoot::new();
@@ -217,17 +213,16 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
             StatisticalLimit::MaxSamples.setting(),
             "statistical.max_samples"
         );
-        let fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
-            value: 1_000_000,
-            required: Some(settled_required),
-        }) = record.value().native_value()
+        let fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop }) =
+            record.value().native_value()
         else {
-            panic!("preflight settlement keeps limit, value and required count");
+            panic!("preflight settlement keeps the common stop record");
         };
+        assert_eq!(stop.setting, Some(StatisticalLimit::MaxSamples.setting()));
+        assert_eq!(stop.bound, Some(1_000_000));
         assert_eq!(
-            *settled_required,
-            fixture_integer_value(i128::from(expected_count))
+            stop.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(expected_count))
         );
         let terminal = fsl_replay::settle::statistical_terminal_record(
             record,
@@ -329,11 +324,7 @@ fn fr192_ac9_regenerative_limit_keeps_closed_cycle_and_draw_counts() {
     )
     .expect("regenerative run stops at max_samples");
     let StatisticalOutcome::Stopped {
-        stop:
-            StatisticalStop::Limit {
-                limit: StatisticalLimit::MaxSamples,
-                value: 1,
-            },
+        stop: StatisticalStop::Stopped(stop),
         partial,
         ..
     } = outcome
@@ -419,17 +410,15 @@ fn fr192_ac9_sprt_limit_keeps_partial_counts_and_every_verdict_keeps_claim_bound
     )
     .expect("SPRT stops at its configured sample limit");
     let StatisticalOutcome::Stopped {
-        stop:
-            StatisticalStop::Limit {
-                limit: StatisticalLimit::MaxSamples,
-                value: 1,
-            },
+        stop: StatisticalStop::Stopped(stop),
         partial,
         ..
     } = outcome
     else {
         panic!("SPRT stops at one sample: {outcome:?}");
     };
+    assert_eq!(stop.setting, Some(StatisticalLimit::MaxSamples.setting()));
+    assert_eq!(stop.bound, Some(1));
     assert_eq!((partial.samples, partial.draws, probe.calls), (1, 1, 1));
 
     let expected = VerdictBound {

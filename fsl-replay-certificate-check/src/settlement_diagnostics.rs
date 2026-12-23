@@ -7,14 +7,14 @@ use crate::certificate::subject::{
 use crate::execute::ReplayRefusal;
 use crate::model_check::hyper_replay::subject::with_subjects;
 use filament_exact::{Value, ValueType};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, ProtocolDefinition};
 use fsl_eval::simulation::protocol::{
     load_buffering_shapes, package_load_buffering_shapes, PackageProtocolProgram, ProtocolRefusal,
 };
-use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
-use fsl_eval::context::EvalContext;
-use fsl_semantics::model::observation::AdmissionFailure;
+use fsl_eval::simulation::{ExpansionFailure, TransitionSystem};
 use fsl_replay_base::proof_result::RecordWarning;
+use fsl_semantics::model::observation::AdmissionFailure;
 
 /// Whether the admitted protocol carries a channel bound.
 #[doc(hidden)]
@@ -48,12 +48,17 @@ pub fn activates_on_each(subject: &ProtocolCheckSubject<'_>) -> bool {
 pub fn load_buffering_warnings(
     subject: &ProtocolCheckSubject<'_>,
     ctx: &mut EvalContext<'_>,
-) -> Result<Vec<RecordWarning>, Option<ExpansionStop>> {
-    let subject = protocol_subject(subject, &*ctx).map_err(|stop| Some(ExpansionStop::from(stop)))?;
-    let model = ModelSystem::new(subject.model.simulation.clone(), ctx).map_err(|failure| match failure {
-        AdmissionFailure::Stopped(stop) => Some(ExpansionStop::from(stop)),
-        _ => None,
-    })?;
+) -> Result<Vec<RecordWarning>, Option<ExpansionFailure>> {
+    let subject =
+        protocol_subject(subject, &*ctx).map_err(|stop| Some(ExpansionFailure::from(stop)))?;
+    let model =
+        ModelSystem::new(subject.model.simulation.clone(), ctx).map_err(
+            |failure| match failure {
+                AdmissionFailure::Stopped(stop) => Some(ExpansionFailure::from(stop)),
+                AdmissionFailure::Recorded(record) => Some(ExpansionFailure::from(record)),
+                _ => None,
+            },
+        )?;
     let input = &subject.model.simulation.input;
     let definition = input.protocol_definition(&subject.protocol).ok_or(None)?;
     let shapes = match definition {
@@ -86,7 +91,7 @@ pub fn load_buffering_warnings(
                             ctx.bounds(),
                             ctx.builder(),
                         )
-                        .map_err(|stop| Some(ExpansionStop::from(stop)))?
+                        .map_err(|stop| Some(ExpansionFailure::from(stop)))?
                         .map_err(|_| None)?,
                 )),
                 _ => None,
@@ -95,7 +100,7 @@ pub fn load_buffering_warnings(
         }
     }
     .map_err(|refusal| match refusal {
-        ProtocolRefusal::InitialStop(stop) if !stop.is_internal_failure() => Some(stop),
+        ProtocolRefusal::Stopped(stop) => Some(ExpansionFailure::Stopped(stop)),
         _ => None,
     })?;
     Ok(shapes
@@ -111,7 +116,7 @@ pub fn load_buffering_warnings(
 #[doc(hidden)]
 pub enum HyperInitials {
     Empty,
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
     Present { universal_match: bool },
 }
 

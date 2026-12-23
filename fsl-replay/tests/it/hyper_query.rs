@@ -71,8 +71,7 @@ fn query(
 }
 
 fn script(world: &World, kind: SmtQueryKind) -> String {
-    let query =
-        query(world, "v", kind, SmtEncodingLimits::default()).expect("the request encodes");
+    let query = query(world, "v", kind, SmtEncodingLimits::default()).expect("the request encodes");
     String::from_utf8(query.script).expect("a script is UTF-8")
 }
 
@@ -463,12 +462,8 @@ fn a_stop_inside_a_match_conjunct_is_incomplete_never_a_reading() {
     assert!(
         matches!(
             &reading,
-            Err(incomplete) if matches!(
-                incomplete.stop,
-                filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Requested
-                }
-            )
+            Err(incomplete)
+                if incomplete.stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{reading:?}"
     );

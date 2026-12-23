@@ -7,19 +7,20 @@
 use super::frame::{frame_input, object, run};
 use super::*;
 use crate::spine::clause::ClauseRunReport;
-use fsl_replay_spine::spine::ImportRefusal;
-use fsl_replay_spine::spine::{
-    classify_clause_run, classify_compile, classify_refusal, CompileRefusal, ReachedLimit,
-    RefinementClass, RefusalCause, RunRefusal, SuppliedLibrary,
-};
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use fsl_forms::ClauseTextRefusal;
 use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::{Code, Setting, SettingLimits};
 use fsl_package::{EmitRefusal, ImportViewRefusal};
+use fsl_replay_spine::spine::ImportRefusal;
+use fsl_replay_spine::spine::{
+    classify_clause_run, classify_compile, classify_refusal, CompileRefusal, RefinementClass,
+    RefusalCause, RunRefusal, SuppliedLibrary,
+};
 use fsl_semantics::check::Edge;
 use fsl_semantics::check::TypeInvariantRefusal;
 use fsl_semantics::check::{AssemblyCause, AssemblyError, AssemblyRefusal};
@@ -48,7 +49,7 @@ fn cause(code: Code, cause: Option<&'static str>) -> RefusalCause {
     RefusalCause {
         code,
         cause,
-        limit: None,
+        stop: None,
     }
 }
 
@@ -238,7 +239,7 @@ fn a_malformed_uuid_literal_is_a_refusal_of_the_content() {
         classified.causes,
         [cause(Code::IllTyped, Some("type-mismatch"))]
     );
-    assert!(classified.limits().is_empty());
+    assert!(classified.stops().is_empty());
 }
 
 /// FR-341-AC-4: a reached stage limit is `incomplete`, naming the limit and
@@ -252,13 +253,8 @@ fn a_reached_limit_is_incomplete_naming_the_limit() {
     assert!(limits.set_bound(Setting::S1Nodes, 1));
     let source_stage = classify_compile(&compile(&unit, limits));
     assert_eq!(source_stage.class, RefinementClass::Incomplete);
-    assert_eq!(
-        source_stage.limits(),
-        [ReachedLimit {
-            name: "s1.nodes",
-            bound: 1
-        }]
-    );
+    assert_eq!(source_stage.stops()[0].setting, Some("s1.nodes"));
+    assert_eq!(source_stage.stops()[0].bound, Some(1));
 
     let mut limits = SpineLimits::default();
     assert!(limits.set_bound(Setting::S3Nodes, 1));
@@ -270,13 +266,8 @@ fn a_reached_limit_is_incomplete_naming_the_limit() {
         limits,
     ));
     assert_eq!(check_stage.class, RefinementClass::Incomplete);
-    assert_eq!(
-        check_stage.limits(),
-        [ReachedLimit {
-            name: "s3.nodes",
-            bound: 1
-        }]
-    );
+    assert_eq!(check_stage.stops()[0].setting, Some("s3.nodes"));
+    assert_eq!(check_stage.stops()[0].bound, Some(1));
 }
 
 /// FR-341-AC-5: a construct the build does not implement, an omitting
@@ -410,7 +401,7 @@ fn each_temporal_clause_refusal_has_its_class() {
         let classified = classify_refusal(&refusal);
         assert_eq!(classified.class, class, "{refusal:?}");
         assert_eq!(classified.causes, [expected], "{refusal:?}");
-        assert!(classified.limits().is_empty(), "{refusal:?}");
+        assert!(classified.stops().is_empty(), "{refusal:?}");
     }
 }
 
@@ -650,13 +641,8 @@ fn an_assembly_type_limit_is_incomplete_naming_the_limit() {
     };
     let classified = classify_refusal(&refusal);
     assert_eq!(classified.class, RefinementClass::Incomplete);
-    assert_eq!(
-        classified.limits(),
-        [ReachedLimit {
-            name: "environment.steps",
-            bound: 1
-        }]
-    );
+    assert_eq!(classified.stops()[0].setting, Some("environment.steps"));
+    assert_eq!(classified.stops()[0].bound, Some(1));
 }
 
 /// FR-341-AC-3 (FR-380): the two refusals of a `bound` declaration that name
@@ -698,7 +684,7 @@ fn a_population_bound_refusal_is_a_typed_refusal_of_the_content() {
         let classified = classify_refusal(&refusal);
         assert_eq!(classified.class, RefinementClass::Refused);
         assert_eq!(classified.causes, [cause(code, Some(catalog_cause))]);
-        assert!(classified.limits().is_empty());
+        assert!(classified.stops().is_empty());
     }
 }
 
@@ -724,19 +710,15 @@ fn a_check_type_admission_limit_is_incomplete_naming_the_limit() {
         [RefusalCause {
             code: Code::StageLimitExceeded,
             cause: Some("type-limit"),
-            limit: Some(ReachedLimit {
-                name: "environment.steps",
-                bound: 1
+            stop: Some(StopRecord {
+                setting: Some("environment.steps"),
+                bound: Some(1),
+                ..StopRecord::search_limit("environment.steps", 1, 2)
             }),
         }]
     );
-    assert_eq!(
-        classified.limits(),
-        [ReachedLimit {
-            name: "environment.steps",
-            bound: 1
-        }]
-    );
+    assert_eq!(classified.stops()[0].setting, Some("environment.steps"));
+    assert_eq!(classified.stops()[0].bound, Some(1));
 
     let refused = check(vec![CheckCause::TypeAdmission {
         code: Code::IllTyped,
@@ -745,8 +727,8 @@ fn a_check_type_admission_limit_is_incomplete_naming_the_limit() {
     }]);
     let classified = classify_refusal(&refused);
     assert_eq!(classified.class, RefinementClass::Refused);
-    assert_eq!(classified.causes[0].limit, None);
-    assert!(classified.limits().is_empty());
+    assert_eq!(classified.causes[0].stop, None);
+    assert!(classified.stops().is_empty());
 }
 
 /// FR-342-AC-3: a clause run whose compile reaches a type-admission ceiling
@@ -784,12 +766,10 @@ fn a_clause_run_compile_type_admission_limit_names_the_limit() {
         ClauseRunStage::Compile,
     );
     assert_eq!(
-        classified.classification.limits(),
-        [ReachedLimit {
-            name: "environment.ancestor_steps",
-            bound: 3
-        }]
+        classified.classification.stops()[0].setting,
+        Some("environment.ancestor_steps")
     );
+    assert_eq!(classified.classification.stops()[0].bound, Some(3));
 }
 
 /// FR-341 rule 4: an import whose I2 read reached an `i2.*` ceiling is
@@ -814,13 +794,8 @@ fn an_import_read_ceiling_is_incomplete_naming_the_limit() {
     };
     let classified = classify_refusal(&refusal);
     assert_eq!(classified.class, RefinementClass::Incomplete);
-    assert_eq!(
-        classified.limits(),
-        [ReachedLimit {
-            name: "i2.nodes",
-            bound: 1
-        }]
-    );
+    assert_eq!(classified.stops()[0].setting, Some("i2.nodes"));
+    assert_eq!(classified.stops()[0].bound, Some(1));
 }
 
 /// A one-object `current` snapshot for `ParentOrder`: `child` at version 2
@@ -884,7 +859,7 @@ fn an_incomplete_population_is_incomplete_at_admit() {
         classified.classification.causes,
         [cause(Code::IncompletePopulation, Some("incomplete-scope"))]
     );
-    assert!(classified.classification.limits().is_empty());
+    assert!(classified.classification.stops().is_empty());
 }
 
 /// A cancelled argument admission establishes no refinement verdict.
@@ -921,42 +896,6 @@ fn a_cancelled_argument_refusal_is_incomplete_at_admit() {
             [cause(Code::Cancelled, Some(label))]
         );
     }
-}
-
-/// FR-341 rules 3 and 4: the caller's model budget denied at S3 is
-/// `incomplete` naming its limit, as at I1, never `refused`.
-#[trace("TC-861", "FR-341-AC-4")]
-#[test]
-fn a_model_budget_denial_at_s3_is_incomplete_naming_the_limit() {
-    let incomplete = fsl_semantics::model::accounting::NormalizationStepLimit {
-        limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::Steps,
-        limit: 7,
-        actual: 8,
-    };
-    let denial = incomplete.denial();
-    let expected = ReachedLimit {
-        name: denial.setting().name(),
-        bound: 7,
-    };
-
-    let model = classify_refusal(&check(vec![CheckCause::ModelIncomplete(incomplete)]));
-    assert_eq!(model.class, RefinementClass::Incomplete);
-    assert_eq!(model.limits(), [expected]);
-
-    let dispatch = classify_refusal(&check(vec![CheckCause::DispatchLink(Box::new(
-        DispatchLinkCause {
-            operation: filament_checked::key::DeclarationKey {
-                package: "test/orders".to_owned(),
-                node: "op".to_owned(),
-            },
-            code: denial.code(),
-            catalog: denial.catalog_code(),
-            denial: Some(denial),
-            subtype: None,
-        },
-    ))]));
-    assert_eq!(dispatch.class, RefinementClass::Incomplete);
-    assert_eq!(dispatch.limits(), [expected]);
 }
 
 fn invariant_clause() -> DeclarationKey {
@@ -1013,5 +952,5 @@ fn an_object_read_in_a_value_invariant_is_prohibited() {
         classified.causes,
         [cause(Code::UnsupportedConstruct, Some("expression-form"))]
     );
-    assert!(classified.limits().is_empty());
+    assert!(classified.stops().is_empty());
 }

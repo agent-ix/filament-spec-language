@@ -98,7 +98,7 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
                 .map(|instance| {
                     let reference = system
                         .written_reference(object.clone(), &instance, item.bounds(), item.storage())
-                        .map_err(|stop| kernel_stop_refusal(item, stop))?
+                        .map_err(kernel_stop_refusal)?
                         .map_err(ProductRefusal::Internal)?;
                     Ok((Some(instance), Some(reference)))
                 })

@@ -12,7 +12,7 @@ use fsl_eval::simulation::protocol::{
     SubjectMemory,
 };
 use fsl_eval::simulation::{
-    Cut, Expansion, ExpansionStop, InitialStream, StateKeyError, SubjectSystem, TransitionSystem,
+    Cut, Expansion, ExpansionFailure, InitialStream, StateKeyError, SubjectSystem, TransitionSystem,
 };
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -25,7 +25,8 @@ pub(crate) use fsl_replay_base::refinement::protocol_system::vocabulary;
 
 use super::vocabulary::RequiredTemporalFairness;
 use super::ProtocolCandidate;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 /// A bounded expansion of a protocol candidate with its terminal class.
 type ExpandedAndClassified = (
@@ -196,20 +197,18 @@ pub(crate) fn protocol_charge_replay(
     let (max, consumed) = protocol_replay_transitions(owner);
     let total = consumed.saturating_add(expanded);
     if total > max {
-        return Err(ReplayStop::Limit(ReachedLimit {
-            limit: ModelCheckLimit::MaxTransitions,
-            value: max,
-        }));
+        return Err(ReplayStop::Limit(
+            ModelCheckLimit::MaxTransitions.stop_record(max, None),
+        ));
     }
     match protocol_replay_retained(owner).charge(Setting::AnalysisRetainedBytes, bytes) {
         Ok(()) => {
             owner.replay_transitions.consumed.set(total);
             Ok(())
         }
-        Err(BudgetStop::Limit(limit)) => Err(ReplayStop::Limit(ReachedLimit {
-            limit: ModelCheckLimit::AnalysisRetainedBytes,
-            value: limit.configured_bound(),
-        })),
+        Err(BudgetStop::Limit(limit)) => Err(ReplayStop::Limit(
+            ModelCheckLimit::AnalysisRetainedBytes.stop_record(limit.configured_bound(), None),
+        )),
         Err(BudgetStop::Cancelled(_)) => Err(ReplayStop::Cancelled),
         Err(BudgetStop::Kernel(_) | BudgetStop::NotHeld(_)) => Err(ReplayStop::Fault),
     }
@@ -326,7 +325,7 @@ pub(crate) fn protocol_terminal_class(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<fsl_eval::simulation::model::TerminalClass>, ExpansionStop> {
+) -> Result<Option<fsl_eval::simulation::model::TerminalClass>, ExpansionFailure> {
     protocol_successors_and_terminal(owner, state, ctx)
         .map(|result| result.map(|(_, terminal)| terminal))
 }
@@ -338,7 +337,7 @@ pub(crate) fn protocol_successors_and_terminal(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<ExpandedAndClassified>, ExpansionStop> {
+) -> Result<Option<ExpandedAndClassified>, ExpansionFailure> {
     protocol_successors_cut_and_terminal(owner, state, ctx)
         .map(|result| result.map(|(expanded, _)| expanded))
 }
@@ -350,13 +349,13 @@ fn protocol_successors_cut_and_terminal(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
     ctx: &mut EvalContext<'_>,
-) -> Result<Option<(ExpandedAndClassified, Cut)>, ExpansionStop> {
+) -> Result<Option<(ExpandedAndClassified, Cut)>, ExpansionFailure> {
     fn wrap<M: MemoryModel>(
         system: &ProtocolSystem<'_, M>,
         state: &ProtocolState<M>,
         candidate: fn(ProtocolState<M>) -> ProtocolCandidate,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Option<(ExpandedAndClassified, Cut)>, ExpansionStop> {
+    ) -> Result<Option<(ExpandedAndClassified, Cut)>, ExpansionFailure> {
         let (expansion, cut) = system.successors_bounded(state, ctx)?;
         let terminal = SubjectSystem::terminal_class(system, state, &expansion, cut.clone(), ctx)?;
         Ok(Some((
@@ -393,7 +392,7 @@ fn protocol_successors_cut_and_terminal(
 pub fn protocol_binder_record_bytes(
     owner: &AbstractProtocolSystem<'_>,
     transition: &ProtocolTransition,
-) -> Result<Option<Vec<u8>>, ExpansionStop> {
+) -> Result<Option<Vec<u8>>, ExpansionFailure> {
     match &owner.inner {
         ProtocolSystemKind::Sc(system) => system.binder_record_bytes(transition),
         ProtocolSystemKind::Tso(system) => system.binder_record_bytes(transition),
@@ -406,7 +405,7 @@ pub fn protocol_binder_record_bytes(
 pub(crate) fn protocol_binder_record_json(
     owner: &AbstractProtocolSystem<'_>,
     transition: &ProtocolTransition,
-) -> Result<Option<serde_json::Value>, ExpansionStop> {
+) -> Result<Option<serde_json::Value>, ExpansionFailure> {
     match &owner.inner {
         ProtocolSystemKind::Sc(system) => system.binder_record_json(transition),
         ProtocolSystemKind::Tso(system) => system.binder_record_json(transition),
@@ -456,7 +455,7 @@ pub fn protocol_successors(
     owner: &AbstractProtocolSystem<'_>,
     state: &ProtocolCandidate,
     ctx: &mut EvalContext<'_>,
-) -> Result<Expansion<ProtocolTransition, ProtocolCandidate, ModelFinding>, ExpansionStop> {
+) -> Result<Expansion<ProtocolTransition, ProtocolCandidate, ModelFinding>, ExpansionFailure> {
     match (&owner.inner, state) {
         (ProtocolSystemKind::Sc(system), ProtocolCandidate::Sc(state)) => {
             let expansion = system.successors(state, ctx)?;

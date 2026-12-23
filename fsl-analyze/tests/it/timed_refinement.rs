@@ -860,7 +860,7 @@ fn a_timed_refinement_counterexample_with_an_early_step_is_refused() {
     };
     counterexample.prefix[0].delay = Some(fixture_rational(0, 1));
     let refusal = replay_timed_refinement_trace(
-        &replay_request(&free, vec![free.abstract_initial.clone()],),
+        &replay_request(&free, vec![free.abstract_initial.clone()]),
         &counterexample,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &mut TestRoot::new().exec(),
@@ -1311,10 +1311,8 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     let bounds = fsl_replay_base::test_support::fixture_bounds();
     let storage = fsl_replay_base::test_support::fixture_storage();
     let execution = std::sync::Arc::new(ReferenceExecution::new(bounds, storage));
-    let (record, _output_admission) = analyzed_with_reference_execution(
-        &world,
-        Some((execution, IdentityLimits::default())),
-    );
+    let (record, _output_admission) =
+        analyzed_with_reference_execution(&world, Some((execution, IdentityLimits::default())));
     assert!(matches!(
         record.terminal().expect("settled").value(),
         fsl_replay::TerminalValue::Refuted
@@ -1349,11 +1347,9 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     );
     assert!(matches!(
         limited.terminal().expect("settled").value(),
-        fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
-            value: 1,
-            ..
-        })
+        fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::IdentityInputBytes.setting())
+                && stop.bound == Some(1)
     ));
 }
 

@@ -47,6 +47,7 @@ use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::context::EvalContext;
 use fsl_eval::value::{ApplicationObservationOptions, CheckedPackageEvaluation};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::{QualifiedName, QualifiedNameError};
 use fsl_package::{AnalysisView, BarePackage, BareSelectionFailure, CheckedPackage};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -119,7 +120,17 @@ pub enum ValueCheckSelection {
     Fault(InternalFault),
     /// A stop of the caller's bounds while the target was read: carried to
     /// the caller's route, never a selection verdict.
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
+}
+
+pub(super) fn selected_stop(stop: Stop) -> ValueCheckSelection {
+    match StopRecord::from_kernel(stop, "value_check.selection.storage_bytes") {
+        Ok(record) => ValueCheckSelection::Stopped(record),
+        Err(_) => ValueCheckSelection::Fault(InternalFault::new(
+            "value-check",
+            "selection-stop-is-portable",
+        )),
+    }
 }
 
 /// Why a claim of an admitted package selects no evaluable target.
@@ -268,7 +279,7 @@ impl<'p> ValueTarget<'p> {
             .ok_or(ValueCheckSelection::NoForm)?;
         let name =
             QualifiedName::unqualified(function, bounds, storage).map_err(|error| match error {
-                QualifiedNameError::Stopped(stop) => ValueCheckSelection::Stopped(stop),
+                QualifiedNameError::Stopped(stop) => selected_stop(stop),
                 QualifiedNameError::Invalid(_) => fault("function-name-is-an-identifier"),
             })?;
         let semantic = graph.semantic_graph();
@@ -328,7 +339,7 @@ impl<'p> ValueTarget<'p> {
                 })
             })
             .collect::<Result<_, Stop>>()
-            .map_err(ValueCheckSelection::Stopped)?;
+            .map_err(selected_stop)?;
         let claim_location = graph
             .checked()
             .occurrences()
@@ -355,7 +366,7 @@ impl<'p> ValueTarget<'p> {
                     .checked_copy(bounds, storage)
             })
             .transpose()
-            .map_err(ValueCheckSelection::Stopped)?;
+            .map_err(selected_stop)?;
         Ok(Self {
             evaluator: Evaluator::Source(package),
             induction: induction::source(package, form, callable.identity(), bounds, storage)?,
@@ -389,7 +400,7 @@ impl<'p> ValueTarget<'p> {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, PackageSelection> {
-        let stopped = |stop| PackageSelection::Selection(ValueCheckSelection::Stopped(stop));
+        let stopped = |stop| PackageSelection::Selection(selected_stop(stop));
         let node_key = |node| package.node_key(node, bounds, storage);
         let fault = |invariant| {
             PackageSelection::Selection(ValueCheckSelection::Fault(InternalFault::new(
@@ -478,7 +489,9 @@ impl<'p> ValueTarget<'p> {
         let world = package
             .world(bounds, storage)
             .map_err(|failure| match unread(failure) {
-                PackageSelection::Selection(ValueCheckSelection::Stopped(stop)) => stopped(stop),
+                PackageSelection::Selection(ValueCheckSelection::Stopped(stop)) => {
+                    PackageSelection::Selection(ValueCheckSelection::Stopped(stop))
+                }
                 _ => fault("package-world-reads"),
             })?;
         let parameters = selected
@@ -692,7 +705,13 @@ impl<'p> ValueTarget<'p> {
                         bounds,
                         storage,
                     )
-                    .map_err(CounterexampleWireError::Stopped)?,
+                    .map_err(|stop| match StopRecord::from_kernel(
+                        stop,
+                        "value_check.storage_bytes",
+                    ) {
+                        Ok(record) => CounterexampleWireError::Stopped(record),
+                        Err(failure) => CounterexampleWireError::KernelFailure(failure),
+                    })?,
                     "value": fsl_eval::simulation::model::package_value_json(
                         value,
                         world.types(),
@@ -1043,7 +1062,7 @@ fn unread(failure: BareSelectionFailure) -> PackageSelection {
         _ => None,
     };
     match stop {
-        Some(stop) => PackageSelection::Selection(ValueCheckSelection::Stopped(stop)),
+        Some(stop) => PackageSelection::Selection(selected_stop(stop)),
         None => PackageSelection::Unread(failure),
     }
 }

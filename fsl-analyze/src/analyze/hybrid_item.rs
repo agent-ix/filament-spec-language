@@ -15,8 +15,8 @@ use fsl_foundation::{RequestIndex, Setting};
 use fsl_package::{CheckedPackage, EmitLimits};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::{
-    hybrid_locus_wire, Certification, ExactGap, HybridCounterexample, HybridCounterexampleKind,
-    HybridBounds, HybridCheckBounds, HybridCheckLimits, HybridInput, HybridReplayBounds,
+    hybrid_locus_wire, Certification, ExactGap, HybridBounds, HybridCheckBounds, HybridCheckLimits,
+    HybridCounterexample, HybridCounterexampleKind, HybridInput, HybridReplayBounds,
     HybridReplayRefusal, HybridSettlement, HybridSolveRequest, HybridVerdict, IncompleteCause,
     TerminalValue, UnsupportedConstruct,
 };
@@ -199,11 +199,9 @@ fn run_item<'a>(
                         let Ok(document) = serde_json::from_slice::<Value>(&bytes) else {
                             return Ok(broken());
                         };
-                        let Ok(graph) = WireGraph::of_package_value(
-                            &document,
-                            exec.bounds(),
-                            exec.builder(),
-                        ) else {
+                        let Ok(graph) =
+                            WireGraph::of_package_value(&document, exec.bounds(), exec.builder())
+                        else {
                             return Ok(broken());
                         };
                         emitted = bytes;
@@ -289,19 +287,15 @@ fn run_item<'a>(
                             )
                         }
                         HybridSubject::Package {
-                            selected,
-                            supply,
-                            ..
-                        } => {
-                            super::hybrid_process::compose(
-                                &call,
-                                ProcessPackages::Selected {
-                                    claim: selected,
-                                    dependencies: supply.dependencies,
-                                },
-                                &exec,
-                            )
-                        }
+                            selected, supply, ..
+                        } => super::hybrid_process::compose(
+                            &call,
+                            ProcessPackages::Selected {
+                                claim: selected,
+                                dependencies: supply.dependencies,
+                            },
+                            &exec,
+                        ),
                     };
                     use fsl_replay::HybridProcessRequestRefusal as Failure;
                     let request = match composed {
@@ -353,7 +347,10 @@ fn run_item<'a>(
                     },
                     cancel.clone(),
                 );
-                let bounds = HybridBounds { replay: &replay_bounds, check: &check_bounds };
+                let bounds = HybridBounds {
+                    replay: &replay_bounds,
+                    check: &check_bounds,
+                };
                 use fsl_replay::settle::hybrid::{
                     HybridTerminalRefusal as R, HybridTerminalSubject,
                 };
@@ -392,6 +389,12 @@ fn run_item<'a>(
                                 Err(fsl_replay::CounterexampleWireError::Stopped(stop)) => {
                                     return Ok(stop_refusal(&exec, stop));
                                 }
+                                Err(fsl_replay::CounterexampleWireError::KernelFailure(stop)) => {
+                                    return Ok(stop_refusal(
+                                        &exec,
+                                        fsl_eval::simulation::ExpansionFailure::from_stop(stop.0),
+                                    ));
+                                }
                                 Err(
                                     fsl_replay::CounterexampleWireError::Unspelled(_)
                                     | fsl_replay::CounterexampleWireError::CrossModelState { .. },
@@ -422,9 +425,9 @@ fn run_item<'a>(
                         R::Unsupported(construct) => {
                             Ok(unsupported_construct(&locate, model, &construct))
                         }
-                        R::CertificationPhase(original) => Err(
-                            super::AnalyzeRefusal::HybridCertificationPhase(original),
-                        ),
+                        R::CertificationPhase(original) => {
+                            Err(super::AnalyzeRefusal::HybridCertificationPhase(original))
+                        }
                         R::Retention(original, failure) => {
                             Err(super::AnalyzeRefusal::HybridTerminalRetention {
                                 original,
@@ -500,12 +503,14 @@ fn fault_of(
 }
 
 pub(super) fn stop_refusal(
-    exec: &fsl_eval::context::EvalContext<'_>,
-    stop: filament_exact::Stop,
+    _exec: &fsl_eval::context::EvalContext<'_>,
+    stop: impl Into<fsl_eval::simulation::ExpansionFailure>,
 ) -> EngineReport {
-    match exec.portable_stop(stop, None) {
-        Ok(record) => EngineReport::Refused(Refusal::Incomplete(super::stop_cause(&record))),
-        Err(_) => EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+    match stop.into() {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            EngineReport::Refused(Refusal::Incomplete(super::stop_cause(&record)))
+        }
+        failure => EngineReport::Refused(super::items::native_construction(failure)),
     }
 }
 
@@ -625,7 +630,7 @@ fn counterexample_wire(
                 &|_| Value::Null,
                 &fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder()),
             )
-            .map_err(fsl_replay::CounterexampleWireError::Stopped),
+            .map_err(|stop| counterexample_wire_stop(exec, stop)),
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
             let mut locus = locate(&at.locus).ok_or_else(unspelled)?;
             let fields = locus.as_object_mut().ok_or_else(unspelled)?;
@@ -647,8 +652,18 @@ fn counterexample_wire(
                     &|_| locus.clone(),
                     &fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder()),
                 )
-                .map_err(fsl_replay::CounterexampleWireError::Stopped)
+                .map_err(|stop| counterexample_wire_stop(exec, stop))
         }
+    }
+}
+
+fn counterexample_wire_stop(
+    exec: &fsl_eval::context::EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> fsl_replay::CounterexampleWireError {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => fsl_replay::CounterexampleWireError::Stopped(*record),
+        Err(failure) => fsl_replay::CounterexampleWireError::KernelFailure(failure),
     }
 }
 
@@ -782,14 +797,18 @@ mod tests {
                 },
                 &exec,
             )
-                .expect("a stop keeps its original settlement");
+            .expect("a stop keeps its original settlement");
             let EngineReport::Refused(Refusal::Incomplete(found)) = stopped else {
                 panic!("a stopped replay is incomplete, never a verdict");
             };
             match cause {
-                StopCause::Deadline => assert!(matches!(found, IncompleteCause::TimedOut)),
+                StopCause::Deadline => assert!(
+                    matches!(found, IncompleteCause::Stopped { stop } if stop.cause == fsl_foundation::stop_record::StopCause::Deadline)
+                ),
                 StopCause::Cancelled => {
-                    assert!(matches!(found, IncompleteCause::Cancelled { .. }));
+                    assert!(
+                        matches!(found, IncompleteCause::Stopped { stop } if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled)
+                    );
                 }
                 _ => assert!(matches!(found, IncompleteCause::ResourceExhausted)),
             }

@@ -30,7 +30,7 @@ use super::{
     visit_program_rows, LoadBufferingDiagnostics, PreparedDataRoots, PreparedFieldProducts,
     SetupStop,
 };
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::model::{BoundedDomain, DiagnosticValueBuild, ModelEvaluator, ModelSystem};
 use crate::simulation::protocol::package_program::PackageProtocolProgram;
 use crate::simulation::protocol::program::Program;
@@ -699,11 +699,6 @@ pub(super) fn context_unavailable() -> Completion {
     }
 }
 #[implements("FR-226-AC-13")]
-fn unwind() -> ExpansionStop {
-    ExpansionStop {
-        cause: crate::simulation::model::EXHAUSTED,
-        limit: None,
-        allocation_requested: None,
-        kernel: None,
-    }
+fn unwind() -> ExpansionFailure {
+    ExpansionFailure::fault(crate::simulation::model::EXHAUSTED)
 }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The reference codec over packages the spine composes.
 
-use crate::reference_codec::{ReferenceCodecError, ReferenceFailure};
 use crate::reference_budget::ReferenceResources;
+use crate::reference_codec::{ReferenceCodecError, ReferenceFailure};
 use filament_exact::{Cancel, StorageBudget, StorageClass};
 use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::trace;
@@ -42,7 +42,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         declared_type_universe_for, DocumentRef, ObservationLimits,
     };
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionOutcome, AdmissionSteps, PopulationAdmissionLimits,
     };
     use serde_json::{json, Value};
     use std::collections::BTreeMap;
@@ -121,7 +121,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         &bounds,
         &storage,
     )
-        .expect("real model-stage identities and retained rows");
+    .expect("real model-stage identities and retained rows");
     let compiled = crate::spine::compose(
         source,
         "reference.native",
@@ -196,13 +196,16 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         }
     }
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let system = ModelSystem::new(request(
-        ModelCheckInput::source(checked),
-        &packages,
-        &provisions,
-        selected.clone(),
-        universes(),
-    ), &mut ctx)
+    let system = ModelSystem::new(
+        request(
+            ModelCheckInput::source(checked),
+            &packages,
+            &provisions,
+            selected.clone(),
+            universes(),
+        ),
+        &mut ctx,
+    )
     .expect("actual source model system");
     let emission = fsl_package::emit(
         checked,
@@ -219,16 +222,15 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         fsl_package::SourceWitnessSupplier::new(&emission),
     );
     let read = read.expect("source emission and strict package admission");
-    let source_catalog = ReferenceCatalog::from_source(&read, system.reference_model(), &bounds, &storage)
-        .expect("source-authenticated catalog");
+    let source_catalog =
+        ReferenceCatalog::from_source(&read, system.reference_model(), &bounds, &storage)
+            .expect("source-authenticated catalog");
     let codec =
         ReferenceCodec::new(&source_catalog, &system).expect("actual runtime owner binding");
     let native = system
         .object_reference(&type_key, object_key, &ctx)
         .expect("genuine native object reference");
-    let wire = codec
-        .encode_reference(&native, resources, 64)
-        .unwrap();
+    let wire = codec.encode_reference(&native, resources, 64).unwrap();
     assert!(matches!(
         codec.restore_reference(&wire, resources, 64),
         Err(ReferenceCodecError::Refused {
@@ -291,9 +293,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
             .with_observation(&after)
             .unwrap();
         assert_eq!(
-            after_codec
-                .restore_reference(&wire, resources, 64)
-                .unwrap(),
+            after_codec.restore_reference(&wire, resources, 64).unwrap(),
             native
         );
         assert!(
@@ -312,9 +312,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
     let absent = system
         .object_reference(&type_key, "absent-from-snapshot", &ctx)
         .unwrap();
-    let absent_wire = codec
-        .encode_reference(&absent, resources, 64)
-        .unwrap();
+    let absent_wire = codec.encode_reference(&absent, resources, 64).unwrap();
     assert!(matches!(
         codec.restore_reference(&absent_wire, resources, 64),
         Err(ReferenceCodecError::Refused {
@@ -331,9 +329,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         }})
     );
     assert_eq!(
-        codec
-            .restore_reference(&wire, resources, 64)
-            .unwrap(),
+        codec.restore_reference(&wire, resources, 64).unwrap(),
         native
     );
     let universe = declared_type_universe_for(
@@ -350,7 +346,13 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
     assert_eq!(native.universe(), &universe);
     let initial = system
         .reference_model()
-        .admit_initial(&provisions, &selected, ObservationLimits::default(), &bounds, &storage)
+        .admit_initial(
+            &provisions,
+            &selected,
+            ObservationLimits::default(),
+            &bounds,
+            &storage,
+        )
         .unwrap()
         .0;
     let before = system.state_key_of(&initial, &ctx).unwrap().0;
@@ -359,13 +361,9 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
     )
     .unwrap();
     let nested = json!({"type": "option", "value": {"type": "tuple", "name": "Carrier", "components": [native_json]}});
-    let encoded = codec
-        .encode_value(&nested, resources, 64)
-        .unwrap();
+    let encoded = codec.encode_value(&nested, resources, 64).unwrap();
     assert_eq!(
-        codec
-            .restore_value(&encoded, resources, 64)
-            .unwrap(),
+        codec.restore_value(&encoded, resources, 64).unwrap(),
         nested
     );
     let operation_node = document["types"]
@@ -390,9 +388,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         filament_canonical::Limits::new(100000),
     )
     .unwrap();
-    let encoded = codec
-        .encode_transition(&transition, resources, 64)
-        .unwrap();
+    let encoded = codec.encode_transition(&transition, resources, 64).unwrap();
     // FR-120-AC-40: the codec writes the operation node URI.
     assert_eq!(
         encoded["operation"],
@@ -418,9 +414,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         filament_canonical::Limits::new(100000),
     )
     .unwrap();
-    let named_wire = codec
-        .encode_transition(&named, resources, 64)
-        .unwrap();
+    let named_wire = codec.encode_transition(&named, resources, 64).unwrap();
     assert_eq!(named_wire["operation"], "tick");
     assert_eq!(
         codec
@@ -598,13 +592,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         key: object_key.to_owned(),
     };
     assert!(matches!(
-        codec.restore_over_binding(
-            &wire,
-            Some(&other_selection),
-            &other_binding,
-            resources,
-            64
-        ),
+        codec.restore_over_binding(&wire, Some(&other_selection), &other_binding, resources, 64),
         Err(ReferenceCodecError::Refused {
             reason: ReferenceFailure::WrongPopulation,
             ..
@@ -624,13 +612,7 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         })
     ));
     assert!(matches!(
-        codec.restore_over_binding(
-            &wire,
-            Some(&selection),
-            &other_binding,
-            resources,
-            64
-        ),
+        codec.restore_over_binding(&wire, Some(&selection), &other_binding, resources, 64),
         Err(ReferenceCodecError::Refused {
             reason: ReferenceFailure::WrongPopulation,
             ..
@@ -640,8 +622,12 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
         .expect("actual emitted identity witness");
     let equality = fsl_package::equality_witness(&emission, read.admitted(), &bounds, &storage)
         .expect("actual emitted equality witness");
-    let identity_bytes = identities.to_bytes(read.admitted(), &bounds, &storage).unwrap();
-    let equality_bytes = equality.to_bytes(read.admitted(), &bounds, &storage).unwrap();
+    let identity_bytes = identities
+        .to_bytes(read.admitted(), &bounds, &storage)
+        .unwrap();
+    let equality_bytes = equality
+        .to_bytes(read.admitted(), &bounds, &storage)
+        .unwrap();
     let identities = ReadIdentityRows::read(&identity_bytes, read.admitted(), &bounds, &storage)
         .expect("the genuine identity bytes authenticate against their admitted owner");
     let equality = ReadEqualityRows::read(&equality_bytes, read.admitted(), &bounds, &storage)
@@ -657,15 +643,19 @@ fn reference_catalog_genuine_config_version_source_and_admitted_roundtrip() {
             &storage,
         )
         .expect("the actual emitted supply joins under the same live storage bound");
-    let package_input = PackageModelInput::of_bounded(&bare, &packages, limits.model, &bounds, &storage)
-        .expect("real admitted package model input");
-    let package_system = ModelSystem::new(request(
-        package_input.input(),
-        &packages,
-        &provisions,
-        selected.clone(),
-        universes(),
-    ), &mut ctx)
+    let package_input =
+        PackageModelInput::of_bounded(&bare, &packages, limits.model, &bounds, &storage)
+            .expect("real admitted package model input");
+    let package_system = ModelSystem::new(
+        request(
+            package_input.input(),
+            &packages,
+            &provisions,
+            selected.clone(),
+            universes(),
+        ),
+        &mut ctx,
+    )
     .expect("actual admitted-route system");
     let admitted_catalog = ReferenceCatalog::from_admitted(
         read.admitted(),
@@ -792,11 +782,8 @@ fn every_reference_purpose_preserves_the_effective_declaration_and_exact_identit
                 input["identity"] = json!(if hex_input { hex } else { text });
                 let mut expected = native.clone();
                 expected["identity"] = json!(if native_output { text } else { hex });
-                let mut scope = codec.scope(
-                    resources,
-                    64,
-                    filament_canonical::Limits::new(1_000_000),
-                );
+                let mut scope =
+                    codec.scope(resources, 64, filament_canonical::Limits::new(1_000_000));
                 let actual = codec
                     .reference_for(&input, purpose, scope.fixture_scope())
                     .unwrap();
@@ -812,9 +799,7 @@ fn every_reference_purpose_preserves_the_effective_declaration_and_exact_identit
         };
         let mut wire = native;
         wire["identity"] = json!("63617272696572");
-        let restored = codec
-            .restore_reference(&wire, resources, 64)
-            .unwrap();
+        let restored = codec.restore_reference(&wire, resources, 64).unwrap();
         assert_eq!(
             &restored,
             &objects.references()[0],
@@ -910,11 +895,8 @@ fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resourc
             ] {
                 let mut input = valid.clone();
                 input["object_type"] = replacement;
-                let mut scope = codec.scope(
-                    resources,
-                    64,
-                    filament_canonical::Limits::new(1_000_000),
-                );
+                let mut scope =
+                    codec.scope(resources, 64, filament_canonical::Limits::new(1_000_000));
                 let error = codec
                     .reference_for(&input, purpose, scope.fixture_scope())
                     .unwrap_err();
@@ -943,11 +925,8 @@ fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resourc
             ] {
                 let mut input = valid.clone();
                 input[member] = replacement;
-                let mut scope = codec.scope(
-                    resources,
-                    64,
-                    filament_canonical::Limits::new(1_000_000),
-                );
+                let mut scope =
+                    codec.scope(resources, 64, filament_canonical::Limits::new(1_000_000));
                 assert_eq!(
                     codec
                         .reference_for(&input, purpose, scope.fixture_scope())
@@ -962,18 +941,15 @@ fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resourc
             for storage_bytes in [0] {
                 let storage = StorageBudget::new(StorageClass::Builder, storage_bytes);
                 let resources = ReferenceResources::new(&bounds, &storage);
-                let mut scope = codec.scope(
-                    resources,
-                    64,
-                    filament_canonical::Limits::new(1_000_000),
-                );
+                let mut scope =
+                    codec.scope(resources, 64, filament_canonical::Limits::new(1_000_000));
                 assert!(
                     matches!(
                         codec.reference_for(&valid, purpose, scope.fixture_scope()),
                         Err(ReferenceCodecError::Key {
-                            source: ModelKeyError::Stopped(Stop::Physical(_)),
+                            source: ModelKeyError::Stopped(record),
                             ..
-                        })
+                        }) if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
                     ),
                     "{name}"
                 );
@@ -982,20 +958,14 @@ fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resourc
             cancel.cancel(CancelCause::Deadline);
             let cancelled_bounds = filament_exact::Bounds::new(crate::route::test_limits(), cancel);
             let resources = ReferenceResources::new(&cancelled_bounds, &storage);
-            let mut scope = codec.scope(
-                resources,
-                64,
-                filament_canonical::Limits::new(1_000_000),
-            );
+            let mut scope = codec.scope(resources, 64, filament_canonical::Limits::new(1_000_000));
             assert!(
                 matches!(
                     codec.reference_for(&valid, purpose, scope.fixture_scope()),
                     Err(ReferenceCodecError::Key {
-                        source: ModelKeyError::Stopped(Stop::Cancelled {
-                            cause: CancelCause::Deadline,
-                        }),
+                        source: ModelKeyError::Stopped(record),
                         ..
-                    })
+                    }) if record.cause == fsl_foundation::stop_record::StopCause::Deadline
                 ),
                 "{name}"
             );
@@ -1023,7 +993,8 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
     let bounds = crate::route::test_bounds();
     let storage = StorageBudget::new(StorageClass::Builder, crate::route::DEFAULT_BUILDER_BYTES);
     let resources = ReferenceResources::new(&bounds, &storage);
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds, &storage).unwrap();
+    let packages =
+        fsl_model_intake::package_input(std::iter::empty::<&[u8]>(), &bounds, &storage).unwrap();
     let text = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nobject Base { population bases; }\nobject Derived extends Base {}\nfunction keep using v(x: Derived): Derived pure { x }\n";
     let compile = |text: &str| {
         crate::spine::compose_in_mode(
@@ -1099,16 +1070,19 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         }
     }
     let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let system = ModelSystem::new(request(
-        ModelCheckInput::source(checked),
-        &packages,
-        &provisions,
-        vec![selected],
-        vec![PopulationUniverse {
-            population,
-            keys: vec!["c".into()],
-        }],
-    ), &mut ctx)
+    let system = ModelSystem::new(
+        request(
+            ModelCheckInput::source(checked),
+            &packages,
+            &provisions,
+            vec![selected],
+            vec![PopulationUniverse {
+                population,
+                keys: vec!["c".into()],
+            }],
+        ),
+        &mut ctx,
+    )
     .unwrap();
     let owner = system
         .reference_normalized_models()
@@ -1150,17 +1124,13 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         .unwrap()
         .with_observation(&observation)
         .unwrap();
-    let wire = codec
-        .encode_reference(&native, resources, 64)
-        .unwrap();
+    let wire = codec.encode_reference(&native, resources, 64).unwrap();
     assert_eq!(
         wire["object_type"],
         json!({"original": {"package": derived.package, "node": derived.node}, "owner_effective_type": null})
     );
     assert_eq!(
-        codec
-            .restore_reference(&wire, resources, 64)
-            .unwrap(),
+        codec.restore_reference(&wire, resources, 64).unwrap(),
         native
     );
 
@@ -1190,10 +1160,17 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
     cancel.cancel(filament_exact::CancelCause::Requested);
     let cancelled = filament_exact::Bounds::new(crate::route::test_limits(), cancel);
     assert!(matches!(
-        ReferenceCatalog::from_checked_model(checked, system.reference_model(), &cancelled, &storage),
-        Err(ReferenceCatalogError::Denied(filament_exact::Stop::Cancelled {
-            cause: filament_exact::CancelCause::Requested,
-        }))
+        ReferenceCatalog::from_checked_model(
+            checked,
+            system.reference_model(),
+            &cancelled,
+            &storage
+        ),
+        Err(ReferenceCatalogError::Denied(
+            filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested,
+            }
+        ))
     ));
 
     let emission = fsl_package::emit(
@@ -1212,13 +1189,20 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .unwrap();
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &bounds, &storage).unwrap();
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &bounds, &storage).unwrap();
-    let identity_bytes = identities.to_bytes(read.admitted(), &bounds, &storage).unwrap();
-    let equality_bytes = equality.to_bytes(read.admitted(), &bounds, &storage).unwrap();
+    let identities =
+        fsl_package::identity_rows(&emission, read.admitted(), &bounds, &storage).unwrap();
+    let equality =
+        fsl_package::equality_witness(&emission, read.admitted(), &bounds, &storage).unwrap();
+    let identity_bytes = identities
+        .to_bytes(read.admitted(), &bounds, &storage)
+        .unwrap();
+    let equality_bytes = equality
+        .to_bytes(read.admitted(), &bounds, &storage)
+        .unwrap();
     let identities =
         ReadIdentityRows::read(&identity_bytes, read.admitted(), &bounds, &storage).unwrap();
-    let equality = ReadEqualityRows::read(&equality_bytes, read.admitted(), &bounds, &storage).unwrap();
+    let equality =
+        ReadEqualityRows::read(&equality_bytes, read.admitted(), &bounds, &storage).unwrap();
     let bare = BarePackage::new(read.admitted())
         .with_canonical_bytes(read.canonical_bytes())
         .with_supply(
@@ -1242,16 +1226,20 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
     // admitted runtime can encode a native declaration reference; it has
     // no observation granting restoration of an object.
     let admitted_provisions = DocumentProvision::new();
-    let admitted = ModelSystem::new(request(
-        input.input(),
-        &packages,
-        &admitted_provisions,
-        Vec::new(),
-        Vec::new(),
-    ), &mut ctx)
+    let admitted = ModelSystem::new(
+        request(
+            input.input(),
+            &packages,
+            &admitted_provisions,
+            Vec::new(),
+            Vec::new(),
+        ),
+        &mut ctx,
+    )
     .unwrap();
     let admitted_catalog =
-        ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &bounds, &storage).unwrap();
+        ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &bounds, &storage)
+            .unwrap();
     let admitted_owner = admitted
         .reference_normalized_models()
         .iter()
@@ -1272,7 +1260,10 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
         .find(|row| row.original_identity.as_ref() == derived.node)
         .unwrap();
     assert!(std::ptr::eq(declaration.node(), &original.structural_node));
-    assert_eq!(admitted.object_reference(&derived, "c", &ctx).unwrap(), native);
+    assert_eq!(
+        admitted.object_reference(&derived, "c", &ctx).unwrap(),
+        native
+    );
     let admitted_codec = ReferenceCodec::new(&admitted_catalog, &admitted).unwrap();
     assert_eq!(
         admitted_codec
@@ -1290,13 +1281,13 @@ fn source_object_catalogs_borrow_genuine_rows_on_checked_and_admitted_routes() {
     let denied = StorageBudget::new(StorageClass::Builder, 0);
     assert!(matches!(
         ReferenceCatalog::from_bare_model(&bare, admitted.reference_model(), &bounds, &denied),
-        Err(ReferenceCatalogError::Denied(filament_exact::Stop::Physical(
-            filament_exact::PhysicalStop::WorkspaceLimit {
+        Err(ReferenceCatalogError::Denied(
+            filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
                 class: StorageClass::Builder,
                 bound: 0,
                 ..
-            }
-        )))
+            })
+        ))
     ));
 }
 

@@ -26,7 +26,7 @@ use super::frame::Frame;
 use super::producer::Producers;
 use super::source::{Source, SourceStop};
 use super::{topology, witness};
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::model::{CandidateCount, ModelSimState, ModelSystem};
 use crate::simulation::protocol::identity::{PathStep, ThreadPath};
@@ -70,7 +70,7 @@ impl Effect {
 pub(super) enum Stop {
     Projection(ProjectionStop),
     Source(SourceStop),
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     Invariant(ProtocolRefusal),
     Evaluation(Box<DiagnosticEvaluation<ReferenceOrigins>>),
     Package(super::package::Stop),
@@ -174,12 +174,7 @@ pub(super) fn prepare_precheck_observation(
                     if failed.borrow().is_none() {
                         *failed.borrow_mut() = Some(original);
                     }
-                    Err(ExpansionStop {
-                        cause: crate::simulation::model::EXHAUSTED,
-                        limit: None,
-                        allocation_requested: None,
-                        kernel: None,
-                    })
+                    Err(ExpansionFailure::fault(crate::simulation::model::EXHAUSTED))
                 }
             };
         let first = model.prepare_precheck_state_with_constructor(&construct);
@@ -320,12 +315,7 @@ impl Native<'_, '_, '_> {
                     if failed.borrow().is_none() {
                         *failed.borrow_mut() = Some(original);
                     }
-                    Err(ExpansionStop {
-                        cause: crate::simulation::model::EXHAUSTED,
-                        limit: None,
-                        allocation_requested: None,
-                        kernel: None,
-                    })
+                    Err(ExpansionFailure::fault(crate::simulation::model::EXHAUSTED))
                 }
             };
         let result = call(&construct);
@@ -814,12 +804,7 @@ impl Native<'_, '_, '_> {
                         if failed.borrow().is_none() {
                             *failed.borrow_mut() = Some(stop);
                         }
-                        Err(ExpansionStop {
-                            cause: crate::simulation::model::EXHAUSTED,
-                            limit: None,
-                            allocation_requested: None,
-                            kernel: None,
-                        })
+                        Err(ExpansionFailure::fault(crate::simulation::model::EXHAUSTED))
                     }
                 };
             let cell = self

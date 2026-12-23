@@ -266,7 +266,9 @@ fn recording_root_membership_preserves_requested_and_deadline_sources() {
             };
             assert_eq!(
                 member(system, fixture.bounds().cancel(), &reference),
-                Err(ModelKeyError::Stopped(Stop::Cancelled { cause })),
+                Err(ModelKeyError::Stopped(
+                    fsl_foundation::stop_record::StopRecord::interruption(cause)
+                )),
                 "{route}"
             );
         });

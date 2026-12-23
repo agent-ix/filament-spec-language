@@ -12,7 +12,7 @@ use crate::certificate::exact_ops::Settle;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{check_model_bounds, ModelSimulationRequest, ModelSystem};
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, BOUND_POSITIONS};
+use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit, BOUND_POSITIONS};
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::stop_record::StopRecord;
@@ -97,7 +97,13 @@ fn bounded<'a>(
         .map_err(|failure| ClosureRefusal::Admission(Box::new(failure)))?
         .with_proof_bounds(proof_bounds, ctx.bounds(), ctx.builder())
         .map_err(|stop| {
-            ClosureRefusal::from_not_simulated(fsl_eval::simulation::NotSimulated::Stopped(stop))
+            let refusal = match ctx.portable_stop(stop, None) {
+                Ok(record) => fsl_eval::simulation::NotSimulated::Stopped(*record),
+                Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                    fsl_eval::simulation::NotSimulated::KernelFailure(ExpansionFailure::from(stop))
+                }
+            };
+            ClosureRefusal::from_not_simulated(refusal)
         })?;
     check_model_bounds(&system, BOUND_POSITIONS, ctx)
         .map_err(ClosureRefusal::from_not_simulated)?;
@@ -145,17 +151,13 @@ pub(super) fn finish(
         Ok(()) => Ok(TemporalCertificateCheck::Accepted),
         Err(Halt::Check(result)) => Ok(*result),
         Err(Halt::Refusal(refusal)) => Err(*refusal),
-        // A cancellation or expired deadline keeps its source (FR-339-AC-6).
-        Err(Halt::Kernel(filament_exact::Stop::Cancelled { cause })) => Ok(
-            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: cause }),
-        ),
         Err(Halt::Kernel(stop)) => match exec.record(stop) {
             Ok(record) => Ok(TemporalCertificateCheck::Stopped(
                 crate::certificate::exact_ops::stopped_cause(record),
             )),
             Err(fsl_foundation::stop_record::NotAStop(stop)) => {
                 Err(ClosureRefusal::from_not_simulated(
-                    fsl_eval::simulation::NotSimulated::Stopped(stop),
+                    fsl_eval::simulation::NotSimulated::KernelFailure(ExpansionFailure::from(stop)),
                 ))
             }
         },
@@ -170,7 +172,16 @@ pub(super) fn admission_halt(refusal: ClosureRefusal) -> Halt {
     match refusal {
         ClosureRefusal::Admission(failure) => match *failure {
             AdmissionFailure::Stopped(stop) => Halt::Kernel(stop),
-            other => Halt::Refusal(Box::new(ClosureRefusal::Admission(Box::new(other)))),
+            AdmissionFailure::Recorded(record) => {
+                Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
+                    crate::certificate::exact_ops::stopped_cause(Box::new(record)),
+                )))
+            }
+            other @ (AdmissionFailure::Refused(_)
+            | AdmissionFailure::Incomplete(_)
+            | AdmissionFailure::Fault(_)) => {
+                Halt::Refusal(Box::new(ClosureRefusal::Admission(Box::new(other))))
+            }
         },
         other => Halt::Refusal(Box::new(other)),
     }
@@ -179,10 +190,8 @@ pub(super) fn admission_halt(refusal: ClosureRefusal) -> Halt {
 /// The stop at `limit`, set to `value`.
 pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
     Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
-        IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
+        IncompleteCause::Stopped {
+            stop: Box::new(limit.stop_record(value, None)),
         },
     )))
 }
@@ -221,16 +230,20 @@ pub(super) fn poll(exec: &EvalContext<'_>) -> Step<()> {
 /// The halt of an expansion or predicate stop: a named budget stops the
 /// check naming the budget's value, any other stop stops it with no named
 /// limit, and a broken invariant is `checker`'s fault.
-pub(super) fn expansion_halt(stop: &ExpansionStop, budgets: Budgets, checker: Checker) -> Halt {
-    if stop.allocation_requested.is_some() {
+pub(super) fn expansion_halt(stop: &ExpansionFailure, budgets: Budgets, checker: Checker) -> Halt {
+    if stop.allocation_requested().is_some() {
         return Halt::Refusal(Box::new(ClosureRefusal::from_not_simulated(
             fsl_eval::simulation::NotSimulated::native_construction(stop.clone()),
         )));
     }
-    if let Some(kernel) = &stop.kernel {
-        return Halt::Kernel((**kernel).clone());
+    if let Some(record) = stop.stop_record() {
+        return Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
+            IncompleteCause::Stopped {
+                stop: Box::new(record.clone()),
+            },
+        )));
     }
-    match stop.limit {
+    match stop.limit() {
         Some(ExpansionLimit::MaxCandidates) => {
             stopped(ModelCheckLimit::MaxCandidates, budgets.max_candidates)
         }

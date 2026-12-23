@@ -4,6 +4,10 @@
 //! no form for with its locus (each variant is one code of FR-315's table,
 //! and [`Refusal::code`] spells it), and an internal fault (FR-096).
 
+use filament_exact::{
+    InvalidLimit, LimitKind, NotAStop, PhysicalStop, Stop, StopCause, StopNeeded, StopRecord,
+    StopUnit, StorageClass,
+};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -373,16 +377,89 @@ pub enum SmtEncodingRefusal {
     /// value limit, a storage bound or an allocator denial, unchanged. It
     /// is neither a refusal nor a fault.
     #[error("the encoding stopped")]
-    Stopped(filament_exact::Stop),
+    Stopped(StopRecord),
 }
 
-impl From<filament_exact::Stop> for SmtEncodingRefusal {
-    fn from(stop: filament_exact::Stop) -> Self {
+impl From<StopRecord> for SmtEncodingRefusal {
+    fn from(stop: StopRecord) -> Self {
         Self::Stopped(stop)
     }
 }
 
+impl From<Stop> for SmtEncodingRefusal {
+    fn from(stop: Stop) -> Self {
+        let storage_setting = match &stop {
+            Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => match class {
+                StorageClass::Builder => "storage.builder_bytes",
+                StorageClass::Pending => "storage.pending_bytes",
+                StorageClass::Workspace => "storage.workspace_bytes",
+                StorageClass::Retained => "storage.retained_bytes",
+                StorageClass::Cache => "storage.cache_bytes",
+            },
+            _ => "smt.encoding",
+        };
+        match StopRecord::from_kernel(stop, storage_setting) {
+            Ok(record) => Self::Stopped(record),
+            Err(NotAStop(Stop::ValueLimit {
+                limit,
+                bound,
+                needed,
+            })) => Self::limited(StopRecord::limit(
+                match limit {
+                    LimitKind::LiveOccurrences => StopCause::LiveFrames,
+                    _ => StopCause::ValueLimit,
+                },
+                filament_exact::limit_setting(limit),
+                bound,
+                StopNeeded {
+                    amount: needed,
+                    unit: StopUnit::of_limit(limit),
+                },
+            )),
+            Err(NotAStop(Stop::Cancelled { cause })) => {
+                Self::Stopped(StopRecord::interruption(cause))
+            }
+            Err(NotAStop(Stop::Physical(PhysicalStop::Allocation { requested_bytes }))) => {
+                Self::Allocation {
+                    requested: requested_bytes,
+                }
+            }
+            Err(NotAStop(Stop::Physical(PhysicalStop::Capacity { .. }))) => Self::Allocation {
+                requested: usize::MAX,
+            },
+            Err(NotAStop(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class,
+                bound,
+                requested,
+            }))) => Self::limited(StopRecord::limit(
+                StopCause::StorageLimit,
+                match class {
+                    StorageClass::Workspace => "storage.workspace_bytes",
+                    StorageClass::Builder => "storage.builder_bytes",
+                    StorageClass::Pending => "storage.pending_bytes",
+                    StorageClass::Retained => "storage.retained_bytes",
+                    StorageClass::Cache => "storage.cache_bytes",
+                },
+                bound,
+                StopNeeded {
+                    amount: requested,
+                    unit: StopUnit::Bytes,
+                },
+            )),
+            Err(NotAStop(Stop::Semantic(_))) => Self::fault("encoding-kernel-stop-is-semantic"),
+        }
+    }
+}
+
 impl SmtEncodingRefusal {
+    /// The stop of a kernel bound, or the fault of a bound that has no record.
+    fn limited(record: Result<StopRecord, InvalidLimit>) -> Self {
+        record.map_or_else(
+            |_| Self::fault("encoding-limit-has-no-record"),
+            Self::Stopped,
+        )
+    }
+
     /// The refusal of a subject that did not admit, as `refused` names it; a
     /// stop met during admission stays a stop.
     pub(crate) fn admission(
@@ -390,7 +467,8 @@ impl SmtEncodingRefusal {
         refused: impl FnOnce(AdmissionFailure) -> Self,
     ) -> Self {
         match failure {
-            AdmissionFailure::Stopped(stop) => Self::Stopped(stop),
+            AdmissionFailure::Stopped(stop) => Self::from(stop),
+            AdmissionFailure::Recorded(record) => Self::Stopped(record),
             other => refused(other),
         }
     }

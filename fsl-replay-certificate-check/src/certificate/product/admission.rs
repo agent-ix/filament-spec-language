@@ -153,7 +153,14 @@ pub(crate) fn relation_descriptor(
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
                         stop_refusal(ctx, stop)
                     }
-                    _ => shape_error("checked relation does not admit"),
+                    fsl_semantics::model::observation::AdmissionFailure::Recorded(record) => {
+                        ReplayRefusal::Stopped(Box::new(record))
+                    }
+                    fsl_semantics::model::observation::AdmissionFailure::Refused(_)
+                    | fsl_semantics::model::observation::AdmissionFailure::Incomplete(_)
+                    | fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
+                        shape_error("checked relation does not admit")
+                    }
                 })?
         }
         SubjectPackage::Package(owner) => {

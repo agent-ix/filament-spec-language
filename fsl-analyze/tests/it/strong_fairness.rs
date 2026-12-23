@@ -20,8 +20,8 @@ use fsl_replay::{
     ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceObservation,
     ModelTraceRefusal, ReplayRefusal, ResultLabel, RunStats, TemporalCounterexample, TerminalValue,
 };
-use ix_trace_rs::trace;
 use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
+use ix_trace_rs::trace;
 
 use crate::counter::{document_with_ranged_parameter, subject, Letters, UNLIMITED};
 use crate::lasso_replay::{found, refusal, replay_with};
@@ -197,14 +197,11 @@ fn cancellation_mixed_kinds_and_determinism() {
         UNLIMITED,
         fixture.bounds().cancel(),
     ) {
-        Ok(ModelCheckOutcome::Stopped { cause, limit, .. }) => {
-            assert!(matches!(
-                &cause,
-                IncompleteCause::Cancelled {
-                    source: CancelCause::Requested
-                }
-            ));
-            assert_eq!(limit, None);
+        Ok(ModelCheckOutcome::Stopped { stop, .. }) => {
+            assert_eq!(
+                stop.cause,
+                fsl_foundation::stop_record::StopCause::Cancelled
+            );
         }
         other => panic!("expected a cancelled run, got {other:?}"),
     }
@@ -341,9 +338,13 @@ pub(crate) fn settle_en1(
         fsl_replay::ModelSettlementRequest {
             limits: &ModelCheckLimits::default(),
             certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                |subject| fsl_analyze::analyze::checked_model_subject(
-                    subject, &crate::route::TestRoot::new().exec(),
-                ).expect("the proof bounds fit"),
+                |subject| {
+                    fsl_analyze::analyze::checked_model_subject(
+                        subject,
+                        &crate::route::TestRoot::new().exec(),
+                    )
+                    .expect("the proof bounds fit")
+                },
                 &subject(
                     &fixture.package,
                     &fixture.documents,

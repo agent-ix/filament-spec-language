@@ -91,8 +91,16 @@ pub(crate) enum NoPrefix {
     Bounded,
     /// Every enabled successor sequence was tried and none covers the rows.
     Exhausted { visited: usize },
-    /// A kernel stop interrupted the native prefix search.
-    Stopped(filament_exact::Stop),
+    /// A canonical stop record interrupted the native prefix search.
+    Stopped(fsl_foundation::stop_record::StopRecord),
+}
+
+fn record_kernel_stop(stop: filament_exact::Stop) -> fsl_foundation::stop_record::StopRecord {
+    fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+    )
+    .expect("a fixture kernel stop has a canonical stop record")
 }
 
 /// Add lifecycle authority for an origin recording whose rows already carry
@@ -151,7 +159,7 @@ fn origin_prefix(
     execution_instance: Value,
     evidence: &[(usize, Value)],
     visited: &mut usize,
-    stopped: &mut Option<filament_exact::Stop>,
+    stopped: &mut Option<fsl_foundation::stop_record::StopRecord>,
 ) -> Option<Option<Value>> {
     if source.lines().any(|line| {
         let line = line.trim();
@@ -204,27 +212,27 @@ fn origin_prefix(
     let model = match ModelSystem::new(subject.model.simulation.clone(), &mut exec) {
         Ok(model) => model,
         Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-            *stopped = Some(stop);
+            *stopped = Some(record_kernel_stop(stop));
+            return None;
+        }
+        Err(fsl_semantics::model::observation::AdmissionFailure::Recorded(record)) => {
+            *stopped = Some(record);
             return None;
         }
         Err(_) => return None,
     };
     let system = match ProtocolSystem::new(model, &subject, Sc, &mut exec) {
         Ok(system) => system,
-        Err(fsl_eval::simulation::protocol::ProtocolRefusal::InitialStop(failure)) => {
-            if let Some(stop) = failure.kernel {
-                *stopped = Some(*stop);
-            }
+        Err(fsl_eval::simulation::protocol::ProtocolRefusal::Stopped(record)) => {
+            *stopped = Some(record);
             return None;
         }
         Err(_) => return None,
     };
     let initial = match system.try_initial(&mut exec) {
         Ok(initial) => initial.into_iter().next()?,
-        Err(fsl_eval::simulation::protocol::ProtocolRefusal::InitialStop(failure)) => {
-            if let Some(stop) = failure.kernel {
-                *stopped = Some(*stop);
-            }
+        Err(fsl_eval::simulation::protocol::ProtocolRefusal::Stopped(record)) => {
+            *stopped = Some(record);
             return None;
         }
         Err(_) => return None,
@@ -299,7 +307,7 @@ fn match_native_successors(
     bindings: &mut Vec<Value>,
     visited: &mut usize,
     exec: &mut EvalContext<'_>,
-    stopped: &mut Option<filament_exact::Stop>,
+    stopped: &mut Option<fsl_foundation::stop_record::StopRecord>,
 ) -> Option<bool> {
     if remaining.is_empty() {
         return Some(true);
@@ -311,8 +319,8 @@ fn match_native_successors(
     let expansion = match system.successors(&state, exec) {
         Ok(expansion) => expansion,
         Err(failure) => {
-            if let Some(stop) = failure.kernel {
-                *stopped = Some(*stop);
+            if let fsl_eval::simulation::ExpansionFailure::Stopped(record) = failure {
+                *stopped = Some(record);
             }
             return None;
         }
@@ -324,6 +332,9 @@ fn match_native_successors(
             Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
                 *stopped = Some(stop);
                 return None;
+            }
+            Err(failure @ fsl_eval::simulation::StateKeyError::NotAStop(_)) => {
+                std::panic::panic_any(failure)
             }
         };
         let transition_index = prefix.len();
@@ -470,7 +481,8 @@ pub(crate) fn native_prefix_step(
     let bounds = native_fixture_bounds(system);
     let exec = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
     let key = system.encoded_state_key(next, system.identity_limits(), &exec)?;
-    let Some(transition_wire) = fsl_replay::shared_wire::protocol_transition_wire(transition) else {
+    let Some(transition_wire) = fsl_replay::shared_wire::protocol_transition_wire(transition)
+    else {
         return Ok(None);
     };
     let mut step = json!({

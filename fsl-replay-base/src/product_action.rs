@@ -860,7 +860,7 @@ pub enum ProductActionError {
     Canonical,
     /// Writing the identity stopped on a budget of the system's expansion.
     #[error("writing the scheduled identity stopped on an expansion budget")]
-    Stopped(fsl_eval::simulation::ExpansionStop),
+    Stopped(fsl_eval::simulation::ExpansionFailure),
 }
 
 /// Why a body is not an enabled choice: every cause refuses
@@ -1156,10 +1156,7 @@ mod tests {
             r#"{"rank":"0","steps":"4294967296"}"#,
         ] {
             let malformed = body(&format!(r#"[[[[{A},"2"]],[[{B},{class}]]]]"#));
-            assert!(
-                parse(malformed.as_bytes()).is_err(),
-                "{class}"
-            );
+            assert!(parse(malformed.as_bytes()).is_err(), "{class}");
         }
     }
 
@@ -1183,8 +1180,7 @@ mod tests {
             let parsed = parse(text.as_bytes()).expect("a canonical body parses");
             assert_eq!(parsed.to_bytes().expect("it writes"), text.as_bytes());
         }
-        let ProductAction::FreeDelays(parsed) =
-            parse(body(&rows).as_bytes()).expect("parses")
+        let ProductAction::FreeDelays(parsed) = parse(body(&rows).as_bytes()).expect("parses")
         else {
             panic!("a free-delays body");
         };

@@ -1581,57 +1581,6 @@ fn with(mut entry: Value, members: Value) -> Value {
     entry
 }
 
-#[trace("FSpec-FR-419-AC-6")]
-#[test]
-fn incomplete_schedulability_entries_read_and_bind_task_search_frontiers() {
-    let identity = json!({
-        "node_id": super::key::node_value(&node("Task"))
-            .expect("node identity writes"),
-        "model": "app@1",
-        "ordinal": 0
-    });
-    let search = json!({
-        "type": "task-search-frontier",
-        "identity": identity,
-        "nodes": [{
-            "state": {"key": "0000000000000000000000000000000000000000000000000000000000000000"},
-            "depth": 0,
-            "zone": [[{"bound": "0", "strict": false}]],
-            "expanded": false
-        }],
-        "edges": [],
-        "frontier": [{"node": 0, "reason": "work-limit", "open": ["successors"]}],
-        "limit": {"type": "limit-reached", "limit": "max_steps", "value": 1, "setting": "max_steps"}
-    });
-    let entry = with(
-        base("incomplete"),
-        json!({
-            "kind": "schedulability",
-            "cause": {"type": "limit-reached", "limit": "max_steps", "value": 1, "setting": "max_steps"},
-            "task_search": search
-        }),
-    );
-    let read = read_entry(&entry, 0, ProviderParty::FirstParty).expect("task search reads");
-    let evidence = read.task_search.expect("task search is retained");
-    assert_eq!(evidence.nodes.len(), 1);
-    assert_eq!(evidence.frontier[0].reason, "work-limit");
-    assert_eq!(evidence.limit.expect("limit evidence").value, 1);
-
-    let mut mismatched = entry.clone();
-    mismatched["task_search"]["limit"]["value"] = json!(2);
-    assert_eq!(
-        entry_defect(&mismatched, ProviderParty::FirstParty).0,
-        "/task_search"
-    );
-
-    let mut unreachable = entry;
-    unreachable["task_search"]["nodes"][0]["expanded"] = json!(true);
-    assert_eq!(
-        entry_defect(&unreachable, ProviderParty::FirstParty).0,
-        "/task_search/frontier/node"
-    );
-}
-
 /// FSpec FR-418's DBM entry has one reader (`shared_wire::DbmBound`), so a task
 /// search zone bound that is no canonical integer string is refused at its
 /// `bound`, where the hand-written reader once admitted any non-empty text.
@@ -1692,11 +1641,10 @@ fn unresolved_task_search_requires_the_unresolved_dynamics_cause() {
         }),
     );
     let read = read_entry(&entry, 0, ProviderParty::FirstParty).expect("unresolved frontier reads");
-    assert!(read
-        .task_search
-        .expect("task search is retained")
-        .limit
-        .is_none());
+    assert_eq!(
+        read.task_search.expect("task search is retained").frontier[0].reason,
+        "unresolved-choice"
+    );
 
     let mut timed_out = entry;
     timed_out["cause"] = json!({"type": "timed-out"});

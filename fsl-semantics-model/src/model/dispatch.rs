@@ -43,8 +43,8 @@
 use std::collections::HashSet;
 
 use crate::model::accounting::{
-    StepVisit, NormalizationStage, NormalizationStepLimit, NormalizationLimitKind,
-    NormalizationSteps, NormalizationVisitFailure,
+    ModelStepLimit, NormalizationLimitKind, NormalizationStage, NormalizationSteps,
+    NormalizationVisitFailure, StepVisit,
 };
 use crate::model::index::ModelIndex;
 use crate::model::normalize::{EffectiveView, ModelRefusal, ModelRefusalCause};
@@ -154,7 +154,7 @@ pub enum LinkCheckOutcome {
     Refused(ModelRefusal),
     /// A `ModelNormalizationLimitsV1` ceiling denied a charge mid-link: a
     /// meter counter, or `family_steps` in the family walk.
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The caller's cancellation stopped linking.
     Stopped(filament_exact::Stop),
     /// The generalization closure was not [`GeneralizationClosure::Closed`].
@@ -223,14 +223,15 @@ impl<'a> FamilySteps<'a> {
     }
 
     /// The typed incomplete record for a direct dispatch-link outcome.
-    pub(crate) fn incomplete(&self) -> NormalizationStepLimit {
-        NormalizationStepLimit {
+    pub(crate) fn incomplete(&self) -> fsl_foundation::stop_record::StopRecord {
+        ModelStepLimit {
             limit_kind: NormalizationLimitKind::FamilySteps,
             limit: self.limit,
             actual: u128::try_from(self.followed.len())
                 .unwrap_or(u128::MAX)
                 .saturating_add(1),
         }
+        .stop_record()
     }
 }
 
@@ -373,21 +374,19 @@ pub fn link_dispatch_counted(
     let mut refusals: Vec<SubtypeRefusal> = Vec::new();
 
     for subtype in &subtypes {
-        if let Err(incomplete) =
-            meter.visit(StepVisit::new(NormalizationStage::DispatchSubtype))
-        {
+        if let Err(incomplete) = meter.visit(StepVisit::new(NormalizationStage::DispatchSubtype)) {
             return incomplete.into();
         }
 
         let mut applicable: Vec<DeclarationKey> = Vec::new();
         for candidate in &candidates {
             candidate_charges += 1;
-            if let Err(incomplete) = meter.visit(
-                StepVisit::new(NormalizationStage::DispatchCandidate).size(
+            if let Err(incomplete) =
+                meter.visit(StepVisit::new(NormalizationStage::DispatchCandidate).size(
                     NormalizationLimitKind::DispatchCandidates,
                     candidate_charges,
-                ),
-            ) {
+                ))
+            {
                 return incomplete.into();
             }
             let Some(candidate_record) = index.operation(candidate) else {
@@ -428,8 +427,7 @@ pub fn link_dispatch_counted(
             continue;
         }
 
-        if let Err(incomplete) =
-            meter.visit(StepVisit::new(NormalizationStage::DispatchDominance))
+        if let Err(incomplete) = meter.visit(StepVisit::new(NormalizationStage::DispatchDominance))
         {
             return incomplete.into();
         }

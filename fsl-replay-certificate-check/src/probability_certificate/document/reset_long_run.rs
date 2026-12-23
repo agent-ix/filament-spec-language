@@ -307,7 +307,7 @@ fn route_stop(
     }
 }
 
-fn expansion(error: fsl_eval::simulation::ExpansionStop) -> ProbabilityDocumentError {
+fn expansion(error: fsl_eval::simulation::ExpansionFailure) -> ProbabilityDocumentError {
     ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(error)))
 }
 
@@ -1046,7 +1046,9 @@ pub(super) fn timed_stop(
         )),
         TimedStop::PredicateStopped(stop) => meter.stop_error(stop),
         TimedStop::PredicateAllocation { requested, .. } => timed_stop(
-            TimedStop::Expansion(fsl_eval::simulation::ExpansionStop::allocation(requested)),
+            TimedStop::Expansion(fsl_eval::simulation::ExpansionFailure::allocation(
+                requested,
+            )),
             meter,
         ),
         TimedStop::UnplacedElement { .. } => {
@@ -1963,7 +1965,7 @@ fn claim_bindings(
                             cx.meter.bounds(),
                             cx.meter.storage(),
                         )
-                        .map_err(|stop| cx.meter.stop_error(stop))?
+                        .map_err(|stop| cx.meter.stop_record_error(stop))?
                         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?,
                 ));
             }
@@ -3298,7 +3300,7 @@ pub(super) fn worker_failure(
             ProbabilityDocumentError::Subject(Box::new(failure))
         }
         fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(stop) => {
-            meter.stop_error(stop)
+            meter.stop_record_error(stop)
         }
     }
 }
@@ -4338,11 +4340,17 @@ mod tests {
         let record = exhausted_visit_record();
         assert!(matches!(
             worker_failure(
-                ProbabilityAdmissionFailure::Evaluation(filament_exact::Stop::ValueLimit {
-                    limit: filament_exact::LimitKind::ValueOccurrences,
-                    bound: 0,
-                    needed: filament_exact::Needed::Exact(1),
-                }),
+                ProbabilityAdmissionFailure::Evaluation(
+                    fsl_foundation::stop_record::StopRecord::from_kernel(
+                        filament_exact::Stop::ValueLimit {
+                            limit: filament_exact::LimitKind::ValueOccurrences,
+                            bound: 0,
+                            needed: filament_exact::Needed::Exact(1),
+                        },
+                        "probability.population",
+                    )
+                    .expect("value limit records"),
+                ),
                 &cancel,
                 meter,
             ),
@@ -4377,9 +4385,9 @@ mod tests {
         )
         .unwrap();
         for evaluation in [
-            ClauseOutcome::KernelStopped(filament_exact::Stop::Cancelled {
-                cause: CancelCause::Requested,
-            }),
+            ClauseOutcome::KernelStopped(fsl_foundation::stop_record::StopRecord::interruption(
+                CancelCause::Requested,
+            )),
             ClauseOutcome::FamilyRefused(filament_semantic_value::catalog::CatalogCode::new(
                 "resource_exhausted",
                 "insufficient-next-charge",

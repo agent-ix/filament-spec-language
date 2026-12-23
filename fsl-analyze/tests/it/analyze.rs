@@ -157,23 +157,17 @@ fn assert_same_limited_value(
     assert_eq!(actual.disposition_detail(), expected.disposition_detail());
     assert_eq!(actual.backend(), expected.backend());
     let (
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: actual_limit,
-            value: actual_value,
-            required: actual_required,
-        }),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: expected_limit,
-            value: expected_value,
-            required: expected_required,
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop: actual_stop }),
+        TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: expected_stop,
         }),
     ) = (actual.value(), expected.value())
     else {
         panic!("both records must carry an incomplete limit result");
     };
-    assert_eq!(actual_limit, expected_limit);
-    assert_eq!(actual_value, expected_value);
-    assert_eq!(actual_required, expected_required);
+    assert_eq!(actual_stop.setting, expected_stop.setting);
+    assert_eq!(actual_stop.bound, expected_stop.bound);
+    assert_eq!(actual_stop.needed, expected_stop.needed);
 }
 
 /// TC-762 step 2 for EN-1's deadlock-freedom item, which the Counter subject
@@ -602,11 +596,10 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
     });
     assert!(matches!(
         value(&record),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(1)
+                && stop.needed.is_none()
     ));
 
     let cancel = Cancel::new();
@@ -634,9 +627,8 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
     };
     assert!(matches!(
         value(&records[0]),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 
@@ -1218,9 +1210,8 @@ fn provider_entry_settles_a_zero_millisecond_deadline_as_incomplete() {
     assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
     assert!(matches!(
         records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Deadline,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
 }
 
@@ -1260,9 +1251,8 @@ fn finite_deadline_preserves_settled_records_and_cancels_each_open_item() {
     for record in &records[1..] {
         assert!(matches!(
             record.value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Deadline
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
     }
 }
@@ -1301,9 +1291,8 @@ fn caller_cancellation_preserves_settled_records_and_cause_for_open_items() {
     for record in &records[1..] {
         assert!(matches!(
             record.value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 }
@@ -1348,10 +1337,8 @@ fn engine_limit_before_deadline_keeps_its_typed_result() {
     );
     assert!(matches!(
         limited[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::Statistical(StatisticalLimit::MaxDraws),
-            ..
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::Statistical(StatisticalLimit::MaxDraws).setting())
     ));
 
     let records = run_service_with_checkpoint(
@@ -1366,9 +1353,8 @@ fn engine_limit_before_deadline_keeps_its_typed_result() {
     for record in &records[1..] {
         assert!(matches!(
             record.value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Deadline
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
     }
 }
