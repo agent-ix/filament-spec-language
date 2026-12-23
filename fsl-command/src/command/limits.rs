@@ -279,6 +279,18 @@ const REPLAY_ONLY: &[Setting] = &[
     Setting::ModelCheckMaxAutomatonStates,
 ];
 
+/// The step counters of the removed work-budget interface. The replay wire
+/// still names them, but no command lists or accepts them.
+const REMOVED_COUNTERS: &[Setting] = &[
+    Setting::S1Steps,
+    Setting::S3Steps,
+    Setting::EnvironmentSteps,
+    Setting::ModelSteps,
+    Setting::AdmissionSteps,
+    Setting::I2Steps,
+    Setting::EmitUseLocationSteps,
+];
+
 /// What `generate` consumes beyond the shared request and package settings.
 const GENERATE_ONLY: &[Setting] = &[Setting::GenerateOutputBytes];
 
@@ -387,10 +399,7 @@ impl CommandLimits {
         // These counters belong to the removed work-budget interface. Keep
         // them out even when an underlying engine or emission catalog still
         // lists them; callers cannot configure or discover them here.
-        if matches!(
-            setting,
-            Setting::S1Steps | Setting::S3Steps | Setting::EmitUseLocationSteps
-        ) {
+        if REMOVED_COUNTERS.contains(&setting) {
             return false;
         }
         setting == Setting::EvaluationDeadlineMs
@@ -872,13 +881,7 @@ mod tests {
     fn the_replay_command_and_request_take_the_same_stage_settings() {
         let replay = CommandLimits::replay();
         for &setting in Setting::ALL {
-            if matches!(
-                setting,
-                Setting::S1Steps
-                    | Setting::S3Steps
-                    | Setting::EnvironmentSteps
-                    | Setting::EmitUseLocationSteps
-            ) {
+            if REMOVED_COUNTERS.contains(&setting) {
                 continue;
             }
             let on_request_stage = fsl_replay::StageLimits::default()
