@@ -739,7 +739,12 @@ mod backend_agreement {
                         Some(outcome)
                     }
                     Ok(outcome) => {
-                        attempts.push(format!("{limit}: code {}", outcome.code));
+                        let entry = document(&outcome)["entries"][1].to_string();
+                        attempts.push(format!(
+                            "{limit}: code {} entry {}",
+                            outcome.code,
+                            entry.chars().take(700).collect::<String>()
+                        ));
                         None
                     }
                     Err(error) => {
@@ -748,7 +753,17 @@ mod backend_agreement {
                     }
                 }
             })
-            .unwrap_or_else(|| panic!("no replay bound refuses: {}", attempts.join("; ")));
+            .unwrap_or_else(|| {
+                panic!(
+                    "no replay bound refuses: {}",
+                    attempts
+                        .iter()
+                        .take(2)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )
+            });
         assert_eq!(outcome.code, 0);
         assert_eq!(
             document(&outcome)["entries"][1]["settlement"],
