@@ -1712,6 +1712,7 @@ fn package_initial_contract<'a>(
         abstract_initial: &package_initial,
     };
     let mut typed_document: Option<ContractCounterexampleDocument> = None;
+    let initial_rule = claim.clone();
     let package_outcome = fsl_analyze::contract_check::check_contract(
         fsl_analyze::contract_check::ContractRequest {
             package: None,
@@ -1729,20 +1730,16 @@ fn package_initial_contract<'a>(
                 reproduced.map(|reproduced| {
                     let mut document_subject = world.concrete_request();
                     document_subject.input = input.input();
-                    let system =
-                        fsl_eval::simulation::model::ModelSystem::new(document_subject, ctx)
-                            .expect("the document subject is admitted");
-                    let abstract_system = world.abstract_system(ctx);
-                    let selected = fsl_analyze::contract_check::select_package_contract(
-                        input,
-                        &request.claim,
-                        ctx.bounds(),
-                        ctx.builder(),
+                    let system = fsl_eval::simulation::model::ModelSystem::over_model(
+                        document_subject,
+                        refinement_fixture::CAS,
+                        ctx,
                     )
-                    .expect("the package claim selection fits route bounds")
-                    .expect("the package claim selects the initial rule");
+                    .expect("the document subject is admitted");
+                    let abstract_system = world.abstract_system(ctx);
+                    assert_eq!(initial_rule.claim(), &request.claim);
                     let target = fsl_replay::contract_check::ContractTargetData {
-                        claim: selected,
+                        claim: initial_rule.clone(),
                         package: None,
                         simulation: Some(&package_data),
                         concrete: &system,

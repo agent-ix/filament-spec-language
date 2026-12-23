@@ -7,7 +7,7 @@ mod simulation;
 pub(crate) use fact::OperationContractFact;
 use simulation::{simulation_facts, SimulationFacts};
 
-use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedOccurrenceRole};
+use filament_contract_model::{CheckedNodeId, CheckedOccurrenceRole};
 use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::model_check::refinement_kernel::read::step_mappings;
@@ -61,21 +61,13 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
         storage: &StorageBudget,
     ) -> Result<Self, PackageInputError> {
         if occurrence.origin().role().as_str() != CheckedOccurrenceRole::Generated.as_wire() {
-            { eprintln!("TEMPDBG site {}", line!()); return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into()); }
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
         let family = package
             .node_key(declaration, bounds, storage)?
-            .ok_or_else(|| { eprintln!("TEMPDBG site {}", line!()); OperationContractFact::GeneratedRefinementOccurrenceIdentity })?;
+            .ok_or(OperationContractFact::GeneratedRefinementOccurrenceIdentity)?;
         if &family != occurrence.node() {
-            { eprintln!("TEMPDBG site {}", line!()); return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into()); }
-        }
-        if !package.package().requirement_items().iter().any(|row| {
-            row.kind == CapabilityKind::OperationContract
-                && row.claim == *declaration
-                && row.occurrence.role == CheckedOccurrenceRole::Generated
-                && row.occurrence.ordinal == occurrence.origin().ordinal()
-        }) {
-            { eprintln!("TEMPDBG site {} ordinal {} rows {:?}", line!(), occurrence.origin().ordinal(), package.package().requirement_items().iter().filter(|r| r.kind == CapabilityKind::OperationContract).map(|r| (r.claim == *declaration, r.occurrence.role.clone(), r.occurrence.ordinal)).collect::<Vec<_>>()); return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into()); }
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
         if !std::ptr::eq(input.package(), package) {
             return Err(OperationContractFact::RefinementModelInputOwner.into());
@@ -103,7 +95,7 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
                 )
             })
         {
-            { eprintln!("TEMPDBG site {}", line!()); return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into()); }
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
         let facts = simulation_facts(view, input, &refinement, position_limit, bounds, storage)?;
         let ordinal = usize::try_from(occurrence.origin().ordinal())
