@@ -2673,10 +2673,11 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     );
     fixture.value["vectors"][0]["expected"] =
         json!({"disposition":"value", "value":{"results":[expected]}});
+    let matched = fixture.execute(&[]);
     assert_eq!(
-        fixture.execute(&[]).outcome.code,
-        0,
-        "an independently expected native limit matches"
+        matched.outcome.code, 0,
+        "an independently expected native limit matches: {}",
+        matched.outcome.stdout
     );
 }
 
