@@ -1309,6 +1309,9 @@ pub(crate) struct Lowering<'a> {
     draft_index: HashMap<NodeContent, PlaceholderId>,
     /// Occurrences of drafts, recorded once the drafts are keyed.
     draft_occurrences: Vec<(NodeRef, OccurrenceRole, Location, Option<usize>)>,
+    /// The model-selection site of each retained external member type node,
+    /// the generated site of one no source region or enclosing body reaches.
+    selected_model_type_sites: HashMap<NodeKey, Location>,
     /// Each binder's parameter node, by its [`BinderSite`].
     binders: BTreeMap<BinderSite, NodeKey>,
     /// Binders whose parameter node is a draft, recorded once it is keyed.
@@ -2522,6 +2525,7 @@ impl<'a> Lowering<'a> {
             settled_placeholders: BTreeMap::new(),
             draft_index: HashMap::new(),
             draft_occurrences: Vec::new(),
+            selected_model_type_sites: HashMap::new(),
             binders: BTreeMap::new(),
             draft_binders: Vec::new(),
             peeked_declarations: BTreeMap::new(),
@@ -2598,7 +2602,10 @@ impl<'a> Lowering<'a> {
         let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
         for key in self.graph.nodes.keys() {
             if !self.occurrences.has(key.clone()) {
-                let at = enclosing.get(key).unwrap_or(root);
+                let at = enclosing
+                    .get(key)
+                    .or_else(|| self.selected_model_type_sites.get(key))
+                    .unwrap_or(root);
                 self.occurrences
                     .record(key.clone(), OccurrenceRole::Generated, at.clone(), exact)
                     .map_err(|stop| super::stage_exec::stop_refusal(at, &stop))?;

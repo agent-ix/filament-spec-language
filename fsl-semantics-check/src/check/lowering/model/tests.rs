@@ -244,6 +244,101 @@ fn external_object_mutual_references_terminate_on_the_normal_stack() {
     lower_external_object_references(false, true);
 }
 
+/// Lower the selected external object `CycleA`, whose `self` member is a
+/// reference back to it, and report how many `generated` occurrences the
+/// member's type node ends with and where. When `denoted`, a source region
+/// (a `type` occurrence) already denotes that node.
+fn selected_member_type_generated_sites(denoted: bool) -> (usize, Vec<Location>) {
+    let a = key("CycleA");
+    let package = DomainPackage::new(
+        DomainPackageRef {
+            identity: PACKAGE.to_owned(),
+        },
+        vec![
+            object("CycleA", &[]),
+            DomainPackageRecord::FieldMember(FieldMemberRecord {
+                key: key("CycleA/self"),
+                owner: a.clone(),
+                value_type: ValueTypeRef::Package(a.clone()),
+                multiplicity: one(),
+                presence: Presence::Required,
+                subsets: Vec::new(),
+                redefines: None,
+                position: 0,
+            }),
+        ],
+    );
+    let NormalizeOutcome::Completed(view) = normalize(
+        &package,
+        ModelNormalizationLimits::UNLIMITED,
+        bounds(),
+        storage(),
+    ) else {
+        panic!("the object fixture normalizes");
+    };
+    let model = AdmittedModel::new(&package, &view, bounds(), storage())
+        .expect("the normalized object fixture is admitted")
+        .with_alias("M");
+    let a_id = view.type_identities()[&a].clone();
+    let types = type_environment(
+        [],
+        [ObjectTypeDeclaration::new(
+            a_id.clone(),
+            "M::CycleA",
+            vec![FieldDeclaration::new(
+                "self",
+                ValueType::Reference(a_id),
+                Presence::Required,
+            )],
+        )],
+    );
+    let scope = crate::check::family::fixtures::scope_with(types, Vec::new());
+    let region = type_declaration("Region");
+    let (member_type, _, occurrences) = lower_in_scope(
+        &scope,
+        std::slice::from_ref(&model),
+        Default::default(),
+        |lowering| {
+            let object = lowering
+                .model_node(&a, &generated_location())
+                .expect("the selected object keys");
+            let member_type = lowering.source_value_member_nodes[&(object, "self".to_owned())].clone();
+            if denoted {
+                lowering
+                    .record(member_type.clone(), OccurrenceRole::Type, region.clone())
+                    .expect("the region records");
+            }
+            member_type
+        },
+    );
+    let generated: Vec<Location> = occurrences
+        .iter_role(OccurrenceRole::Generated, exact())
+        .expect("within the fixture limits")
+        .filter(|(node, _, _)| *node == member_type)
+        .map(|(_, _, at)| at.clone())
+        .collect();
+    (generated.len(), generated)
+}
+
+/// FR-093-AC-9: a selected external member type that a source region denotes
+/// carries no `generated` occurrence.
+#[trace("FR-093-AC-9", "FR-094-AC-9")]
+#[test]
+fn a_region_denoted_selected_member_type_has_no_generated_occurrence() {
+    let (count, sites) = selected_member_type_generated_sites(true);
+    assert_eq!(count, 0, "a region denotes the node: {sites:?}");
+}
+
+/// FR-093-AC-9: a selected external member type that nothing else reaches
+/// keeps one `generated` occurrence at its model-selection site.
+#[trace("FR-093-AC-9", "FR-094-AC-9")]
+#[test]
+fn an_unreached_selected_member_type_keeps_its_selection_site() {
+    let (count, sites) = selected_member_type_generated_sites(false);
+    assert_eq!(sites, vec![type_declaration("M")]);
+    assert_eq!(count, 1);
+}
+
 // ---------------------------------------------------------------------
 // The `acme/orders` fixture of FR-094's Golden vectors section.
 // ---------------------------------------------------------------------
