@@ -1844,8 +1844,8 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
         type Lengths = Int[1,2];
         synthesis Reach using v grammar M::Machine domain Lengths satisfies { Reach.final.mark >= 1 };
     "#;
-    // Admit the initial state and the first plan state; the next state
-    // stored after the winner exceeds the state bound.
+    // The first invocation admits its states and stores the winner. The second
+    // invocation needs one more state than this bound admits.
     const AFTER_BEST: u64 = 2;
     const FULL_SEARCH: u64 = 100;
 

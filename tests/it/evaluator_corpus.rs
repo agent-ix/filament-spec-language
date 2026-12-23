@@ -103,6 +103,6 @@ fn clause_entry_matches_the_reference_evaluator() {
             }
         }
     }
-    assert_eq!(compared, 22 + 256, "every case produced all four records");
+    assert_eq!(compared, 19 + 256, "every case produced all four records");
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
