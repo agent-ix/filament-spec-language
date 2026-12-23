@@ -18,6 +18,7 @@ use fsl_semantics::model::observation::{
     admit_current_snapshot, AdmissionFailure, AdmissionUsage, DocumentRef, ModelSelections,
     Observation, ObservationLimits,
 };
+use fsl_semantics::model::StopRecord;
 
 use crate::protocol_selection::{self, ProtocolSlotDescriptor, Selected, SlotSelectionFailure};
 use crate::CheckedPackage;
@@ -28,9 +29,9 @@ pub fn evaluation_view(package: &CheckedPackage) -> AdmittedEvaluationView<'_> {
 }
 
 #[cfg(feature = "std")]
-use crate::source_read::AdmittedPackageRead;
-#[cfg(feature = "std")]
 use crate::reader_protocol_projection::{ReaderProtocolSlots, ReaderSlot};
+#[cfg(feature = "std")]
+use crate::source_read::AdmittedPackageRead;
 
 /// An S4 view tied to one successfully linked in-process package.
 pub struct AdmittedEvaluationView<'package> {
@@ -91,8 +92,7 @@ impl<'package> AdmittedEvaluationView<'package> {
         limits: ObservationLimits,
         bounds: &filament_exact::Bounds,
         storage: &filament_exact::StorageBudget,
-    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'package>>, filament_exact::Stop>
-    {
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'package>>, StopRecord> {
         if !self.package.checked().model_selections().contains(model) {
             return Ok(ObservationAdmission::Refused(AdmissionRecord {
                 catalog: CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
@@ -102,42 +102,48 @@ impl<'package> AdmittedEvaluationView<'package> {
             }));
         }
 
-        Ok(match admit_current_snapshot(
-            ModelSelections::new(core::slice::from_ref(model), &[]).with_clock_declaration_table(
-                self.package.checker_record().clock_declaration_table(),
-            ),
-            self.package.checker_record().scope().types(),
-            packages,
-            model_limits,
-            snapshots,
-            selected,
-            limits,
-            bounds,
-            storage,
-        ) {
-            Ok((environment, usage)) => {
-                let populations = environment.population_completeness().clone();
-                ObservationAdmission::Admitted(AdmittedProtocolObservation {
-                    package: Some(self.package),
-                    view_identity: Arc::clone(&self.identity),
-                    #[cfg(feature = "std")]
-                    reader: self.reader.clone(),
-                    model_selection: model.clone(),
-                    identity: selected.clone(),
-                    observation: Observation {
+        Ok(
+            match admit_current_snapshot(
+                ModelSelections::new(core::slice::from_ref(model), &[])
+                    .with_clock_declaration_table(
+                        self.package.checker_record().clock_declaration_table(),
+                    ),
+                self.package.checker_record().scope().types(),
+                packages,
+                model_limits,
+                snapshots,
+                selected,
+                limits,
+                bounds,
+                storage,
+            ) {
+                Ok((environment, usage)) => {
+                    let populations = environment.population_completeness().clone();
+                    ObservationAdmission::Admitted(AdmittedProtocolObservation {
+                        package: Some(self.package),
+                        view_identity: Arc::clone(&self.identity),
+                        #[cfg(feature = "std")]
+                        reader: self.reader.clone(),
+                        model_selection: model.clone(),
                         identity: selected.clone(),
-                        populations,
-                        environment,
-                        out_of_range: Vec::new(),
-                    },
-                    usage,
-                })
-            }
-            Err(AdmissionFailure::Refused(record)) => ObservationAdmission::Refused(*record),
-            Err(AdmissionFailure::Incomplete(record)) => ObservationAdmission::Incomplete(*record),
-            Err(AdmissionFailure::Fault(fault)) => ObservationAdmission::Fault(fault),
-            Err(AdmissionFailure::Stopped(stop)) => return Err(stop),
-        })
+                        observation: Observation {
+                            identity: selected.clone(),
+                            populations,
+                            environment,
+                            out_of_range: Vec::new(),
+                        },
+                        usage,
+                    })
+                }
+                Err(AdmissionFailure::Refused(record)) => ObservationAdmission::Refused(*record),
+                Err(AdmissionFailure::Incomplete(record)) => {
+                    ObservationAdmission::Incomplete(*record)
+                }
+                Err(AdmissionFailure::Fault(fault)) => ObservationAdmission::Fault(fault),
+                Err(AdmissionFailure::Stopped(stop)) => return crate::bare::observation_stop(stop),
+                Err(AdmissionFailure::Recorded(record)) => return Err(record),
+            },
+        )
     }
 
     /// Select one checked protocol expression through this exact admitted
@@ -205,11 +211,7 @@ impl<'package> AdmittedEvaluationView<'package> {
         let wanted: BTreeSet<&NodeKey> =
             frame.iter().filter_map(|slot| slot.node.as_ref()).collect();
         let mut first_occurrence = BTreeMap::new();
-        for (key, _, location) in self
-            .package
-            .checker_record()
-            .occurrences(bounds, storage)?
-        {
+        for (key, _, location) in self.package.checker_record().occurrences(bounds, storage)? {
             if let Some(wanted_key) = wanted.get(&key) {
                 first_occurrence
                     .entry((*wanted_key).clone())

@@ -13,6 +13,9 @@ impl From<StateKeyError> for crate::simulation::NotSimulated {
         match error {
             StateKeyError::Encoding(refusal) => Self::KeyEncoding(refusal),
             StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::NotAStop(stop) => {
+                Self::KernelFailure(crate::simulation::ExpansionFailure::from_stop(stop.0))
+            }
         }
     }
 }
@@ -23,7 +26,12 @@ impl From<StateKeyError> for crate::simulation::protocol::ReachRefusal {
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
-            StateKeyError::Stopped(stop) => Self::Expansion(stop.into()),
+            StateKeyError::Stopped(stop) => {
+                Self::Expansion(crate::simulation::ExpansionFailure::Stopped(stop))
+            }
+            StateKeyError::NotAStop(stop) => {
+                Self::Expansion(crate::simulation::ExpansionFailure::from_stop(stop.0))
+            }
         }
     }
 }
@@ -34,6 +42,9 @@ impl From<StateKeyError> for crate::model_subject::AtomStop {
         match error {
             StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
             StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::NotAStop(stop) => {
+                Self::Unobservable(crate::simulation::ExpansionFailure::from_stop(stop.0))
+            }
         }
     }
 }
@@ -43,7 +54,12 @@ impl From<StateKeyError> for crate::simulation::model::TaskAutomatonRefusal {
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::Key(refusal),
-            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::Stopped(stop) => {
+                Self::Source(crate::simulation::model::TimedStop::from(stop))
+            }
+            StateKeyError::NotAStop(stop) => {
+                Self::KernelFailure(crate::simulation::ExpansionFailure::from_stop(stop.0))
+            }
         }
     }
 }
@@ -54,6 +70,15 @@ impl From<StateKeyError> for crate::simulation::model::TaskProductStateKeyRefusa
         match error {
             StateKeyError::Encoding(refusal) => Self::Source(refusal),
             StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::NotAStop(stop) => {
+                match crate::simulation::ExpansionFailure::from_stop(stop.0) {
+                    crate::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
+                    crate::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                        Self::Allocation { requested_bytes }
+                    }
+                    crate::simulation::ExpansionFailure::Fault(code) => Self::Fault(code),
+                }
+            }
         }
     }
 }
@@ -64,16 +89,23 @@ impl From<StateKeyError> for crate::simulation::model::ModelKeyError {
         match error {
             StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
             StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::NotAStop(stop) => Self::KernelFailure(stop),
         }
     }
 }
 
 impl From<StateKeyError> for crate::simulation::model::ModelBasedTestError {
-    /// An encoding refusal stays one; a kernel stop stays the run's stop.
+    /// An encoding refusal stays one; a kernel stop uses the canonical
+    /// expansion outcome, including its allocation and fault arms.
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::Key(refusal),
-            StateKeyError::Stopped(stop) => Self::Stopped(Box::new(stop)),
+            StateKeyError::Stopped(stop) => {
+                Self::Expansion(crate::simulation::ExpansionFailure::Stopped(stop))
+            }
+            StateKeyError::NotAStop(stop) => {
+                Self::Expansion(crate::simulation::ExpansionFailure::from_stop(stop.0))
+            }
         }
     }
 }
@@ -84,18 +116,20 @@ impl From<StateKeyError> for crate::hyper::ClosedStop {
     fn from(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
-            StateKeyError::Stopped(stop @ filament_exact::Stop::Cancelled { .. }) => {
-                Self::Cancelled(stop)
+            StateKeyError::Stopped(stop) => {
+                Self::Expansion(crate::simulation::ExpansionFailure::Stopped(stop))
             }
-            StateKeyError::Stopped(stop) => Self::Expansion(stop.into()),
+            StateKeyError::NotAStop(stop) => {
+                Self::Expansion(crate::simulation::ExpansionFailure::from_stop(stop.0))
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod model_tests {
-    use fsl_foundation::diagnostic::EncodingRefusal;
     use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_foundation::diagnostic::EncodingRefusal;
 
     #[test]
     fn a_failed_reservation_is_allocation_failed_not_no_encoding() {

@@ -75,10 +75,11 @@ fn native(pointer: impl Into<String>) -> ReplayRefusal {
 
 /// An expansion stop at a wire member: a kernel stop other than a semantic
 /// one is carried; any other stop refuses at the member.
-fn wire_expansion_stop(stop: ExpansionStop, pointer: impl Into<String>) -> ReplayRefusal {
-    match stop.kernel.as_deref() {
-        None | Some(Stop::Semantic(_)) => native(pointer),
-        Some(_) => native_construction(stop),
+fn wire_expansion_stop(stop: ExpansionFailure, pointer: impl Into<String>) -> ReplayRefusal {
+    match stop {
+        ExpansionFailure::Stopped(record) => ReplayRefusal::Stopped(Box::new(record)),
+        stop @ ExpansionFailure::Allocation { .. } => native_construction(stop),
+        ExpansionFailure::Fault(_) => native(pointer),
     }
 }
 
@@ -242,7 +243,7 @@ pub fn replay_model_wire(
             for instance in instances.as_slice() {
                 let written_reference = system
                     .written_reference(effective.clone(), instance, ctx.bounds(), ctx.builder())
-                    .map_err(|stop| stop_refusal(ctx, stop))?;
+                    .map_err(|stop| ReplayRefusal::Stopped(Box::new(stop)))?;
                 let Ok(reference) = written_reference else {
                     continue;
                 };
@@ -634,7 +635,7 @@ pub fn replay_protocol_wire(
         &subject.over,
         ctx,
     )
-    .map_err(|stop| wire_expansion_stop(stop, "/subject/over"))?
+    .map_err(|stop| wire_expansion_stop(stop.into(), "/subject/over"))?
     .ok_or_else(|| native("/subject/over"))?;
     let protocol_subject = ProtocolSubject {
         model: ModelSubject {
@@ -1217,10 +1218,7 @@ impl NativeProtocolPrefixScope<'_> {
         if let Some(error) = self.refused.borrow().as_ref() {
             return Err(error.clone());
         }
-        result.map_err(|error| match error {
-            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => self.stop(stop),
-            other => NativeProtocolPrefixRefusal::Key(other),
-        })
+        result.map_err(NativeProtocolPrefixRefusal::Key)
     }
     fn expansion<T>(
         &self,
@@ -1230,12 +1228,7 @@ impl NativeProtocolPrefixScope<'_> {
         if let Some(error) = self.refused.borrow().as_ref() {
             return Err(error.clone());
         }
-        result.map_err(|error| match error {
-            fsl_eval::simulation::model::ModelKeyExpansionError::Key(
-                fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
-            ) => self.stop(stop),
-            other => NativeProtocolPrefixRefusal::Expansion(other),
-        })
+        result.map_err(NativeProtocolPrefixRefusal::Expansion)
     }
     fn native_wire_bytes<T: fsl_eval::simulation::protocol::ProtocolWireEncode + ?Sized>(
         &self,

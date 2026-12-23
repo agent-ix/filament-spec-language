@@ -420,10 +420,20 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
     .expect("the authentic package admits");
     let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
         .execution_resources(&filament_exact::Cancel::new());
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &witness_bounds, &witness_storage)
-        .expect("identity witness");
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &witness_bounds, &witness_storage)
-        .expect("equality witness");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        read.admitted(),
+        &witness_bounds,
+        &witness_storage,
+    )
+    .expect("identity witness");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        read.admitted(),
+        &witness_bounds,
+        &witness_storage,
+    )
+    .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -557,10 +567,20 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
     .expect("the authentic package admits");
     let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
         .execution_resources(&filament_exact::Cancel::new());
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &witness_bounds, &witness_storage)
-        .expect("identity witness");
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &witness_bounds, &witness_storage)
-        .expect("equality witness");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        read.admitted(),
+        &witness_bounds,
+        &witness_storage,
+    )
+    .expect("identity witness");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        read.admitted(),
+        &witness_bounds,
+        &witness_storage,
+    )
+    .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
             BareSupply {
@@ -779,7 +799,7 @@ type CendSuccessors = (
 #[derive(Debug)]
 enum ProtocolWalkFailure {
     Initial(fsl_eval::simulation::protocol::ProtocolRefusal),
-    Expansion(fsl_eval::simulation::ExpansionStop),
+    Expansion(fsl_eval::simulation::ExpansionFailure),
     StateKey(fsl_eval::simulation::StateKeyError),
     StateJson(serde_json::Error),
 }
@@ -834,7 +854,8 @@ fn bounded_step_successors(
                 return Ok(None);
             }
             visited.insert(key);
-            let Some(identity) = fsl_eval::simulation::protocol::transition_json(&transition) else {
+            let Some(identity) = fsl_eval::simulation::protocol::transition_json(&transition)
+            else {
                 return Ok(None);
             };
             let mut path = prefix.clone();
@@ -1286,10 +1307,9 @@ fn a_recovery_predicate_that_does_not_read_its_binder_binds_no_record() {
 
     let fixture = fixture_with_recovery_predicate(1, Some("true"));
     let system = system(&fixture);
-    let (_, cends) =
-        recovery_cend_successors(&system)
-            .expect("the bounded walk preserves a Stop")
-            .expect("the no-read prefix reaches a recovery step");
+    let (_, cends) = recovery_cend_successors(&system)
+        .expect("the bounded walk preserves a Stop")
+        .expect("the no-read prefix reaches a recovery step");
     assert!(!cends.is_empty(), "the fixture reaches cend");
     assert!(
         cends

@@ -678,13 +678,10 @@ fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
     let storage = fsl_replay_base::test_support::fixture_storage();
     fsl_model_intake::parse_document(original, IntakeLimits::default(), &bounds, &storage)
         .expect("authoritative same-repository model document is valid");
-    let fsl_model_intake::ReadFailure::Refused(malformed) = fsl_model_intake::parse_document(
-        b"{",
-        IntakeLimits::default(),
-        &bounds,
-        &storage,
-    )
-    .expect_err("actual malformed document") else {
+    let fsl_model_intake::ReadFailure::Refused(malformed) =
+        fsl_model_intake::parse_document(b"{", IntakeLimits::default(), &bounds, &storage)
+            .expect_err("actual malformed document")
+    else {
         panic!("malformed syntax is refused rather than stopped by bounds")
     };
     assert_eq!(malformed.code, CompleteCode::InvalidModelBinding);
@@ -696,7 +693,7 @@ fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
     let bytes = serde_json::to_vec(&document).expect("caller bytes encode the offered integer");
     let fsl_model_intake::ReadFailure::Refused(malformed_bound) =
         fsl_model_intake::parse_document(&bytes, IntakeLimits::default(), &bounds, &storage)
-        .expect_err("an exact negative multiplicity is rejected by the producer schema")
+            .expect_err("an exact negative multiplicity is rejected by the producer schema")
     else {
         panic!("the schema refusal is distinct from a kernel stop")
     };
@@ -709,7 +706,7 @@ fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
     let bytes = serde_json::to_vec(&document).expect("encode the original upper-bound lexeme");
     let fsl_model_intake::ReadFailure::Refused(inexact) =
         fsl_model_intake::parse_document(&bytes, IntakeLimits::default(), &bounds, &storage)
-        .expect_err("numeric canonicality precedes the multiplicity schema check")
+            .expect_err("numeric canonicality precedes the multiplicity schema check")
     else {
         panic!("numeric canonicality refusal is distinct from a kernel stop")
     };
@@ -900,7 +897,7 @@ fn population_view(
 fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_binding, all_instances, AdmissionSteps, AdmissionOutcome, AllInstancesOutcome,
+        admit_binding, all_instances, AdmissionOutcome, AdmissionSteps, AllInstancesOutcome,
         PopulationAdmissionLimits, PopulationDocument, PopulationMember,
     };
     let domain = population_domain();
@@ -994,7 +991,7 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
 fn population_member_ceiling_returns_a_typed_denial() {
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionLimitKind, AdmissionSteps, AdmissionOutcome,
+        admit_binding, AdmissionLimitKind, AdmissionOutcome, AdmissionSteps,
         PopulationAdmissionLimits, PopulationDocument, PopulationMember,
     };
 
@@ -1023,11 +1020,18 @@ fn population_member_ceiling_returns_a_typed_denial() {
     ) else {
         panic!("population member ceiling must refuse the concrete member")
     };
-    assert_eq!(stop.limit_kind, AdmissionLimitKind::PopulationMembers);
-    assert_eq!((stop.limit, stop.actual), (0, 1));
     assert_eq!(
-        stop.denial().setting().name(),
-        "admission.population_members"
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::SearchLimit
+    );
+    assert_eq!(stop.setting, Some("admission.population_members"));
+    assert_eq!(stop.bound, Some(0));
+    assert_eq!(
+        stop.needed,
+        Some(fsl_foundation::stop_record::StopNeeded {
+            amount: filament_exact::Needed::Exact(1),
+            unit: fsl_foundation::stop_record::StopUnit::Count,
+        })
     );
 }
 
@@ -1037,7 +1041,7 @@ fn an_actual_abstract_instance_produces_invalid_runtime_input() {
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionOutcome, AdmissionSteps, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
     let mut domain = population_domain();
@@ -1115,7 +1119,7 @@ fn real_invocations_distinguish_recorded_delta_from_frame_permission() {
     use filament_checked::model::domain_package::OperationEffect;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_invocation, AdmissionSteps, AdmissionOutcome, InvocationContext, InvocationDelta,
+        admit_invocation, AdmissionOutcome, AdmissionSteps, InvocationContext, InvocationDelta,
         PopulationAdmissionLimits, PopulationDocument, PopulationMember,
     };
     // FSpec FR-046-AC-3: complete pre/post inventories and frame permission are
@@ -1961,9 +1965,9 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     .expect("real v2 package emission")
     .into_value();
     let target = fsl_replay::ReplayTarget::state_clause(
-        fsl_replay::QualifiedName::new(vec![
-            fsl_replay_base::test_support::fixture_identifier("Second")
-        ])
+        fsl_replay::QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier(
+            "Second",
+        )])
         .expect("qualified clause"),
     );
     // This is the canonical-input arm, not a claimed backend proof. FR-122

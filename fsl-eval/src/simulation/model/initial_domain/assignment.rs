@@ -3,10 +3,9 @@
 
 use super::super::clock_domain::construction_stop;
 use super::super::domain::values::Values;
-use super::super::walk;
 use super::{Field, ModelSimState};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use filament_exact::{StorageBox, Value};
 use ix_trace_rs::implements;
 
@@ -15,7 +14,7 @@ use ix_trace_rs::implements;
 pub(super) fn copy(
     original: &ModelSimState,
     ctx: &EvalContext<'_>,
-) -> Result<ModelSimState, ExpansionStop> {
+) -> Result<ModelSimState, ExpansionFailure> {
     original
         .clone_initial_with_values(&mut Values::new(ctx))
         .map_err(construction_stop)
@@ -29,7 +28,7 @@ pub(super) fn assign(
     field: &Field,
     value: Value,
     ctx: &EvalContext<'_>,
-) -> Result<Option<()>, ExpansionStop> {
+) -> Result<Option<()>, ExpansionFailure> {
     state
         .reset_key_memo_with_values(&mut Values::new(ctx))
         .map_err(construction_stop)?;
@@ -50,10 +49,11 @@ pub(super) fn assign(
         };
         payload
             .checked_copy(ctx.bounds(), ctx.builder())
-            .map_err(walk::stopped)?
+            .map_err(ExpansionFailure::from_stop)?
     } else {
         value
     };
-    let value = StorageBox::admitted(value, ctx.bounds(), ctx.builder()).map_err(walk::stopped)?;
+    let value = StorageBox::admitted(value, ctx.bounds(), ctx.builder())
+        .map_err(ExpansionFailure::from_stop)?;
     Ok(state.write_field(&field.population, &field.object, &field.field, Some(value)))
 }

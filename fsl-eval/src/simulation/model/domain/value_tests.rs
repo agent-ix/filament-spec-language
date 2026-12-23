@@ -154,16 +154,16 @@ fn denied_source_backing_admission_stops_before_the_native_clone_is_returned() {
         assert!(
             matches!(
                 &result,
-                Err(ModelKeyExpansionError::Key(ModelKeyError::Stopped(
-                    Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. })
-                )))
+                Err(ModelKeyExpansionError::Key(ModelKeyError::Stopped(record)))
+                    if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                        && record.bound == Some(0)
             ) || matches!(
                 &result,
                 Err(ModelKeyExpansionError::Expansion(stop))
-                    if matches!(
-                        stop.kernel.as_deref(),
-                        Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
-                    )
+                    if stop.stop_record().is_some_and(|record| {
+                        record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                            && record.bound == Some(0)
+                    })
             ),
             "an unfunded seed copy is the builder storage stop: {result:?}"
         );

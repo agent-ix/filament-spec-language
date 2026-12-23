@@ -76,13 +76,17 @@ fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_met
         );
         for (record, limit) in [(&first, 1), (&other, 2)] {
             assert!(
-                matches!(record.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::ContractCheckMaxCases, value, required: None,
-            }) if value.to_owned() == limit as u64)
+                matches!(record.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(fsl_replay::ModelCheckLimit::ContractCheckMaxCases.setting())
+                        && stop.bound == Some(limit as u64))
             );
         }
-        let (first, source) = first.try_share_value(exec.bounds(), exec.builder()).unwrap();
-        let (_other, foreign) = other.try_share_value(exec.bounds(), exec.builder()).unwrap();
+        let (first, source) = first
+            .try_share_value(exec.bounds(), exec.builder())
+            .unwrap();
+        let (_other, foreign) = other
+            .try_share_value(exec.bounds(), exec.builder())
+            .unwrap();
         assert!(!std::sync::Arc::ptr_eq(&source, &foreign));
         records[1] = StepRecordResult::from_terminal(first).unwrap();
         let settled = settle(request, records, None, Vec::new(), output).unwrap();
@@ -90,7 +94,10 @@ fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_met
             settled.records()[1].value(),
             source.as_ref().as_ref(),
         ));
-        assert!(std::ptr::eq(settled.safety().value, source.as_ref().as_ref()));
+        assert!(std::ptr::eq(
+            settled.safety().value,
+            source.as_ref().as_ref()
+        ));
         let (items, aggregate) = settled.into_outcome_items(&exec).unwrap();
         assert_eq!(items[1]["result"], "incomplete");
         let TerminalValue::Shared(retained) = aggregate.value() else {
@@ -318,11 +325,7 @@ fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_per
                 records.push(
                     StepRecordResult::from_terminal(issue(
                         request,
-                        copy_occurrence(
-                            entry.occurrence(),
-                            fixture.bounds(),
-                            fixture.storage(),
-                        ),
+                        copy_occurrence(entry.occurrence(), fixture.bounds(), fixture.storage()),
                         8,
                         &mut exec,
                     ))

@@ -19,7 +19,7 @@ use crate::simulation::model::{
     DiagnosticFootprintError, DiagnosticValueBuild, ExpansionLimits, OperationRef,
 };
 use crate::simulation::sampled::world::{self, World};
-use crate::simulation::{ExpansionStop, Footprint, Location};
+use crate::simulation::{ExpansionFailure, Footprint, Location};
 
 const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 4096,
@@ -119,12 +119,7 @@ fn exercise(
                 if first.borrow().is_none() {
                     *first.borrow_mut() = Some(original);
                 }
-                Err(ExpansionStop {
-                    cause: crate::simulation::model::EXHAUSTED,
-                    limit: None,
-                    allocation_requested: None,
-                    kernel: None,
-                })
+                Err(ExpansionFailure::fault(crate::simulation::model::EXHAUSTED))
             }
         };
         system.diagnostic_operation_footprint(
@@ -230,12 +225,7 @@ fn selection_run(
             if first.borrow().is_none() {
                 *first.borrow_mut() = Some(original);
             }
-            Err(ExpansionStop {
-                cause: crate::simulation::model::EXHAUSTED,
-                limit: None,
-                allocation_requested: None,
-                kernel: None,
-            })
+            Err(ExpansionFailure::fault(crate::simulation::model::EXHAUSTED))
         }
     };
 
@@ -501,12 +491,14 @@ fn exercise_selection(
     )
     .expect("actual checked source emits and strict bytes admit");
     let admitted = read.admitted();
-    let (supply_bounds, supply_storage) = fsl_package::V2ReadLimits::fixture()
-        .execution_resources(&filament_exact::Cancel::new());
-    let rows = fsl_package::identity_rows(read.emission(), admitted, &supply_bounds, &supply_storage)
-        .expect("genuine emitted identity join");
-    let equality = fsl_package::equality_witness(read.emission(), admitted, &supply_bounds, &supply_storage)
-        .expect("genuine emitted equality join");
+    let (supply_bounds, supply_storage) =
+        fsl_package::V2ReadLimits::fixture().execution_resources(&filament_exact::Cancel::new());
+    let rows =
+        fsl_package::identity_rows(read.emission(), admitted, &supply_bounds, &supply_storage)
+            .expect("genuine emitted identity join");
+    let equality =
+        fsl_package::equality_witness(read.emission(), admitted, &supply_bounds, &supply_storage)
+            .expect("genuine emitted equality join");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
             fsl_package::BareSupply {

@@ -14,9 +14,9 @@ use fsl_package::AnalysisView;
 use fsl_replay::{
     check_simulation_certificate, replay_refinement_trace, CertificateRule, EvalFailure,
     IncompleteCause, ModelCheckLimit, ModelCheckLimits, OpenArgumentRows, PackageRefinement,
-    ReachedLimit, RefinementFailure, RefinementRead, RefinementReplayRequest,
-    RefinementTraceSettlement, RefinementWorld, SafetyOutcome, SafetyUndecided,
-    SimulationCertificateRequest, StepRejection, TemporalCertificateCheck, Undetermined,
+    RefinementFailure, RefinementRead, RefinementReplayRequest, RefinementTraceSettlement,
+    RefinementWorld, SafetyOutcome, SafetyUndecided, SimulationCertificateRequest, StepRejection,
+    TemporalCertificateCheck, Undetermined,
 };
 use fsl_replay_base::test_support::prelude::{
     fixture_integer_value, FixtureCheckedCopy, FixtureContext,
@@ -382,48 +382,30 @@ fn register_history_retains_the_first_limit_and_cancellation_on_both_routes() {
     cancelled.cancel(CancelCause::Requested);
     let cancelled = FixtureContext::new().with_cancel(cancelled);
     let stopped = |safety| {
-        let SafetyOutcome::Stopped {
-            cause,
-            limit,
-            stats,
-        } = safety
-        else {
+        let SafetyOutcome::Stopped { stop, stats } = safety else {
             panic!("the refinement stops: {safety:?}");
         };
-        (cause, limit, stats)
+        (stop, stats)
     };
     with_package_history(&world, |input, refinement| {
         for cancel in [&live, cancelled.bounds().cancel()] {
-            let (source_cause, source_limit, source_stats) =
-                stopped(run_over(&world, None, limits, cancel));
-            let (package_cause, package_limit, package_stats) =
+            let (source_stop, source_stats) = stopped(run_over(&world, None, limits, cancel));
+            let (package_stop, package_stats) =
                 stopped(run_over(&world, Some((input, refinement)), limits, cancel));
             if cancel.cause().is_some() {
-                assert!(matches!(
-                    source_cause,
-                    IncompleteCause::Cancelled {
-                        source: CancelCause::Requested
-                    }
-                ));
-                assert!(matches!(
-                    package_cause,
-                    IncompleteCause::Cancelled {
-                        source: CancelCause::Requested
-                    }
-                ));
-                assert_eq!(source_limit, None);
-            } else {
-                assert!(matches!(source_cause, IncompleteCause::ResourceExhausted));
-                assert!(matches!(package_cause, IncompleteCause::ResourceExhausted));
                 assert_eq!(
-                    source_limit,
-                    Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxTransitions,
-                        value: 1
-                    })
+                    source_stop.cause,
+                    fsl_foundation::stop_record::StopCause::Cancelled
                 );
+                assert_eq!(package_stop, source_stop);
+            } else {
+                assert_eq!(
+                    source_stop.setting,
+                    Some(ModelCheckLimit::MaxTransitions.setting())
+                );
+                assert_eq!(source_stop.bound, Some(1));
+                assert_eq!(package_stop, source_stop);
             }
-            assert_eq!(package_limit, source_limit);
             assert_eq!(package_stats, source_stats);
         }
     });
@@ -510,8 +492,7 @@ fn register_history_shared_expression_retains_each_operation_identity() {
                 &mut TestRoot::new().exec(),
             );
             let mapping = result.expect("the history step stays within its route bounds");
-            let Err(MappingFailure::Undefined { row, object, cause }) = mapping
-            else {
+            let Err(MappingFailure::Undefined { row, object, cause }) = mapping else {
                 panic!("the shared update is undefined for {operation}");
             };
             assert_eq!(

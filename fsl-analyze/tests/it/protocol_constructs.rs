@@ -17,7 +17,6 @@ use serde_json::{json, Value as Json};
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ReachedLimit,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
@@ -384,13 +383,11 @@ fn unknown_delivery_loop_stops_at_the_fr126_state_limit() {
         matches!(
             &outcome,
             ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxStates,
-                    value: 64,
-                }),
+                stop,
                 stats,
-            } if stats.product_states == 64
+            } if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(64)
+                && stats.product_states == 64
         ),
         "{outcome:?}"
     );

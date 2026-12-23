@@ -96,7 +96,7 @@ impl RunCause {
         let refusal = match &**original {
             ClauseOutcome::KernelRefused(refusal) => refusal,
             ClauseOutcome::KernelStopped(stop) => {
-                return Some(super::kernel_stop_details(stop));
+                return Some(super::stop_record_details(stop));
             }
             _ => return None,
         };
@@ -201,7 +201,7 @@ impl RunCause {
     pub fn code(&self) -> Code {
         match self {
             Self::NativeStop(stop) => {
-                fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+                fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
             }
             Self::ModelBasedPlan(error) => {
                 use filament_semantic_value::catalog::CatalogCoded;
@@ -384,9 +384,11 @@ impl RunCause {
     #[implements("FR-255-AC-68")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
-            Self::NativeStop(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop)
-                .0
-                .category(),
+            Self::NativeStop(stop) => {
+                fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop)
+                    .0
+                    .category()
+            }
             Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
                 original.catalog().0.category()
             }

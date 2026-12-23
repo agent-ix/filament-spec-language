@@ -50,7 +50,7 @@ use fsl_eval::simulation::model::{
     TimedSampleStop, TimedState, TimedStop, TimedSystem, TransitionId, UndefinedContract,
 };
 use fsl_eval::simulation::{
-    ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop,
+    ExpansionFailure, NotSimulated, Permutation, ProbabilisticSampler, SampleStop,
     SampledDisagreement, SampledPosition, SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup,
     TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
@@ -83,9 +83,9 @@ use super::claim::{
 };
 use super::numbers::Numbers;
 use super::{
-    check_sampled, require_statistical, setup_stop, violating, BehaviourSampler, Drawn,
-    RegenerationWalk, Sample, SampleHalt, SampledRequest, StatisticalClaim, TestSubject,
-    NegativeWeight, NotAFraction, UnitFraction, WalkStep, Weight,
+    check_sampled, require_statistical, setup_kernel_stop, setup_stop, violating, BehaviourSampler,
+    Drawn, NegativeWeight, NotAFraction, RegenerationWalk, Sample, SampleHalt, SampledRequest,
+    StatisticalClaim, TestSubject, UnitFraction, WalkStep, Weight,
 };
 use fsl_engine_kernel::engine_kernel::formula_monitor::{read_letter, PlanFault};
 use fsl_engine_kernel::model_check::false_extension::false_extension_rejects;
@@ -236,11 +236,22 @@ pub fn check_statistical_with_references(
                     return;
                 }
                 Err(stop) => {
-                    converted = Err(StatisticalOutputRefusal::Wire(
-                        fsl_replay_base::outcome::counterexample::CounterexampleWireError::Stopped(
-                            stop,
-                        ),
-                    ));
+                    let refusal = match filament_exact::StopRecord::from_kernel(
+                        stop,
+                        "counterexample_wire.storage_bytes",
+                    ) {
+                        Ok(record) => {
+                            fsl_replay_base::outcome::counterexample::CounterexampleWireError::Stopped(
+                                record,
+                            )
+                        }
+                        Err(failure) => {
+                            fsl_replay_base::outcome::counterexample::CounterexampleWireError::KernelFailure(
+                                failure,
+                            )
+                        }
+                    };
+                    converted = Err(StatisticalOutputRefusal::Wire(refusal));
                     return;
                 }
             }
@@ -400,19 +411,20 @@ fn check_statistical_inner<'b>(
         timed_sampling,
         cancel: bounds.cancel().clone(),
     };
-    let system = ModelSystem::new_probability(subject.simulation.clone(), ctx).map_err(
-        |failure| match failure {
-            fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
-                StatisticalRefusal::NativeConstruction(stop)
+    let system =
+        ModelSystem::new_probability(subject.simulation.clone(), ctx).map_err(|failure| {
+            match failure {
+                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
+                    stop,
+                ) => StatisticalRefusal::NativeConstruction(stop),
+                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
+                    StatisticalRefusal::Admission(Box::new(failure))
+                }
+                fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(stop) => {
+                    setup_stop(stop)
+                }
             }
-            fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
-                StatisticalRefusal::Admission(Box::new(failure))
-            }
-            fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(stop) => {
-                setup_stop(stop)
-            }
-        },
-    )?;
+        })?;
     let group = if symmetry.is_empty() {
         None
     } else {
@@ -573,7 +585,7 @@ fn check_statistical_inner<'b>(
             let wire = fsl_replay_base::statistical::wire::sampled_witness_wire(
                 witness, &spelling, &limits,
             )
-            .map_err(setup_stop)?;
+            .map_err(setup_kernel_stop)?;
             witness.wire = Some(wire);
         }
     }
@@ -839,11 +851,17 @@ fn orbit_representatives(
 
 /// The refusal for a state key that could not be written: a kernel stop is
 /// the stop of the setup, any other failure a broken invariant.
-fn key_refusal(error: fsl_eval::simulation::StateKeyError, invariant: &'static str) -> StatisticalRefusal {
+fn key_refusal(
+    error: fsl_eval::simulation::StateKeyError,
+    invariant: &'static str,
+) -> StatisticalRefusal {
     match error {
         fsl_eval::simulation::StateKeyError::Stopped(stop) => setup_stop(stop),
         fsl_eval::simulation::StateKeyError::Encoding(_) => {
             crate::statistical::internal_refusal(invariant)
+        }
+        fsl_eval::simulation::StateKeyError::NotAStop(stop) => {
+            StatisticalRefusal::NativeConstruction(ExpansionFailure::from_stop(stop.0))
         }
     }
 }
@@ -885,13 +903,16 @@ impl TruthCache {
             .1
             .len()
             .saturating_mul(2)
-            .saturating_add(readings.len().saturating_mul(std::mem::size_of::<PredicateReading>()))
+            .saturating_add(
+                readings
+                    .len()
+                    .saturating_mul(std::mem::size_of::<PredicateReading>()),
+            )
             .saturating_add(std::mem::size_of::<Vec<PredicateReading>>());
-        self.entries.insert_with(
-            key,
-            u64::try_from(bytes).unwrap_or(u64::MAX),
-            || readings.to_vec(),
-        );
+        self.entries
+            .insert_with(key, u64::try_from(bytes).unwrap_or(u64::MAX), || {
+                readings.to_vec()
+            });
     }
 }
 
@@ -1263,9 +1284,10 @@ fn reduce<'c>(
         .confidence()
         .ok_or(StatisticalRefusal::MissingConfidence)?;
     let confidence = StatisticalConfidence::new(
-        n.copy(confidence.alpha()).map_err(setup_stop)?,
-        n.copy(confidence.beta()).map_err(setup_stop)?,
-        n.copy(confidence.indifference()).map_err(setup_stop)?,
+        n.copy(confidence.alpha()).map_err(setup_kernel_stop)?,
+        n.copy(confidence.beta()).map_err(setup_kernel_stop)?,
+        n.copy(confidence.indifference())
+            .map_err(setup_kernel_stop)?,
     )
     .map_err(|_| {
         crate::statistical::internal_refusal("checked-confidence-is-in-the-unit-interval")
@@ -1318,7 +1340,7 @@ fn reduce<'c>(
             };
             (
                 ClaimForm::Probability,
-                bound_of(bound, n).map_err(setup_stop)?,
+                bound_of(bound, n).map_err(setup_kernel_stop)?,
                 reading,
             )
         }
@@ -1331,8 +1353,8 @@ fn reduce<'c>(
                 CheckedBound::AtLeast(c) => (QuantileComparison::AtLeast, c),
                 CheckedBound::AtMost(c) => (QuantileComparison::AtMost, c),
             };
-            let level = n.copy_boxed(q).map_err(setup_stop)?;
-            let limit = n.copy_boxed(c).map_err(setup_stop)?;
+            let level = n.copy_boxed(q).map_err(setup_kernel_stop)?;
+            let limit = n.copy_boxed(c).map_err(setup_kernel_stop)?;
             let (event, bound) = reduce_quantile(level.clone(), comparison, limit.clone());
             written_quantile = Some((level, comparison, limit));
             let measure = measure_of(measure)
@@ -1348,7 +1370,7 @@ fn reduce<'c>(
         }
         ProbForm::MeanOfFraction { bound, fraction } => (
             ClaimForm::MeanOfFraction,
-            bound_of(bound, n).map_err(setup_stop)?,
+            bound_of(bound, n).map_err(setup_kernel_stop)?,
             Reading::Fraction {
                 fraction,
                 event: None,
@@ -1360,7 +1382,7 @@ fn reduce<'c>(
             weight,
         } => (
             ClaimForm::LongRunFraction,
-            bound_of(bound, n).map_err(setup_stop)?,
+            bound_of(bound, n).map_err(setup_kernel_stop)?,
             Reading::LongRun {
                 predicate,
                 weight: weight.as_ref(),
@@ -1379,7 +1401,7 @@ fn reduce<'c>(
         Reading::Fraction { fraction, .. } => fraction.timed_window(),
         Reading::LongRun { .. } => None,
     };
-    let timed_horizon = n.copy_option(timed_horizon).map_err(setup_stop)?;
+    let timed_horizon = n.copy_option(timed_horizon).map_err(setup_kernel_stop)?;
     let built = match written_quantile {
         Some((level, comparison, threshold)) => {
             StatisticalClaim::quantile(level, comparison, threshold, confidence, n)
@@ -1387,7 +1409,7 @@ fn reduce<'c>(
         None => StatisticalClaim::new(form, bound, confidence, n),
     };
     let mut claim = built.map_err(|refusal| match refusal {
-        ClaimRefusal::Stopped(stop) => setup_stop(stop),
+        ClaimRefusal::Stopped(stop) => setup_kernel_stop(stop),
         _ => crate::statistical::internal_refusal("a-checked-claim-has-an-indifference-region"),
     })?;
     claim.timed = is_timed;
@@ -1540,12 +1562,10 @@ impl From<SampleHalt> for Ended {
 /// `runtime_invariant`/`established-invariant-broken`: a stop of a broken
 /// invariant, which settles `failed` (FR-192).
 fn broken() -> SampleHalt {
-    SampleHalt::Expansion(fsl_eval::simulation::ExpansionStop {
-        allocation_requested: None,
-        cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-        limit: None,
-        kernel: None,
-    })
+    SampleHalt::Expansion(ExpansionFailure::fault(CatalogCode::new(
+        "runtime_invariant",
+        "established-invariant-broken",
+    )))
 }
 
 impl From<Stop> for SampleHalt {
@@ -1555,17 +1575,22 @@ impl From<Stop> for SampleHalt {
     fn from(stop: Stop) -> Self {
         match stop {
             Stop::Cancelled { cause } => Self::Cancelled(cause),
-            other => Self::Expansion(ExpansionStop::from_stop(other)),
+            other => Self::Expansion(ExpansionFailure::from_stop(other)),
         }
     }
 }
 
-impl From<ExpansionStop> for SampleHalt {
+impl From<ExpansionFailure> for SampleHalt {
     /// An expansion stopped by a cancellation or deadline is the run's
     /// cancellation; any other expansion stop is that stop.
-    fn from(stop: ExpansionStop) -> Self {
-        match stop.kernel_stop() {
-            Some(Stop::Cancelled { cause }) => Self::Cancelled(*cause),
+    fn from(stop: ExpansionFailure) -> Self {
+        match &stop {
+            ExpansionFailure::Stopped(record) if record.cause == StopCause::Cancelled => {
+                Self::Cancelled(CancelCause::Requested)
+            }
+            ExpansionFailure::Stopped(record) if record.cause == StopCause::Deadline => {
+                Self::Cancelled(CancelCause::Deadline)
+            }
             _ => Self::Expansion(stop),
         }
     }
@@ -1588,12 +1613,7 @@ fn record_halt(record: &StopRecord) -> SampleHalt {
         | StopCause::StorageLimit
         | StopCause::SearchLimit
         | StopCause::LiveFrames
-        | StopCause::InputLimit => SampleHalt::Expansion(ExpansionStop {
-            allocation_requested: None,
-            cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-            limit: None,
-            kernel: None,
-        }),
+        | StopCause::InputLimit => SampleHalt::Expansion(ExpansionFailure::Stopped(record.clone())),
     }
 }
 
@@ -1604,12 +1624,9 @@ fn refusal_halt(refusal: fsl_eval::temporal::TemporalRefusal) -> SampleHalt {
     use fsl_eval::temporal::TemporalRefusal;
     match refusal {
         TemporalRefusal::Stopped(record) => record_halt(&record),
-        TemporalRefusal::NativeConstruction(_) => SampleHalt::Expansion(ExpansionStop {
-            allocation_requested: None,
-            cause: fsl_foundation::diagnostic::ALLOCATION_FAILED,
-            limit: None,
-            kernel: None,
-        }),
+        TemporalRefusal::NativeConstruction(_) => SampleHalt::Expansion(ExpansionFailure::fault(
+            fsl_foundation::diagnostic::ALLOCATION_FAILED,
+        )),
         _ => broken(),
     }
 }
@@ -1800,11 +1817,7 @@ enum Read {
 }
 
 /// `value` against `bound`: a censored measure exceeds every threshold.
-fn compares(
-    bound: &CheckedBound,
-    value: &MeasureValue,
-    n: &Numbers<'_>,
-) -> Result<bool, Stop> {
+fn compares(bound: &CheckedBound, value: &MeasureValue, n: &Numbers<'_>) -> Result<bool, Stop> {
     match (bound, value) {
         (CheckedBound::AtMost(c), MeasureValue::Value(value)) => n.le(value, c),
         (CheckedBound::AtLeast(c), MeasureValue::Value(value)) => n.ge(value, c),
@@ -2170,10 +2183,12 @@ impl<'c> Shared<'_, '_, 'c> {
             Some(bound) => Sample::Event(
                 compares(bound, &MeasureValue::Value(value), &n).map_err(SampleHalt::from)?,
             ),
-            None => Sample::Fraction(UnitFraction::new(value, &n).map_err(|failure| match failure {
-                NotAFraction::Outside => broken(),
-                NotAFraction::Stopped(stop) => SampleHalt::from(stop),
-            })?),
+            None => Sample::Fraction(UnitFraction::new(value, &n).map_err(
+                |failure| match failure {
+                    NotAFraction::Outside => broken(),
+                    NotAFraction::Stopped(stop) => SampleHalt::from(stop),
+                },
+            )?),
         }))
     }
 }
@@ -2403,15 +2418,25 @@ fn timed_halt(stop: TimedSampleStop) -> Ended {
 /// sample's stop, any other failure a broken invariant.
 fn state_key_halt(error: fsl_eval::simulation::StateKeyError) -> SampleHalt {
     match error {
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => SampleHalt::from(stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+            SampleHalt::Expansion(ExpansionFailure::Stopped(stop))
+        }
         fsl_eval::simulation::StateKeyError::Encoding(_) => broken(),
+        fsl_eval::simulation::StateKeyError::NotAStop(stop) => {
+            SampleHalt::Expansion(ExpansionFailure::from_stop(stop.0))
+        }
     }
 }
 
 /// [`state_key_halt`] for a timed state's key.
 fn model_key_halt(error: fsl_eval::simulation::model::ModelKeyError) -> SampleHalt {
     match error {
-        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => SampleHalt::from(stop),
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+            SampleHalt::Expansion(ExpansionFailure::Stopped(stop))
+        }
+        fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+            SampleHalt::Expansion(ExpansionFailure::from_stop(failure.0))
+        }
         _ => broken(),
     }
 }
@@ -2582,24 +2607,26 @@ impl ModelWalk<'_, '_, '_> {
         // (FR-420-AC-19); an unweighted position weighs 1.
         let rewards = match weighting {
             Some(Weighting::Reward(_)) => {
-                step_rewards(timed, &walk.state, &leaving.transition, ctx).map_err(
-                    |stop| match stop {
+                step_rewards(timed, &walk.state, &leaving.transition, ctx).map_err(|stop| {
+                    match stop {
                         TimedSampleStop::Step(stop) => Ended::from(*stop),
                         other => timed_halt(other),
-                    },
-                )?
+                    }
+                })?
             }
             _ => Vec::new(),
         };
         let n = Numbers::under(ctx.bounds(), builder);
-        walk.stamp = n.add(&walk.stamp, &leaving.delay).map_err(SampleHalt::from)?;
+        walk.stamp = n
+            .add(&walk.stamp, &leaving.delay)
+            .map_err(SampleHalt::from)?;
         let post = timed
             .state_key(&leaving.state, ctx)
             .map_err(model_key_halt)?;
-        let held_rewards = StorageBox::admitted(rewards, ctx.bounds(), builder)
-            .map_err(SampleHalt::from)?;
-        let held_random = StorageBox::admitted(Vec::new(), ctx.bounds(), builder)
-            .map_err(SampleHalt::from)?;
+        let held_rewards =
+            StorageBox::admitted(rewards, ctx.bounds(), builder).map_err(SampleHalt::from)?;
+        let held_random =
+            StorageBox::admitted(Vec::new(), ctx.bounds(), builder).map_err(SampleHalt::from)?;
         let step = SampledStep {
             transition: TransitionId::Operation(leaving.transition),
             delay: Some(leaving.delay.clone()),
@@ -2681,9 +2708,7 @@ impl ModelWalk<'_, '_, '_> {
             step: walk.taken,
         };
         let sampler = &mut *shared;
-        let stepped = sampler
-            .generator
-            .step(&walk.position, at, &mut sampler.ctx);
+        let stepped = sampler.generator.step(&walk.position, at, &mut sampler.ctx);
         let (position, step) = match stepped {
             Ok(stepped) => stepped,
             Err(SampleStop::UndefinedContract(contract)) => {
@@ -2835,12 +2860,9 @@ impl From<SampleHalt> for WitnessReadStop {
             | SampleHalt::NotStochasticIdleTail { .. }
             | SampleHalt::IdleTailUndecided(_)
             | SampleHalt::MaxSampleSteps { .. } => {
-                return Self::Sample(Box::new(SampleStop::Expansion(ExpansionStop {
-                    allocation_requested: None,
-                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                    limit: None,
-                    kernel: None,
-                })));
+                return Self::Sample(Box::new(SampleStop::Expansion(ExpansionFailure::fault(
+                    CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                ))));
             }
         };
         Self::Sample(Box::new(stop))
@@ -2989,8 +3011,7 @@ mod cache_tests {
     #[test]
     fn cached_predicate_read_observes_an_unpolled_cancellation() {
         let key = (0, vec![1]);
-        let mut truths =
-            TruthCache::new(fsl_foundation::cache::cache_owner(64 * 1024 * 1024));
+        let mut truths = TruthCache::new(fsl_foundation::cache::cache_owner(64 * 1024 * 1024));
         truths.put(key.clone(), &[PredicateReading::True]);
         let cache = Arc::new(Mutex::new(truths));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {

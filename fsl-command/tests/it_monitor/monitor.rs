@@ -9,8 +9,8 @@ use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_analyze::monitor::{
-    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal,
-    MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
+    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal, MonitorRequest, MonitorTrace,
+    MonitorVerdict, TRACE_FORMAT,
 };
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_replay::spine::{
@@ -198,7 +198,7 @@ impl World {
                 context,
             )
         })
-            .map(|staged| staged.into_value())
+        .map(|staged| staged.into_value())
     }
 
     fn finite(&mut self, names: &[&str], values: &[i64]) -> MonitorOutcome {
@@ -771,11 +771,11 @@ fn an_exhausted_integer_bit_bound_propagates_stop() {
     };
     let refusal = refused(world.run(&["P"], trace.as_bytes(), value_limits, &Cancel::new()));
     let failure = match refusal {
-        MonitorRefusal::Admission { position: 0, failure } => failure,
         MonitorRefusal::Admission {
+            position: 0,
             failure,
-            ..
-        } => match *failure {
+        } => failure,
+        MonitorRefusal::Admission { failure, .. } => match *failure {
             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
                 std::panic::panic_any(stop)
             }
@@ -794,7 +794,7 @@ fn an_exhausted_integer_bit_bound_propagates_stop() {
         )
     ));
 }
-/// FR-275: a cancelled request stops with its cause and no record.
+/// FR-275: a cancelled request stops with its canonical cancellation record.
 #[test]
 fn a_cancelled_request_stops_with_its_cause() {
     let mut world = world(&[("P", "", ALWAYS_SMALL)]);

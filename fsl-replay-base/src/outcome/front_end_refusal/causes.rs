@@ -2,8 +2,11 @@
 //! [`CompileRefusal::causes`], the all-causes accessor FR-341 reads, with the
 //! reached limit each limit cause names.
 
+use filament_exact::Needed;
 use filament_semantic_value::semantic_node::IdentityRefusal;
+use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::diagnostic::{LimitExceeded, StageFailure};
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use fsl_foundation::{Code, Setting, SyntaxLimit};
 use fsl_package_read::ImportViewRefusal;
 use fsl_semantics::check::{AssemblyCause, CheckCause, RefinementCause};
@@ -11,50 +14,87 @@ use ix_trace_rs::implements;
 
 use super::{CompileRefusal, ImportRefusal};
 
-/// The limit a `stage_limit_exceeded` or budget cause names and its configured
-/// value.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ReachedLimit {
-    /// The limit's FR-255 setting name, such as `s1.nodes`, or an accounting
-    /// setting, such as `accounting.steps`.
-    pub name: &'static str,
-    /// The limit's configured value.
-    pub bound: u64,
+fn stop_from_limit(limit: &LimitExceeded) -> StopRecord {
+    stop_from_setting_with_actual(limit.setting(), limit.configured_bound(), limit.actual())
 }
 
-impl ReachedLimit {
-    fn of(limit: &LimitExceeded) -> Self {
-        Self {
-            name: limit.setting().name(),
-            bound: limit.configured_bound(),
-        }
-    }
+fn stop_from_setting_with_actual(setting: Setting, bound: u64, actual: u128) -> StopRecord {
+    let unit = unit_for(setting.kind());
+    let amount = if actual <= u128::from(u64::MAX) {
+        Needed::Exact(actual as u64)
+    } else {
+        Needed::AtLeast(u64::MAX)
+    };
+    build_stop_record(
+        setting.name(),
+        setting.kind(),
+        bound,
+        Some(StopNeeded { amount, unit }),
+    )
+}
 
-    fn of_setting(setting: Setting, bound: u64) -> Self {
-        Self {
-            name: setting.name(),
-            bound,
-        }
+fn unit_for(kind: LimitKind) -> StopUnit {
+    match kind {
+        LimitKind::InputBytes | LimitKind::LogicalStorage => StopUnit::Bytes,
+        LimitKind::TokenCount
+        | LimitKind::NodeCount
+        | LimitKind::DiagnosticCount
+        | LimitKind::StepBudget => StopUnit::Count,
+        LimitKind::EdgeCount => StopUnit::Edges,
+        LimitKind::OccurrenceCount => StopUnit::Occurrences,
+        LimitKind::RationalBits => StopUnit::Bits,
+        LimitKind::LineCount => StopUnit::Count,
+        LimitKind::TickCount => StopUnit::Count,
+        LimitKind::ElapsedTime => StopUnit::Count,
+    }
+}
+
+fn build_stop_record(
+    name: &'static str,
+    kind: LimitKind,
+    bound: u64,
+    needed: Option<StopNeeded>,
+) -> StopRecord {
+    let (cause, _) = match kind {
+        LimitKind::InputBytes => (StopCause::InputLimit, StopUnit::Bytes),
+        LimitKind::LogicalStorage => (StopCause::StorageLimit, StopUnit::Bytes),
+        LimitKind::RationalBits => (StopCause::ValueLimit, StopUnit::Bits),
+        LimitKind::LineCount => (StopCause::InputLimit, StopUnit::Count),
+        LimitKind::ElapsedTime => (StopCause::Deadline, StopUnit::Count),
+        _ => (StopCause::SearchLimit, unit_for(kind)),
+    };
+    StopRecord {
+        cause,
+        setting: Some(name),
+        bound: Some(bound),
+        // Several refusal producers retain only the configured ceiling. Keep
+        // that absence explicit instead of guessing the refused value.
+        needed,
+        location: None,
+        call_stack: Vec::new(),
+        position: None,
+        steps: None,
     }
 }
 
 /// One cause of a refusal: its catalog code and cause, and the limit it
 /// names when it is a reached limit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RefusalCause {
     /// The catalog code.
     pub code: Code,
     /// The catalog cause under `code`, where the cause names one.
     pub cause: Option<&'static str>,
-    /// The limit this cause reached, where the cause carries one.
-    pub limit: Option<ReachedLimit>,
+    /// The common stop record, when this cause stopped at a bound or by
+    /// cancellation/deadline.
+    pub stop: Option<StopRecord>,
 }
 
 /// Internal operations on [`RefusalCause`] used by higher replay layers.
 #[doc(hidden)]
 pub trait RefusalCauseExt: Sized {
     fn new(code: Code, cause: Option<&'static str>) -> Self;
-    fn reaching(self, limit: Option<ReachedLimit>) -> Self;
+    fn stopped(self, stop: Option<StopRecord>) -> Self;
     /// The cause of a broken invariant.
     const INVARIANT: Self;
 }
@@ -64,17 +104,17 @@ impl RefusalCauseExt for RefusalCause {
         Self {
             code,
             cause,
-            limit: None,
+            stop: None,
         }
     }
-    fn reaching(mut self, limit: Option<ReachedLimit>) -> Self {
-        self.limit = limit;
+    fn stopped(mut self, stop: Option<StopRecord>) -> Self {
+        self.stop = stop;
         self
     }
     const INVARIANT: Self = Self {
         code: Code::RuntimeInvariant,
         cause: None,
-        limit: None,
+        stop: None,
     };
 }
 
@@ -101,20 +141,22 @@ impl CompileRefusal {
             Self::UnitList(refusal) => vec![RefusalCause::new(refusal.code(), refusal.cause())],
             Self::Source(diagnostic) => {
                 vec![
-                    RefusalCause::new(diagnostic.code, None).reaching(diagnostic.limit().map(
-                        |limit| match limit {
-                            SyntaxLimit::Tokens { bound } => {
-                                ReachedLimit::of_setting(Setting::S1Tokens, widen(bound))
-                            }
-                            SyntaxLimit::Nodes { bound } => {
-                                ReachedLimit::of_setting(Setting::S1Nodes, widen(bound))
-                            }
-                            SyntaxLimit::Steps { bound } => {
-                                ReachedLimit::of_setting(Setting::S1Steps, widen(bound))
-                            }
-                            SyntaxLimit::SourceBytes { bound } => {
-                                ReachedLimit::of_setting(Setting::S1InputBytes, widen(bound))
-                            }
+                    RefusalCause::new(diagnostic.code, None).stopped(diagnostic.limit().map(
+                        |limit| {
+                            let (setting, bound) = match limit {
+                                SyntaxLimit::Tokens { bound } => (Setting::S1Tokens, bound),
+                                SyntaxLimit::Nodes { bound } => (Setting::S1Nodes, bound),
+                                SyntaxLimit::Steps { bound } => (Setting::S1Steps, bound),
+                                SyntaxLimit::SourceBytes { bound } => {
+                                    (Setting::S1InputBytes, bound)
+                                }
+                            };
+                            build_stop_record(
+                                setting.name(),
+                                setting.kind(),
+                                u64::try_from(bound).unwrap_or(u64::MAX),
+                                None,
+                            )
                         },
                     )),
                 ]
@@ -130,11 +172,8 @@ impl CompileRefusal {
             }
             Self::Intake { refusal, .. } => {
                 vec![
-                    RefusalCause::new(refusal.cause.code(), refusal.cause.cause()).reaching(
-                        refusal.cause.denial().map(|denial| {
-                            ReachedLimit::of_setting(denial.setting(), denial.limit())
-                        }),
-                    ),
+                    RefusalCause::new(refusal.cause.code(), refusal.cause.cause())
+                        .stopped(refusal.cause.stop_record()),
                 ]
             }
             Self::OperationClause { .. } | Self::TypeInvariant { .. } => {
@@ -154,7 +193,7 @@ impl CompileRefusal {
                             error.cause.code(),
                             Some(error.cause.catalog_code().cause()),
                         )
-                        .reaching(assembly_limit(&error.cause))
+                        .stopped(assembly_limit(&error.cause))
                     })
                     .collect(),
             ),
@@ -163,7 +202,7 @@ impl CompileRefusal {
                     .iter()
                     .map(|refusal| {
                         RefusalCause::new(refusal.cause.code(), refusal.cause.cause())
-                            .reaching(check_limit(&refusal.cause))
+                            .stopped(check_limit(&refusal.cause))
                     })
                     .collect(),
             ),
@@ -172,11 +211,11 @@ impl CompileRefusal {
             }
             Self::Import { refusal, .. } => {
                 vec![
-                    RefusalCause::new(refusal.code(), refusal.cause()).reaching(match refusal {
-                        ImportRefusal::Limit(limit) => Some(ReachedLimit::of(limit)),
+                    RefusalCause::new(refusal.code(), refusal.cause()).stopped(match refusal {
+                        ImportRefusal::Limit(limit) => Some(stop_from_limit(limit)),
                         ImportRefusal::View { refusal, .. } => match refusal.as_ref() {
                             ImportViewRefusal::Read { refusal, .. } => match refusal.as_ref() {
-                                StageFailure::Limit(limit) => Some(ReachedLimit::of(limit)),
+                                StageFailure::Limit(limit) => Some(stop_from_limit(limit)),
                                 _ => None,
                             },
                             _ => None,
@@ -189,7 +228,7 @@ impl CompileRefusal {
             }
             Self::Dependency { refusal, .. } => refusal.causes(),
             Self::Link(_) | Self::Emit(..) => vec![RefusalCause::new(self.code(), self.cause())
-                .reaching(self.limit().map(ReachedLimit::of))],
+                .stopped(self.limit().map(stop_from_limit))],
             Self::CanonicalIdentity(_) => vec![RefusalCause::new(
                 Code::RuntimeInvariant,
                 Some("canonical-identity-encoding-failed"),
@@ -198,7 +237,7 @@ impl CompileRefusal {
                 Code::StageLimitExceeded,
                 Some(limit.kind().catalog_cause()),
             )
-            .reaching(Some(ReachedLimit::of(limit)))],
+            .stopped(Some(stop_from_limit(limit)))],
             Self::Omitted(_) => vec![RefusalCause::new(Code::UnsupportedProjection, None)],
             Self::Extension(refusal) => vec![RefusalCause::new(
                 refusal.code(),
@@ -208,15 +247,11 @@ impl CompileRefusal {
     }
 }
 
-fn widen(bound: usize) -> u64 {
-    u64::try_from(bound).unwrap_or(u64::MAX)
-}
-
 /// The limit an assembly cause reached, where it carries one.
-fn assembly_limit(cause: &AssemblyCause) -> Option<ReachedLimit> {
+fn assembly_limit(cause: &AssemblyCause) -> Option<StopRecord> {
     match cause {
         AssemblyCause::EmptyUnitList | AssemblyCause::Profile(_) => None,
-        AssemblyCause::TypeLimit(limit) | AssemblyCause::DecimalScaleLimit(limit) => Some(ReachedLimit::of(limit)),
+        AssemblyCause::TypeLimit(limit) | AssemblyCause::DecimalScaleLimit(limit) => Some(stop_from_limit(limit)),
         AssemblyCause::UnresolvedTypeName { .. }
         | AssemblyCause::UnresolvedUnitName { .. }
         | AssemblyCause::ImportedTypeName { .. }
@@ -266,7 +301,7 @@ fn assembly_limit(cause: &AssemblyCause) -> Option<ReachedLimit> {
 }
 
 /// The limit a check cause reached, where it carries one.
-fn check_limit(cause: &CheckCause) -> Option<ReachedLimit> {
+fn check_limit(cause: &CheckCause) -> Option<StopRecord> {
     let mut cause = cause;
     loop {
         let next: &CheckCause = match cause {
@@ -283,20 +318,22 @@ fn check_limit(cause: &CheckCause) -> Option<ReachedLimit> {
     }
 }
 
-fn check_limit_of(cause: &CheckCause) -> Option<ReachedLimit> {
+fn check_limit_of(cause: &CheckCause) -> Option<StopRecord> {
     match cause {
-        CheckCause::ResourceExhausted(exhausted) => Some(ReachedLimit::of_setting(
+        CheckCause::ResourceExhausted(exhausted) => Some(stop_from_limit(&LimitExceeded::new(
             exhausted.kind.setting(),
             exhausted.limit,
-        )),
-        CheckCause::Identity(IdentityRefusal::InputBytes { bound, .. }) => Some(
-            ReachedLimit::of_setting(Setting::IdentityInputBytes, *bound),
-        ),
-        CheckCause::ModelIncomplete(incomplete) => {
-            let denial = incomplete.denial();
-            Some(ReachedLimit::of_setting(denial.setting(), denial.limit()))
+            u128::from(exhausted.actual),
+        ))),
+        CheckCause::Identity(IdentityRefusal::InputBytes { bound, required }) => {
+            Some(stop_from_setting_with_actual(
+                Setting::IdentityInputBytes,
+                *bound,
+                u128::from(*required),
+            ))
         }
-        CheckCause::TypeAdmission { limit, .. } => limit.as_deref().map(ReachedLimit::of),
+        CheckCause::ModelIncomplete(incomplete) => Some(incomplete.clone()),
+        CheckCause::TypeAdmission { limit, .. } => limit.as_deref().map(stop_from_limit),
         CheckCause::EmptyPackage { .. } => None,
         CheckCause::DuplicateClockDeclaration(_) => None,
         CheckCause::DuplicateMapKey => None,
@@ -304,10 +341,7 @@ fn check_limit_of(cause: &CheckCause) -> Option<ReachedLimit> {
         CheckCause::AmbiguousClockDeclaration(_) => None,
         // `check_limit` unwraps these before it calls this.
         CheckCause::TypeInvariant(_) | CheckCause::Terminal(_) | CheckCause::Refinement(_) => None,
-        CheckCause::DispatchLink(link) => link
-            .denial
-            .as_ref()
-            .map(|denial| ReachedLimit::of_setting(denial.setting(), denial.limit())),
+        CheckCause::DispatchLink(link) => link.stop.clone(),
         CheckCause::Identity(
             IdentityRefusal::Allocation { .. } | IdentityRefusal::NonCanonical,
         )
@@ -423,7 +457,12 @@ mod deep_cause_tests {
                     }));
                 }
                 let reached = check_limit(&cause).expect("the leaf limit is reported");
-                assert_eq!((reached.name, reached.bound), (Setting::S3Nodes.name(), 10));
+                assert_eq!(reached.setting, Some(Setting::S3Nodes.name()));
+                assert_eq!(reached.bound, Some(10));
+                assert_eq!(
+                    reached.needed.map(|needed| needed.amount),
+                    Some(filament_exact::Needed::Exact(11))
+                );
             })
             .expect("the thread starts")
             .join()

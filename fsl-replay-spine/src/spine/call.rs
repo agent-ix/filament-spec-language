@@ -472,7 +472,7 @@ pub enum RunRefusal {
         /// The parameter's zero-based declared position.
         position: usize,
         /// The exact denied population-admission charge.
-        incomplete: fsl_semantics::model::population::AdmissionStepLimit,
+        incomplete: fsl_foundation::stop_record::StopRecord,
     },
     /// FR-296, FR-294: the chosen backend is not supplied, or did not
     /// prepare the entry. A required host resource denial is `environment_refused`.
@@ -593,7 +593,7 @@ impl RunRefusal {
                 Some(prepare_setting(limit.setting).kind().catalog_cause())
             }
             Self::KernelStop(stop) => {
-                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+                Some(fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
             }
             _ => self.cancel_cause().map(|cause| match cause {
                 CancelCause::Requested => "requested",
@@ -610,10 +610,11 @@ impl RunRefusal {
             Self::ReferenceCatalog(error) => super::run_value::catalog_error_code(error),
             Self::SourceEnum(error) => match error.as_ref() {
                 fsl_package_base::SourceEnumCatalogError::Native(error) => match error.code() {
-                    fsl_package_base::NativeRowErrorCode::Stopped => error.stop().map_or(
-                        Code::RuntimeInvariant,
-                        |stop| fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0,
-                    ),
+                    fsl_package_base::NativeRowErrorCode::Stopped => {
+                        error.stop().map_or(Code::RuntimeInvariant, |stop| {
+                            fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
+                        })
+                    }
                     fsl_package_base::NativeRowErrorCode::IncompleteEnum => Code::InvalidPackage,
                 },
                 fsl_package_base::SourceEnumCatalogError::Allocation => Code::StageLimitExceeded,
@@ -649,7 +650,9 @@ impl RunRefusal {
             Self::Fault(_) => Code::RuntimeInvariant,
             Self::Cancelled(_) => Code::Cancelled,
             Self::Stopped(_) => Code::ResourceExhausted,
-            Self::KernelStop(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0,
+            Self::KernelStop(stop) => {
+                fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
+            }
             Self::Supplied(stop) => fsl_eval::value::supplied_stop_code(stop),
             Self::UnsupportedHelper(_) => Code::UnsupportedConstruct,
             Self::Unsupported(entry) => match entry.cause {
@@ -664,7 +667,9 @@ impl RunRefusal {
             Self::ObjectEnvironment(record) => {
                 Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
             }
-            Self::PopulationIncomplete { incomplete, .. } => incomplete.denial().code(),
+            Self::PopulationIncomplete { incomplete, .. } => {
+                fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(incomplete).0
+            }
         }
     }
 
@@ -707,12 +712,10 @@ impl RunRefusal {
                         "qualified_declaration": scope.qualified_declaration(),
                     }))
                 }
-                fsl_package_base::SourceEnumCatalogError::Native(error) => {
-                    object(json!({
-                        "code": error.code().as_str(),
-                        "locus": error.locus().map(|locus| format!("{locus:?}")),
-                    }))
-                }
+                fsl_package_base::SourceEnumCatalogError::Native(error) => object(json!({
+                    "code": error.code().as_str(),
+                    "locus": error.locus().map(|locus| format!("{locus:?}")),
+                })),
                 fsl_package_base::SourceEnumCatalogError::Allocation
                 | fsl_package_base::SourceEnumCatalogError::InvalidJoinedInvariant { .. }
                 | fsl_package_base::SourceEnumCatalogError::ConflictingMember { .. }
@@ -738,12 +741,10 @@ impl RunRefusal {
                     // No caller bounds reach `details`: the fixed diagnostic
                     // spelling limits apply, with a fixed phrase past them.
                     let (bounds, storage) = crate::shared_wire::serde_context();
-                    details["node"] = json!(key
-                        .to_identity_text(bounds, storage)
-                        .map_or_else(
-                            |_| "<a value beyond the diagnostic spelling limits>".to_owned(),
-                            |text| text.as_str().to_owned(),
-                        ));
+                    details["node"] = json!(key.to_identity_text(bounds, storage).map_or_else(
+                        |_| "<a value beyond the diagnostic spelling limits>".to_owned(),
+                        |text| text.as_str().to_owned(),
+                    ));
                 }
                 object(details)
             }
@@ -770,8 +771,8 @@ impl RunRefusal {
                 position,
                 incomplete,
             } => {
-                let denial = incomplete.denial();
-                let mut fields = denial.catalog_fields();
+                let mut fields =
+                    fsl_replay_base::outcome::front_end_refusal::limit_record_fields(incomplete)?;
                 fields.insert("position", position.to_string());
                 object(json!(fields))
             }
@@ -1417,44 +1418,39 @@ fn run_compiled_with_emission(
     let admitted_world;
     let objects = match &call.snapshot {
         Some(snapshot) => {
-            admitted_world = match admit_call_snapshot(
-                package,
-                packages,
-                model_limits,
-                snapshot,
-                ctx.route(),
-            ) {
-                Ok(objects) => objects,
-                Err(refusal) => {
-                    if let (
-                        Some(navigation),
-                        Some(extents),
-                        RunRefusal::ObjectEnvironment(record),
-                    ) = (
-                        snapshot.relationship_navigation.as_ref(),
-                        snapshot.relationship_extents.as_ref(),
-                        refusal.as_ref(),
-                    ) {
-                        if record.catalog.cause() == "wrong-role-mapping" {
-                            if let Some(relationship) = record.fields.get("relationship") {
-                                if !navigation.contains(relationship) {
-                                    if let Some(member) =
-                                        super::relationships::snapshot_relationship_member(
-                                            Some(extents),
-                                            relationship,
-                                        )
-                                    {
-                                        return Err(Box::new(RunRefusal::RelationshipRequest {
-                                            member,
-                                        }));
+            admitted_world =
+                match admit_call_snapshot(package, packages, model_limits, snapshot, ctx.route()) {
+                    Ok(objects) => objects,
+                    Err(refusal) => {
+                        if let (
+                            Some(navigation),
+                            Some(extents),
+                            RunRefusal::ObjectEnvironment(record),
+                        ) = (
+                            snapshot.relationship_navigation.as_ref(),
+                            snapshot.relationship_extents.as_ref(),
+                            refusal.as_ref(),
+                        ) {
+                            if record.catalog.cause() == "wrong-role-mapping" {
+                                if let Some(relationship) = record.fields.get("relationship") {
+                                    if !navigation.contains(relationship) {
+                                        if let Some(member) =
+                                            super::relationships::snapshot_relationship_member(
+                                                Some(extents),
+                                                relationship,
+                                            )
+                                        {
+                                            return Err(Box::new(
+                                                RunRefusal::RelationshipRequest { member },
+                                            ));
+                                        }
                                     }
                                 }
                             }
                         }
+                        return Err(refusal);
                     }
-                    return Err(refusal);
-                }
-            };
+                };
             &admitted_world
         }
         None => objects,
@@ -1634,7 +1630,13 @@ pub fn evaluate_snapshot_call(
             let evaluation = {
                 let mut execution_ctx = ctx.borrow_mut();
                 package
-                    .call_supplied(&selected.name, bound, objects, &mut execution_ctx, &mut supplied)
+                    .call_supplied(
+                        &selected.name,
+                        bound,
+                        objects,
+                        &mut execution_ctx,
+                        &mut supplied,
+                    )
                     .map_err(|failure| convert_call_failure(failure, execution_ctx.route()))?
             };
             convert_outcome(
@@ -1710,7 +1712,11 @@ fn with_admitted_call<'b, T>(
         ) {
             Ok(universe) => Some(universe),
             Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-                universe_stop.set(Some(stop));
+                universe_stop.set(Some(stop_refusal(&route, stop)));
+                None
+            }
+            Err(fsl_semantics::model::observation::AdmissionFailure::Recorded(record)) => {
+                universe_stop.set(Some(Box::new(RunRefusal::Stopped(Box::new(record)))));
                 None
             }
             Err(_) => None,
@@ -1728,9 +1734,7 @@ fn with_admitted_call<'b, T>(
     } else {
         None
     };
-    bounds
-        .poll()
-        .map_err(|stop| stop_refusal(&route, stop))?;
+    bounds.poll().map_err(|stop| stop_refusal(&route, stop))?;
     let reference_catalog = catalog_result
         .transpose()
         .map_err(super::run_value::catalog_refusal)?;
@@ -1795,8 +1799,8 @@ fn with_admitted_call<'b, T>(
     .with_canonical_writer(&encode_value)
     .in_world(own_package, world.as_ref());
     let read = admit_wire_arguments(&forms, selected.parameters, call, &supplied_run, &route);
-    if let Some(stop) = universe_stop.take() {
-        return Err(stop_refusal(&route, stop));
+    if let Some(refusal) = universe_stop.take() {
+        return Err(refusal);
     }
     let mut read = read?;
     let arguments = bind_arguments(selected.parameters, std::mem::take(&mut read.arguments))?;
@@ -2229,7 +2233,7 @@ fn bind_snapshot_population_views<'a>(
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationDocument, PopulationMember,
+        admit_binding, AdmissionOutcome, AdmissionSteps, PopulationDocument, PopulationMember,
     };
 
     let Some(members) = objects.population_members(
@@ -2327,6 +2331,9 @@ fn admit_call_snapshot(
         }
         Err(AdmissionFailure::Fault(fault)) => Err(Box::new(RunRefusal::Fault(fault))),
         Err(AdmissionFailure::Stopped(stop)) => Err(stop_refusal(exec, stop)),
+        Err(AdmissionFailure::Recorded(record)) => {
+            Err(Box::new(RunRefusal::Stopped(Box::new(record))))
+        }
     }
 }
 
@@ -2377,8 +2384,9 @@ pub fn select<'a>(
             reason: UnsupportedResultReason::NoRunValueForm,
         }));
     }
-    let name = fsl_foundation::QualifiedName::unqualified(first, exec.bounds(), exec.storage().budget())
-        .map_err(|error| match error {
+    let name =
+        fsl_foundation::QualifiedName::unqualified(first, exec.bounds(), exec.storage().budget())
+            .map_err(|error| match error {
             fsl_foundation::QualifiedNameError::Stopped(stop) => stop_refusal(exec, stop),
             fsl_foundation::QualifiedNameError::Invalid(_) => missing(),
         })?;
@@ -3086,7 +3094,10 @@ pub fn convert_outcome_resolving(
     )
     .map_err(|stop| stop_refusal(exec, stop))?;
     let filament_eval::Evaluation {
-        outcome, location, ..
+        outcome,
+        location,
+        stop: at,
+        ..
     } = evaluation;
     match outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => {
@@ -3104,7 +3115,8 @@ pub fn convert_outcome_resolving(
             InternalFault::new("call", "boolean-or-integer-function-completes-that-kind"),
         ))),
         FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
-            convert_stop(stop, record, location, sources, exec)
+            let canonical = at.and_then(|at| at.canonical);
+            convert_stop(stop, canonical, record, location, sources, exec)
         }
         FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) => {
             let fallback = cause.catalog_code();
@@ -3137,8 +3149,11 @@ pub fn convert_outcome_resolving(
 /// FR-100's mapping of the kernel's stop: a refusal or an undefined result is
 /// its own outcome; a cancellation, deadline, value, storage or search bound is
 /// the incomplete outcome and never a verdict (R8: the observed cause is kept).
+/// `canonical` is the evaluator's record of the stop: it says where the stop
+/// arose, and the route's record says which setting and position it has.
 fn convert_stop(
     stop: Stop,
+    canonical: Option<fsl_foundation::stop_record::StopRecord>,
     record: Option<RefusalRecord>,
     location: Option<Location>,
     sources: &[Source],
@@ -3161,10 +3176,17 @@ fn convert_stop(
         }),
         stop @ Stop::Semantic(_) => Err(Box::new(RunRefusal::KernelStop(stop))),
         other => match exec.stop_record(other) {
-            Ok(record) => Ok(CallOutcome::Incomplete(CallIncomplete {
-                stop: *record,
-                location,
-            })),
+            Ok(mut incomplete) => {
+                if let Some(canonical) = canonical {
+                    incomplete.location = canonical.location;
+                    incomplete.call_stack = canonical.call_stack;
+                    incomplete.steps = canonical.steps;
+                }
+                Ok(CallOutcome::Incomplete(CallIncomplete {
+                    stop: *incomplete,
+                    location,
+                }))
+            }
             Err(fsl_foundation::stop_record::NotAStop(stop)) => {
                 Err(Box::new(RunRefusal::KernelStop(stop)))
             }

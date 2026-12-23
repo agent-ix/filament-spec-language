@@ -153,9 +153,6 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
                     Recheck::ReproducedWithEvaluatedWitness
                 }
             }
-            TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) => {
-                refused("resource_exhausted", limit.setting())
-            }
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => replay_stopped(stop),
             TerminalValue::Incomplete(_) => refused("resource_exhausted", "replay-incomplete"),
             _ => Recheck::Inconclusive,

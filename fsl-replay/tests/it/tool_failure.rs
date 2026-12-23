@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-775: FR-291, the typed terminal records of plugin-run failures.
 
-use filament_exact::CancelCause;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::BackendId;
 use fsl_replay::{
@@ -22,6 +21,21 @@ fn write(items: Vec<OutcomeItem>) -> (OutcomeDocument, Value) {
 
 fn backend() -> BackendId {
     BackendId::new("acme")
+}
+
+fn interrupted(cause: fsl_foundation::stop_record::StopCause) -> IncompleteCause {
+    IncompleteCause::Stopped {
+        stop: Box::new(fsl_foundation::stop_record::StopRecord {
+            cause,
+            setting: None,
+            bound: None,
+            needed: None,
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        }),
+    }
 }
 
 fn item(record: &mut TerminalRecord) -> OutcomeItem {
@@ -100,10 +114,8 @@ fn each_tool_failure_serializes_and_reads_back() {
 #[test]
 fn timed_out_and_cancelled_are_incomplete() {
     for cause in [
-        IncompleteCause::TimedOut,
-        IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
-        },
+        interrupted(fsl_foundation::stop_record::StopCause::Deadline),
+        interrupted(fsl_foundation::stop_record::StopCause::Cancelled),
     ] {
         let mut record = TerminalRecord::incomplete(RequestIndex::new(0), backend(), cause);
         let (document, written) = write(vec![item(&mut record)]);

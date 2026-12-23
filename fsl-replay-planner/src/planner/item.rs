@@ -116,8 +116,8 @@ pub(super) fn bind_search(
             Ok(bound)
         })
         .transpose()?;
-    if entry.limit_reached.as_ref().is_some_and(|limit| {
-        limit.limit == ModelCheckLimit::SpillMemoryBytes.as_str() && ceiling != Some(limit.value)
+    if entry.stop.as_ref().is_some_and(|stop| {
+        stop.setting == Some(ModelCheckLimit::SpillMemoryBytes.setting()) && ceiling != stop.bound
     }) {
         return Err(bad_result());
     }

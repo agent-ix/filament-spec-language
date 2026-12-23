@@ -343,7 +343,7 @@ pub(super) fn hyper_item<'a>(
                         Err(refusal) => match refusal.allocation_requested() {
                             Some(requested) => {
                                 EngineReport::Refused(super::items::native_construction(
-                                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                                    fsl_eval::simulation::ExpansionFailure::allocation(requested),
                                 ))
                             }
                             None => EngineReport::Refused(Refusal::Failed(BROKEN)),
@@ -659,17 +659,18 @@ fn single(
 pub(super) fn preflight_run_end(
     end: Option<fsl_replay::RunEnd>,
 ) -> Result<Option<IncompleteCause>, ()> {
-    match end {
-        None => Ok(None),
-        Some(fsl_replay::RunEnd::StoppedShared { cause, limit: None }) => {
-            match cause.as_ref().as_ref() {
-                IncompleteCause::Cancelled { source } => {
-                    Ok(Some(IncompleteCause::Cancelled { source: *source }))
-                }
-                _ => Err(()),
-            }
-        }
-        Some(_) => Err(()),
+    use fsl_foundation::stop_record::StopCause;
+    let stop = match end {
+        None => return Ok(None),
+        Some(fsl_replay::RunEnd::Stopped(stop)) => stop,
+        Some(fsl_replay::RunEnd::StoppedShared { stop }) => stop.as_ref().as_ref().clone(),
+        Some(_) => return Err(()),
+    };
+    match stop.cause {
+        StopCause::Cancelled | StopCause::Deadline => Ok(Some(IncompleteCause::Stopped {
+            stop: Box::new(stop),
+        })),
+        _ => Err(()),
     }
 }
 
@@ -686,7 +687,8 @@ fn item_binding(
     system: &ModelSystem<'_>,
     instance: &[(String, String)],
     exec: &EvalContext<'_>,
-) -> Result<Option<Option<fsl_replay::StateGraphInstance>>, filament_exact::Stop> {
+) -> Result<Option<Option<fsl_replay::StateGraphInstance>>, fsl_eval::simulation::ExpansionFailure>
+{
     use fsl_eval::simulation::model::NoClaimInstances;
     use fsl_eval::simulation::NotSimulated;
     let (Some(parameter), Some(declared), Some((_, key))) = (
@@ -705,7 +707,7 @@ fn item_binding(
         exec.builder(),
     ) {
         Ok(instances) => instances,
-        Err(NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop))) => return Err(stop),
+        Err(NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop))) => return Err(stop.into()),
         Err(_) => return Ok(None),
     };
     let Some(bound) = instances.as_slice().iter().find(|found| &found.key == key) else {
@@ -950,7 +952,7 @@ fn run_relation<'a>(
                 | ModelRelationOutcome::Refuted { stats, .. }
                 | ModelRelationOutcome::BoundReached { stats, .. }
                 | ModelRelationOutcome::Undecided { stats } => (*stats, None),
-                ModelRelationOutcome::Stopped { stats, limit, .. } => (*stats, *limit),
+                ModelRelationOutcome::Stopped { stats, stop, .. } => (*stats, Some(stop.clone())),
             };
             super::accounting::update(&mut accounting, |core| {
                 if let ModelRelationOutcome::FingerprintComplete {
@@ -984,8 +986,9 @@ fn run_relation<'a>(
                         .map_err(|_| AccountingError::UnsafeCount)?,
                 )?;
                 if stats.relation_tuples > 0
-                    || stopped.is_some_and(|stop| {
-                        stop.limit == fsl_replay::ModelCheckLimit::MaxRelationTuples
+                    || stopped.as_ref().is_some_and(|stop| {
+                        stop.setting
+                            == Some(fsl_replay::ModelCheckLimit::MaxRelationTuples.setting())
                     })
                 {
                     core.set_limit(
@@ -1028,18 +1031,8 @@ fn run_relation<'a>(
                     covers: BoundCovers::JointSteps,
                     stats: counts(stats),
                 },
-                ModelRelationOutcome::Stopped {
-                    limit,
-                    count,
-                    stats,
-                    stop: _,
-                } => HyperOutcome::Stopped {
-                    cause: match cancel.cause() {
-                        Some(source) if limit.is_none() => IncompleteCause::Cancelled { source },
-                        _ => IncompleteCause::ResourceExhausted,
-                    },
-                    limit,
-                    count,
+                ModelRelationOutcome::Stopped { stats, stop, .. } => HyperOutcome::Stopped {
+                    stop,
                     stats: counts(stats),
                 },
                 ModelRelationOutcome::Undecided { stats } => HyperOutcome::Undecided {

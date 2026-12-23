@@ -417,13 +417,11 @@ fn configured_with_starts<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
                 .into_instances()
                 .into_iter()
                 .map(|instance| {
-                    let reference = item
-                        .kernel(system.written_reference(
-                            object.clone(),
-                            &instance,
-                            item.bounds(),
-                            item.storage(),
-                        ))?
+                    let reference = system
+                        .written_reference(object.clone(), &instance, item.bounds(), item.storage())
+                        .map_err(|stop| {
+                            ProductRefusal::Stopped(super::ProductStop::Record(Box::new(stop)))
+                        })?
                         .map_err(ProductRefusal::Internal)?;
                     Ok((Some(instance), Some(reference)))
                 })
@@ -462,13 +460,11 @@ fn configured_with_starts<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
                 .into_instances()
                 .into_iter()
                 .map(|instance| {
-                    let reference = item
-                        .kernel(system.written_reference(
-                            object.clone(),
-                            &instance,
-                            item.bounds(),
-                            item.storage(),
-                        ))?
+                    let reference = system
+                        .written_reference(object.clone(), &instance, item.bounds(), item.storage())
+                        .map_err(|stop| {
+                            ProductRefusal::Stopped(super::ProductStop::Record(Box::new(stop)))
+                        })?
                         .map_err(ProductRefusal::Internal)?;
                     Ok(Some((instance, reference)))
                 })
@@ -2122,7 +2118,12 @@ fn scale_of(
 /// it from: a stop keeps its record, anything else is the subject's fault.
 fn plain_key_refusal(item: &ItemExec<'_>, error: ModelKeyError) -> ProductRefusal {
     match error {
-        ModelKeyError::Stopped(stop) => item.fail(stop).into(),
+        ModelKeyError::Stopped(stop) => {
+            ProductRefusal::Stopped(super::ProductStop::Record(Box::new(stop)))
+        }
+        ModelKeyError::KernelFailure(failure) => ProductRefusal::Stopped(
+            super::ProductStop::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0)),
+        ),
         _ => fault("a-model-key-operation-reads-the-admitted-subject"),
     }
 }
@@ -3382,8 +3383,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             IdentityLimits::default(),
             &mut self.item.ctx_mut(),
         );
-        let (timed, findings) = admitted
-            .map_err(|error| admission_error(admission.expansion_refusal(error)))?;
+        let (timed, findings) =
+            admitted.map_err(|error| admission_error(admission.expansion_refusal(error)))?;
         self.source_findings(&findings)?;
         let timed = timed.ok_or_else(|| self.source_premise_refusal())?;
         let mut equal = bare.len() == timed.len();
@@ -4516,8 +4517,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     IdentityLimits::default(),
                     &mut self.item.ctx_mut(),
                 );
-                let result =
-                    result.map_err(|error| admission_error(admission.refusal(error)))?;
+                let result = result.map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
                 result.map_err(|stop| self.source_timed_refusal(stop))?
             }
@@ -4559,8 +4559,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                     IdentityLimits::default(),
                     &mut self.item.ctx_mut(),
                 );
-                let result =
-                    result.map_err(|error| admission_error(admission.refusal(error)))?;
+                let result = result.map_err(|error| admission_error(admission.refusal(error)))?;
                 drop(admission);
                 result.map_err(|stop| self.source_timed_refusal(stop))
             }
@@ -9337,8 +9336,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                         break;
                     }
                 }
-                if let Some((_, edges, all_zero)) =
-                    matching.and_then(|index| groups.get_mut(index))
+                if let Some((_, edges, all_zero)) = matching.and_then(|index| groups.get_mut(index))
                 {
                     edges.push(edge);
                     *all_zero &= zero;

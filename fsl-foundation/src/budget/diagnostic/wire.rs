@@ -715,8 +715,7 @@ impl<Where> DiagnosticCause<Where> {
                     }
                     DiagnosticStop::FamilyRefused { code, .. }
                     | DiagnosticStop::ProjectedFamilyRefused { code, .. }
-                    | DiagnosticStop::ProjectedFamilyIncomplete { code, .. }
-                    | DiagnosticStop::Stopped(code) => *code,
+                    | DiagnosticStop::ProjectedFamilyIncomplete { code, .. } => *code,
                     DiagnosticStop::AdmissionRefused(record)
                     | DiagnosticStop::AdmissionStepLimit(record) => record.catalog,
                     DiagnosticStop::Allocation { .. } => crate::diagnostic::ALLOCATION_FAILED,
@@ -786,9 +785,11 @@ impl<Where> DiagnosticCause<Where> {
                 DiagnosticStop::Budget(BudgetStop::Cancelled(_))
                 | DiagnosticStop::NonBoolean
                 | DiagnosticStop::ContextUnavailable(_)
-                | DiagnosticStop::Stopped(_)
                 | DiagnosticStop::Allocation { .. }
                 | DiagnosticStop::SizeOverflow => true,
+                DiagnosticStop::Stopped(record) => {
+                    record.call_stack.is_empty() && record.position.is_none()
+                }
                 DiagnosticStop::Transition(_) | DiagnosticStop::TransitionIdentity(_) => true,
                 DiagnosticStop::Fault(fault) => fault.named().is_empty(),
                 DiagnosticStop::FamilyRefused { fields, .. } => {
@@ -943,7 +944,7 @@ fn validate_native(stop: &DiagnosticStop, has_point: bool) -> Result<(), Diagnos
                 && code.cause() == "missing-required-valuation"
                 && value_path.validate_semantic_incomplete().is_ok()
         }
-        DiagnosticStop::Stopped(code) => transition::generic_pair_valid(*code, None, false),
+        DiagnosticStop::Stopped(_) => true,
         DiagnosticStop::AdmissionRefused(record) | DiagnosticStop::AdmissionStepLimit(record) => {
             transition::generic_pair_valid(record.catalog, Some(&record.fields), false)
         }
@@ -1196,15 +1197,11 @@ impl<Where: Serialize> Serialize for NativeCauseRef<'_, Where> {
                 },
                 self.at,
             ),
-            DiagnosticStop::Stopped(code) => serialize_native_stopped(
-                serializer,
-                "stopped",
-                CatalogRef {
-                    code: *code,
-                    detail: DetailRef::Fields(None),
-                },
-                self.at,
-            ),
+            DiagnosticStop::Stopped(record) => StoppedRef {
+                record,
+                at: self.at,
+            }
+            .serialize(serializer),
             DiagnosticStop::NonBoolean => {
                 let mut fields = serializer.serialize_struct(
                     "DiagnosticNonBoolean",
@@ -1523,7 +1520,6 @@ fn native_payload_bytes<E>(
         | DiagnosticStop::Budget(BudgetStop::Cancelled(_))
         | DiagnosticStop::Budget(BudgetStop::NotHeld(_))
         | DiagnosticStop::Budget(BudgetStop::Kernel(_))
-        | DiagnosticStop::Stopped(_)
         | DiagnosticStop::NonBoolean
         | DiagnosticStop::KernelUndefined(_)
         | DiagnosticStop::ContextUnavailable(_)
@@ -1532,6 +1528,16 @@ fn native_payload_bytes<E>(
         | DiagnosticStop::TransitionIdentity(_)
         | DiagnosticStop::SizeOverflow
         | DiagnosticStop::NativeLimit(_) => 0,
+        DiagnosticStop::Stopped(record) => record
+            .call_stack
+            .iter()
+            .map(|frame| text_bytes(&frame.callee))
+            .fold(
+                record
+                    .position
+                    .map_or(0, |position| text_bytes(position.kind)),
+                u128::saturating_add,
+            ),
         DiagnosticStop::Refused(record) => text_fields_bytes(
             record
                 .fields()

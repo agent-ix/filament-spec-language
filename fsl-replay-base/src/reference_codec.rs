@@ -113,8 +113,8 @@ pub enum ReferenceCodecError {
     /// A complete native identity copy stopped under the caller's bounds.
     #[error("reference identity copy stopped at {pointer}: {cause:?}")]
     IdentityCopy {
-        /// The kernel stop, without display-text branching.
-        cause: Stop,
+        /// The typed owner failure, preserving stop, allocation and fault distinctions.
+        cause: ModelKeyError,
         /// The reference being constructed.
         pointer: String,
     },
@@ -613,7 +613,7 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
             match Integer::parse_canonical(text, admission.bounds, admission.storage) {
                 Ok(integer) => Ok(Some(integer)),
                 Err(Stop::Semantic(_)) => Ok(None),
-                Err(stop) => Err(ModelKeyError::Stopped(stop)),
+                Err(stop) => Err(ModelKeyError::from(stop)),
             }
         })
     }
@@ -621,7 +621,7 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
         let decimal = self.scope.with_admission(|admission| {
             value
                 .to_decimal_text(admission.bounds, admission.storage)
-                .map_err(ModelKeyError::Stopped)
+                .map_err(ModelKeyError::from)
         })?;
         self.scope.text(decimal.as_str())
     }
@@ -649,7 +649,7 @@ impl ReferenceScopeExt for ReferenceScope<'_, '_, '_, '_> {
                 admission.storage,
             ) {
                 filament_exact::Outcome::Completed(sum) => Ok(sum),
-                filament_exact::Outcome::Stopped(stop) => Err(ModelKeyError::Stopped(stop)),
+                filament_exact::Outcome::Stopped(stop) => Err(ModelKeyError::from(stop)),
             }
         })
     }
@@ -847,7 +847,7 @@ impl Scope<'_> {
     fn poll(&mut self) -> Result<(), ReferenceCodecError> {
         self.bounds
             .poll()
-            .map_err(|stop| self.stopped(ModelKeyError::Stopped(stop)))
+            .map_err(|stop| self.stopped(ModelKeyError::from(stop)))
     }
 
     fn work(&mut self, units: usize) -> Result<(), ReferenceCodecError> {
@@ -859,11 +859,7 @@ impl Scope<'_> {
         &mut self,
         action: impl FnOnce(&Admission<'_>) -> Result<T, ModelKeyError>,
     ) -> Result<T, ReferenceCodecError> {
-        let admission = Admission::new(
-            self.bounds,
-            self.storage,
-            &self.held,
-        );
+        let admission = Admission::new(self.bounds, self.storage, &self.held);
         let result = action(&admission);
         let result = admission.finish(result);
         result.map_err(|error| self.stopped(error))
@@ -1192,7 +1188,7 @@ impl<'c, 'm, 'r> ReferenceCodec<'c, 'm, 'r> {
             ReferenceRuntime::Call(_) => {
                 let (bounds, storage) = (scope.bounds, scope.storage);
                 let copy_stop = |path: &mut String, cause| ReferenceCodecError::IdentityCopy {
-                    cause,
+                    cause: ModelKeyError::from(cause),
                     pointer: std::mem::take(path),
                 };
                 // The kernel effective identity shares its owner chain.
@@ -2224,7 +2220,7 @@ impl<'a> Admission<'a> {
     }
 
     fn poll(&self) -> Result<(), ModelKeyError> {
-        self.bounds.poll().map_err(ModelKeyError::Stopped)
+        self.bounds.poll().map_err(ModelKeyError::from)
     }
 
     fn work(&self, _units: usize) -> Result<(), ModelKeyError> {
@@ -2359,11 +2355,7 @@ pub fn written_native_json_with_budget(
     resources: ReferenceResources<'_>,
 ) -> Result<Value, ModelKeyError> {
     let held = RefCell::new(None);
-    let admission = Admission::new(
-        resources.bounds,
-        resources.storage,
-        &held,
-    );
+    let admission = Admission::new(resources.bounds, resources.storage, &held);
     let result = admission.written_json_value(bytes);
     admission.finish(result)
 }
@@ -2378,11 +2370,7 @@ pub fn clone_recording_json_with_budget(
     resources: ReferenceResources<'_>,
 ) -> Result<Value, ModelKeyError> {
     let held = RefCell::new(None);
-    let admission = Admission::new(
-        resources.bounds,
-        resources.storage,
-        &held,
-    );
+    let admission = Admission::new(resources.bounds, resources.storage, &held);
     let result = admission.borrowed_json(value, usize::MAX);
     admission.finish(result)
 }
@@ -2398,11 +2386,7 @@ pub fn materialize_recording_document_with_budget(
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> Result<Value, RecordingJsonBuildError> {
     let held = RefCell::new(None);
-    let admission = Admission::new(
-        resources.bounds,
-        resources.storage,
-        &held,
-    );
+    let admission = Admission::new(resources.bounds, resources.storage, &held);
     let result = admission.recording_json_document(document, original, identity);
     if let Some(error) = admission.failure.into_inner() {
         return Err(RecordingJsonBuildError::Key(error));
@@ -2423,11 +2407,7 @@ pub fn materialize_recording_document_with_ordinary_items(
     ordinary_item: &dyn Fn(usize) -> bool,
 ) -> Result<(Value, Option<filament_exact::StorageLease>), RecordingJsonBuildError> {
     let held = RefCell::new(None);
-    let admission = Admission::new(
-        resources.bounds,
-        resources.storage,
-        &held,
-    );
+    let admission = Admission::new(resources.bounds, resources.storage, &held);
     let result = admission.recording_json_document_with_ordinary_items(
         document,
         original,

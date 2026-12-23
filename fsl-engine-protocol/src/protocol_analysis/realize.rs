@@ -325,7 +325,9 @@ fn charge(count: usize, limit: ModelCheckLimit, value: u64) -> Result<(), RunLim
 fn stopped<E: std::error::Error + 'static>(stop: Stop) -> RealizabilityRefusal<E> {
     match stop {
         Stop::Cancelled { cause } => RealizabilityRefusal::Cancelled(cause),
-        stop => RealizabilityRefusal::Stopped(fsl_eval::simulation::ExpansionStop::from_stop(stop)),
+        stop => {
+            RealizabilityRefusal::Stopped(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
+        }
     }
 }
 
@@ -373,7 +375,13 @@ where
             .enumerate()
             .rev()
             .map(|(initial, state)| {
-                Ok((state, None, initial, 0, self.operations.history(roles, ctx)?))
+                Ok((
+                    state,
+                    None,
+                    initial,
+                    0,
+                    self.operations.history(roles, ctx)?,
+                ))
             })
             .collect::<Result<_, OperationsRefusal<O>>>()?;
         // Depth first, children in the system's canonical successor order;
@@ -387,9 +395,7 @@ where
             if let Some((from, at)) = parent {
                 nodes[from].moves[at].child = id;
             }
-            let seen = self
-                .operations
-                .bind(&self.arena, &state, seen, ctx)?;
+            let seen = self.operations.bind(&self.arena, &state, seen, ctx)?;
             let max_live_instances = fsl_eval::simulation::protocol::live_instance_bound(None);
             let instance_bound_reached = self
                 .operations
@@ -444,16 +450,15 @@ where
                     return Ok(Err(limit));
                 }
                 for (at, (transition, next)) in expansion.successors.into_iter().enumerate().rev() {
-                    let step =
-                        self.operations
-                            .classify(&self.arena, &transition, ctx, storage)?;
+                    let step = self
+                        .operations
+                        .classify(&self.arena, &transition, ctx, storage)?;
                     stack.push((
                         next,
                         Some((id, at)),
                         initial,
                         depth + 1,
-                        self.operations
-                            .extended(&seen, step.as_ref(), ctx)?,
+                        self.operations.extended(&seen, step.as_ref(), ctx)?,
                     ));
                     node.moves.push(Move {
                         step,
@@ -989,12 +994,7 @@ fn search<O: RealizabilityOperations>(
     if unforced {
         return Ok(Settled::Inconclusive(InconclusiveCause::Unforced));
     }
-    game.gate(
-        key,
-        strategies,
-        admitted.open_range,
-        ctx,
-    )
+    game.gate(key, strategies, admitted.open_range, ctx)
 }
 
 /// Settle the strategy table of `witness` over the request's arena by the
@@ -1029,12 +1029,7 @@ pub fn replay_strategy<O: RealizabilityOperations>(
                 max_history: admitted.max_history,
                 budget,
             };
-            game.gate(
-                &key,
-                witness.strategies.clone(),
-                admitted.open_range,
-                ctx,
-            )?
+            game.gate(&key, witness.strategies.clone(), admitted.open_range, ctx)?
         }
     };
     Ok(result(&key, settled))
@@ -1284,9 +1279,7 @@ where
             {
                 return Ok(Err(WalkFailure::Limit(limit)));
             }
-            let seen = self
-                .operations
-                .bind(&self.arena, &state, seen, ctx)?;
+            let seen = self.operations.bind(&self.arena, &state, seen, ctx)?;
             let (expansion, terminal) = self
                 .operations
                 .system(&self.arena)
@@ -1338,8 +1331,7 @@ where
                 stack.push((
                     next,
                     depth + 1,
-                    self.operations
-                        .extended(&seen, step.as_ref(), ctx)?,
+                    self.operations.extended(&seen, step.as_ref(), ctx)?,
                 ));
             }
         }

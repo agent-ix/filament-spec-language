@@ -65,8 +65,8 @@ impl From<InternalFault> for ImplementationContractRefusal {
     }
 }
 
-impl From<ExpansionStop> for ImplementationContractRefusal {
-    fn from(error: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ImplementationContractRefusal {
+    fn from(error: ExpansionFailure) -> Self {
         ContractRefusal::Expansion(error).into()
     }
 }
@@ -100,14 +100,14 @@ impl ImplementationContractRefusal {
     fn stop(exec: &Exec<'_>, stop: Stop) -> Self {
         match exec.stop_record(stop) {
             Ok(record) => Self::Stopped(record),
-            Err(NotAStop(stop)) => ExpansionStop::from_stop(stop).into(),
+            Err(NotAStop(stop)) => ExpansionFailure::from_stop(stop).into(),
         }
     }
 
     fn restore(exec: &Exec<'_>, member: &str, error: ModelRestoreError) -> Self {
         match error {
             ModelRestoreError::Malformed(_) => Self::member(member),
-            ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => Self::stop(exec, stop),
+            ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => Self::Stopped(Box::new(stop)),
             other => Self::Restore(Box::new(other)),
         }
     }
@@ -117,6 +117,7 @@ impl ImplementationContractRefusal {
     fn admission(exec: &Exec<'_>, failure: AdmissionFailure) -> Self {
         match failure {
             AdmissionFailure::Stopped(stop) => Self::stop(exec, stop),
+            AdmissionFailure::Recorded(record) => Self::Stopped(Box::new(record)),
             AdmissionFailure::Fault(fault) => fault.into(),
             AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => {
                 fault("the-bound-operation-is-admitted").into()
@@ -145,7 +146,9 @@ pub fn read_implementation_contract(
     let (claim, package) = match request.subject.package {
         SubjectPackage::Source { package, .. } => (
             select_contract(package, &request.claim, ctx.route())
-                .map_err(|stop| ImplementationContractRefusal::stop(ctx.route(), stop))?
+                .map_err(|failure| {
+                    ImplementationContractRefusal::Contract(ContractRefusal::Expansion(failure))
+                })?
                 .map_err(entry::selection)?,
             Some(package),
         ),
@@ -154,7 +157,10 @@ pub fn read_implementation_contract(
                 match selected {
                     Selected::Refused(selection) => entry::selection(selection).into(),
                     Selected::Stopped(stop) => {
-                        ImplementationContractRefusal::stop(ctx.route(), stop)
+                        ImplementationContractRefusal::Stopped(Box::new(stop))
+                    }
+                    Selected::Failure(failure) => {
+                        ImplementationContractRefusal::Contract(ContractRefusal::Expansion(failure))
                     }
                 }
             })?,
@@ -191,7 +197,12 @@ pub fn read_implementation_contract(
     poll_route(ctx.route())?;
     let concrete = concrete.map_err(|failure| match failure {
         AdmissionFailure::Stopped(stop) => ImplementationContractRefusal::stop(ctx.route(), stop),
-        _ => ContractRefusal::Admission.into(),
+        AdmissionFailure::Recorded(record) => {
+            ImplementationContractRefusal::Stopped(Box::new(record))
+        }
+        AdmissionFailure::Refused(_)
+        | AdmissionFailure::Incomplete(_)
+        | AdmissionFailure::Fault(_) => ContractRefusal::Admission.into(),
     })?;
     let target = ContractTargetData {
         claim,
@@ -611,9 +622,13 @@ fn read_execution(
     };
     let name = QualifiedName::unqualified(&clause.name, ctx.bounds(), ctx.builder())
         .map_err(|_| fault("the-selected-clause-has-a-qualified-name"))?;
-    let evaluated = input
-        .evaluator
-        .evaluate_clause(&name, &observations, input.types, input.session_limits(), ctx);
+    let evaluated = input.evaluator.evaluate_clause(
+        &name,
+        &observations,
+        input.types,
+        input.session_limits(),
+        ctx,
+    );
     poll_route(ctx.route())?;
     let evaluated =
         evaluated.map_err(|error| ImplementationContractRefusal::Evaluation(Box::new(error)))?;
@@ -685,9 +700,9 @@ mod tests {
         let refusal = ImplementationContractRefusal::restore(
             &exec,
             "pre_state",
-            ModelRestoreError::Key(ModelKeyError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Deadline,
-            })),
+            ModelRestoreError::Key(ModelKeyError::Stopped(
+                fsl_foundation::stop_record::StopRecord::interruption(CancelCause::Deadline),
+            )),
         );
         match refusal {
             ImplementationContractRefusal::Stopped(record) => {

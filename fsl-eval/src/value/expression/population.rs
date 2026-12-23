@@ -44,7 +44,7 @@ pub(super) fn clause_refusal(
             outcome: FamilyOutcome::Evaluated(Outcome::Stopped(refused(refusal))),
             location: None,
             losses: Vec::new(),
-            stop: Some(Box::new(ctx.stop_record(None))),
+            stop: None,
             peak_live_occurrences: 0,
         },
         trail,

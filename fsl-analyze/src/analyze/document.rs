@@ -1789,7 +1789,7 @@ fn decoded_probabilistic_input<'a>(
 pub enum ResolvedItem {
     /// Request-wide selection failed before negotiation. This is returned
     /// alone, with the original expansion stop and its bound, never as a claim.
-    SelectionStopped(fsl_eval::simulation::ExpansionStop, Option<u64>),
+    SelectionStopped(fsl_eval::simulation::ExpansionFailure, Option<u64>),
     /// An item `analyze` runs once it is negotiated.
     Claim(Box<ResolvedClaim>),
     /// A claim settled before negotiation, retaining its request and required flag.
@@ -3127,6 +3127,11 @@ fn admit_reductions<'a>(
         Ok(system) => system,
         Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
             return Err(stopped(exec, stop));
+        }
+        Err(failure @ fsl_semantics::model::observation::AdmissionFailure::Recorded(_)) => {
+            return Err(AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(
+                failure,
+            )));
         }
         Err(_) => {
             form.pending_reductions = Some(selection);
@@ -5246,8 +5251,9 @@ pub enum AnalyzeDocumentError {
     /// stopped the run's own admission work: a stop, never a fault.
     #[error("the analyze run stopped: {stop:?} ({record:?})")]
     Stopped {
-        /// The typed kernel stop that produced the portable record.
-        stop: filament_exact::Stop,
+        /// The typed kernel stop that produced the portable record; `None`
+        /// when the stop reached analyze only as its record.
+        stop: Option<filament_exact::Stop>,
         /// The request owner's portable record for the stop.
         record: Box<fsl_foundation::stop_record::StopRecord>,
     },
@@ -5263,20 +5269,29 @@ pub enum AnalyzeDocumentError {
 /// it is not a bound stop.
 pub(super) fn stopped(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> AnalyzeDocumentError {
     match exec.route().stop_record(stop.clone()) {
-        Ok(record) => AnalyzeDocumentError::Stopped { stop, record },
+        Ok(record) => AnalyzeDocumentError::Stopped {
+            stop: Some(stop),
+            record,
+        },
         Err(fsl_foundation::stop_record::NotAStop(stop)) => AnalyzeDocumentError::Kernel(stop),
     }
 }
 
-/// Retain the typed interruption represented by an owner's portable poll.
+/// Retain a stop that reached analyze as its portable record; an
+/// interruption keeps its kernel stop.
 fn stopped_record(record: Box<fsl_foundation::stop_record::StopRecord>) -> AnalyzeDocumentError {
+    use fsl_foundation::stop_record::StopCause;
     let cause = match record.cause {
-        fsl_foundation::stop_record::StopCause::Deadline => filament_exact::CancelCause::Deadline,
-        fsl_foundation::stop_record::StopCause::Cancelled => filament_exact::CancelCause::Requested,
-        _ => unreachable!("owner polling only returns cancellation or deadline records"),
+        StopCause::Deadline => Some(filament_exact::CancelCause::Deadline),
+        StopCause::Cancelled => Some(filament_exact::CancelCause::Requested),
+        StopCause::ValueLimit
+        | StopCause::StorageLimit
+        | StopCause::SearchLimit
+        | StopCause::LiveFrames
+        | StopCause::InputLimit => None,
     };
     AnalyzeDocumentError::Stopped {
-        stop: filament_exact::Stop::Cancelled { cause },
+        stop: cause.map(|cause| filament_exact::Stop::Cancelled { cause }),
         record,
     }
 }
@@ -5288,7 +5303,7 @@ fn smt_encoding_failure(
     refusal: fsl_replay::SmtEncodingRefusal,
 ) -> AnalyzeDocumentError {
     match refusal {
-        fsl_replay::SmtEncodingRefusal::Stopped(stop) => stopped(exec, stop),
+        fsl_replay::SmtEncodingRefusal::Stopped(record) => stopped_record(Box::new(record)),
         _ => AnalyzeDocumentError::Fault,
     }
 }
@@ -8703,7 +8718,7 @@ mod front_end_stop_adapter_tests {
             AnalyzeDocumentError::Stopped { record, stop }
                 if record.cause == StopCause::Deadline
                     && stop
-                        == (filament_exact::Stop::Cancelled {
+                        == Some(filament_exact::Stop::Cancelled {
                             cause: filament_exact::CancelCause::Deadline,
                         })
         ));

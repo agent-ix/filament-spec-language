@@ -262,9 +262,8 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
         assert!(
             matches!(
                 test_safety(&settled).value.incomplete_cause(),
-                Some(IncompleteCause::Cancelled {
-                    source: filament_exact::CancelCause::Requested
-                })
+                Some(IncompleteCause::Stopped { stop })
+                    if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
             ),
             "{settled:?}"
         );
@@ -331,7 +330,12 @@ fn initial_hypothesis_replay_preserves_requested_cancellation() {
     with_request(&world, |request| {
         let selected = smt_request(request);
         let cancel = Cancel::new();
-        let settled = settle(&selected, &cancel, Some(candidate(&payload)), output_owner());
+        let settled = settle(
+            &selected,
+            &cancel,
+            Some(candidate(&payload)),
+            output_owner(),
+        );
         assert!(matches!(
             test_safety(&settled).value.native_value(),
             TerminalValue::Refuted

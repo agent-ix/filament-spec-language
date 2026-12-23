@@ -97,10 +97,13 @@ pub(super) fn replay(
                 )
                 .map_err(|error| match error {
                     fsl_eval::simulation::StateKeyError::Stopped(stop) => {
-                        ProbabilityWitnessError::from(meter.stop_error(stop))
+                        ProbabilityWitnessError::from(meter.stop_record_error(stop))
                     }
                     fsl_eval::simulation::StateKeyError::Encoding(_) => {
                         ExactProbabilityGraphError::ExpansionRefused.into()
+                    }
+                    fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+                        ProbabilityWitnessError::from(expansion(crate::state_key_failure(failure), meter))
                     }
                 })?;
             let monitor_key = monitor.key(control).map_err(monitor_error)?;

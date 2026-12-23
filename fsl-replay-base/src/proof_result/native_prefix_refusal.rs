@@ -119,21 +119,33 @@ impl NativeProtocolPrefixRefusal {
     /// The exact original cancellation cause, if the prefix was cancelled.
     #[must_use]
     pub fn cancellation(&self) -> Option<filament_exact::CancelCause> {
-        use filament_exact::CancelCause;
-        use fsl_foundation::stop_record::StopCause;
+        use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 
         match self {
             Self::Stopped {
                 stop: filament_exact::Stop::Cancelled { cause },
                 ..
             } => Some(*cause),
-            Self::RecordedStop(record) => match record.cause {
-                StopCause::Cancelled => Some(CancelCause::Requested),
-                StopCause::Deadline => Some(CancelCause::Deadline),
-                _ => None,
-            },
+            Self::RecordedStop(record) => cancellation_of(record),
+            Self::Key(ModelKeyError::Stopped(record))
+            | Self::Expansion(ModelKeyExpansionError::Key(ModelKeyError::Stopped(record))) => {
+                cancellation_of(record)
+            }
             _ => None,
         }
+    }
+}
+
+fn cancellation_of(
+    record: &fsl_foundation::stop_record::StopRecord,
+) -> Option<filament_exact::CancelCause> {
+    use filament_exact::CancelCause;
+    use fsl_foundation::stop_record::StopCause;
+
+    match record.cause {
+        StopCause::Cancelled => Some(CancelCause::Requested),
+        StopCause::Deadline => Some(CancelCause::Deadline),
+        _ => None,
     }
 }
 

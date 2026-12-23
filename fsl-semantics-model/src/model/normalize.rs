@@ -89,7 +89,7 @@ use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::model::accounting::{
-    ModelNormalizationLimits, NormalizationLimitKind, NormalizationStage, NormalizationStepLimit,
+    ModelNormalizationLimits, ModelStepLimit, NormalizationLimitKind, NormalizationStage,
     NormalizationSteps, NormalizationVisitFailure, StepVisit,
 };
 use crate::model::domain_package::{
@@ -114,7 +114,7 @@ pub use crate::model::refusal::{
 };
 
 /// A refusal FR-150 normalization returns for a real defect (never a
-/// resource limit; see [`NormalizationStepLimit`] for that).
+/// resource limit; see [`ModelStepLimit`] for that).
 ///
 /// filament:canonical
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -319,7 +319,7 @@ pub enum NormalizeOutcome {
     /// ([`Refusals`], L1 finding, PR #228 review).
     Refused(Refusals),
     /// A `ModelNormalizationLimitsV1` counter was exhausted; no effective view.
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     /// The caller's bounds or storage owner stopped normalization:
     /// cancellation, a value limit or the storage bound. Never a verdict.
     Stopped(Stop),
@@ -953,11 +953,14 @@ fn cycle_walk(
         if followed.insert((specific_key, ancestor_key.clone()))
             && u64::try_from(followed.len()).unwrap_or(u64::MAX) > max_steps
         {
-            return Err(Denial::Incomplete(NormalizationStepLimit {
-                limit_kind: NormalizationLimitKind::AncestorSteps,
-                limit: max_steps,
-                actual: u128::from(max_steps) + 1,
-            }));
+            return Err(Denial::Incomplete(
+                ModelStepLimit {
+                    limit_kind: NormalizationLimitKind::AncestorSteps,
+                    limit: max_steps,
+                    actual: u128::from(max_steps) + 1,
+                }
+                .stop_record(),
+            ));
         }
         let mut new_path = frame.path.clone();
         new_path.push(ancestor_key.clone());
@@ -3020,7 +3023,9 @@ impl<'t> Lineage<'t> {
         if descendant == ancestor {
             return Ok(false);
         }
-        Ok(self.proper_ancestors(descendant, visits)?.contains(&ancestor))
+        Ok(self
+            .proper_ancestors(descendant, visits)?
+            .contains(&ancestor))
     }
 
     fn proper_ancestors(
@@ -3263,11 +3268,14 @@ fn build(
                 visits.cycle_check()?;
                 edges_followed = edges_followed.saturating_add(1);
                 if edges_followed > limits.ancestor_steps {
-                    return Err(Denial::Incomplete(NormalizationStepLimit {
-                        limit_kind: NormalizationLimitKind::AncestorSteps,
-                        limit: limits.ancestor_steps,
-                        actual: u128::from(limits.ancestor_steps) + 1,
-                    }));
+                    return Err(Denial::Incomplete(
+                        ModelStepLimit {
+                            limit_kind: NormalizationLimitKind::AncestorSteps,
+                            limit: limits.ancestor_steps,
+                            actual: u128::from(limits.ancestor_steps) + 1,
+                        }
+                        .stop_record(),
+                    ));
                 }
                 visits.fact()?;
             }
@@ -3670,7 +3678,9 @@ impl<'t> Reaching<'t> {
         self.visited[at] = self.walk;
         self.stack.push(at);
         while let Some(next) = self.stack.pop() {
-            visits.visit(StepVisit::new(NormalizationStage::NormalizeRedefinitionCheck))?;
+            visits.visit(StepVisit::new(
+                NormalizationStage::NormalizeRedefinitionCheck,
+            ))?;
             self.owners.push(next);
             for &parent in &self.parents[next] {
                 if self.reached[parent] && self.visited[parent] != self.walk {
@@ -3682,11 +3692,15 @@ impl<'t> Reaching<'t> {
         self.owners.sort_unstable();
         for &owner in &self.owners {
             for &edge in &self.redefinitions[owner] {
-                visits.visit(StepVisit::new(NormalizationStage::NormalizeRedefinitionCheck))?;
+                visits.visit(StepVisit::new(
+                    NormalizationStage::NormalizeRedefinitionCheck,
+                ))?;
                 self.edges.push(edge);
             }
             for &subset in &self.subsettings[owner] {
-                visits.visit(StepVisit::new(NormalizationStage::NormalizeRedefinitionCheck))?;
+                visits.visit(StepVisit::new(
+                    NormalizationStage::NormalizeRedefinitionCheck,
+                ))?;
                 self.subsets.push(subset);
             }
         }
@@ -3731,12 +3745,7 @@ enum Phase4Rank {
 /// gathered. `model-complete.md:231`:
 /// a reachable target derives one redefine fact on the redefining feature and
 /// one on the redefined feature per inherited edge, contested or not.
-fn plan_redefinitions(
-    at: usize,
-    reaching: &Reaching<'_>,
-    store: &MemberStore,
-    facts: &mut u64,
-) {
+fn plan_redefinitions(at: usize, reaching: &Reaching<'_>, store: &MemberStore, facts: &mut u64) {
     *facts += length_amount(reaching.subsets.len());
     for group in reaching.groups() {
         let target = group[0].target;
@@ -4060,7 +4069,7 @@ fn resolve_redefinition_contest(
 /// stage admits (see the module docs). `From<NormalizationVisitFailure>` lets
 /// `visits.fact()?` and friends propagate a denial directly.
 enum Denial {
-    Incomplete(NormalizationStepLimit),
+    Incomplete(fsl_foundation::stop_record::StopRecord),
     Refused(Refusals),
     Stopped(Stop),
 }
@@ -4071,9 +4080,9 @@ impl From<Stop> for Denial {
     }
 }
 
-impl From<NormalizationStepLimit> for Denial {
-    fn from(incomplete: NormalizationStepLimit) -> Self {
-        Denial::Incomplete(incomplete)
+impl From<ModelStepLimit> for Denial {
+    fn from(incomplete: ModelStepLimit) -> Self {
+        Denial::Incomplete(incomplete.stop_record())
     }
 }
 

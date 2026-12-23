@@ -12,7 +12,7 @@ use fsl_eval::context::EvalContext;
 use fsl_foundation::exec::Exec;
 use fsl_foundation::setting::Setting;
 use fsl_foundation::stop_record::{RoutePosition, StopCause, StopRecord};
-use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 /// Admit one graph visit (a state, an edge or a permutation step) against
 /// `max_transitions`, observing cancellation first.
@@ -30,49 +30,9 @@ pub(crate) fn at(exec: &Exec<'_>, kind: &'static str, index: u64) {
     exec.set_position(RoutePosition { kind, index });
 }
 
-/// What a stop record means to an engine outcome.
-pub(crate) enum Reached {
-    /// A cancellation or the deadline: never a verdict.
-    Interrupted(CancelCause),
-    /// A named search bound and its configured value.
-    Limit(ModelCheckLimit, u64),
-    /// Any other bound: a value, storage, live-frame or input limit, kept as
-    /// its own record.
-    Stopped(Box<StopRecord>),
-}
-
-/// Read a stop record for an engine outcome.
-pub(crate) fn reached(record: Box<StopRecord>) -> Reached {
-    let bound = record.bound.unwrap_or(0);
-    match record.cause {
-        StopCause::Cancelled => Reached::Interrupted(CancelCause::Requested),
-        StopCause::Deadline => Reached::Interrupted(CancelCause::Deadline),
-        StopCause::SearchLimit => match record.setting {
-            Some(name) if name == Setting::ModelCheckMaxTransitions.name() => {
-                Reached::Limit(ModelCheckLimit::MaxTransitions, bound)
-            }
-            Some(name) if name == Setting::ModelCheckMaxStates.name() => {
-                Reached::Limit(ModelCheckLimit::MaxStates, bound)
-            }
-            _ => Reached::Stopped(record),
-        },
-        StopCause::ValueLimit
-        | StopCause::StorageLimit
-        | StopCause::LiveFrames
-        | StopCause::InputLimit => Reached::Stopped(record),
-    }
-}
-
-/// The incomplete cause and named limit a stop record settles.
-pub(crate) fn incomplete(record: Box<StopRecord>) -> (IncompleteCause, Option<ReachedLimit>) {
-    match reached(record) {
-        Reached::Interrupted(source) => (IncompleteCause::Cancelled { source }, None),
-        Reached::Limit(limit, value) => (
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit { limit, value }),
-        ),
-        Reached::Stopped(stop) => (IncompleteCause::Stopped { stop }, None),
-    }
+/// Preserve the one typed stop record at the engine outcome boundary.
+pub(crate) fn incomplete(record: Box<StopRecord>) -> Box<StopRecord> {
+    record
 }
 
 /// Poll the route's cancellation where no evaluator dispatch is taken: a

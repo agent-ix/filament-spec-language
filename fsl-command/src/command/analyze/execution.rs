@@ -355,33 +355,38 @@ impl<'a> AnalyzeInputs<'a> {
     pub(super) fn validate_reached_limit(
         &self,
         request: &serde_json::Value,
-        reached: &fsl_replay::planner::LimitFacts,
+        reached: &fsl_foundation::stop_record::StopRecord,
         provider: &fsl_route::BackendDescriptor,
         search: bool,
     ) -> Result<(), super::persisted::AnalyzeReadError> {
-        if reached.setting == Setting::ModelCheckSpillMemoryCeilingBytes.name() {
-            return validate_spill_ceiling(&self.limits, search, reached.value);
+        if reached.setting == Some(Setting::ModelCheckSpillMemoryCeilingBytes.name()) {
+            return validate_spill_ceiling(&self.limits, search, reached.bound.unwrap_or(0));
         }
+        // A request's `limits` member is keyed by the limit's short name, the
+        // last segment of its setting.
+        let limit = reached
+            .setting
+            .and_then(|setting| setting.rsplit('.').next());
         let expected = ["check", "temporal", "hybrid", "probabilistic"]
             .iter()
             .find_map(|family| {
                 request
                     .get(*family)?
                     .get("limits")?
-                    .get(&reached.limit)?
+                    .get(limit?)?
                     .as_u64()
             })
             .or_else(|| {
                 meaning_settings(&self.limits)
-                    .get(reached.setting.as_str())
+                    .get(reached.setting?)
                     .copied()
             })
             .or_else(|| {
-                (reached.limit == "max_cases")
+                (limit == Some("max_cases"))
                     .then(|| provider.max_cases().map(std::num::NonZeroU64::get))
                     .flatten()
             });
-        if expected.is_some_and(|expected| expected != reached.value) {
+        if expected.is_some_and(|expected| Some(expected) != reached.bound) {
             return Err(super::persisted::AnalyzeReadError::Context(
                 "/items/record/cause/value",
             ));

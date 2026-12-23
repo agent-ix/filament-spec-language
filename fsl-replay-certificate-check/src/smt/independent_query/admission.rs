@@ -68,8 +68,11 @@ pub(super) fn claim_refusal(failure: NoClaimInstances) -> SmtEncodingRefusal {
 /// during admission stays a stop.
 pub(super) fn admission_refusal(failure: AdmissionFailure) -> SmtEncodingRefusal {
     match failure {
-        AdmissionFailure::Stopped(stop) => SmtEncodingRefusal::Stopped(stop),
-        other => Refusal::SubjectAdmission(Box::new(other)).into(),
+        AdmissionFailure::Stopped(stop) => stop.into(),
+        AdmissionFailure::Recorded(record) => record.into(),
+        other @ (AdmissionFailure::Refused(_)
+        | AdmissionFailure::Incomplete(_)
+        | AdmissionFailure::Fault(_)) => Refusal::SubjectAdmission(Box::new(other)).into(),
     }
 }
 

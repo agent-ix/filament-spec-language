@@ -37,7 +37,7 @@ pub use filament_semantic_value::admission::{AdmissionRecord, PathStep};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::temporal::StateClauseKind;
 use filament_semantic_value::value_path::{InvocationDocumentRef, ObservationIdentity};
-use fsl_foundation::diagnostic::{BudgetDenial, Code, LimitExceeded, ALLOCATION_FAILED};
+use fsl_foundation::diagnostic::{Code, LimitExceeded, ALLOCATION_FAILED};
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 
@@ -483,6 +483,11 @@ pub enum AdmissionFailure {
     /// cancelled it: no verdict about the document.
     #[error("admission stopped: {0:?}")]
     Stopped(Stop),
+    /// A stop FSL holds only as its FR-286 record: a named search bound of
+    /// this admission, or a stop a model key or expansion already recorded.
+    /// There is no kernel stop.
+    #[error("admission stopped with a record: {0:?}")]
+    Recorded(fsl_foundation::stop_record::StopRecord),
 }
 
 impl From<Stop> for AdmissionFailure {
@@ -2530,15 +2535,13 @@ fn normalize_model_view(
                 package, limits, bounds, storage,
             )
             .map_err(|cause| match cause {
-                UnitIntakeCause::Limit(incomplete) => {
-                    caller_budget_refusal(&incomplete.denial())
-                }
+                UnitIntakeCause::Limit(incomplete) => caller_budget_refusal(&incomplete),
                 UnitIntakeCause::Invariant => fault("model-reconsistent-normalize"),
                 UnitIntakeCause::Stopped(stop) => AdmissionFailure::Stopped(stop),
                 UnitIntakeCause::Refused(refusals) => refusals
                     .iter()
                     .find_map(|refusal| {
-                        let denial = refusal.cause.denial()?;
+                        let denial = refusal.cause.stop_record()?;
                         Some(caller_budget_refusal(&denial))
                     })
                     .unwrap_or_else(|| fault("model-reconsistent-normalize")),
@@ -2565,11 +2568,11 @@ fn normalize_view(
     match normalize(package, limits, bounds, storage) {
         NormalizeOutcome::Completed(view) => Ok(view),
         NormalizeOutcome::Stopped(stop) => Err(AdmissionFailure::Stopped(stop)),
-        NormalizeOutcome::Incomplete(incomplete) => Err(caller_budget_refusal(&incomplete.denial())),
+        NormalizeOutcome::Incomplete(incomplete) => Err(caller_budget_refusal(&incomplete)),
         NormalizeOutcome::Refused(refusals) => Err(refusals
             .iter()
             .find_map(|refusal| {
-                let denial = refusal.cause.denial()?;
+                let denial = refusal.cause.stop_record()?;
                 Some(caller_budget_refusal(&denial))
             })
             .unwrap_or_else(|| fault("model-reconsistent-normalize"))),
@@ -2726,25 +2729,17 @@ fn input_bytes_record(bound: u64, actual: u128) -> AdmissionRecord {
     ))
 }
 
-/// A reached caller limit as an admission refusal, carrying its named bound
-/// record from [`BudgetDenial::catalog_fields`].
-fn caller_budget_refusal(denial: &BudgetDenial) -> AdmissionFailure {
-    refuse(caller_budget_record(denial))
-}
-
-/// [`caller_budget_refusal`]'s record.
-fn caller_budget_record(denial: &BudgetDenial) -> AdmissionRecord {
-    let mut record = admission_record(denial.code(), denial.catalog_code().cause());
-    record.fields.extend(denial.catalog_fields());
-    record
+/// Carry a reached caller limit as the common FR-286 stop record.
+fn caller_budget_refusal(stop: &fsl_foundation::stop_record::StopRecord) -> AdmissionFailure {
+    AdmissionFailure::Recorded(stop.clone())
 }
 
 /// Project the normalization owner's original denial into the shared
 /// admission record without assigning an argument or another budget.
 pub fn normalization_limit_record(
-    incomplete: &super::accounting::NormalizationStepLimit,
-) -> AdmissionRecord {
-    caller_budget_record(&incomplete.denial())
+    incomplete: &fsl_foundation::stop_record::StopRecord,
+) -> fsl_foundation::stop_record::StopRecord {
+    incomplete.clone()
 }
 
 /// `limit` as an admission refusal: `stage_limit_exceeded` with the limit's
@@ -5198,6 +5193,9 @@ pub enum FrameVerdict {
     /// (`population_delta_mismatch`/`delta-disagreement`), the
     /// conformance walk or frame traversal reached its named limit.
     Refused(AdmissionRecord),
+    /// The caller's named search bound was reached before the frame check
+    /// completed.
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
 /// FR-115: the evaluated frame witness, the counterexample a `Frame` run's
@@ -5312,7 +5310,9 @@ impl AdmittedInvocation<'_> {
             AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => {
                 fault("admitted-invocation-unreadable")
             }
-            other @ (AdmissionFailure::Fault(_) | AdmissionFailure::Stopped(_)) => other,
+            other @ (AdmissionFailure::Fault(_)
+            | AdmissionFailure::Stopped(_)
+            | AdmissionFailure::Recorded(_)) => other,
         };
         let context_view = view_of(self.views.as_slice(), self.context.clone())
             .ok_or_else(|| fault("unresolved-context-type"))?;

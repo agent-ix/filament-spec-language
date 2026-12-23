@@ -111,7 +111,7 @@ impl StateLocusExt for StateLocus {
         let decode_lease = ctx
             .builder()
             .reserve(u64::try_from(bytes).map_err(|_| E::from(ModelKeyError::SizeOverflow))?)
-            .map_err(|stop| E::from(ModelKeyError::Stopped(stop)))?;
+            .map_err(|stop| E::from(ModelKeyError::from(stop)))?;
         let mut decoded = Vec::new();
         decoded.try_reserve_exact(size).map_err(|_| {
             E::from(ModelKeyError::Encoding(

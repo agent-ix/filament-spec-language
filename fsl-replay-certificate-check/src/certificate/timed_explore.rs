@@ -87,10 +87,13 @@ fn zone_stop(exec: &EvalContext<'_>, error: ZoneError) -> ExploreStop {
 fn timed_stop(exec: &EvalContext<'_>, error: TimedStop) -> ExploreStop {
     match error {
         TimedStop::PredicateStopped(stop) => kernel(exec, stop, ExploreStop::Timed),
-        TimedStop::Expansion(expansion) => match expansion.into_kernel_stop() {
-            Ok(stop) => kernel(exec, stop, ExploreStop::Timed),
-            Err(_) => ExploreStop::Timed,
-        },
+        TimedStop::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(record)) => {
+            ExploreStop::Stopped(Box::new(record))
+        }
+        TimedStop::Expansion(
+            fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+            | fsl_eval::simulation::ExpansionFailure::Fault(_),
+        ) => ExploreStop::Timed,
         TimedStop::PredicateAllocation { requested, .. } => {
             ExploreStop::Physical(Stop::Physical(PhysicalStop::Allocation {
                 requested_bytes: requested,
@@ -102,7 +105,8 @@ fn timed_stop(exec: &EvalContext<'_>, error: TimedStop) -> ExploreStop {
 
 fn key_stop(exec: &EvalContext<'_>, error: StateKeyError) -> ExploreStop {
     match error {
-        StateKeyError::Stopped(stop) => kernel(exec, stop, ExploreStop::StateKey),
+        StateKeyError::Stopped(stop) => ExploreStop::Stopped(Box::new(stop)),
+        StateKeyError::NotAStop(failure) => ExploreStop::Physical(failure.0),
         StateKeyError::Encoding(_) => ExploreStop::StateKey,
     }
 }
@@ -113,7 +117,10 @@ fn model_key_stop(
 ) -> ExploreStop {
     match error {
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-            kernel(exec, stop, ExploreStop::StateKey)
+            ExploreStop::Stopped(Box::new(stop))
+        }
+        fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+            ExploreStop::Physical(failure.0)
         }
         _ => ExploreStop::StateKey,
     }

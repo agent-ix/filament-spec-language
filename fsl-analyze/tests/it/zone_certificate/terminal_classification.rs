@@ -172,7 +172,9 @@ fn with_routes(world: &World, inspect: impl Fn(ModelSimulationRequest<'_>)) {
     let package = fsl_package::link_prepared(graph, owner).expect("original source owner");
     let emission = fsl_package::original_source_operation(&package)
         .and_then(|mut operation| {
-            operation.emit(&fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()))
+            operation.emit(&fsl_package::EmitRequest::new(
+                fsl_package::EmitLimits::fixture(),
+            ))
         })
         .expect("the terminal fixture emits");
     let limits = fsl_package::V2ReadLimits::fixture();
@@ -186,13 +188,8 @@ fn with_routes(world: &World, inspect: impl Fn(ModelSimulationRequest<'_>)) {
     let storage = fsl_replay_base::test_support::fixture_storage();
     let identities = fsl_package::identity_rows(&emission, &admitted, &bounds, &storage)
         .expect("identity witnesses");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        &bounds,
-        &storage,
-    )
-    .expect("equality witnesses");
+    let equality = fsl_package::equality_witness(&emission, &admitted, &bounds, &storage)
+        .expect("equality witnesses");
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -502,10 +499,6 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
                     record.value(),
                     TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor)
                 ));
-                assert!(
-                    record.limit_reached().is_none(),
-                    "unknown has no resource-limit record"
-                );
                 let control = terminal_world(
                     "terminal Done using v on M when { true };\n",
                     &[0, 0],

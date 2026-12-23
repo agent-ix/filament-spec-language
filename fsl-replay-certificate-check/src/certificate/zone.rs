@@ -2251,13 +2251,12 @@ mod funded_bound_tests {
 
     fn stopped_by(error: &ModelKeyError, cause: StopCause) -> bool {
         match (error, cause) {
-            (ModelKeyError::Stopped(Stop::Physical(_)), StopCause::StorageLimit) => true,
-            (
-                ModelKeyError::Stopped(Stop::Cancelled {
-                    cause: CancelCause::Deadline,
-                }),
-                StopCause::Deadline,
-            ) => true,
+            (ModelKeyError::Stopped(stop), StopCause::StorageLimit) => {
+                stop.cause == StopCause::StorageLimit
+            }
+            (ModelKeyError::Stopped(stop), StopCause::Deadline) => {
+                stop.cause == StopCause::Deadline
+            }
             _ => false,
         }
     }
@@ -2417,7 +2416,7 @@ fn key_stop(
     _exec: &(impl Route + ?Sized),
     stop: filament_exact::Stop,
 ) -> fsl_eval::simulation::model::ModelKeyError {
-    fsl_eval::simulation::model::ModelKeyError::Stopped(stop)
+    fsl_eval::simulation::model::ModelKeyError::from(stop)
 }
 
 fn sum_integer(
@@ -2514,7 +2513,7 @@ fn reference_poll(
         Ok(()) => Ok(()),
         Err(stop) => {
             Err(resources
-                .resource_key_error(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)))
+                .resource_key_error(fsl_eval::simulation::model::ModelKeyError::from(stop)))
         }
     }
 }

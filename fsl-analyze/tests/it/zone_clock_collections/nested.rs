@@ -84,7 +84,7 @@ fn nested_initial_budget_stops_before_the_first_live_excess() {
         )
         .unwrap();
         assert!(
-            matches!(outcome, ZoneCheckOutcome::Stopped { cause: ZoneStop::LimitReached(limit), .. } if limit == expected),
+            matches!(&outcome, ZoneCheckOutcome::Stopped { cause: ZoneStop::LimitReached(limit), .. } if *limit == expected),
             "{outcome:?}"
         );
     }
@@ -389,11 +389,7 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
             split.lu_bounds.lower[1] = Some(fixture_integer_add(bound, &fixture_integer_value(1)));
             assert_verdict(&verdict(&split), &insufficient);
             assert!(matches!(
-                split.to_wire_with_source(
-                    json!({}),
-                    &timed,
-                    &crate::route::TestRoot::new().exec()
-                ),
+                split.to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec()),
                 Err(ZoneCertificateWireError::Unsupported("bounds"))
             ));
             continue;

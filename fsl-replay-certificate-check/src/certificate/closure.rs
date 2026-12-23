@@ -97,8 +97,8 @@ use fsl_eval::simulation::protocol::{
     ResolvedMemory, Sc, StepReads, SubjectMemory,
 };
 use fsl_eval::simulation::{
-    ConstraintError, ConstraintValue, Cut, Expansion, ExpansionStop, NotSimulated, SubjectSystem,
-    SubjectTransition, TransitionSystem, BOUND_POSITIONS,
+    ConstraintError, ConstraintValue, Cut, Expansion, ExpansionFailure, NotSimulated,
+    SubjectSystem, SubjectTransition, TransitionSystem, BOUND_POSITIONS,
 };
 use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
@@ -371,7 +371,7 @@ fn check_model(
     {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return finish(Err(Halt::Kernel(stop)), &*exec);
+            return finish(Err(record_halt(Box::new(stop))), &*exec);
         }
         Err(_) => return Err(fault("the-checked-clause-has-letters")),
     };
@@ -565,7 +565,7 @@ fn check_protocol(
             return Err(ClosureRefusal::Protocol(refusal));
         }
         Err(CapacityAdmissionRefusal::NotSimulated(NotSimulated::Stopped(stop))) => {
-            return finish(Err(Halt::Kernel(stop)), &*exec);
+            return finish(Err(record_halt(Box::new(stop))), &*exec);
         }
         Err(CapacityAdmissionRefusal::NotSimulated(refusal)) => {
             return Err(ClosureRefusal::from_not_simulated(refusal));
@@ -774,7 +774,7 @@ fn check_protocol_system<M: MemoryModel>(
     {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return finish(Err(Halt::Kernel(stop)), &*exec);
+            return finish(Err(record_halt(Box::new(stop))), &*exec);
         }
         Err(_) => return Err(fault("the-checked-clause-has-letters")),
     };
@@ -918,9 +918,10 @@ fn check_system<S: ClauseConstraints>(
     })();
     let (mut instances, capture_nodes) = match prepared {
         Ok(instances) => instances,
-        Err(
-            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
-        ) => {
+        Err(ItemRefusal::Stopped(stop)) => {
+            return finish(Err(record_halt(Box::new(stop))), &*exec);
+        }
+        Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop))) => {
             return finish(Err(Halt::Kernel(stop)), &*exec);
         }
         Err(ItemRefusal::Unbounded(refusal)) => {
@@ -937,8 +938,8 @@ fn check_system<S: ClauseConstraints>(
         .transpose()
     {
         Ok(initial) => initial,
-        Err(refusal @ ProtocolRefusal::InitialStop(_)) => {
-            // Initial construction has an ExpansionStop, which carries more
+        Err(refusal @ ProtocolRefusal::Stopped(_)) => {
+            // Initial construction has an ExpansionFailure, which carries more
             // than a kernel Stop. Keep it intact through the refusal/finish
             // boundary instead of reducing it to Halt::Kernel.
             return finish(Err(ClosureRefusal::Protocol(refusal).into()), &*exec);
@@ -1919,7 +1920,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
                 }
                 Ok(AtomReading::False) => false,
                 Ok(AtomReading::Undefined(_)) => return Ok(None),
-                Err(AtomStop::Stopped(stop)) => return Err(Halt::Kernel(stop)),
+                Err(AtomStop::Stopped(stop)) => return Err(record_halt(Box::new(stop))),
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(family_incomplete(*cause));
                 }
@@ -1946,7 +1947,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
             match self.exec.eval(|ctx| letters.captures(binding, state, ctx)) {
                 Ok(CaptureReading::Fixed) => {}
                 Ok(CaptureReading::Undefined { .. }) => return Ok(None),
-                Err(AtomStop::Stopped(stop)) => return Err(Halt::Kernel(stop)),
+                Err(AtomStop::Stopped(stop)) => return Err(record_halt(Box::new(stop))),
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(family_incomplete(*cause));
                 }
@@ -2273,7 +2274,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
             Ok(AtomReading::True) => Some(true),
             Ok(AtomReading::False) => Some(false),
             Ok(AtomReading::Undefined(_)) => None,
-            Err(AtomStop::Stopped(stop)) => return Err(Halt::Kernel(stop)),
+            Err(AtomStop::Stopped(stop)) => return Err(record_halt(Box::new(stop))),
             Err(AtomStop::FamilyIncomplete(cause)) => return Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => return Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => return Err(ClosureRefusal::Fault(internal).into()),
@@ -2697,7 +2698,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
             Ok(AtomReading::True) => Ok(Some(true)),
             Ok(AtomReading::False) => Ok(Some(false)),
             Ok(AtomReading::Undefined(_)) => Ok(None),
-            Err(AtomStop::Stopped(stop)) => Err(Halt::Kernel(stop)),
+            Err(AtomStop::Stopped(stop)) => Err(record_halt(Box::new(stop))),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
@@ -2733,7 +2734,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         match self.exec.eval(|ctx| letters.captures(instance, state, ctx)) {
             Ok(CaptureReading::Fixed) => Ok(true),
             Ok(CaptureReading::Undefined { .. }) => Ok(false),
-            Err(AtomStop::Stopped(stop)) => Err(Halt::Kernel(stop)),
+            Err(AtomStop::Stopped(stop)) => Err(record_halt(Box::new(stop))),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(*cause)),
             Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
@@ -2752,7 +2753,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
         }
     }
 
-    fn expansion_stop(&self, stop: ExpansionStop) -> Halt {
+    fn expansion_stop(&self, stop: ExpansionFailure) -> Halt {
         expansion_halt(&stop, self.budgets, Checker::Closure)
     }
 }
@@ -2774,9 +2775,10 @@ fn own_clause<'p>(
 ) -> Result<Option<OwnClause<'p>>, Result<TemporalCertificateCheck, ClosureRefusal>> {
     match own_item_clause(package, item, exec) {
         Ok(clause) => Ok(clause),
-        Err(
-            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
-        ) => Err(finish(Err(Halt::Kernel(stop)), exec)),
+        Err(ItemRefusal::Stopped(stop)) => Err(finish(Err(record_halt(Box::new(stop))), exec)),
+        Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop))) => {
+            Err(finish(Err(Halt::Kernel(stop)), exec))
+        }
         Err(refusal) => Err(Err(refusal.into())),
     }
 }
@@ -2784,7 +2786,8 @@ fn own_clause<'p>(
 pub(super) fn key_halt(error: fsl_eval::simulation::StateKeyError) -> Halt {
     match error {
         fsl_eval::simulation::StateKeyError::Encoding(refusal) => refusal.into(),
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => Halt::Kernel(stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => record_halt(Box::new(stop)),
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => Halt::Kernel(failure.0),
     }
 }
 

@@ -285,7 +285,7 @@ mod tests {
     fn no_pair_for_no_failure_no_value_stop_or_same_record_witness_mismatch() {
         let root = Root::new();
         let ctx = root.ctx();
-        use super::super::{ModelCheckLimit, ReachedLimit};
+        use super::super::{ModelCheckLimit, StopRecord};
         use RefinementTraceSettlement::{Inconclusive, Stopped};
         let recorded = RefinementFailure::NoAbstractMatch { position: 2 };
         let replay = |found| {
@@ -305,11 +305,9 @@ mod tests {
             replay(Found::Undetermined),
             Inconclusive(DisagreementCause::NoValue { .. })
         ));
-        let stop = ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-        };
-        assert!(matches!(replay(Found::Stopped(stop)), Stopped(actual) if actual == stop));
+        let stop =
+            fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates.stop_record(1, None);
+        assert!(matches!(replay(Found::Stopped(stop.clone())), Stopped(actual) if actual == stop));
         let result = settle_failure(
             &recorded,
             &CounterexampleKind::Deadlock,

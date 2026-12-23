@@ -469,9 +469,7 @@ fn an_infeasible_plan_exits_ten_and_a_malformed_request_refuses() {
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-6")]
 fn the_plan_search_stops_at_its_named_limits() {
     let unit = plan_unit("Int[0, 3]", "", "Reach.length >= 3");
-    for (member, setting) in [
-        ("max_states", "plan_search.max_states"),
-    ] {
+    for (member, setting) in [("max_states", "plan_search.max_states")] {
         let (exit, value) = plan(&unit, json!({"limits": {member: 1}}));
         let outcome = &value["synthesis"];
         assert_eq!(outcome["status"], "incomplete", "{value}");
@@ -538,7 +536,10 @@ fn a_bounded_plan_search_names_its_max_steps_limit() {
         json!({"limits": {"max_states": 1}}),
     );
     assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(value["synthesis"]["cause"]["limit"], "max_states", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"]["limit"], "max_states",
+        "{value}"
+    );
     assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
 }
 
@@ -926,10 +927,9 @@ fn the_six_reference_planning_examples_plan_as_specified() {
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
         std::fs::copy(&envelope, &request).unwrap();
-        let (exit, value) = match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
-            &request,
-            &mut crate::negotiation::Fr290,
-        )) {
+        let (exit, value) = match fsl_command::command::run(
+            &mut fsl_command::command::RunRequest::new(&request, &mut crate::negotiation::Fr290),
+        ) {
             Ok(result) => (
                 result.exit_code,
                 serde_json::from_str::<Value>(&result.value.to_string()).unwrap(),
@@ -1110,7 +1110,10 @@ fn a_rollout_request_uses_bounded_search_step_limits() {
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(actual, request);
-        assert_eq!(request["request"]["synthesis"]["limits"]["max_states"], bound);
+        assert_eq!(
+            request["request"]["synthesis"]["limits"]["max_states"],
+            bound
+        );
         let (exit, value) = run_plan_path(&path);
         let outcome = &value["synthesis"];
         eprintln!(
@@ -1143,7 +1146,9 @@ fn a_rollout_request_uses_bounded_search_step_limits() {
             _ => panic!("the rollout either stops on its allowance or completes: {value}"),
         }
         explored.push((
-            outcome["explored"]["states"].as_u64().expect("planner states"),
+            outcome["explored"]["states"]
+                .as_u64()
+                .expect("planner states"),
             outcome["status"] == "optimal",
         ));
     }
@@ -3548,22 +3553,27 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &mut crate::negotiation::Fr290,
         &cancel,
     );
-    assert!(matches!(
-        cancelled,
-        Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped {
-            stop: filament_exact::Stop::Cancelled {
-                cause: filament_exact::CancelCause::Requested,
-            },
-            record,
-        }) if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
-    ), "FR-620-AC-21 retains cancellation observed at boundary entry");
+    assert!(
+        matches!(
+            cancelled,
+            Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped {
+                stop: Some(filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested,
+                }),
+                record,
+            }) if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ),
+        "FR-620-AC-21 retains cancellation observed at boundary entry"
+    );
     let index = fsl_foundation::RequestIndex::new(0);
     let backend = fsl_foundation::BackendId::new("nonproof");
     let incomplete = fsl_replay::TerminalRecord::incomplete(
         index,
         backend.clone(),
-        fsl_replay::IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Requested,
+        fsl_replay::IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                filament_exact::CancelCause::Requested,
+            )),
         },
     );
     for (label, record) in [

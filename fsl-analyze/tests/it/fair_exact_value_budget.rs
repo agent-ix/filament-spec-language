@@ -104,9 +104,12 @@ fn fair_reachability_refutes_with_fair_evidence_under_a_small_fitting_budget() {
         .evidence();
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut exec)
-        .expect("checked W model");
-    let initial = &system.try_initial(&mut exec).expect("the initial states construct")[0];
+    let system =
+        fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut exec)
+            .expect("checked W model");
+    let initial = &system
+        .try_initial(&mut exec)
+        .expect("the initial states construct")[0];
     let actions = system
         .actions(initial, &mut exec)
         .expect("initial actions")
@@ -160,9 +163,12 @@ fn fair_reachability_refutes_past_the_rational_budget_with_fair_evidence() {
         .evidence();
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut exec)
-        .expect("checked R model");
-    let initial = &system.try_initial(&mut exec).expect("the initial states construct")[0];
+    let system =
+        fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut exec)
+            .expect("checked R model");
+    let initial = &system
+        .try_initial(&mut exec)
+        .expect("the initial states construct")[0];
     let actions = system
         .actions(initial, &mut exec)
         .expect("initial actions")
@@ -181,9 +187,11 @@ fn fair_reachability_refutes_past_the_rational_budget_with_fair_evidence() {
                     fsl_replay::ProbabilisticSchedulerChoice::Deterministic(action) => {
                         action == &go
                     }
-                    fsl_replay::ProbabilisticSchedulerChoice::Randomized(rows) => rows
-                        .iter()
-                        .any(|(action, weight)| action == &go && fixture_less(&ratio(0, 1), weight)),
+                    fsl_replay::ProbabilisticSchedulerChoice::Randomized(rows) => {
+                        rows.iter().any(|(action, weight)| {
+                            action == &go && fixture_less(&ratio(0, 1), weight)
+                        })
+                    }
                 }
         }),
         "FR-202 fair evidence: the replayed scheduler takes go at s: {witness:#?}"
@@ -286,11 +294,9 @@ fn a_partial_fair_product_settles_no_precision_budget() {
                     .expect("the fair claim settles")
                     .value()
                     .incomplete_cause(),
-                Some(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ExactProbMaxStates,
-                    value: 3,
-                    required: None
-                })
+                Some(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
+                        && stop.bound == Some(3)
             ),
             "{claim}: {record:#?}"
         );
@@ -316,11 +322,9 @@ fn a_fair_witness_past_the_rational_budget_stops_at_the_budget() {
                 .expect("the fair claim settles")
                 .value()
                 .incomplete_cause(),
-            Some(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxRationalBits,
-                value: 2,
-                required: None
-            })
+            Some(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxRationalBits.setting())
+                    && stop.bound == Some(2)
         ),
         "{record:#?}"
     );

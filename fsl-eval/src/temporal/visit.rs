@@ -37,7 +37,7 @@ pub(crate) fn poll(ctx: &EvalContext<'_>) -> Result<(), Box<StopRecord>> {
 
 /// The portable record of the interruption a dispatch reported.
 fn interruption(ctx: &EvalContext<'_>, stop: Stop) -> Box<StopRecord> {
-    let at = ctx.stop_record(None);
+    let at = ctx.stop_record(None, None);
     ctx.portable_stop(stop, Some(&at))
         .expect("a dispatch reports only a cancellation, which is a portable stop")
 }
@@ -50,7 +50,7 @@ fn interruption(ctx: &EvalContext<'_>, stop: Stop) -> Box<StopRecord> {
 /// The `stop` itself, unchanged, when it is a semantic refusal or a physical
 /// allocation or capacity failure, which have their own outcomes.
 pub(crate) fn portable(ctx: &EvalContext<'_>, stop: Stop) -> Result<Box<StopRecord>, Stop> {
-    let at = ctx.stop_record(None);
+    let at = ctx.stop_record(None, None);
     ctx.portable_stop(stop, Some(&at))
         .map_err(|rejected| rejected.0)
 }

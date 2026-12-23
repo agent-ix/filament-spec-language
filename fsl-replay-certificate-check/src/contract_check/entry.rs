@@ -6,7 +6,7 @@ use filament_exact::Stop;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::analysis_view::AnalysisView;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
@@ -27,7 +27,7 @@ fn fault(invariant: &'static str) -> ContractRefusal {
 
 /// A kernel stop of the route, carried whole.
 fn stopped(stop: Stop) -> ContractRefusal {
-    ContractRefusal::Expansion(ExpansionStop::from_stop(stop))
+    ContractRefusal::Expansion(ExpansionFailure::from_stop(stop))
 }
 
 pub(super) fn selection(error: ContractSelection) -> ContractRefusal {
@@ -43,7 +43,8 @@ pub(super) fn selection(error: ContractSelection) -> ContractRefusal {
 pub(super) fn selected(error: Selected) -> ContractRefusal {
     match error {
         Selected::Refused(selection) => self::selection(selection),
-        Selected::Stopped(stop) => stopped(stop),
+        Selected::Stopped(stop) => ContractRefusal::Expansion(ExpansionFailure::Stopped(stop)),
+        Selected::Failure(failure) => ContractRefusal::Expansion(failure),
     }
 }
 
@@ -97,8 +98,15 @@ fn contract_system<'a>(
         ctx,
     )
     .map_err(|failure| match failure {
-        AdmissionFailure::Stopped(stop) => stopped(stop),
-        _ => ContractRefusal::Admission,
+        AdmissionFailure::Stopped(stop) => {
+            ContractRefusal::Expansion(ExpansionFailure::from_stop(stop))
+        }
+        AdmissionFailure::Recorded(record) => {
+            ContractRefusal::Expansion(ExpansionFailure::Stopped(record))
+        }
+        AdmissionFailure::Refused(_)
+        | AdmissionFailure::Incomplete(_)
+        | AdmissionFailure::Fault(_) => ContractRefusal::Admission,
     })
 }
 
@@ -134,7 +142,7 @@ fn with_target<R>(
     match request.subject.package {
         SubjectPackage::Source { package, .. } => {
             let claim = select_contract(package, &request.claim, ctx.route())
-                .map_err(stopped)?
+                .map_err(ContractRefusal::Expansion)?
                 .map_err(selection)?;
             if let Some(reason) = contract_claim_refusal(&claim) {
                 return Err(ContractRefusal::Unsupported(claim.form, reason));
@@ -329,8 +337,15 @@ fn with_simulation<R>(
     )
     .map_err(|refusal| match refusal {
         crate::SubjectRefusal::Admission(failure) => match *failure {
-            AdmissionFailure::Stopped(stop) => stopped(stop),
-            _ => ContractRefusal::Admission,
+            AdmissionFailure::Stopped(stop) => {
+                ContractRefusal::Expansion(ExpansionFailure::from_stop(stop))
+            }
+            AdmissionFailure::Recorded(record) => {
+                ContractRefusal::Expansion(ExpansionFailure::Stopped(record))
+            }
+            AdmissionFailure::Refused(_)
+            | AdmissionFailure::Incomplete(_)
+            | AdmissionFailure::Fault(_) => ContractRefusal::Admission,
         },
         crate::SubjectRefusal::Stopped(stop) => ContractRefusal::Expansion(stop),
         _ => fault("the-subjects-of-a-refinement-open"),

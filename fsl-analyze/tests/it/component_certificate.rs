@@ -84,29 +84,11 @@ fn assert_check(actual: &TemporalCertificateCheck, expected: &TemporalCertificat
             assert_eq!(actual.automaton_state, expected.automaton_state);
         }
         (
-            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-                limit: actual_limit,
-                value: actual_value,
-                required: actual_required,
-            }),
-            TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-                limit: expected_limit,
-                value: expected_value,
-                required: expected_required,
-            }),
-        ) => {
-            assert_eq!(actual_limit, expected_limit);
-            assert_eq!(actual_value, expected_value);
-            assert_eq!(actual_required, expected_required);
-        }
-        (
             TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop: actual }),
             TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop: expected }),
-        ) => assert_eq!(actual, expected),
-        (
-            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: actual }),
-            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: expected }),
-        ) => assert_eq!(actual, expected),
+        ) => {
+            assert_eq!(actual, expected);
+        }
         (
             TemporalCertificateCheck::MemoryBoundReached {
                 bound: actual_bound,
@@ -845,10 +827,8 @@ fn unit_check(
 }
 
 fn limit(limit: ModelCheckLimit, value: u64) -> TemporalCertificateCheck {
-    TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-        limit,
-        value,
-        required: None,
+    TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+        stop: Box::new(limit.stop_record(value, None)),
     })
 }
 
@@ -945,8 +925,10 @@ fn component_check_respects_closure_search_bounds_and_cancellation() {
     let expired = FixtureContext::new().with_deadline();
     assert_check(
         &unit(&defaults, &expired),
-        &TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
-            source: CancelCause::Deadline,
+        &TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                CancelCause::Deadline,
+            )),
         }),
     );
     let cancel = Cancel::new();
@@ -954,8 +936,10 @@ fn component_check_respects_closure_search_bounds_and_cancellation() {
     let requested = FixtureContext::new().with_cancel(cancel);
     assert_check(
         &unit(&defaults, &requested),
-        &TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
+        &TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                CancelCause::Requested,
+            )),
         }),
     );
 }

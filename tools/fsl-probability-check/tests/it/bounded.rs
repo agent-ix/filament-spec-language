@@ -62,7 +62,7 @@ pub(crate) fn claim_named<'g>(
 enum FixtureClaimBindingError {
     Graph(fsl_replay::ExactProbabilityGraphError),
     Instances(fsl_eval::simulation::model::NoClaimInstances),
-    Execution(fsl_analyze::exact_probabilistic::Fail),
+    Execution(fsl_foundation::stop_record::StopRecord),
 }
 
 fn fixture_claim_binding(
@@ -94,7 +94,7 @@ fn fixture_claim_binding(
             execution.bounds(),
             execution.storage(),
         )
-        .map_err(|stop| FixtureClaimBindingError::Execution(execution.fail(stop)))?
+        .map_err(FixtureClaimBindingError::Execution)?
         .map_err(|_| {
             FixtureClaimBindingError::Graph(
                 fsl_replay::ExactProbabilityGraphError::ExpansionRefused,
@@ -175,15 +175,10 @@ fn compile_with_mode(
     )
 }
 
-fn expect_front_end<T>(
-    result: Result<T, spine::FrontEndFailure>,
-    context: &str,
-) -> T {
+fn expect_front_end<T>(result: Result<T, spine::FrontEndFailure>, context: &str) -> T {
     match result {
         Ok(value) => value,
-        Err(fsl_foundation::diagnostic::StageFailure::Stopped(stop)) => {
-            std::panic::panic_any(stop)
-        }
+        Err(fsl_foundation::diagnostic::StageFailure::Stopped(stop)) => std::panic::panic_any(stop),
         Err(fsl_foundation::diagnostic::StageFailure::Cancelled(cause)) => {
             std::panic::panic_any(cause)
         }
@@ -220,51 +215,58 @@ fn try_compile_with_mode(
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     with_route(&cancel, |ctx| {
-    let packages = match fsl_model_intake::package_input([domain], ctx.bounds(), ctx.builder()) {
-        Ok(packages) => packages,
-        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
-            panic!("the bounded fixture package is admitted: {refusal:?}")
-        }
-        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
-    };
-    let parsed = expect_front_end(
-        spine::parse_with_context(
-            &ParseRequest {
-                source: &identity,
-                path: "bounded.native",
-                bytes: source.as_bytes(),
-            },
-            limits.source,
-            &cancel,
-            &qsl3309_parser_context,
-        ),
-        "the bounded fixture parses",
-    )
-    .into_value();
-    let models = expect_front_end(
-        spine::select(&parsed, &packages, limits.model, ctx.bounds(), ctx.builder()),
-        "the bounded fixture models are admitted",
-    )
-    .into_value();
-    let checked = spine::check(
-        fsl_replay::spine::CheckSubject {
-            parsed: &parsed,
-            execution_points: Some(&spine::StateClauseExecutionPoints::default()),
-        },
-        fsl_replay::spine::UnitCheckOptions {
-            check_mode,
-            ..fsl_replay::spine::UnitCheckOptions::new(
-                "bounded-fixture".to_owned(),
-                &models,
-                &DependencyInput::default(),
-                limits,
+        let packages = match fsl_model_intake::package_input([domain], ctx.bounds(), ctx.builder())
+        {
+            Ok(packages) => packages,
+            Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+                panic!("the bounded fixture package is admitted: {refusal:?}")
+            }
+            Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+        };
+        let parsed = expect_front_end(
+            spine::parse_with_context(
+                &ParseRequest {
+                    source: &identity,
+                    path: "bounded.native",
+                    bytes: source.as_bytes(),
+                },
+                limits.source,
+                &cancel,
+                &qsl3309_parser_context,
+            ),
+            "the bounded fixture parses",
+        )
+        .into_value();
+        let models = expect_front_end(
+            spine::select(
+                &parsed,
+                &packages,
+                limits.model,
                 ctx.bounds(),
                 ctx.builder(),
-            )
-        },
-    )?
-    .into_value();
-    Ok((checked, packages))
+            ),
+            "the bounded fixture models are admitted",
+        )
+        .into_value();
+        let checked = spine::check(
+            fsl_replay::spine::CheckSubject {
+                parsed: &parsed,
+                execution_points: Some(&spine::StateClauseExecutionPoints::default()),
+            },
+            fsl_replay::spine::UnitCheckOptions {
+                check_mode,
+                ..fsl_replay::spine::UnitCheckOptions::new(
+                    "bounded-fixture".to_owned(),
+                    &models,
+                    &DependencyInput::default(),
+                    limits,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+            },
+        )?
+        .into_value();
+        Ok((checked, packages))
     })
 }
 
@@ -299,8 +301,7 @@ pub(super) fn request(
     snapshot: &[u8],
     exact: ExactProbLimits,
 ) -> (Option<Value>, AnalysisSettlement) {
-    try_request(source, snapshot, exact)
-        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+    try_request(source, snapshot, exact).unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 pub(super) fn try_request(
@@ -588,14 +589,12 @@ fn requests_for(
     );
     let counterexample = matches!(offering, Offering::Counterexample(_));
     let item = match offering {
-        Offering::Certificates(Some(offered)) => {
-            exact_probabilistic_item_tampered(
-                RequestIndex::new(0),
-                request,
-                offered,
-                fsl_replay::CallerLimits::default().value,
-            )
-        }
+        Offering::Certificates(Some(offered)) => exact_probabilistic_item_tampered(
+            RequestIndex::new(0),
+            request,
+            offered,
+            fsl_replay::CallerLimits::default().value,
+        ),
         Offering::Counterexample(Some(offered)) => {
             fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
                 RequestIndex::new(0),
@@ -604,13 +603,11 @@ fn requests_for(
                 fsl_replay::CallerLimits::default().value,
             )
         }
-        Offering::Certificates(None) | Offering::Counterexample(None) => {
-            exact_probabilistic_item(
-                RequestIndex::new(0),
-                request,
-                fsl_replay::CallerLimits::default().value,
-            )
-        }
+        Offering::Certificates(None) | Offering::Counterexample(None) => exact_probabilistic_item(
+            RequestIndex::new(0),
+            request,
+            fsl_replay::CallerLimits::default().value,
+        ),
     };
     let mut records = with_route(&cancel, |ctx| {
         analyze_items(
@@ -737,14 +734,19 @@ fn requests_for(
         }))
     };
     // The claim-side document comes first; a value-bounds proof's counterpart follows.
-    let requests = documents.into_iter().enumerate().map(wire).collect::<Result<Vec<_>, _>>()?;
+    let requests = documents
+        .into_iter()
+        .enumerate()
+        .map(wire)
+        .collect::<Result<Vec<_>, _>>()?;
     Ok((requests, record.settlement))
 }
 
 /// FR-1042-AC-23: the separate checker replays a finite-horizon fraction mean.
 #[trace("TC-3212", "FR-1042-AC-23")]
 #[test]
-fn fraction_mean_documents_are_accepted_by_the_separate_checker() -> Result<(), filament_exact::Stop> {
+fn fraction_mean_documents_are_accepted_by_the_separate_checker() -> Result<(), filament_exact::Stop>
+{
     let mut source = model_source()
         .replace("{ true: 1, false: 9 }", "{ true: 1, false: 1 }")
         .replace("{ true: 1, false: 4 }", "{ true: 1, false: 3 }")
@@ -804,7 +806,8 @@ fn fraction_mean_documents_are_accepted_by_the_separate_checker() -> Result<(), 
 /// checked independently at both ends, including a changed-value refusal.
 #[trace("TC-3212", "FR-1042-AC-24")]
 #[test]
-fn shifted_quantile_documents_are_accepted_by_the_separate_checker() -> Result<(), filament_exact::Stop> {
+fn shifted_quantile_documents_are_accepted_by_the_separate_checker(
+) -> Result<(), filament_exact::Stop> {
     let mut source = model_source()
         .replace("{ true: 1, false: 9 }", "{ true: 1, false: 1 }")
         .replace("{ true: 1, false: 4 }", "{ true: 3, false: 1 }");
@@ -983,10 +986,8 @@ pub(super) fn with_route<R>(
     cancel: &Cancel,
     body: impl FnOnce(&mut fsl_eval::context::EvalContext<'_>) -> R,
 ) -> R {
-    let bounds = filament_exact::Bounds::new(
-        fsl_replay::CallerLimits::default().value,
-        cancel.clone(),
-    );
+    let bounds =
+        filament_exact::Bounds::new(fsl_replay::CallerLimits::default().value, cancel.clone());
     let mut ctx = fsl_replay_spine::route::route_ctx(
         &bounds,
         filament_eval::StorageLimits {
@@ -1874,10 +1875,7 @@ fn bounded_wrong_source_and_precision_budget_rows_never_accept_while_a_decided_i
 
 /// Keep the offered evidence while naming the actual edited checked claim.
 /// The canonical writer preserves the profile and all numerical assertions.
-pub(super) fn replace_kernel_source_and_rebind(
-    request: &mut Value,
-    source: &str,
-) {
+pub(super) fn replace_kernel_source_and_rebind(request: &mut Value, source: &str) {
     try_replace_kernel_source_and_rebind(request, source)
         .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
@@ -1895,10 +1893,7 @@ pub(super) fn try_replace_kernel_source_and_rebind(
 
 /// Put `source` into the request and re-bind the certificate to the claim it
 /// now names: the one source swap that keeps the evidence valid.
-pub(super) fn replace_source(
-    request: &mut Value,
-    source: &str,
-) {
+pub(super) fn replace_source(request: &mut Value, source: &str) {
     try_replace_source(request, source).unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
@@ -1912,11 +1907,7 @@ pub(super) fn try_replace_source(
 /// [`replace_source`] over the request's current source with the one
 /// occurrence of `needle` replaced by `with`; panics unless `needle` occurs
 /// exactly once.
-pub(super) fn replace_source_once(
-    request: &mut Value,
-    needle: &str,
-    with: &str,
-) {
+pub(super) fn replace_source_once(request: &mut Value, needle: &str, with: &str) {
     try_replace_source_once(request, needle, with)
         .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
@@ -2116,14 +2107,9 @@ fn replace_source_and_rebind_with_mode(
                 .get(&old)
                 .expect("the old key is reached by the actual checked monitor");
             let model = fsl_foundation::canonical_json::encode(&encoded[4][1]).unwrap();
-            *key = fsl_replay::model_product_key(
-                Some(&binding),
-                &model,
-                Some(monitor),
-                io,
-                &cancel,
-            )
-            .unwrap();
+            *key =
+                fsl_replay::model_product_key(Some(&binding), &model, Some(monitor), io, &cancel)
+                    .unwrap();
         };
         for row in &mut document.values {
             rebind(&mut row.state);

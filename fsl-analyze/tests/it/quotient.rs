@@ -24,11 +24,11 @@ use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::{Permutation, SymmetryClass, SymmetryGroup, TransitionSystem};
 use fsl_replay::{
     AppliedReduction, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelStep, ModelTraceObservation, ModelTraceValue, ProofCertificate, ReachedLimit,
-    ReductionCause, ResultLabel, SettlementBasis, TemporalCounterexample, TerminalValue,
+    ModelStep, ModelTraceObservation, ModelTraceValue, ProofCertificate, ReductionCause,
+    ResultLabel, SettlementBasis, TemporalCounterexample, TerminalValue,
 };
-use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureCheckedCopy};
+use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
 
 use crate::flag_world::{Subject, World as Flags, KEYS as FLAGS};
@@ -449,7 +449,9 @@ fn an_each_refutation_concretises_to_a_loop_through_every_receiver() {
     ));
     // FR-161-AC-3: the concretised loop replays, its `each` identities
     // re-checked against the loop, and reproduces the violation.
-    assert!(reproduced(&world.replay_clause(0, counterexample.fixture_copy())));
+    assert!(reproduced(
+        &world.replay_clause(0, counterexample.fixture_copy())
+    ));
     violation(&run(&world, |v| Some(v != 2), Reductions::default()));
 }
 
@@ -526,10 +528,7 @@ fn strong_each_holds_where_weak_each_admits_a_loop_that_never_fires() {
         matches!(outcome, Ok(ModelCheckOutcome::HoldsReduced { .. })),
         "{outcome:?}"
     );
-    assert!(same_success(
-        &outcome,
-        &strong.run(flagged(toggle))
-    ));
+    assert!(same_success(&outcome, &strong.run(flagged(toggle))));
 }
 
 /// The unreduced run finds no fair accepting cycle in the whole product:
@@ -578,10 +577,7 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
     let weak = Flags::new(toggle, WEAK, EVENTUALLY_FIRED);
     let reduced = weak.run(flagged(toggle));
     violation(&reduced);
-    assert!(same_success(
-        &reduced,
-        &weak.run(flagged(toggle))
-    ));
+    assert!(same_success(&reduced, &weak.run(flagged(toggle))));
     violation(&weak.run(Reductions::default()));
 
     let strong = Flags::new(toggle, STRONG, EVENTUALLY_FIRED);
@@ -590,10 +586,7 @@ fn every_reduced_verdict_agrees_with_the_unreduced_run() {
         matches!(reduced, Ok(ModelCheckOutcome::HoldsReduced { .. })),
         "{reduced:?}"
     );
-    assert!(same_success(
-        &reduced,
-        &strong.run(flagged(toggle))
-    ));
+    assert!(same_success(&reduced, &strong.run(flagged(toggle))));
     let unreduced = strong.run(Reductions::default());
     assert!(no_fair_cycle(&unreduced), "{unreduced:?}");
 }
@@ -617,14 +610,8 @@ fn concretising_the_loop_counts_against_max_transitions() {
         None,
         limits,
     ) {
-        Ok(ModelCheckOutcome::Stopped {
-            limit:
-                Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxTransitions,
-                    ..
-                }),
-            ..
-        }) => {}
+        Ok(ModelCheckOutcome::Stopped { stop, .. })
+            if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting()) => {}
         other => panic!("expected max_transitions to stop the run: {other:?}"),
     }
 }
@@ -687,15 +674,16 @@ fn every_binding_concretises_within_the_one_max_transitions_budget() {
     };
     let max_transitions = explored + 2 * steps - 1;
     match run_with(max_transitions) {
-        Ok(ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit:
-                Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxTransitions,
-                    value,
-                }),
-            ..
-        }) => assert_eq!(value, u64::try_from(max_transitions).expect("small")),
+        Ok(ModelCheckOutcome::Stopped { stop, .. }) => {
+            assert_eq!(
+                stop.setting,
+                Some(ModelCheckLimit::MaxTransitions.setting())
+            );
+            assert_eq!(
+                stop.bound,
+                Some(u64::try_from(max_transitions).expect("small"))
+            );
+        }
         other => panic!("expected max_transitions to stop the run: {other:?}"),
     }
     match run_with(explored + 2 * steps) {
@@ -820,7 +808,9 @@ fn a_whole_loop_under_symmetry_concretises_in_one_pass() {
     let visited: Vec<(i64, i64, i64)> = states.iter().map(values).collect();
     assert_eq!(visited, [(0, 0, 0), (0, 1, 0), (0, 2, 0), (0, 0, 0)]);
     assert_eq!(moved(&states), ["b", "b", "b"]);
-    assert!(reproduced(&world.replay_clause(0, counterexample.fixture_copy())));
+    assert!(reproduced(
+        &world.replay_clause(0, counterexample.fixture_copy())
+    ));
 }
 
 /// FR-161-AC-2: over the `Token` subject (`a.tok` false, `b.tok` true,
@@ -918,10 +908,10 @@ fn concretisation_charges_exact_transition_budgets() {
     let one_short = with_budgets(&world, m - 1).expect("typed stop");
     assert!(
         matches!(&one_short, ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit { limit: ModelCheckLimit::MaxTransitions, value }),
+            stop,
             ..
-        } if *value == u64::try_from(m - 1).expect("small")),
+        } if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
+            && stop.bound == Some(u64::try_from(m - 1).expect("small"))),
         "expected the transition budget to stop at {}, got {one_short:?}",
         m - 1
     );
@@ -929,13 +919,9 @@ fn concretisation_charges_exact_transition_budgets() {
     assert!(matches!(
         two_short,
         ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxTransitions,
-                ..
-            }),
+            stop,
             ..
-        }
+        } if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
     ));
 }
 
@@ -974,12 +960,13 @@ fn a_symmetry_refutation_settles_as_the_unreduced_refutation_does() {
     ));
     assert_eq!(record.label(), ResultLabel::Refuted);
     assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
-    let counterexample = record
-        .counterexample()
-        .expect("a retained counterexample");
+    let counterexample = record.counterexample().expect("a retained counterexample");
 
     let plain = world.settle_clause(0, at_two(), unreduced, &mut output_owner);
-    assert!(matches!(plain.value().native_value(), TerminalValue::Refuted));
+    assert!(matches!(
+        plain.value().native_value(),
+        TerminalValue::Refuted
+    ));
     // The exploration counts are the quotient's own (asserted smaller
     // above); every other member names no reduction.
     assert_ne!(record.exploration(), plain.exploration());
@@ -992,7 +979,10 @@ fn a_symmetry_refutation_settles_as_the_unreduced_refutation_does() {
     assert_eq!(record.method(), plain.method());
     assert_eq!(record.depth(), plain.depth());
     assert_eq!(record.limits(), plain.limits());
-    assert_eq!(record.limit_reached(), plain.limit_reached());
+    assert_eq!(
+        format!("{:?}", record.value()),
+        format!("{:?}", plain.value())
+    );
     assert_eq!(record.counterexample(), plain.counterexample());
     assert_eq!(record.hints(), plain.hints());
     assert!(record.warnings().is_empty());
@@ -1224,5 +1214,7 @@ fn every_counterexample_is_concrete_and_replays_as_an_unreduced_one_does() {
     let outcome = run(&each, not_two, symmetric());
     let counterexample = violation(&outcome);
     carries_only_concrete_members(counterexample);
-    assert!(reproduced(&each.replay_clause(0, counterexample.fixture_copy())));
+    assert!(reproduced(
+        &each.replay_clause(0, counterexample.fixture_copy())
+    ));
 }

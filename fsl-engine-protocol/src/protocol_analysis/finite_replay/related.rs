@@ -40,7 +40,9 @@ pub(super) fn stale_step<S, M: MemoryModel>(
                 // A caller stop requested before the diagnosis begins is
                 // returned before any candidate is enumerated.
                 if let Some(cause) = caller.cause() {
-                    return Err(ReplayFault::Cancelled(cause));
+                    return Err(ReplayFault::kernel(filament_exact::Stop::Cancelled {
+                        cause,
+                    }));
                 }
                 #[cfg(feature = "test-support")]
                 super::visit(super::Event::Enumerating);
@@ -62,11 +64,11 @@ pub(super) fn stale_step<S, M: MemoryModel>(
                     Some(cause) => {
                         #[cfg(feature = "test-support")]
                         super::visit(super::Event::CandidateCancelled);
-                        ReplayFault::Cancelled(cause)
+                        ReplayFault::kernel(filament_exact::Stop::Cancelled { cause })
                     }
                     None => ReplayFault::expansion(stop, formula),
                 },
-                ReplayFault::kernel,
+                |record| ReplayFault::Incomplete(Box::new(record)),
             ),
             ctx,
         );
@@ -74,11 +76,24 @@ pub(super) fn stale_step<S, M: MemoryModel>(
         // an expansion stop. Neither that denial nor a failed observer charge
         // may be displaced by cancellation at the next poll.
         if let Some(stop) = system.model().finite_replay_stop() {
-            return Err(ReplayFault::kernel(stop.clone()));
+            return Err(ReplayFault::Incomplete(Box::new(stop.clone())));
         }
         #[cfg(feature = "test-support")]
-        if matches!(&failure, Err(ReplayFault::Kernel(_))) {
-            super::visit(super::Event::DiagnosticDenied);
+        // Only a denial counts: the caller's own stop is not one.
+        {
+            use fsl_eval::simulation::ExpansionFailure;
+            use fsl_foundation::stop_record::is_interruption;
+            let denied = match &failure {
+                Err(ReplayFault::Incomplete(record)) => !is_interruption(record),
+                Err(ReplayFault::Stopped(ExpansionFailure::Stopped(record))) => {
+                    !is_interruption(record)
+                }
+                Err(ReplayFault::Stopped(_)) => true,
+                _ => false,
+            };
+            if denied {
+                super::visit(super::Event::DiagnosticDenied);
+            }
         }
         let failure = failure?;
         if attempted {

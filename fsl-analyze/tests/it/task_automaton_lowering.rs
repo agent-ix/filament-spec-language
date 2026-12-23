@@ -9,9 +9,11 @@
 
 use filament_exact::{Cancel, ValueLimits};
 use fsl_analyze::zone_check::{explore_task_symbolic, SymbolicStop, ZoneCheckLimits};
-use fsl_eval::simulation::model::{TaskAutomaton, TaskProductState, TaskProductSystem, TimedSystem};
-use fsl_foundation::task_transition::TaskTransitionAction;
+use fsl_eval::simulation::model::{
+    TaskAutomaton, TaskProductState, TaskProductSystem, TimedSystem,
+};
 use fsl_foundation::stop_record::StopCause;
+use fsl_foundation::task_transition::TaskTransitionAction;
 use fsl_foundation::Setting;
 use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
 use ix_trace_rs::trace;
@@ -503,7 +505,11 @@ fn assert_reduced_en6_value_stop(third: u32, claim: &str) {
         panic!("the bounded EN-6 pass carries its kernel stop: {stop:?}");
     };
     assert_eq!(record.cause, StopCause::ValueLimit, "{record:?}");
-    assert_eq!(record.setting, Some(Setting::ValueIntegerBits.name()), "{record:?}");
+    assert_eq!(
+        record.setting,
+        Some(Setting::ValueIntegerBits.name()),
+        "{record:?}"
+    );
     assert_eq!(record.bound, Some(1), "{record:?}");
 }
 
@@ -1110,7 +1116,7 @@ fn a_queue_overflow_stop_settles_unresolved_dynamics_with_task_search_evidence()
     .expect("the bounded planner entry read completes")
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
     let found = read.task_search.expect("the evidence is retained");
-    assert!(found.limit.is_none());
+    assert!(found.stop.is_none());
     assert_eq!(
         found.nodes.len(),
         evidence["nodes"].as_array().map_or(0, Vec::len),
@@ -1187,7 +1193,7 @@ fn a_task_product_step_bound_stops_the_concrete_search() {
         .frontier
         .iter()
         .any(|row| row.reason == "work-limit"));
-    assert_eq!(evidence.limit.expect("the reached limit").value, 16);
+    assert_eq!(evidence.stop.expect("the reached limit").bound, Some(16));
 }
 
 /// FR-249-AC-12: the step bound limits only the concrete search, so a

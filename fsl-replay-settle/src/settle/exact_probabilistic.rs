@@ -93,11 +93,9 @@ pub fn settle_exact_prob_build_issue(
     subject: SubjectLimits<'_>,
     exec: &Exec<'_>,
 ) -> Result<ExactProbBuildRecord, ExactProbBuildIssue> {
-    let incomplete = |limit, value| ExactProbBuildRecord {
-        value: TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
+    let incomplete = |limit: ModelCheckLimit, value: u64| ExactProbBuildRecord {
+        value: TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(limit.stop_record(value, None)),
         }),
         diagnostic: None,
         region: None,
@@ -110,10 +108,9 @@ pub fn settle_exact_prob_build_issue(
         backend_transition: None,
     };
     Ok(match issue {
-        issue @ ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionStop {
-            allocation_requested: Some(_),
-            ..
-        }) => return Err(issue),
+        issue @ ExactProbBuildIssue::Expansion(
+            fsl_eval::simulation::ExpansionFailure::Allocation { .. },
+        ) => return Err(issue),
         ExactProbBuildIssue::Limit { limit, value } => incomplete(limit, value),
         ExactProbBuildIssue::ResourceExhausted => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
@@ -122,7 +119,9 @@ pub fn settle_exact_prob_build_issue(
             backend_transition: None,
         },
         ExactProbBuildIssue::Cancelled(source) => ExactProbBuildRecord {
-            value: TerminalValue::Incomplete(IncompleteCause::Cancelled { source }),
+            value: TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(crate::settling::cancellation_stop(source)),
+            }),
             diagnostic: None,
             region: None,
             backend_transition: None,
@@ -161,30 +160,28 @@ pub fn settle_exact_prob_build_issue(
             region: None,
             backend_transition: None,
         },
-        ExactProbBuildIssue::Expansion(stop) => {
-            if let Some(kernel) = stop.kernel_stop() {
-                return kernel_stopped(exec, kernel.clone())
-                    .map_err(|_| ExactProbBuildIssue::Expansion(stop));
-            }
-            match stop.limit {
-                // A value or storage limit with no kernel stop beside it names
-                // no configured budget.
-                Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
-                    ExactProbBuildRecord {
-                        value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
-                        diagnostic: None,
-                        region: None,
-                        backend_transition: None,
-                    }
-                }
-                Some(ExpansionLimit::MaxCandidates) => incomplete(
+        ExactProbBuildIssue::Expansion(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record)
+                if record.setting == Some(ModelCheckLimit::MaxCandidates.setting()) =>
+            {
+                incomplete(
                     ModelCheckLimit::MaxCandidates,
                     subject.expansion.max_candidates,
-                ),
-                None if stop.is_internal_failure() => failed(BROKEN),
-                None => failed(stop.cause),
+                )
             }
-        }
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => ExactProbBuildRecord {
+                value: TerminalValue::Incomplete(IncompleteCause::Stopped {
+                    stop: exec.adopt_record(record),
+                }),
+                diagnostic: None,
+                region: None,
+                backend_transition: None,
+            },
+            fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                return Err(ExactProbBuildIssue::Expansion(stop));
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(code) => failed(code),
+        },
         ExactProbBuildIssue::Predicate(outcome) => {
             predicate(outcome, failed, exec).map_err(ExactProbBuildIssue::Predicate)?
         }
@@ -213,7 +210,9 @@ const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-i
 /// Settle a route stop or return the original kernel payload.
 fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<ExactProbBuildRecord, Stop> {
     let cause = match stop {
-        Stop::Cancelled { cause } => IncompleteCause::Cancelled { source: cause },
+        Stop::Cancelled { cause } => IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(cause)),
+        },
         stop => IncompleteCause::Stopped {
             stop: exec
                 .stop_record(stop)
@@ -226,6 +225,20 @@ fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<ExactProbBuildRecord, S
         region: None,
         backend_transition: None,
     })
+}
+
+fn stopped_record(
+    exec: &Exec<'_>,
+    stop: fsl_foundation::stop_record::StopRecord,
+) -> ExactProbBuildRecord {
+    ExactProbBuildRecord {
+        value: TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: exec.adopt_record(stop),
+        }),
+        diagnostic: None,
+        region: None,
+        backend_transition: None,
+    }
 }
 
 #[implements("FR-203-AC-2", "FR-090-AC-27")]
@@ -244,8 +257,7 @@ fn predicate_shared(
             _ => failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(*code),
-        ClauseOutcome::KernelStopped(stop) => kernel_stopped(exec, stop.clone())
-            .map_err(|_| ExactProbBuildIssue::PredicateShared(outcome))?,
+        ClauseOutcome::KernelStopped(stop) => stopped_record(exec, stop.clone()),
         ClauseOutcome::FamilyIncomplete(_) => {
             let cause =
                 fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(
@@ -281,9 +293,7 @@ fn predicate(
             _ => failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(code),
-        ClauseOutcome::KernelStopped(stop) => {
-            kernel_stopped(exec, stop).map_err(ClauseOutcome::KernelStopped)?
-        }
+        ClauseOutcome::KernelStopped(stop) => stopped_record(exec, stop),
         ClauseOutcome::FamilyIncomplete(cause) => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
             diagnostic: None,
@@ -328,9 +338,8 @@ mod tests {
         .expect("cancellation settles incomplete");
         assert!(matches!(
             record.value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
-            }),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled,
         ));
         assert!(record.diagnostic().is_none());
     }

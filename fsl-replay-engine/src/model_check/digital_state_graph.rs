@@ -18,7 +18,7 @@ use crate::exact_numbers::Numbers;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DigitalGraphLimit {
     /// The original native construction failed physically, rather than reaching a limit.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// Maximum number of states.
     States(u64),
     /// Maximum number of transitions, including one-unit delay edges.
@@ -27,7 +27,7 @@ pub enum DigitalGraphLimit {
     Clocks(u64),
     /// The kernel stopped the exploration under the caller's bounds:
     /// cancellation, a value limit or a storage limit.
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// A state identity could not be encoded.
     StateKey(ModelKeyError),
     /// A state's protocol expression (a join predicate) or step guard that is
@@ -35,6 +35,22 @@ pub enum DigitalGraphLimit {
     /// past it. A data-contract guard with no value is recorded in the
     /// graph's `undefined` list instead.
     UndefinedGuard,
+}
+
+impl From<Stop> for DigitalGraphLimit {
+    fn from(stop: Stop) -> Self {
+        match fsl_eval::simulation::ExpansionFailure::from_stop(stop) {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+            | fsl_eval::simulation::ExpansionFailure::Fault(_)) => Self::NativeConstruction(stop),
+        }
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for DigitalGraphLimit {
+    fn from(stop: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// One edge of an integer-clock graph; `None` is a unit delay edge.
@@ -121,7 +137,7 @@ pub fn explore_digital_state_graph_with<E: From<DigitalGraphLimit>>(
     ctx: &mut EvalContext<'_>,
     mut discover: impl FnMut(StateKey, usize, bool) -> Result<Option<usize>, E>,
 ) -> Result<DigitalStateGraph, E> {
-    let (unit, cap) = grid(timed, ctx).map_err(DigitalGraphLimit::Stopped)?;
+    let (unit, cap) = grid(timed, ctx).map_err(DigitalGraphLimit::from)?;
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
     let mut initials = Vec::new();
@@ -130,7 +146,7 @@ pub fn explore_digital_state_graph_with<E: From<DigitalGraphLimit>>(
         .initial(ctx)
         .map_err(DigitalGraphLimit::NativeConstruction)?
     {
-        let state = capped(initial, &cap, ctx).map_err(DigitalGraphLimit::Stopped)?;
+        let state = capped(initial, &cap, ctx).map_err(DigitalGraphLimit::from)?;
         let index = insert_state(timed, state, max_states, ctx, &mut nodes, &mut discover)?;
         initials.push(index);
     }
@@ -139,13 +155,13 @@ pub fn explore_digital_state_graph_with<E: From<DigitalGraphLimit>>(
     while cursor < nodes.len() {
         let from = cursor;
         cursor += 1;
-        ctx.bounds().poll().map_err(DigitalGraphLimit::Stopped)?;
+        ctx.bounds().poll().map_err(DigitalGraphLimit::from)?;
         let state: TimedState = nodes[from].clone();
         if let Some(next) = timed
             .delay(&state, &unit, ctx)
             .map_err(|stop| limit_from_stop(stop, max_states))?
         {
-            let next = capped(next, &cap, ctx).map_err(DigitalGraphLimit::Stopped)?;
+            let next = capped(next, &cap, ctx).map_err(DigitalGraphLimit::from)?;
             if state_key(timed, &next, ctx)? != state_key(timed, &state, ctx)? {
                 let to = insert_state(timed, next, max_states, ctx, &mut nodes, &mut discover)?;
                 insert_edge(from, to, None, max_transitions, &mut edges)?;
@@ -164,7 +180,7 @@ pub fn explore_digital_state_graph_with<E: From<DigitalGraphLimit>>(
         };
         let mut already_undefined = false;
         for reading in &undefined {
-            ctx.bounds().poll().map_err(DigitalGraphLimit::Stopped)?;
+            ctx.bounds().poll().map_err(DigitalGraphLimit::from)?;
             if reading.node == from {
                 already_undefined = true;
                 break;
@@ -179,7 +195,7 @@ pub fn explore_digital_state_graph_with<E: From<DigitalGraphLimit>>(
             }
         }
         for (step, next) in steps {
-            let next = capped(next, &cap, ctx).map_err(DigitalGraphLimit::Stopped)?;
+            let next = capped(next, &cap, ctx).map_err(DigitalGraphLimit::from)?;
             let to = insert_state(timed, next, max_states, ctx, &mut nodes, &mut discover)?;
             insert_edge(
                 from,
@@ -208,9 +224,14 @@ fn terminal_undefined(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<UndecidedReading>, DigitalGraphLimit> {
     let system = timed.system();
-    let carried = |stop: fsl_eval::simulation::ExpansionStop| match stop.into_kernel_stop() {
-        Ok(stop) => Err(DigitalGraphLimit::Stopped(stop)),
-        Err(stop) => Err(DigitalGraphLimit::NativeConstruction(stop)),
+    let carried = |stop: fsl_eval::simulation::ExpansionFailure| match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            Err(DigitalGraphLimit::Stopped(record))
+        }
+        stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+            Err(DigitalGraphLimit::NativeConstruction(stop))
+        }
     };
     let expansion = match system.successors(state.discrete(), ctx) {
         Ok(expansion) => expansion,
@@ -242,6 +263,9 @@ fn state_key(
 ) -> Result<StateKey, DigitalGraphLimit> {
     timed.state_key(state, ctx).map_err(|error| match error {
         ModelKeyError::Stopped(stop) => DigitalGraphLimit::Stopped(stop),
+        ModelKeyError::KernelFailure(failure) => DigitalGraphLimit::NativeConstruction(
+            fsl_eval::simulation::ExpansionFailure::from_stop(failure.0),
+        ),
         other => DigitalGraphLimit::StateKey(other),
     })
 }
@@ -370,16 +394,18 @@ fn model_constants<'a>(
 
 fn limit_from_stop(stop: TimedStop, max_states: u64) -> DigitalGraphLimit {
     match stop {
-        TimedStop::Expansion(stop) if stop.allocation_requested.is_some() => {
+        TimedStop::Expansion(stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }) => {
             DigitalGraphLimit::NativeConstruction(stop)
         }
-        TimedStop::Expansion(stop) => match stop.into_kernel_stop() {
-            Ok(stop) => DigitalGraphLimit::Stopped(stop),
-            Err(_) => DigitalGraphLimit::States(max_states),
-        },
-        TimedStop::PredicateStopped(stop) => DigitalGraphLimit::Stopped(stop),
+        TimedStop::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(stop)) => {
+            DigitalGraphLimit::Stopped(stop)
+        }
+        TimedStop::Expansion(stop @ fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
+            DigitalGraphLimit::NativeConstruction(stop)
+        }
+        TimedStop::PredicateStopped(stop) => DigitalGraphLimit::from(stop),
         TimedStop::PredicateAllocation { requested, .. } => DigitalGraphLimit::NativeConstruction(
-            fsl_eval::simulation::ExpansionStop::allocation(requested),
+            fsl_eval::simulation::ExpansionFailure::allocation(requested),
         ),
         TimedStop::MaxClocks { max_clocks } => DigitalGraphLimit::Clocks(max_clocks),
         TimedStop::Undefined(_) => DigitalGraphLimit::UndefinedGuard,

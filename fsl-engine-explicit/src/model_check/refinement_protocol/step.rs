@@ -22,7 +22,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ModelFinding, ModelSimState, ModelSystem, ResolvedStep, RowReading,
 };
-use fsl_eval::simulation::{ExpansionStop, StateKeyError};
+use fsl_eval::simulation::{ExpansionFailure, StateKeyError};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::simulation::vocabulary::{
@@ -42,7 +42,7 @@ use fsl_replay_base::refinement::read::vocabulary::{
     MappingTarget as StepTarget, RefinementRead, StepMapping,
 };
 use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -101,8 +101,7 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
                 abstract_successors: 0,
             });
         };
-        let key = match abstract_system
-            .state_key_of(&visible_part(refinement, state.state()), ctx)
+        let key = match abstract_system.state_key_of(&visible_part(refinement, state.state()), ctx)
         {
             Ok((key, _)) => key,
             Err(error) => {
@@ -315,17 +314,20 @@ pub(crate) fn check_protocol_step_with_transition_limit(
                     abstract_successors: count,
                 });
             };
-            let key = match abstract_system
-                .state_key_of(&visible_part(refinement, state.state()), ctx)
-            {
-                Ok((key, _)) => key,
-                Err(error) => {
-                    return Ok(StepResult {
-                        verdict: key_verdict(abstract_system, error, "protocol-model-state-encodes"),
-                        abstract_successors: count,
-                    });
-                }
-            };
+            let key =
+                match abstract_system.state_key_of(&visible_part(refinement, state.state()), ctx) {
+                    Ok((key, _)) => key,
+                    Err(error) => {
+                        return Ok(StepResult {
+                            verdict: key_verdict(
+                                abstract_system,
+                                error,
+                                "protocol-model-state-encodes",
+                            ),
+                            abstract_successors: count,
+                        });
+                    }
+                };
             if key == visible_key {
                 match make_protocol_trace(
                     protocol,
@@ -373,7 +375,8 @@ pub(crate) fn check_protocol_step_with_transition_limit(
         .map(|path| path.endpoint().clone())
         .collect::<Vec<_>>();
     let keys: &EvalContext<'_> = ctx;
-    candidates.sort_by_key(|candidate| protocol.state_key(candidate, keys).ok().map(|(key, _)| key));
+    candidates
+        .sort_by_key(|candidate| protocol.state_key(candidate, keys).ok().map(|(key, _)| key));
     candidates.dedup_by(|later, earlier| {
         protocol.state_key(later, keys).ok().map(|(key, _)| key)
             == protocol.state_key(earlier, keys).ok().map(|(key, _)| key)
@@ -509,17 +512,20 @@ fn check_protocol_any_step(
                     abstract_successors: count,
                 });
             };
-            let key = match abstract_system
-                .state_key_of(&visible_part(refinement, state.state()), ctx)
-            {
-                Ok((key, _)) => key,
-                Err(error) => {
-                    return Ok(StepResult {
-                        verdict: key_verdict(abstract_system, error, "protocol-model-state-encodes"),
-                        abstract_successors: count,
-                    });
-                }
-            };
+            let key =
+                match abstract_system.state_key_of(&visible_part(refinement, state.state()), ctx) {
+                    Ok((key, _)) => key,
+                    Err(error) => {
+                        return Ok(StepResult {
+                            verdict: key_verdict(
+                                abstract_system,
+                                error,
+                                "protocol-model-state-encodes",
+                            ),
+                            abstract_successors: count,
+                        });
+                    }
+                };
             if key == visible_key {
                 match make_protocol_trace(
                     protocol,
@@ -567,7 +573,8 @@ fn check_protocol_any_step(
         .map(|path| path.endpoint().clone())
         .collect::<Vec<_>>();
     let keys: &EvalContext<'_> = ctx;
-    candidates.sort_by_key(|candidate| protocol.state_key(candidate, keys).ok().map(|(key, _)| key));
+    candidates
+        .sort_by_key(|candidate| protocol.state_key(candidate, keys).ok().map(|(key, _)| key));
     candidates.dedup_by(|later, earlier| {
         protocol.state_key(later, keys).ok().map(|(key, _)| key)
             == protocol.state_key(earlier, keys).ok().map(|(key, _)| key)
@@ -758,17 +765,20 @@ fn check_protocol_node_step(
                     abstract_successors: count,
                 });
             };
-            let key = match abstract_system
-                .state_key_of(&visible_part(refinement, state.state()), ctx)
-            {
-                Ok((key, _)) => key,
-                Err(error) => {
-                    return Ok(StepResult {
-                        verdict: key_verdict(abstract_system, error, "protocol-model-state-encodes"),
-                        abstract_successors: count,
-                    });
-                }
-            };
+            let key =
+                match abstract_system.state_key_of(&visible_part(refinement, state.state()), ctx) {
+                    Ok((key, _)) => key,
+                    Err(error) => {
+                        return Ok(StepResult {
+                            verdict: key_verdict(
+                                abstract_system,
+                                error,
+                                "protocol-model-state-encodes",
+                            ),
+                            abstract_successors: count,
+                        });
+                    }
+                };
             if key == visible_key {
                 match make_protocol_trace(
                     protocol,
@@ -816,7 +826,8 @@ fn check_protocol_node_step(
         .map(|path| path.endpoint().clone())
         .collect::<Vec<_>>();
     let keys: &EvalContext<'_> = ctx;
-    candidates.sort_by_key(|candidate| protocol.state_key(candidate, keys).ok().map(|(key, _)| key));
+    candidates
+        .sort_by_key(|candidate| protocol.state_key(candidate, keys).ok().map(|(key, _)| key));
     candidates.dedup_by(|later, earlier| {
         protocol.state_key(later, keys).ok().map(|(key, _)| key)
             == protocol.state_key(earlier, keys).ok().map(|(key, _)| key)
@@ -916,7 +927,13 @@ fn protocol_closure(
 ) -> Result<(Vec<ProtocolCandidate>, u64), ClosureError> {
     let mut traces = Vec::with_capacity(seeds.len());
     for start in seeds {
-        traces.push(make_protocol_trace(system, start, Vec::new(), Vec::new(), ctx)?);
+        traces.push(make_protocol_trace(
+            system,
+            start,
+            Vec::new(),
+            Vec::new(),
+            ctx,
+        )?);
     }
     let (traces, expanded) = protocol_closure_traces(
         refinement,
@@ -1007,10 +1024,9 @@ fn charge_closure_path(
         closure_path_node_bytes(candidate_key),
     ) {
         Ok(()) => Ok(()),
-        Err(BudgetStop::Limit(limit)) => Err(Box::new(StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::AnalysisRetainedBytes,
-            value: limit.configured_bound(),
-        }))),
+        Err(BudgetStop::Limit(limit)) => Err(Box::new(StepVerdict::Stopped(
+            ModelCheckLimit::AnalysisRetainedBytes.stop_record(limit.configured_bound(), None),
+        ))),
         // A cancelled run decides nothing; the product polls its handle
         // before each edge and settles the cancellation itself.
         Err(BudgetStop::Cancelled(_)) => Err(Box::new(StepVerdict::Undetermined(
@@ -1018,7 +1034,7 @@ fn charge_closure_path(
         ))),
         // A kernel stop stays the route's stop.
         Err(BudgetStop::Kernel(stop)) => Err(Box::new(StepVerdict::NativeConstruction(
-            ExpansionStop::from_stop(stop),
+            ExpansionFailure::from_stop(stop),
         ))),
         Err(BudgetStop::NotHeld(_)) => Err(Box::new(fault("a-byte-charge-is-no-kernel-charge"))),
     }
@@ -1028,10 +1044,10 @@ fn charge_closure_path(
 /// invariant `invariant`: a carried stop stays the stop.
 pub(super) fn carried(
     system: &ModelSystem<'_>,
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     invariant: &'static str,
 ) -> StepVerdict {
-    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
+    if stop.allocation_requested().is_some() || stop.stop_record().is_some() {
         stop_verdict(system, stop)
     } else {
         fault(invariant)
@@ -1047,7 +1063,10 @@ pub(super) fn key_verdict(
 ) -> StepVerdict {
     match error {
         StateKeyError::Encoding(_) => fault(invariant),
-        StateKeyError::Stopped(stop) => stop_verdict(system, ExpansionStop::from_stop(stop)),
+        StateKeyError::Stopped(stop) => stop_verdict(system, ExpansionFailure::Stopped(stop)),
+        StateKeyError::NotAStop(stop) => {
+            stop_verdict(system, super::super::liveness::non_stop_expansion(stop))
+        }
     }
 }
 
@@ -1374,26 +1393,26 @@ fn evaluate_node_arguments(
     let StepTarget::Node { arguments, .. } = step_target(row) else {
         return Err(fault("a-protocol-node-row-targets-a-node"));
     };
-    let history = history_environment(&pre.history, concrete_system, &pre.concrete, ctx)
-        .map_err(|error| match error {
+    let history = history_environment(&pre.history, concrete_system, &pre.concrete, ctx).map_err(
+        |error| match error {
             MapError::Failed(_) => fault("pre-history-names-its-objects"),
             MapError::Stopped(stop) => stop_verdict(concrete_system, stop),
-        })?;
+        },
+    )?;
     let observed = concrete_system
         .observe_with_history(&pre.concrete, history, ctx)
         .map_err(|stop| carried(concrete_system, stop, "pre-state-observes"))?;
-    let bindings = |ctx: &EvalContext<'_>| -> Result<Vec<Value>, StepVerdict> {
-        let mut bindings = Vec::with_capacity(resolved.arguments.len().saturating_add(1));
-        bindings.push(Value::Reference(resolved.receiver.clone()));
-        for argument in &resolved.arguments {
-            bindings.push(
-                argument
-                    .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(|stop| stop_verdict(concrete_system, ExpansionStop::from_stop(stop)))?,
-            );
-        }
-        Ok(bindings)
-    };
+    let bindings =
+        |ctx: &EvalContext<'_>| -> Result<Vec<Value>, StepVerdict> {
+            let mut bindings = Vec::with_capacity(resolved.arguments.len().saturating_add(1));
+            bindings.push(Value::Reference(resolved.receiver.clone()));
+            for argument in &resolved.arguments {
+                bindings.push(argument.checked_copy(ctx.bounds(), ctx.builder()).map_err(
+                    |stop| stop_verdict(concrete_system, ExpansionFailure::from_stop(stop)),
+                )?);
+            }
+            Ok(bindings)
+        };
     let object = object_of(concrete_system, &pre.concrete, &resolved.receiver);
     let mut soft = Soft::default();
     let mut values = Vec::with_capacity(arguments.len());
@@ -1408,60 +1427,66 @@ fn evaluate_node_arguments(
             argument: StepArgument::Parameter(index),
         };
         let copied = bindings(ctx)?;
-        let evaluated =
-            match read_expression(*expression, concrete_system, &observed, copied, ctx) {
-                Err(stop) => return Err(carried(concrete_system, stop, "node-row-argument-evaluates")),
-                Ok(RowReading::Value(value)) => {
-                    match lift_value(
-                        refinement,
-                        concrete_system,
-                        abstract_system,
-                        declared.get(index).copied(),
-                        value,
-                        ctx,
-                    )
-                    .map_err(|stop| stop_verdict(concrete_system, stop))?
-                    {
-                        Ok(value) => Ok(value),
-                        Err(Lifting::Unmapped(concrete_type)) => Err(StepVerdict::Undetermined(
-                            Undetermined::Mapping(Box::new(MappingUndetermined {
-                                row: site.clone(),
-                                object: object.clone(),
-                                cause: EvalFailure::UnmappedType(concrete_type),
-                            })),
-                        )),
-                        Err(Lifting::Fault) => Err(fault("node-row-argument-lifts")),
+        let evaluated = match read_expression(*expression, concrete_system, &observed, copied, ctx)
+        {
+            Err(stop) => {
+                return Err(carried(
+                    concrete_system,
+                    stop,
+                    "node-row-argument-evaluates",
+                ))
+            }
+            Ok(RowReading::Value(value)) => {
+                match lift_value(
+                    refinement,
+                    concrete_system,
+                    abstract_system,
+                    declared.get(index).copied(),
+                    value,
+                    ctx,
+                )
+                .map_err(|stop| stop_verdict(concrete_system, stop))?
+                {
+                    Ok(value) => Ok(value),
+                    Err(Lifting::Unmapped(concrete_type)) => Err(StepVerdict::Undetermined(
+                        Undetermined::Mapping(Box::new(MappingUndetermined {
+                            row: site.clone(),
+                            object: object.clone(),
+                            cause: EvalFailure::UnmappedType(concrete_type),
+                        })),
+                    )),
+                    Err(Lifting::Fault) => Err(fault("node-row-argument-lifts")),
+                }
+            }
+            Ok(RowReading::Undefined(cause)) => {
+                let bytes = match concrete_system.state_key_of(step.post.state(), ctx) {
+                    Ok((bytes, _)) => bytes,
+                    Err(error) => {
+                        return Err(key_verdict(concrete_system, error, "post-state-encodes"))
                     }
-                }
-                Ok(RowReading::Undefined(cause)) => {
-                    let bytes = match concrete_system.state_key_of(step.post.state(), ctx) {
-                        Ok((bytes, _)) => bytes,
-                        Err(error) => {
-                            return Err(key_verdict(concrete_system, error, "post-state-encodes"))
-                        }
-                    };
-                    Err(undefined(UndefinedEvaluation {
-                        site: UndefinedSite {
-                            position: step.position,
-                            state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
-                            locus: UndefinedLocus::Mapping(Box::new(MappingSite {
-                                row: site,
-                                object: object.clone(),
-                            })),
-                            transition: None,
-                            time: None,
-                        },
-                        cause,
-                    }))
-                }
-                Ok(RowReading::Undetermined(outcome)) => Err(StepVerdict::Undetermined(
-                    Undetermined::Mapping(Box::new(MappingUndetermined {
-                        row: site,
-                        object: object.clone(),
-                        cause: EvalFailure::Evaluation(Box::new(outcome)),
-                    })),
-                )),
-            };
+                };
+                Err(undefined(UndefinedEvaluation {
+                    site: UndefinedSite {
+                        position: step.position,
+                        state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(bytes),
+                        locus: UndefinedLocus::Mapping(Box::new(MappingSite {
+                            row: site,
+                            object: object.clone(),
+                        })),
+                        transition: None,
+                        time: None,
+                    },
+                    cause,
+                }))
+            }
+            Ok(RowReading::Undetermined(outcome)) => Err(StepVerdict::Undetermined(
+                Undetermined::Mapping(Box::new(MappingUndetermined {
+                    row: site,
+                    object: object.clone(),
+                    cause: EvalFailure::Evaluation(Box::new(outcome)),
+                })),
+            )),
+        };
         match evaluated {
             Ok(value) => values.push(Some(value)),
             Err(verdict) => {

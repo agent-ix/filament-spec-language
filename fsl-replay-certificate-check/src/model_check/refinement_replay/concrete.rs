@@ -313,7 +313,7 @@ pub(super) fn relation_successors(
     position: &super::RefinementPosition,
     model: &fsl_eval::simulation::model::ModelSimState,
     ctx: &mut EvalContext<'_>,
-) -> Result<RelationExpansion, fsl_eval::simulation::ExpansionStop> {
+) -> Result<RelationExpansion, fsl_eval::simulation::ExpansionFailure> {
     use fsl_eval::simulation::{Expansion, TransitionSystem};
     if let (Some(owner), Some(state)) = (&systems.concrete_protocol, &position.concrete_protocol) {
         let expansion = super::protocol_successors(owner, state, ctx)?;

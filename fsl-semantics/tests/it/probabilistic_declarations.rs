@@ -99,7 +99,7 @@ impl RewardEvaluator for ZeroRewardEvaluator {
         _arguments: Vec<KernelValue>,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::Stop> {
+    ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::StopRecord> {
         Ok(Ok(KernelValue::Integer(Integer::from(0_i64))))
     }
 }
@@ -114,7 +114,7 @@ impl RewardEvaluator for NegativeRewardEvaluator {
         arguments: Vec<KernelValue>,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::Stop> {
+    ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::StopRecord> {
         let value = arguments[0]
             .checked_copy(bounds, storage)
             .expect("the recorded argument is copied");
@@ -4028,7 +4028,7 @@ impl RewardEvaluator for UndefinedRewardEvaluator {
         _arguments: Vec<KernelValue>,
         _bounds: &Bounds,
         _storage: &StorageBudget,
-    ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::Stop> {
+    ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::StopRecord> {
         self.0.borrow_mut().push(reward.name().to_owned());
         Ok(Err(RewardEvaluationFailure {
             diagnostic_code: Code::UndefinedExpression,
@@ -4943,7 +4943,8 @@ fn s3_passes_the_evaluator_the_returned_graph_s_identity() {
             _arguments: Vec<KernelValue>,
             _bounds: &Bounds,
             _storage: &StorageBudget,
-        ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::Stop> {
+        ) -> Result<Result<KernelValue, RewardEvaluationFailure>, filament_exact::StopRecord>
+        {
             self.0.borrow_mut().push(graph.identity().clone());
             Ok(Ok(KernelValue::Integer(Integer::from(0_i64))))
         }

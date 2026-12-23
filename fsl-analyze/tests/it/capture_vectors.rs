@@ -5,8 +5,8 @@
 //! observation", FR-338 "Capture vectors and bound instances"; FSpec FR-828
 //! "Instance scope of an obligation").
 
-use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use crate::route::TestRoot;
+use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_replay::{
@@ -89,8 +89,8 @@ fn run_case_spilling(
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let model =
-        ModelSystem::new(case.subject(name).model.simulation, &mut exec).expect("the subject admits");
+    let model = ModelSystem::new(case.subject(name).model.simulation, &mut exec)
+        .expect("the subject admits");
     let letters = model
         .clause_letters(&case.checked.checked().temporal_clauses()[0], &exec)
         .expect("the clause has letters");
@@ -147,10 +147,16 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
     else {
         panic!("a capture-reading proof carries its closure: {outcome:?}");
     };
-    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec())
-        .expect("the subject admits");
+    let model = ModelSystem::new(
+        case.subject("Charge").model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
+        .clause_letters(
+            &case.checked.checked().temporal_clauses()[0],
+            &crate::route::TestRoot::new().exec(),
+        )
         .expect("the clause has letters");
     assert!(matches!(
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate),
@@ -194,9 +200,16 @@ fn fr_338_ac_27_protocol_capture_vectors_are_rederived_and_dead_values_are_null(
     else {
         panic!("a capture proof carries its closure: {outcome:?}");
     };
-    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model");
+    let model = ModelSystem::new(
+        case.subject("Charge").model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
+        .clause_letters(
+            &case.checked.checked().temporal_clauses()[0],
+            &crate::route::TestRoot::new().exec(),
+        )
         .expect("letters");
     let check = |certificate: &fsl_replay::ClosureCertificate| {
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate)
@@ -316,9 +329,16 @@ fn fr_338_ac_27_valid_capture_vectors_allow_unreached_superset_states() {
         "the strict sub-conjunction is unreachable"
     );
     certificate.states.push(added);
-    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model");
+    let model = ModelSystem::new(
+        case.subject("Charge").model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
+        .clause_letters(
+            &case.checked.checked().temporal_clauses()[0],
+            &crate::route::TestRoot::new().exec(),
+        )
         .expect("letters");
     assert!(matches!(
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, &certificate),
@@ -383,9 +403,16 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
     let case = Case::new(&unit);
     let outcome = run_case(&case, "Once", Some(12), Some(1)).expect("a scoped capture is decided");
     assert_instance_bound_reached(&outcome);
-    let model = ModelSystem::new(case.subject("Once").model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model");
+    let model = ModelSystem::new(
+        case.subject("Once").model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
+        .clause_letters(
+            &case.checked.checked().temporal_clauses()[0],
+            &crate::route::TestRoot::new().exec(),
+        )
         .expect("letters");
     let request = crate::model_intake_support::with_protocol_certificate_provision(
         fsl_analyze::model_check::protocol_certificate_request(
@@ -515,11 +542,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
             if kind == StepKind::Receive {
                 letters.at_step(Some(position.clone()));
                 let (reading, values) = letters
-                    .capture_values(
-                        &subject.over,
-                        &system.atom_state(&next),
-                        &mut exec,
-                    )
+                    .capture_values(&subject.over, &system.atom_state(&next), &mut exec)
                     .expect("capture seam");
                 assert!(matches!(reading, fsl_eval::temporal::CaptureReading::Fixed));
                 captured = Some((values, position.instance().expect("bound instance")));
@@ -651,13 +674,7 @@ fn an_unbounded_capture_read_is_refused() {
 
 #[allow(dead_code)]
 fn limit_reached(outcome: &ModelCheckOutcome<ProtocolTransition>) -> bool {
-    matches!(
-        outcome,
-        ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            ..
-        }
-    )
+    matches!(outcome, ModelCheckOutcome::Stopped { .. })
 }
 
 /// The `Once` protocol of FSpec FR-828-AC-8 over the unit's `Cell` model,
@@ -988,11 +1005,10 @@ fn the_bytes_of_the_lane_sets_count_against_the_spill_ceiling() {
         matches!(
             &tiny,
             ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(reached),
+                stop,
                 ..
-            } if reached.limit == fsl_replay::ModelCheckLimit::SpillMemoryBytes
-                && reached.value == 1024
+            } if stop.setting == Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
+                && stop.bound == Some(1024)
         ),
         "{tiny:?}"
     );

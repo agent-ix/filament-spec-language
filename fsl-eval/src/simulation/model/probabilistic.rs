@@ -42,7 +42,7 @@ use super::input::PackageRewards;
 use super::walk::{expand_enabled, stop, stopped};
 use super::{refused, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::StateKey;
 use crate::temporal::Numbers;
 use crate::value::ProjectedReward;
@@ -292,21 +292,31 @@ pub(crate) fn order_key(
     value: &Value,
     typing: Typing<'_>,
     ctx: &EvalContext<'_>,
-) -> Result<OrderKey, ExpansionStop> {
+) -> Result<OrderKey, ExpansionFailure> {
     let numbers = Numbers::of(ctx);
     Ok(match value {
         Value::Boolean(flag) => OrderKey::Boolean(*flag),
-        Value::Integer(integer) => OrderKey::Number(numbers.rational(integer).map_err(stopped)?),
-        Value::Rational(rational) => OrderKey::Number(numbers.copy(rational).map_err(stopped)?),
+        Value::Integer(integer) => OrderKey::Number(
+            numbers
+                .rational(integer)
+                .map_err(ExpansionFailure::from_stop)?,
+        ),
+        Value::Rational(rational) => OrderKey::Number(
+            numbers
+                .copy(rational)
+                .map_err(ExpansionFailure::from_stop)?,
+        ),
         Value::Decimal(decimal) => OrderKey::Number(
             decimal
                 .representation()
                 .to_rational(ctx.bounds(), ctx.builder())
-                .map_err(stopped)?,
+                .map_err(ExpansionFailure::from_stop)?,
         ),
-        Value::Quantity(quantity) => {
-            OrderKey::Number(numbers.copy(quantity.magnitude()).map_err(stopped)?)
-        }
+        Value::Quantity(quantity) => OrderKey::Number(
+            numbers
+                .copy(quantity.magnitude())
+                .map_err(ExpansionFailure::from_stop)?,
+        ),
         Value::Enum(member) => OrderKey::Rank(member.rank()),
         _ => OrderKey::Bytes(
             super::encode::bounded::value_bytes(value, typing, super::identity_limits(), ctx)
@@ -316,12 +326,13 @@ pub(crate) fn order_key(
 }
 
 /// The expansion stop of a key refusal: a kernel stop stays the stop.
-fn key_stop(error: super::ModelKeyError) -> ExpansionStop {
+fn key_stop(error: super::ModelKeyError) -> ExpansionFailure {
     match error {
         super::ModelKeyError::Stopped(kernel) => stopped(kernel),
         super::ModelKeyError::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-        ) => ExpansionStop::allocation(requested),
+        ) => ExpansionFailure::allocation(requested),
+        super::ModelKeyError::KernelFailure(failure) => ExpansionFailure::from_stop(failure.0),
         _ => stop(BROKEN),
     }
 }
@@ -330,17 +341,18 @@ fn key_stop(error: super::ModelKeyError) -> ExpansionStop {
 fn sort_keyed<K, T>(
     keyed: &mut [(K, T)],
     compare: impl Fn(&K, &K) -> Result<Ordering, Stop>,
-) -> Result<(), ExpansionStop> {
-    fsl_eval_kernel::try_sort_by(keyed, |left, right| compare(&left.0, &right.0)).map_err(stopped)
+) -> Result<(), ExpansionFailure> {
+    fsl_eval_kernel::try_sort_by(keyed, |left, right| compare(&left.0, &right.0))
+        .map_err(ExpansionFailure::from_stop)
 }
 
 /// `items` sorted by `key`, every key computed first and compared under the
 /// bounds and builder storage of `ctx`.
 pub(crate) fn sorted_by_key<T>(
     items: Vec<T>,
-    key: impl Fn(&T) -> Result<OrderKey, ExpansionStop>,
+    key: impl Fn(&T) -> Result<OrderKey, ExpansionFailure>,
     ctx: &EvalContext<'_>,
-) -> Result<Vec<T>, ExpansionStop> {
+) -> Result<Vec<T>, ExpansionFailure> {
     let numbers = Numbers::of(ctx);
     let mut keyed = items
         .into_iter()
@@ -410,14 +422,14 @@ fn copied_values(
     values: &[Value],
     key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ctx: &EvalContext<'_>,
-) -> Result<Vec<Value>, ExpansionStop> {
+) -> Result<Vec<Value>, ExpansionFailure> {
     let mut copies = Vec::new();
     super::key_budget::reserve(key_policy, &mut copies, values.len())?;
     for value in values {
         copies.push(
             value
                 .checked_copy(ctx.bounds(), ctx.builder())
-                .map_err(stopped)?,
+                .map_err(ExpansionFailure::from_stop)?,
         );
     }
     Ok(copies)
@@ -429,7 +441,7 @@ fn copied_identity(
     scheduled: &ScheduledIdentity,
     key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ctx: &EvalContext<'_>,
-) -> Result<ScheduledIdentity, ExpansionStop> {
+) -> Result<ScheduledIdentity, ExpansionFailure> {
     if let Some(policy) = key_policy {
         policy.admit(scheduled.operation.len())?;
     }
@@ -501,7 +513,7 @@ impl<'a> Tables<'a> {
                     .value_type()
                     .ok_or_else(|| super::fault("reward-type"))?;
                 let zero = zero_of(value_type, bounds, storage)
-                    .map_err(AdmissionFailure::Stopped)?
+                    .map_err(AdmissionFailure::from)?
                     .ok_or_else(|| super::fault("reward-type"))?;
                 names.insert(reward.name().to_owned(), zero);
             }
@@ -511,7 +523,7 @@ impl<'a> Tables<'a> {
             .map(|(name, zero)| {
                 Identifier::construct(name, bounds, storage)
                     .map(|name| (name, zero))
-                    .map_err(AdmissionFailure::Stopped)
+                    .map_err(AdmissionFailure::from)
             })
             .collect::<Result<_, _>>()?;
         Ok(Self {
@@ -686,9 +698,11 @@ fn rendered_value(
     value: &Value,
     typing: Typing<'_>,
     ctx: &EvalContext<'_>,
-) -> Result<String, ExpansionStop> {
+) -> Result<String, ExpansionFailure> {
     match value {
-        Value::Integer(integer) => Numbers::of(ctx).decimal(integer).map_err(stopped),
+        Value::Integer(integer) => Numbers::of(ctx)
+            .decimal(integer)
+            .map_err(ExpansionFailure::from_stop),
         Value::Boolean(flag) => Ok(flag.to_string()),
         _ => text_of(value, typing),
     }
@@ -954,14 +968,19 @@ impl ModelSystem<'_> {
         reward: DeclaredReward<'_>,
         arguments: Vec<Value>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Value, ExpansionStop> {
+    ) -> Result<Value, ExpansionFailure> {
         self.reward_read(reward, arguments, ctx)
             .map_err(|failure| match failure {
                 super::ProbabilityAdmissionFailure::NativeConstruction(stop) => stop,
-                super::ProbabilityAdmissionFailure::Evaluation(stop) => stopped(stop),
-                super::ProbabilityAdmissionFailure::Admission(AdmissionFailure::Stopped(stop)) => {
-                    stopped(stop)
+                super::ProbabilityAdmissionFailure::Evaluation(stop) => {
+                    ExpansionFailure::Stopped(stop)
                 }
+                super::ProbabilityAdmissionFailure::Admission(AdmissionFailure::Stopped(stop)) => {
+                    ExpansionFailure::from_stop(stop)
+                }
+                super::ProbabilityAdmissionFailure::Admission(AdmissionFailure::Recorded(
+                    record,
+                )) => stopped(record),
                 super::ProbabilityAdmissionFailure::Admission(_) => stop(BROKEN),
             })
     }
@@ -993,7 +1012,7 @@ impl ModelSystem<'_> {
         match verdict(outcome, evaluation.location.as_ref()) {
             ClauseEvaluationVerdict::Undecided(ClauseOutcome::Allocation { requested, .. }) => {
                 Err(super::ProbabilityAdmissionFailure::NativeConstruction(
-                    ExpansionStop::allocation(requested),
+                    ExpansionFailure::allocation(requested),
                 ))
             }
             ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stop)) => {
@@ -1013,7 +1032,7 @@ impl ModelSystem<'_> {
         arguments: &[(String, Value)],
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<(Identifier, Value)>, ExpansionStop> {
+    ) -> Result<Vec<(Identifier, Value)>, ExpansionFailure> {
         let mut rewards = Vec::new();
         super::key_budget::reserve(key_policy, &mut rewards, self.probabilistic.names.len())?;
         for (reward_name, zero) in &self.probabilistic.names {
@@ -1030,14 +1049,14 @@ impl ModelSystem<'_> {
                         copies.push(
                             value
                                 .checked_copy(ctx.bounds(), ctx.builder())
-                                .map_err(stopped)?,
+                                .map_err(ExpansionFailure::from_stop)?,
                         );
                     }
                     self.reward_value(reward, copies, &mut *ctx)?
                 }
                 None => zero
                     .checked_copy(ctx.bounds(), ctx.builder())
-                    .map_err(stopped)?,
+                    .map_err(ExpansionFailure::from_stop)?,
             };
             rewards.push((reward_name.clone(), value));
         }
@@ -1117,18 +1136,22 @@ impl ModelSystem<'_> {
     pub(super) fn check_rewards(&self, ctx: &mut EvalContext<'_>) -> Result<(), AdmissionFailure> {
         self.check_rewards_stopping(ctx)
             .map_err(|failure| match failure {
-                super::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
-                    match stop.into_kernel_stop() {
-                        Ok(kernel) => AdmissionFailure::Stopped(kernel),
-                        Err(stop) => match stop.allocation_record() {
-                            Some(record) => AdmissionFailure::Incomplete(Box::new(record)),
-                            None => super::fault("ordinary-native-construction-fault"),
-                        },
+                super::ProbabilityAdmissionFailure::NativeConstruction(stop) => match stop {
+                    ExpansionFailure::Stopped(record) => AdmissionFailure::Recorded(record),
+                    ExpansionFailure::Allocation { requested_bytes } => {
+                        AdmissionFailure::Incomplete(Box::new(
+                            fsl_semantics::model::observation::allocation_failed_record(
+                                requested_bytes,
+                            ),
+                        ))
                     }
-                }
+                    ExpansionFailure::Fault(_) => {
+                        super::fault("ordinary-native-construction-fault")
+                    }
+                },
                 super::ProbabilityAdmissionFailure::Admission(failure) => failure,
                 super::ProbabilityAdmissionFailure::Evaluation(stop) => {
-                    stop_admission_failure(&stop)
+                    AdmissionFailure::Recorded(stop)
                 }
             })
     }
@@ -1154,11 +1177,11 @@ impl ModelSystem<'_> {
                     reward.operation_name(),
                     position,
                 ) {
-                    Some(support) => Some(Domain::Listed(
-                        support
-                            .values(ctx)
-                            .map_err(super::ProbabilityAdmissionFailure::Evaluation)?,
-                    )),
+                    Some(support) => Some(Domain::Listed(support.values(ctx).map_err(|stop| {
+                        super::ProbabilityAdmissionFailure::NativeConstruction(
+                            ExpansionFailure::from_stop(stop),
+                        )
+                    })?)),
                     // A reward reads no state, so a Clock reference (a place of an
                     // object) has no domain here and leaves its reward unchecked.
                     None if !super::domain::clock_reference_paths(value_type, self.types, ctx)
@@ -1175,9 +1198,9 @@ impl ModelSystem<'_> {
                     break;
                 };
                 domains.try_reserve(1).map_err(|_| {
-                    super::ProbabilityAdmissionFailure::Evaluation(allocation::<Domain>(
-                        domains.len() + 1,
-                    ))
+                    super::ProbabilityAdmissionFailure::NativeConstruction(
+                        ExpansionFailure::allocation(domains.len() + 1),
+                    )
                 })?;
                 domains.push(domain);
             }
@@ -1186,7 +1209,9 @@ impl ModelSystem<'_> {
             }
             let mut radices = Vec::new();
             radices.try_reserve_exact(domains.len()).map_err(|_| {
-                super::ProbabilityAdmissionFailure::Evaluation(allocation::<u128>(domains.len()))
+                super::ProbabilityAdmissionFailure::NativeConstruction(
+                    ExpansionFailure::allocation(domains.len()),
+                )
             })?;
             for domain in &domains {
                 radices.push(domain.len(ctx).map_err(construction)?);
@@ -1204,9 +1229,9 @@ impl ModelSystem<'_> {
                 }
                 let mut arguments = Vec::new();
                 arguments.try_reserve_exact(domains.len()).map_err(|_| {
-                    super::ProbabilityAdmissionFailure::Evaluation(allocation::<Value>(
-                        domains.len(),
-                    ))
+                    super::ProbabilityAdmissionFailure::NativeConstruction(
+                        ExpansionFailure::allocation(domains.len()),
+                    )
                 })?;
                 for (domain, digit) in domains.iter().zip(&digits) {
                     arguments.push(
@@ -1231,7 +1256,7 @@ impl ModelSystem<'_> {
                                 .map(|text| format!("{name} = {text}"))
                         })
                         .collect::<Result<Vec<_>, _>>()
-                        .map_err(|stop| match stop.kernel_stop() {
+                        .map_err(|stop| match stop.stop_record() {
                             Some(_) => super::ProbabilityAdmissionFailure::NativeConstruction(stop),
                             None => super::fault("reward-argument-text").into(),
                         })?;
@@ -1269,7 +1294,7 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// The [`ExpansionStop`] FR-120's expansion stops with;
+    /// The [`ExpansionFailure`] FR-120's expansion stops with;
     /// The stop of a reward evaluation or of the expansion, with a
     /// cancellation keeping the cause the context observed.
     #[implements("FR-187-AC-1", "FR-187-AC-2")]
@@ -1277,7 +1302,7 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionFailure> {
         self.actions_impl(state, None, ctx)
     }
 
@@ -1333,7 +1358,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionFailure> {
         Ok(self
             .enabled_actions_impl(state, key_policy, SuccessorOrdering::Canonical, ctx)?
             .map(|mut actions| {
@@ -1351,7 +1376,7 @@ impl ModelSystem<'_> {
         clock_selectors: &'s super::domain::ClockSelectorMaxima,
         key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionFailure> {
         let expansion = super::walk::expand_enabled_with_context(
             self,
             state,
@@ -1384,7 +1409,7 @@ impl ModelSystem<'_> {
         clock_selectors: &'s super::domain::ClockSelectorMaxima,
         key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), ExpansionStop> {
+    ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), ExpansionFailure> {
         let expansion = super::walk::expand_enabled_with_context(
             self,
             state,
@@ -1404,7 +1429,7 @@ impl ModelSystem<'_> {
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         (mut expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), ExpansionStop> {
+    ) -> Result<(Option<Vec<Action>>, Vec<super::ModelFinding>), ExpansionFailure> {
         let findings = std::mem::take(&mut expansion.findings);
         // Do not perform even the undecided result's state-key conversion
         // after a recorded refusal: its new charge could hide the original
@@ -1437,7 +1462,7 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionFailure> {
         self.enabled_actions_impl(state, None, SuccessorOrdering::Canonical, ctx)
     }
 
@@ -1448,7 +1473,7 @@ impl ModelSystem<'_> {
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         successor_ordering: SuccessorOrdering,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionFailure> {
         // The ordinary model entry has no authenticated timed frame context.
         // TimedSystem supplies that context through actions_with_timed_context.
         let (expansion, enabled) = match key_policy {
@@ -1474,7 +1499,7 @@ impl ModelSystem<'_> {
         successor_ordering: SuccessorOrdering,
         (mut expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionFailure> {
         let findings = std::mem::take(&mut expansion.findings);
         self.actions_from_expansion_findings(
             state,
@@ -1495,8 +1520,8 @@ impl ModelSystem<'_> {
         (expansion, enabled): (super::ModelExpansion, Vec<super::frames::EnabledVector>),
         findings: &[super::ModelFinding],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionStop> {
-        ctx.bounds().poll().map_err(stopped)?;
+    ) -> Result<Result<Vec<Action>, UndecidedSuccessor>, ExpansionFailure> {
+        ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
         if let Some(classified) = super::guard_stop(findings) {
             // A model expansion records no protocol finding.
             let undefined = match classified {
@@ -1527,7 +1552,7 @@ impl ModelSystem<'_> {
             let supports = self
                 .probabilistic
                 .random_of(vector.declaring.clone(), &vector.name);
-            let mut probability = numbers.one().map_err(stopped)?;
+            let mut probability = numbers.one().map_err(ExpansionFailure::from_stop)?;
             for support in supports {
                 let (_, value) = vector
                     .args
@@ -1538,7 +1563,7 @@ impl ModelSystem<'_> {
                         &probability,
                         support.probability(value).ok_or_else(|| stop(BROKEN))?,
                     )
-                    .map_err(stopped)?;
+                    .map_err(ExpansionFailure::from_stop)?;
             }
             let rewards = self.rewards_of(
                 vector.declaring.clone(),
@@ -1676,7 +1701,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         workload: &Workload,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
+    ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionFailure> {
         self.weighted_steps_impl(state, workload, None, ctx)
     }
 
@@ -1702,7 +1727,7 @@ impl ModelSystem<'_> {
         workload: &Workload,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionStop> {
+    ) -> Result<Result<Vec<WeightedStep>, Unsteppable>, ExpansionFailure> {
         // A Markov refusal needs only its first two canonical post-state keys;
         // sorting every successor first can consume the caller's key budget.
         let mut actions = match self.enabled_actions_impl(
@@ -1723,8 +1748,10 @@ impl ModelSystem<'_> {
                 identity: None,
                 random: Vec::new(),
                 post: state.clone(),
-                probability: numbers.one().map_err(stopped)?,
-                rewards: self.zero_rewards(ctx).map_err(stopped)?,
+                probability: numbers.one().map_err(ExpansionFailure::from_stop)?,
+                rewards: self
+                    .zero_rewards(ctx)
+                    .map_err(ExpansionFailure::from_stop)?,
             }]));
         }
         let key = match key_policy {
@@ -1783,17 +1810,19 @@ impl ModelSystem<'_> {
             };
             entry.1 += 1;
         }
-        let drawn =
-            draw_weights(operations.values().map(|(weight, _)| weight), ctx).map_err(stopped)?;
+        let drawn = draw_weights(operations.values().map(|(weight, _)| weight), ctx)
+            .map_err(ExpansionFailure::from_stop)?;
         let drawn: BTreeMap<&str, Rational> = operations
             .keys()
             .map(String::as_str)
             .zip(drawn)
             .filter_map(|(operation, weight)| Some((operation, weight?)))
             .collect();
-        let mut total = numbers.zero().map_err(stopped)?;
+        let mut total = numbers.zero().map_err(ExpansionFailure::from_stop)?;
         for weight in drawn.values() {
-            total = numbers.add(&total, weight).map_err(stopped)?;
+            total = numbers
+                .add(&total, weight)
+                .map_err(ExpansionFailure::from_stop)?;
         }
         let mut steps: Vec<(Vec<u8>, WeightedStep)> = Vec::new();
         for action in actions {
@@ -1803,9 +1832,16 @@ impl ModelSystem<'_> {
             let Some(effective_weight) = drawn.get(action.identity.operation.as_str()) else {
                 continue;
             };
-            let count = numbers.count(*identities).map_err(stopped)?;
-            let share = match numbers.div(effective_weight, &total).map_err(stopped)? {
-                Some(share) => numbers.div(&share, &count).map_err(stopped)?,
+            let count = numbers
+                .count(*identities)
+                .map_err(ExpansionFailure::from_stop)?;
+            let share = match numbers
+                .div(effective_weight, &total)
+                .map_err(ExpansionFailure::from_stop)?
+            {
+                Some(share) => numbers
+                    .div(&share, &count)
+                    .map_err(ExpansionFailure::from_stop)?,
                 None => None,
             }
             .ok_or_else(|| stop(BROKEN))?;
@@ -1828,7 +1864,9 @@ impl ModelSystem<'_> {
                         identity: Some(scheduled),
                         random: draw.random,
                         post,
-                        probability: numbers.mul(&share, &draw.probability).map_err(stopped)?,
+                        probability: numbers
+                            .mul(&share, &draw.probability)
+                            .map_err(ExpansionFailure::from_stop)?,
                         rewards: draw.rewards,
                     },
                 ));
@@ -1844,7 +1882,7 @@ impl ModelSystem<'_> {
         &self,
         draw: &Draw,
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<StateKey>, ExpansionStop> {
+    ) -> Result<Vec<StateKey>, ExpansionFailure> {
         self.not_markov_post_keys_impl(draw, None, ctx)
     }
 
@@ -1854,12 +1892,12 @@ impl ModelSystem<'_> {
         draw: &Draw,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<StateKey>, ExpansionStop> {
+    ) -> Result<Vec<StateKey>, ExpansionFailure> {
         let mut keys = Vec::new();
         super::key_budget::reserve(key_policy, &mut keys, draw.successors.len().min(2))?;
         let mut examples = [None, None];
         for (_, post) in &draw.successors {
-            ctx.bounds().poll().map_err(stopped)?;
+            ctx.bounds().poll().map_err(ExpansionFailure::from_stop)?;
             let key = match key_policy {
                 Some(policy) => policy.key(self, post.state())?,
                 None => self
@@ -1886,7 +1924,7 @@ impl ModelSystem<'_> {
         workload: &Workload,
         operation: &str,
         ctx: &EvalContext<'_>,
-    ) -> Result<Rational, ExpansionStop> {
+    ) -> Result<Rational, ExpansionFailure> {
         let (_, weight) = workload
             .operations()
             .iter()
@@ -1897,15 +1935,8 @@ impl ModelSystem<'_> {
             .ok_or_else(|| stop(BROKEN))?;
         weight
             .checked_copy(ctx.bounds(), ctx.builder())
-            .map_err(stopped)
+            .map_err(ExpansionFailure::from_stop)
     }
-}
-
-/// The admission failure of a kernel stop that interrupted a reward
-/// evaluation. Preserve the complete kernel Stop so callers can retain its
-/// exact setting, bound and physical or semantic cause.
-fn stop_admission_failure(stop: &filament_exact::Stop) -> AdmissionFailure {
-    AdmissionFailure::Stopped(stop.clone())
 }
 
 /// The catalog code and cause of a negative reward (FR-187): a model whose

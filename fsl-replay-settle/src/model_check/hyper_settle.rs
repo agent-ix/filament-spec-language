@@ -26,6 +26,7 @@ use filament_checked::model::hyper::HyperForm;
 use fsl_eval::context::EvalContext;
 use fsl_eval::smt::{Measure, Refusal as SmtRefusal, SmtEncodingRefusal};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::bounds::{BoundExceeded, ReplayLimits};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::hyper_counterexample::{HyperCounterexample, MatchWitness};
@@ -34,7 +35,7 @@ use fsl_replay_base::model_check::hyper_smt_outcome::{
     HyperSmtOutcome, HyperSmtResult, ProductMember,
 };
 use fsl_replay_base::model_check::outcome::UndecidedCauseExt as _;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::witness::FamilyPayload;
 use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
 use fsl_replay_certificate_check::model_check::hyper_replay::{
@@ -125,7 +126,6 @@ pub struct HyperRecord {
     /// Each limit of the run, FR-126's and FR-184's, with the value it used.
     pub(crate) limits: [UsedLimit; 5],
     /// The limit the run reached, when one stopped it.
-    pub(crate) limit_reached: Option<ReachedLimit>,
     /// The count a counted budget reached (FR-184): one past its value.
     pub(crate) count: Option<u64>,
     /// The counterexample a `refuted` record carries.
@@ -181,8 +181,11 @@ impl HyperRecord {
         &self.limits
     }
     /// The original reached limit.
-    pub fn limit_reached(&self) -> Option<ReachedLimit> {
-        self.limit_reached
+    pub fn stop(&self) -> Option<&StopRecord> {
+        match &self.value {
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => Some(stop),
+            _ => None,
+        }
     }
     /// The counted budget's reached count.
     pub fn count(&self) -> Option<u64> {
@@ -284,7 +287,7 @@ pub enum HyperSettleRefusal {
     Settlement(Box<ModelCheckSettlementError>),
     /// The original native initial domain failed physically.
     #[error("{0:?}")]
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// A holding result needs the original request for core certificate checking.
     #[error("a hyper proof needs its original product-closure request")]
     CertificateRequestMissing,
@@ -322,10 +325,10 @@ pub enum HyperSettleRefusal {
     #[error("the item has no product identity: {0}")]
     ItemIdentity(Box<SmtEncodingRefusal>),
     /// An SMT solver was stopped by a limit that does not bound its query.
-    #[error("the limit {} does not bound an SMT query", .limit.as_str())]
+    #[error("the limit {} does not bound an SMT query", .limit.setting.unwrap_or("unknown"))]
     LimitNotApplicable {
         /// The non-applicable limit.
-        limit: ModelCheckLimit,
+        limit: StopRecord,
     },
     /// FR-315 refused an EN-2 query for an HP-2 item.
     #[error("an HP-2 item has no SMT query of kind `{kind}`")]
@@ -357,7 +360,7 @@ impl HyperSettleRefusal {
     pub fn allocation_requested(&self) -> Option<usize> {
         match self {
             Self::Settlement(error) => error.native_allocation_requested(),
-            Self::NativeConstruction(stop) => stop.allocation_requested,
+            Self::NativeConstruction(stop) => stop.allocation_requested(),
             Self::Certificate(refusal) => refusal.allocation_requested(),
             Self::ItemIdentity(refusal) => match refusal.as_ref() {
                 SmtEncodingRefusal::Allocation { requested } => Some(*requested),
@@ -376,8 +379,8 @@ impl HyperSettleRefusal {
     }
 }
 
-impl From<fsl_eval::simulation::ExpansionStop> for HyperSettleRefusal {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+impl From<fsl_eval::simulation::ExpansionFailure> for HyperSettleRefusal {
+    fn from(stop: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::NativeConstruction(stop)
     }
 }
@@ -616,6 +619,9 @@ fn settle_hyper_check_with(
     let row = (|| -> Result<Row, HyperSettleRefusal> {
         let original = outcome.as_ref().expect("the unsettled outcome is present");
         Ok(match original {
+            HyperOutcome::Incomplete { cause, .. } => {
+                row_incomplete(super::settle::copy_incomplete_cause(cause))
+            }
             HyperOutcome::HoldsReduced { reductions, .. }
                 if reductions.iter().any(|reduction| {
                     matches!(
@@ -686,12 +692,7 @@ fn settle_hyper_check_with(
                         fsl_replay_certificate_check::certificate::product::ProductClosureCheck::Stopped { cause, tuple } => {
                             count = tuple.map(|detail| detail.count);
                             let reached = match &cause {
-                                IncompleteCause::LimitReached { limit, value, .. } => {
-                                    Some(ReachedLimit {
-                                        limit: *limit,
-                                        value: *value,
-                                    })
-                                }
+                                IncompleteCause::Stopped { stop } => Some((**stop).clone()),
                                 _ => None,
                             };
                             stopped = Some(row_stopped_run(cause, reached));
@@ -720,7 +721,7 @@ fn settle_hyper_check_with(
                 SettlementBasis::ClosedScope,
             ),
             HyperOutcome::HoldsUnchecked { .. } => {
-                row_incomplete(IncompleteCause::CertificateUnchecked, None)
+                row_incomplete(IncompleteCause::CertificateUnchecked)
             }
             HyperOutcome::FingerprintComplete {
                 fingerprint_bits,
@@ -775,12 +776,9 @@ fn settle_hyper_check_with(
                 Ok(ModelTraceObservation::FamilyIncompleteShared(cause)) => {
                     shared_family_row(cause)
                 }
-                Ok(ModelTraceObservation::Stopped {
-                    reached,
-                    count: held,
-                }) => {
+                Ok(ModelTraceObservation::Stopped { stop, count: held }) => {
                     count = held;
-                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
+                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop))
                 }
                 Err(refusal) => replay_refused_row(refusal, ctx)?,
             },
@@ -795,19 +793,18 @@ fn settle_hyper_check_with(
             }
             HyperOutcome::Undecided { cause, .. } => row_inconclusive(cause.inconclusive()),
             HyperOutcome::Stopped { .. } => {
-                let HyperOutcome::Stopped {
-                    cause,
-                    limit,
-                    count: reached,
-                    ..
-                } = outcome
+                let HyperOutcome::Stopped { stop, .. } = outcome
                     .take()
                     .expect("the stopped outcome still owns its cause")
                 else {
                     unreachable!("the selected stopped outcome owns its cause")
                 };
-                count = reached;
-                row_stopped_run(cause, limit)
+                count = stop.needed.map(|needed| match needed.amount {
+                    filament_exact::Needed::Exact(value)
+                    | filament_exact::Needed::AtLeast(value) => value,
+                    filament_exact::Needed::Unrepresentable => u64::MAX,
+                });
+                row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop))
             }
         })
     })();
@@ -858,7 +855,6 @@ fn settle_hyper_check_with(
             depth,
             covers,
             limits: used(limits, requested),
-            limit_reached: row.limit_reached,
             count,
             counterexample,
         },
@@ -875,9 +871,7 @@ fn is_certified_proof(value: &TerminalValue) -> bool {
 
 /// Move an already retained semantic source directly into its terminal row.
 #[implements("FSpec-FR-331-AC-87")]
-fn shared_family_row(
-    cause: fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
-) -> Row {
+fn shared_family_row(cause: fsl_foundation::semantic_incomplete::SharedSemanticIncomplete) -> Row {
     row_stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
 }
 
@@ -1016,9 +1010,9 @@ pub fn settle_hyper_smt(
                         Ok(ModelTraceObservation::FamilyIncompleteShared(cause)) => {
                             shared_family_row(cause)
                         }
-                        Ok(ModelTraceObservation::Stopped { reached, count }) => {
+                        Ok(ModelTraceObservation::Stopped { stop, count }) => {
                             replay_count = count;
-                            row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
+                            row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop))
                         }
                         Err(refusal) => replay_refused_row(refusal, ctx)?,
                     }
@@ -1031,19 +1025,30 @@ pub fn settle_hyper_smt(
                 HyperSmtResult::Unknown { depth, .. } => {
                     row_inconclusive(InconclusiveCause::InductionNotClosed { depth: *depth })
                 }
-                HyperSmtResult::TimedOut { .. } => row_incomplete(IncompleteCause::TimedOut, None),
+                HyperSmtResult::TimedOut { .. } => row_incomplete(IncompleteCause::Stopped {
+                    stop: Box::new(crate::settling::cancellation_stop(
+                        filament_exact::CancelCause::Deadline,
+                    )),
+                }),
                 HyperSmtResult::LimitStopped { limit, .. } => {
-                    if !matches!(
-                        limit.limit,
-                        ModelCheckLimit::SmtMaxSolverSteps | ModelCheckLimit::SmtMaxSolverTime
-                    ) {
-                        return Err(HyperSettleRefusal::LimitNotApplicable { limit: limit.limit });
+                    if ![
+                        ModelCheckLimit::SmtMaxSolverSteps,
+                        ModelCheckLimit::SmtMaxSolverTime,
+                    ]
+                    .into_iter()
+                    .any(|kind| limit.setting == Some(kind.setting()))
+                    {
+                        return Err(HyperSettleRefusal::LimitNotApplicable {
+                            limit: limit.clone(),
+                        });
                     }
-                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(*limit))
+                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(limit.clone()))
                 }
                 HyperSmtResult::BackendFault { .. } => row_failed(),
                 HyperSmtResult::Cancelled { source, .. } => {
-                    row_incomplete(IncompleteCause::Cancelled { source: *source }, None)
+                    row_incomplete(IncompleteCause::Stopped {
+                        stop: Box::new(crate::settling::cancellation_stop(*source)),
+                    })
                 }
                 HyperSmtResult::EncodingRefused { refusal } => encoding_refusal(refusal, ctx)?,
             },
@@ -1060,7 +1065,6 @@ pub fn settle_hyper_smt(
         depth: depth_record,
         covers: covers_record,
         limits: used(&request.limits, request.requested),
-        limit_reached: row.limit_reached,
         count: replay_count,
         counterexample: row_counterexample,
     })
@@ -1113,7 +1117,9 @@ fn encoding_refusal(
 ) -> Result<Row, HyperSettleRefusal> {
     match refusal {
         SmtEncodingRefusal::Stopped(stop) => {
-            match super::existential_settle::product_stop(ctx, stop.clone()) {
+            match fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(stop.clone()),
+            }) {
                 fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Stopped(
                     cause,
                 ) => Ok(row_stopped_run(cause, None)),
@@ -1141,10 +1147,7 @@ fn encoding_refusal(
                 Measure::Candidates => ModelCheckLimit::SmtEncodingMaxCandidates,
                 Measure::ScriptBytes => ModelCheckLimit::SmtEncodingMaxScriptBytes,
             };
-            let reached = ReachedLimit {
-                limit: limit_kind,
-                value: *limit,
-            };
+            let reached = limit_kind.stop_record(*limit, None);
             Ok(row_stopped_run(
                 IncompleteCause::ResourceExhausted,
                 Some(reached),
@@ -1169,13 +1172,11 @@ fn replay_refused_row(
     ctx: &EvalContext<'_>,
 ) -> Result<Row, HyperSettleRefusal> {
     match refusal {
-        ReplayRefusal::Stopped(stop) => Ok(row_stopped_run(
-            IncompleteCause::Stopped { stop },
-            None,
-        )),
+        ReplayRefusal::Stopped(stop) => {
+            Ok(row_stopped_run(IncompleteCause::Stopped { stop }, None))
+        }
         ReplayRefusal::NativeExpansion(stop) => Err(HyperSettleRefusal::NativeConstruction(stop)),
-        ReplayRefusal::ValueMaterialization(stop)
-        | ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => {
+        ReplayRefusal::ValueMaterialization(stop) => {
             match super::existential_settle::product_stop(ctx, stop) {
                 fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Stopped(
                     cause,
@@ -1183,6 +1184,15 @@ fn replay_refused_row(
                 refusal => Err(refusal.into()),
             }
         }
+        ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => {
+            Ok(super::settle::stop_row(ctx, stop))
+        }
+        ReplayRefusal::Admission(AdmissionFailure::Recorded(record)) => Ok(row_stopped_run(
+            IncompleteCause::Stopped {
+                stop: Box::new(record),
+            },
+            None,
+        )),
         refusal => row_refused(refusal).map_err(Into::into),
     }
 }
@@ -1292,9 +1302,7 @@ mod replay_refusal_tests {
             ],
             trace_position: 0,
         };
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 0,
-        });
+        let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
         let original_owner = std::ptr::from_mut(&mut output);
         let payload = Box::new(payload);
         let original_payload = std::ptr::from_ref(payload.as_ref());
@@ -1388,7 +1396,6 @@ mod shared_family_tests {
         assert_eq!(Arc::strong_count(&cause), 1);
         let row = shared_family_row(cause);
         assert_eq!(row.execution, Execution::ResourceIncomplete);
-        assert_eq!(row.limit_reached, None);
         let TerminalValue::Incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause)) =
             row.value.native_value()
         else {
@@ -1437,9 +1444,7 @@ mod holding_source_tests {
             product_states: 7,
             ..RunStats::default()
         };
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 0,
-        });
+        let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
         let settled = settle_hyper_check_with(
             HyperOutcome::HoldsReduced {
                 certificates: Vec::new(),
@@ -1498,9 +1503,7 @@ mod holding_source_tests {
                 pending: "storage.pending_bytes",
             },
         );
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 0,
-        });
+        let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
         let settled = settle_hyper_check_with(
             HyperOutcome::HoldsClosed {
                 stats: RunStats::default(),
@@ -1557,9 +1560,7 @@ mod holding_source_tests {
             product_states: 9,
             ..RunStats::default()
         };
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            projected_nodes: 0,
-        });
+        let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
         let (source, refusal) = *settle_hyper_check_with(
             HyperOutcome::HoldsReduced {
                 certificates,
@@ -1615,7 +1616,8 @@ mod certified_proof_tests {
     )]
     fn byte_read_proof_cap_never_passes_certificate_retention() {
         let bounds = fsl_replay_base::test_support::fixture_bounds();
-        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
         let original = TerminalValue::Proved {
             basis: ProofBasis::Reduced {
                 reductions: vec![
@@ -1653,7 +1655,8 @@ mod certified_proof_tests {
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     fn certificate_retention_observes_original_certification_through_shared_storage() {
         let bounds = fsl_replay_base::test_support::fixture_bounds();
-        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
         for certification in [Certification::Certified, Certification::Uncertified] {
             let original = TerminalValue::Proved {
                 basis: ProofBasis::Reduced {

@@ -91,11 +91,14 @@ pub fn state_graph_certificate<S>(
                 .map_err(|error| match error {
                     fsl_eval::simulation::StateKeyError::Stopped(stop) => {
                         ZoneCheckRefusal::NativeConstruction(
-                            fsl_eval::simulation::ExpansionStop::from_stop(stop),
+                            fsl_eval::simulation::ExpansionFailure::from(stop),
                         )
                     }
                     fsl_eval::simulation::StateKeyError::Encoding(_) => {
                         ZoneCheckRefusal::Fault("state-graph-certificate-key")
+                    }
+                    fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+                        ZoneCheckRefusal::NativeConstruction(super::state_key_failure(failure))
                     }
                 })?;
             Ok(StoredCertNode {
@@ -123,7 +126,8 @@ pub fn state_graph_certificate<S>(
             }
         })
         .collect();
-    let integer_bounds = |bounds: &[Option<BigInt>]| integers(&num, bounds).map_err(refusal_of_stop);
+    let integer_bounds =
+        |bounds: &[Option<BigInt>]| integers(&num, bounds).map_err(refusal_of_stop);
     let state_graph = (form == StateGraphCertificateForm::AlwaysPossible).then(|| StateGraphPart {
         form,
         ef_nodes: ef_nodes.to_vec(),
@@ -302,7 +306,12 @@ pub(super) fn integers(
 ) -> Result<Vec<Option<Integer>>, Stop> {
     bounds
         .iter()
-        .map(|bound| bound.as_ref().map(|value| num.integer_of_big(value)).transpose())
+        .map(|bound| {
+            bound
+                .as_ref()
+                .map(|value| num.integer_of_big(value))
+                .transpose()
+        })
         .collect()
 }
 

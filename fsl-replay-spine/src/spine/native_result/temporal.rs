@@ -4,29 +4,18 @@
 //! writer and its strict reader.
 
 use crate::spine::temporal_verdict::SharedWindowEvaluationExt as _;
-use fsl_replay_base::result::wire::temporal::CallLocationExt as _;
 use fsl_replay_base::result::wire::fairness::FairnessReadExt as _;
+use fsl_replay_base::result::wire::temporal::CallLocationExt as _;
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
-use serde_json::Value;
 #[cfg(test)]
 use crate::result::CauseCodecError;
 #[cfg(test)]
 use fsl_eval::temporal::TemporalOutcome;
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::wire::{present, Category, Disposition, Outcome, Stage};
-use crate::result::wire::temporal::{
-    CallLocation, CounterexampleKindRead, CounterexampleWire, DocumentRefWire, EnvelopeTag,
-    FormulaTag, IntervalWire, ObservedCounterexampleWire, ProgressValueWire, StepWire,
-    UndefinedEnvelope, UndefinedPoint,
-};
-pub(crate) use crate::result::wire::temporal::{
-    MAX_WINDOW_VALUES, ReasonWire, TemporalWire, retained_family_wire, semantic_incomplete_fields,
-};
-pub use crate::result::wire::temporal::{GuardRead, UndefinedLocusRead};
-#[cfg(test)]
-use crate::result::wire::temporal::replay_outcome_wire;
 use super::{NativeRunReadError, NativeRunResultError};
 use crate::model_check::counterexample::{
     CounterexampleKind, ObservedTemporalCounterexample, ObservedTemporalKind, UndefinedLocus,
@@ -37,6 +26,17 @@ pub(crate) use crate::result::wire::fairness::{fairness_wire, DeclarationKeyWire
 pub use crate::result::wire::fairness::{
     EffectiveIdRead, FairnessGranularityRead, FairnessKindRead, FairnessOperationRead, FairnessRead,
 };
+#[cfg(test)]
+use crate::result::wire::temporal::replay_outcome_wire;
+pub(crate) use crate::result::wire::temporal::{
+    retained_family_wire, semantic_incomplete_fields, ReasonWire, TemporalWire, MAX_WINDOW_VALUES,
+};
+use crate::result::wire::temporal::{
+    CallLocation, CounterexampleKindRead, CounterexampleWire, DocumentRefWire, EnvelopeTag,
+    FormulaTag, IntervalWire, ObservedCounterexampleWire, ProgressValueWire, StepWire,
+    UndefinedEnvelope, UndefinedPoint,
+};
+pub use crate::result::wire::temporal::{GuardRead, UndefinedLocusRead};
 use crate::spine::{
     ProgressLimitReached, ProgressRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
@@ -312,11 +312,13 @@ fn model_wire(
     reason: Option<&'static str>,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     let encode = |counterexample| {
-        crate::outcome::counterexample::model_clause_wire(counterexample).map_err(|error| match error {
-            crate::outcome::counterexample::CounterexampleWireError::Stopped(stop) => {
-                NativeRunResultError::Stopped(stop)
+        crate::outcome::counterexample::model_clause_wire(counterexample).map_err(|error| {
+            match error {
+                crate::outcome::counterexample::CounterexampleWireError::Stopped(stop) => {
+                    NativeRunResultError::Stopped(stop)
+                }
+                _ => NativeRunResultError::Counterexample,
             }
-            _ => NativeRunResultError::Counterexample,
         })
     };
     let evaluation = match (&counterexample.behaviour.kind, reason) {
@@ -523,7 +525,9 @@ pub fn verdict_wire(
                 occurrence_index: cause.occurrence_index,
                 value_path: cause
                     .source_value_path()
-                    .map(|path| crate::runtime_value_path_json(path, output_owner.as_deref_mut(), &w))
+                    .map(|path| {
+                        crate::runtime_value_path_json(path, output_owner.as_deref_mut(), &w)
+                    })
                     .transpose()?,
             },
             None,
@@ -538,10 +542,7 @@ pub fn verdict_wire(
             else {
                 return Err(NativeRunResultError::Counterexample);
             };
-            (
-                retained_family_wire(cause, output_owner, w)?,
-                None,
-            )
+            (retained_family_wire(cause, output_owner, w)?, None)
         }
         TemporalVerdict::SharedWindowUndefined(evaluation) => {
             let fsl_eval::temporal::WindowVerdict::Undefined(undefined) =
@@ -593,15 +594,7 @@ pub fn verdict_wire(
         // bound `max_candidates`, or the `accounting.*` counter), its value
         // and its setting.
         TemporalVerdict::ExpansionLimitReached(reached) => {
-            let limit = reached.limit.as_str();
-            (
-                TemporalWire::Incomplete,
-                Some(Outcome::reached(
-                    limit,
-                    reached.value,
-                    reached.limit.setting(),
-                )),
-            )
+            (TemporalWire::Incomplete, Some(Outcome::stopped(reached)))
         }
     })
 }
@@ -1027,13 +1020,15 @@ impl TemporalRecord {
                 at: *position,
                 reason: reason.typed(),
             },
-            Self::MissingFairnessPremise { constraint } => match constraint.typed(bounds, storage) {
-                Ok(constraint) => TemporalVerdict::MissingFairnessPremise { constraint },
-                Err(stop) => {
-                    *stopped = Some(stop);
-                    return None;
+            Self::MissingFairnessPremise { constraint } => {
+                match constraint.typed(bounds, storage) {
+                    Ok(constraint) => TemporalVerdict::MissingFairnessPremise { constraint },
+                    Err(stop) => {
+                        *stopped = Some(stop);
+                        return None;
+                    }
                 }
-            },
+            }
             Self::FamilyIncomplete {
                 code,
                 cause,
@@ -2116,13 +2111,12 @@ mod shared_family_projection_tests {
         )
         .unwrap();
         let shared_visits = Arc::new(AtomicUsize::new(0));
-        let original =
-            fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
-                Box::new(source(&shared_visits, true)),
-                &bounds,
-                &storage,
-            )
-            .expect("retain the fixture family cause");
+        let original = fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+            Box::new(source(&shared_visits, true)),
+            &bounds,
+            &storage,
+        )
+        .expect("retain the fixture family cause");
         let original_pointer = original.source.as_deref().unwrap() as *const dyn IncompleteCoded;
         let original_path = original.source_value_path().unwrap() as *const RuntimeValuePath;
         let mut shared_owner = owner(1_000_000);
@@ -2210,7 +2204,9 @@ mod shared_family_projection_tests {
         let visits = Arc::new(AtomicUsize::new(0));
         let retain = |value| {
             fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
-                Box::new(value), &bounds, &storage,
+                Box::new(value),
+                &bounds,
+                &storage,
             )
             .expect("retain the fixture family cause")
         };

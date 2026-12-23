@@ -442,7 +442,9 @@ impl OutcomeDiagnostic {
         details: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> Self {
         self.use_shared_recording_details = false;
-        self.details = details.filter(|members| !members.is_empty()).map(DiagnosticDetails::Owned);
+        self.details = details
+            .filter(|members| !members.is_empty())
+            .map(DiagnosticDetails::Owned);
         self
     }
 

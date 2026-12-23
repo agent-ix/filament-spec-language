@@ -22,11 +22,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use ix_trace_rs::implements;
 
+use crate::context::EvalContext;
 use crate::simulation::choice::{
     weighted_choice_counted, ChoicePoint, TotalAboveDrawRange, WeightsRefusal,
 };
-use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::key::StateKey;
 use crate::simulation::model::probabilistic::{
     order_key, same_rewards, same_values, sorted_by_key,
@@ -36,6 +35,7 @@ use crate::simulation::model::{
     BROKEN,
 };
 use crate::simulation::sample::is_pinned_sampler;
+use crate::simulation::ExpansionFailure;
 use crate::temporal::Numbers;
 
 mod replay;
@@ -164,7 +164,7 @@ pub enum SampleStop {
     },
     /// A state's expansion stopped.
     #[error("the expansion stopped: {0:?}")]
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// The drawn identity and vector give no post-state or several.
     #[error("the drawn step is not Markov: {0:?}")]
     NotMarkov(NotMarkov),
@@ -185,9 +185,15 @@ pub enum SampleStop {
     Cancelled(CancelCause),
 }
 
-impl From<ExpansionStop> for SampleStop {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for SampleStop {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Expansion(stop)
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for SampleStop {
+    fn from(record: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Expansion(ExpansionFailure::Stopped(record))
     }
 }
 
@@ -197,7 +203,7 @@ impl From<Stop> for SampleStop {
     fn from(stop: Stop) -> Self {
         match stop {
             Stop::Cancelled { cause } => Self::Cancelled(cause),
-            other => Self::Expansion(ExpansionStop::from_stop(other)),
+            other => Self::Expansion(ExpansionFailure::from_stop(other)),
         }
     }
 }
@@ -207,6 +213,7 @@ impl From<Stop> for SampleStop {
 fn key_stop(error: ModelKeyError) -> SampleStop {
     match error {
         ModelKeyError::Stopped(stop) => stop.into(),
+        ModelKeyError::KernelFailure(failure) => failure.0.into(),
         _ => broken(),
     }
 }
@@ -267,12 +274,7 @@ pub(crate) fn total_weight(weights: &[Rational], numbers: &Numbers<'_>) -> Resul
 /// `runtime_invariant`/`established-invariant-broken`: the sampler read a
 /// structure FR-187 built that broke its own invariant.
 fn broken() -> SampleStop {
-    SampleStop::Expansion(ExpansionStop {
-        allocation_requested: None,
-        cause: BROKEN,
-        limit: None,
-        kernel: None,
-    })
+    SampleStop::Expansion(ExpansionFailure::fault(BROKEN))
 }
 
 /// The draws of one step: its seed, trace and step, the next choice index,
@@ -494,9 +496,12 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
             .canonical_state_key(&state, ctx)
             .map_err(|error| match error {
                 crate::simulation::StateKeyError::Stopped(stop) => {
-                    SampleStop::Expansion(stop.into())
+                    SampleStop::Expansion(crate::simulation::ExpansionFailure::Stopped(stop))
                 }
                 crate::simulation::StateKeyError::Encoding(_) => broken(),
+                crate::simulation::StateKeyError::NotAStop(stop) => {
+                    SampleStop::Expansion(crate::simulation::ExpansionFailure::from_stop(stop.0))
+                }
             })?;
         Ok(SampledPosition { state, key })
     }

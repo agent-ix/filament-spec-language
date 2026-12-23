@@ -6,18 +6,18 @@ mod recording_contracts;
 use super::*;
 use crate::counter::{self, CounterStarts};
 use crate::shared_world::ModelDocuments;
-use filament_exact::{Cancel, CancelCause, ObjectReference};
 use filament_contract_model::CheckedPackageV2;
+use filament_exact::{Cancel, CancelCause, ObjectReference};
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{ModelCheckInput, PackageModelInput};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::identity_text::WireLimits;
 use fsl_replay_base::proof_result::protocol_key::{BoundsDraft, ProjectionBoundsDraft};
 use fsl_replay_base::proof_result::{Certification, ProofBasis};
-use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay_base::protocol_analysis::artifact::vocabulary::AssessedRootDraft;
 use fsl_replay_base::protocol_analysis::request::{ProjectionRequest, RealizabilityRequest};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 
 const ALLOWANCE: u64 = 10_000_000;
@@ -253,12 +253,7 @@ fn both_routes_with(
         &[],
     ));
     let subject = |input| {
-        let mut model = counter::subject(
-            &checked,
-            &documents,
-            vec![initial.clone()],
-            &["c"],
-        );
+        let mut model = counter::subject(&checked, &documents, vec![initial.clone()], &["c"]);
         model.simulation.input = input;
         ProtocolSubject {
             model,
@@ -435,9 +430,8 @@ fn assert_cancelled(
 ) {
     assert!(matches!(
         result.0.value().incomplete_cause(),
-        Some(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     assert_eq!(
         result.0.verdict_cancellation().unwrap().cause(),
@@ -684,9 +678,7 @@ fn native_protocol_issuance_keeps_funded_proofs_on_both_routes() {
         let fixture = FixtureContext::new();
         assert_eq!(terminal.protocol_analysis_key(), Some(artifact.key()));
         assert!(
-            artifact
-                .record(fixture.bounds(), fixture.storage())
-                .is_ok(),
+            artifact.record(fixture.bounds(), fixture.storage()).is_ok(),
             "actual native readback remains valid"
         );
 
@@ -710,9 +702,7 @@ fn native_protocol_issuance_keeps_funded_proofs_on_both_routes() {
         );
         let artifact = artifact.unwrap();
         let fixture = FixtureContext::new();
-        assert!(artifact
-            .record(fixture.bounds(), fixture.storage())
-            .is_ok());
+        assert!(artifact.record(fixture.bounds(), fixture.storage()).is_ok());
     });
 }
 

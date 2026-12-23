@@ -101,7 +101,10 @@ impl<O> Checker<'_, '_, '_, '_, O> {
                     if self
                         .timed
                         .system()
-                        .written_reference(parameter.object().clone(), instance, bounds, storage)?
+                        .written_reference(parameter.object().clone(), instance, bounds, storage)
+                        .map_err(|stop| {
+                            super::Halt::from(fsl_eval::simulation::ExpansionFailure::Stopped(stop))
+                        })?
                         .is_ok_and(|candidate| candidate == *reference)
                     {
                         bound = true;

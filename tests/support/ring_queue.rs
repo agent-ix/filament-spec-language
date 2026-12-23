@@ -66,7 +66,7 @@ impl fsl_semantics::model::reward::RewardEvaluator for NoRewards {
         _storage: &filament_exact::StorageBudget,
     ) -> Result<
         Result<filament_exact::Value, fsl_semantics::model::reward::RewardEvaluationFailure>,
-        filament_exact::Stop,
+        filament_exact::StopRecord,
     > {
         Ok(Ok(filament_exact::Value::Integer(fixture_integer_value(0))))
     }

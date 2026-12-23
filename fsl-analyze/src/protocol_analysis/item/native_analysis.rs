@@ -141,9 +141,9 @@ fn projection(
                 fsl_replay::ReplayRefusal::ValueMaterialization(error),
             ))
         }
-        Err((_observations, ProjectionRefusal::Cancelled(source))) => {
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled { source }))
-        }
+        Err((_observations, ProjectionRefusal::Cancelled(source))) => EngineReport::Refused(
+            Refusal::Incomplete(crate::analyze::interrupted_cause(source)),
+        ),
         Err((_observations, ProjectionRefusal::Missing(_))) => invalid("missing-member"),
         Err((
             _observations,
@@ -191,9 +191,9 @@ fn realizability<'p>(
         Err((_observations, RealizabilityRefusal::Comparison(error))) => {
             return Err(AnalyzeRefusal::ProtocolComparison(error))
         }
-        Err((_observations, RealizabilityRefusal::Cancelled(source))) => {
-            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled { source }))
-        }
+        Err((_observations, RealizabilityRefusal::Cancelled(source))) => EngineReport::Refused(
+            Refusal::Incomplete(crate::analyze::interrupted_cause(source)),
+        ),
         Err((_observations, RealizabilityRefusal::Missing(_))) => invalid("missing-member"),
         Err((
             _observations,
@@ -205,18 +205,27 @@ fn realizability<'p>(
             _observations,
             RealizabilityRefusal::Protocol(ProtocolRefusal::Capacity(refusal)),
         )) => invalid(refusal.cause()),
-        Err((
-            _observations,
-            RealizabilityRefusal::Stopped(stop)
-            | RealizabilityRefusal::Protocol(ProtocolRefusal::InitialStop(stop)),
-        )) => EngineReport::Refused(crate::analyze::items::native_construction(stop)),
-        Err((_observations, RealizabilityRefusal::Admission(failure)))
-            if matches!(*failure, AdmissionFailure::Stopped(_)) =>
-        {
-            let AdmissionFailure::Stopped(stop) = *failure else {
-                return Ok(invariant_report());
-            };
+        Err((_observations, RealizabilityRefusal::Stopped(stop))) => {
             EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
+        }
+        Err((_observations, RealizabilityRefusal::Protocol(ProtocolRefusal::Stopped(stop)))) => {
+            EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&stop)))
+        }
+        Err((_observations, RealizabilityRefusal::Admission(failure)))
+            if matches!(
+                *failure,
+                AdmissionFailure::Stopped(_) | AdmissionFailure::Recorded(_)
+            ) =>
+        {
+            match *failure {
+                AdmissionFailure::Stopped(stop) => {
+                    EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
+                }
+                AdmissionFailure::Recorded(record) => {
+                    EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(record))
+                }
+                _ => return Ok(invariant_report()),
+            }
         }
         Err((
             _observations,

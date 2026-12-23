@@ -28,7 +28,7 @@ use ix_trace_rs::implements;
 use crate::context::EvalContext;
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
 use crate::simulation::protocol::{ResolvedMemory, StepReads};
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 use crate::temporal::{AtomReading, CaptureReading, LetterStop};
 
 /// FR-125's model subject.
@@ -108,7 +108,7 @@ pub enum AtomStop {
     /// The kernel stopped the state's observation or the evaluation: a value
     /// limit, a storage limit or a cancellation, carried unchanged (ADR-014
     /// TR-5).
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     /// The clause produced a semantic incomplete result rather than a kernel
     /// stop (FR-090-AC-27).
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
@@ -117,7 +117,7 @@ pub enum AtomStop {
     /// (FR-380) or a population a snapshot does not list complete.
     Refused(Box<ClauseOutcome>),
     /// The state cannot be observed.
-    Unobservable(ExpansionStop),
+    Unobservable(ExpansionFailure),
     /// An invariant of the letters broke: the atom is no `holds` atom of the
     /// clause, the instance names no reference, or the evaluator faulted.
     Fault(InternalFault),
@@ -125,7 +125,52 @@ pub enum AtomStop {
 
 impl From<Stop> for AtomStop {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
+        match ExpansionFailure::from_stop(stop) {
+            ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            ExpansionFailure::Allocation { requested_bytes } => {
+                Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested: requested_bytes,
+                })
+            }
+            ExpansionFailure::Fault(_) => Self::Fault(InternalFault::new(
+                "model-letters",
+                "stopped-outcome-is-a-stop",
+            )),
+        }
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for AtomStop {
+    fn from(record: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Stopped(record)
+    }
+}
+
+impl From<crate::simulation::ExpansionFailure> for AtomStop {
+    fn from(failure: crate::simulation::ExpansionFailure) -> Self {
+        Self::Unobservable(failure)
+    }
+}
+
+impl From<InternalFault> for AtomStop {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+impl From<filament_eval::CallFailure> for AtomStop {
+    fn from(failure: filament_eval::CallFailure) -> Self {
+        match failure {
+            filament_eval::CallFailure::Storage { stop, .. } => Self::from(stop),
+            filament_eval::CallFailure::Fault(fault) => Self::Fault(fault),
+            filament_eval::CallFailure::Cancelled(cause) => {
+                Self::Stopped(fsl_foundation::stop_record::StopRecord::interruption(cause))
+            }
+            _ => Self::Fault(InternalFault::new(
+                "model-letters",
+                "call-failure-is-not-a-canonical-stop",
+            )),
+        }
     }
 }
 
@@ -173,13 +218,12 @@ impl From<AtomStop> for LetterStop {
                 "model-letters",
                 refused_invariant(&outcome),
             )),
-            AtomStop::Unobservable(ExpansionStop {
-                allocation_requested: Some(requested),
-                ..
-            }) => Self::NativeConstruction(Box::new(ClauseOutcome::Allocation {
-                requested,
-                location: None,
-            })),
+            AtomStop::Unobservable(ExpansionFailure::Allocation { requested_bytes }) => {
+                Self::NativeConstruction(Box::new(ClauseOutcome::Allocation {
+                    requested: requested_bytes,
+                    location: None,
+                }))
+            }
             AtomStop::Unobservable(stop) => Self::Fault(InternalFault::new(
                 "model-letters",
                 if stop.is_internal_failure() {

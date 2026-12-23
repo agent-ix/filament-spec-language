@@ -64,9 +64,11 @@ pub(super) fn claim_binding_with_meter(
 ) -> Result<Option<super::ClaimBinding>, ProbabilityWitnessError> {
     match super::claim_binding(system, claim, meter.bounds(), meter.storage()) {
         Ok(binding) => Ok(binding),
-        Err(ExactProbabilityGraphError::NativeConstruction(mut stop)) => match stop.kernel.take() {
-            Some(kernel) => Err(bounded::document_error(meter.stop_error(*kernel))),
-            None => Err(ProbabilityWitnessError::Graph(
+        Err(ExactProbabilityGraphError::NativeConstruction(stop)) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Err(
+                bounded::document_error(meter.stop_record_error(record)),
+            ),
+            stop => Err(ProbabilityWitnessError::Graph(
                 ExactProbabilityGraphError::NativeConstruction(stop),
             )),
         },
@@ -202,7 +204,10 @@ pub(in crate::probability_certificate) fn copy_evidence(
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let (bounds, storage) = (meter.bounds(), meter.storage());
     let key = |error: fsl_eval::simulation::model::ModelKeyError| match error {
-        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_record_error(stop),
+        fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+            meter.stop_error(failure.0)
+        }
         _ => ProbabilityDocumentError::Malformed,
     };
     let mut scheduler = Vec::new();
@@ -263,7 +268,10 @@ pub(in crate::probability_certificate) fn copy_step(
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let (bounds, storage) = (meter.bounds(), meter.storage());
     let key = |error: fsl_eval::simulation::model::ModelKeyError| match error {
-        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_record_error(stop),
+        fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+            meter.stop_error(failure.0)
+        }
         _ => ProbabilityDocumentError::Malformed,
     };
     let draw = match step.draw.as_deref() {
@@ -337,7 +345,12 @@ pub(in crate::probability_certificate) fn copy_undefined(
         })
         .transpose()
         .map_err(|error| match error {
-            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                meter.stop_record_error(stop)
+            }
+            fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+                meter.stop_error(failure.0)
+            }
             _ => ProbabilityDocumentError::Malformed,
         })?;
     Ok(ProbabilityUndefinedWitness {
@@ -653,9 +666,12 @@ fn untimed(
         let placed = TimedSystem::for_subject(system, claim.subject(), &meter.ctx());
         match placed {
             Err(TimedSubjectRefusal::NoTimedModel { .. }) => Ok(true),
-            Err(TimedSubjectRefusal::Construction(stop)) => match stop.kernel {
-                Some(kernel) => Err(meter.stop_error(*kernel).into()),
-                None => Ok(false),
+            Err(TimedSubjectRefusal::Construction(stop)) => match stop {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    Err(meter.stop_record_error(record).into())
+                }
+                fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+                | fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(false),
             },
             Err(TimedSubjectRefusal::Cancelled(cause)) => {
                 Err(ProbabilityDocumentError::Cancelled(cause).into())
@@ -849,19 +865,21 @@ fn replay_probabilistic_witness_impl(
                 return error;
             }
             issue.map_or(ProbabilityWitnessError::Graph(error), |issue| match issue {
-                ExactProbBuildIssue::Expansion(stop) => match stop.kernel.as_deref() {
-                    Some(filament_exact::Stop::ValueLimit {
-                        limit: filament_exact::LimitKind::IntegerBits,
-                        bound,
-                        ..
-                    }) => ProbabilityWitnessError::Limit {
-                        limit: ModelCheckLimit::ExactProbMaxRationalBits,
-                        value: *bound,
-                    },
-                    _ => ProbabilityWitnessError::Build(Box::new(
-                        ExactProbBuildIssue::Expansion(stop),
-                    )),
-                },
+                ExactProbBuildIssue::Expansion(stop) => {
+                    let rational_bits = stop.limit()
+                        == Some(fsl_eval::simulation::ExpansionLimit::ValueLimit(
+                            filament_exact::LimitKind::IntegerBits,
+                        ));
+                    match stop.stop_record().and_then(|record| record.bound) {
+                        Some(value) if rational_bits => ProbabilityWitnessError::Limit {
+                            limit: ModelCheckLimit::ExactProbMaxRationalBits,
+                            value,
+                        },
+                        _ => ProbabilityWitnessError::Build(Box::new(
+                            ExactProbBuildIssue::Expansion(stop),
+                        )),
+                    }
+                }
                 issue => ProbabilityWitnessError::Build(Box::new(issue)),
             })
         })?;
@@ -938,7 +956,7 @@ fn replay_probabilistic_witness_impl(
                 .ok_or(ProbabilityWitnessError::Refused)?;
             let enabled = system
                 .actions(state, &mut meter.ctx_mut())
-                .map_err(|stop| cancelled_expansion(stop, cancel))?
+                .map_err(|stop| cancelled_expansion(stop, cancel, meter))?
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
             // An identity with no schedule is not an enabled choice; it never refuses the entry itself.
             let enabled_actions: Vec<ProductAction> = enabled
@@ -1089,7 +1107,7 @@ fn replay_probabilistic_witness_impl(
                         observe(ProbabilityWitnessSemanticPhase::StepReturned);
                     }
                     for candidate in candidates
-                        .map_err(|stop| cancelled_expansion(stop, cancel))?
+                        .map_err(|stop| cancelled_expansion(stop, cancel, meter))?
                         .map_err(|_| ExactProbabilityGraphError::UnsupportedDraw)?
                     {
                         poll_cancel(cancel)?;
@@ -1113,7 +1131,7 @@ fn replay_probabilistic_witness_impl(
                         observe(ProbabilityWitnessSemanticPhase::StepReturned);
                     }
                     for action in actions
-                        .map_err(|stop| cancelled_expansion(stop, cancel))?
+                        .map_err(|stop| cancelled_expansion(stop, cancel, meter))?
                         .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?
                     {
                         poll_cancel(cancel)?;
@@ -1480,7 +1498,7 @@ fn witness_is_fair(
             .ok_or(ProbabilityWitnessError::Refused)?;
         let actions = system
             .actions(state, &mut meter.ctx_mut())
-            .map_err(|stop| cancelled_expansion(stop, cancel))?
+            .map_err(|stop| cancelled_expansion(stop, cancel, meter))?
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         let support: Vec<crate::Schedule> = match entry {
             ProbabilisticSchedulerChoice::Deterministic(ProductAction::Identity(schedule)) => {
@@ -1704,10 +1722,13 @@ fn key_of(
         )
         .map_err(|error| match error {
             fsl_eval::simulation::StateKeyError::Stopped(stop) => {
-                ProbabilityWitnessError::from(meter.stop_error(stop))
+                ProbabilityWitnessError::from(meter.stop_record_error(stop))
             }
             fsl_eval::simulation::StateKeyError::Encoding(_) => {
                 ExactProbabilityGraphError::ExpansionRefused.into()
+            }
+            fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+                expansion(crate::state_key_failure(failure), meter)
             }
         })?;
     model_product_key(binding, &bytes, None, limits.document, cancel)
@@ -1724,7 +1745,7 @@ fn observes(
 ) -> Result<bool, ProbabilityWitnessError> {
     let readings = system.state_predicates(state, &[(predicate, binding)], &mut meter.ctx_mut());
     poll_cancel(cancel)?;
-    match readings.map_err(expansion)?.first() {
+    match readings.map_err(|stop| expansion(stop, meter))?.first() {
         Some(PredicateReading::True) => Ok(true),
         Some(PredicateReading::False) => Ok(false),
         Some(PredicateReading::Refused(outcome)) => Err(ProbabilityWitnessError::Build(Box::new(
@@ -1734,19 +1755,25 @@ fn observes(
     }
 }
 fn cancelled_expansion(
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> ProbabilityWitnessError {
     match poll_cancel(cancel) {
         Err(error) => error.into(),
-        Ok(()) => expansion(stop),
+        Ok(()) => expansion(stop, meter),
     }
 }
-fn expansion(mut stop: fsl_eval::simulation::ExpansionStop) -> ProbabilityWitnessError {
-    // A kernel stop keeps its stop; only an expansion refusal is a build issue.
-    match stop.kernel.take() {
-        Some(kernel) => ProbabilityDocumentError::Kernel(kernel).into(),
-        None => {
+fn expansion(
+    stop: fsl_eval::simulation::ExpansionFailure,
+    meter: &ProbabilityCheck<'_>,
+) -> ProbabilityWitnessError {
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            meter.stop_record_error(record).into()
+        }
+        stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
             ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
         }
     }

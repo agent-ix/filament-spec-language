@@ -7,7 +7,7 @@ use fsl_foundation::budget::Budget;
 
 use crate::refinement::vocabulary::RequiredTemporalFairness;
 
-use crate::result::terminal_data::ReachedLimit;
+use fsl_foundation::stop_record::StopRecord;
 
 /// The abstract protocol transition system used by refinement.
 pub struct AbstractProtocolSystem<'a> {
@@ -60,7 +60,7 @@ pub enum ProtocolSystemKind<'a> {
 #[derive(Debug)]
 pub enum ReplayStop {
     /// A limit of the replay's allowance was reached.
-    Limit(ReachedLimit),
+    Limit(StopRecord),
     /// The run was cancelled; it decides nothing.
     Cancelled,
     /// The byte charge could not be accounted (an internal fault).

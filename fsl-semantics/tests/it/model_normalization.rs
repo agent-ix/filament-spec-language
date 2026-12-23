@@ -6,10 +6,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
-use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationStepLimit,
-    NormalizationLimitKind,
-};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
     OperationMemberRecord, ValueTypeRef,
@@ -1322,9 +1319,10 @@ fn n06_conflict_under_a_tight_fact_budget_is_incomplete_not_a_phase4_refusal() {
     limits.derivation_facts = 10;
     match crate::kernel::normalize(&fixture_n06_conflict(), limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::DerivationFacts);
-            assert_eq!(incomplete.limit, 10);
-            assert_eq!(incomplete.actual, 11);
+            assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+            assert_eq!(incomplete.setting, Some("model.derivation_facts"));
+            assert_eq!(incomplete.bound, Some(10));
+            assert_eq!(incomplete.needed.map(|needed| needed.amount), Some(filament_exact::Needed::Exact(11)));
         }
         other => panic!(
             "expected Incomplete at normalize.fact, not a phase-4 derivation-conflict refusal, got {other:?}"
@@ -1334,9 +1332,10 @@ fn n06_conflict_under_a_tight_fact_budget_is_incomplete_not_a_phase4_refusal() {
     limits.derivation_facts = 0;
     match crate::kernel::normalize(&fixture_n06_conflict(), limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::DerivationFacts);
-            assert_eq!(incomplete.limit, 0);
-            assert_eq!(incomplete.actual, 1);
+            assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+            assert_eq!(incomplete.setting, Some("model.derivation_facts"));
+            assert_eq!(incomplete.bound, Some(0));
+            assert_eq!(incomplete.needed.map(|needed| needed.amount), Some(filament_exact::Needed::Exact(1)));
         }
         other => panic!(
             "expected Incomplete at normalize.fact, not a redefinition-target refusal, got {other:?}"
@@ -1922,63 +1921,6 @@ fn n04_an_earlier_nodes_dangling_owner_outranks_a_later_nodes_malformed_key() {
     );
 }
 
-/// A two-record package has two intake refusals in declaration-key order.
-/// At the model visit bound of one, the second record cannot be examined.
-/// A bound of two permits both records and reports both refusals.
-#[trace("FSpec-TC-195", "FSpec-FR-150-AC-3", "FSpec-FR-154")]
-#[test]
-fn n08_record_visit_bound_preserves_both_intake_refusals_in_node_order() {
-    let domain_package = DomainPackage::new(
-        DomainPackageRef::fixture("bundle.n08-two-intake-refusals"),
-        vec![
-            field_member("model.A.y", "model.no-such-owner", "model.A.y"),
-            object_type("model.B", vec!["model.no-such-type"]),
-        ],
-    );
-
-    let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.steps = 1;
-    match crate::kernel::normalize(&domain_package, limits) {
-        NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(
-                incomplete,
-                NormalizationStepLimit {
-                    limit_kind: NormalizationLimitKind::Steps,
-                    limit: 1,
-                    actual: 2,
-                }
-            );
-        }
-        other => panic!("expected Incomplete at the second normalize.record visit, got {other:?}"),
-    }
-
-    let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.steps = 2;
-    match crate::kernel::normalize(&domain_package, limits) {
-        NormalizeOutcome::Refused(refusal) => {
-            assert_refusals(
-                &refusal,
-                &Refusals::from_vec(vec![
-                    expected_unknown_owner("model.A.y", "model.no-such-owner"),
-                    ModelRefusal {
-                        code: fsl_foundation::diagnostic::Code::DanglingReference,
-                        cause: ModelRefusalCause::UnknownGeneral {
-                            supertype: DeclarationKey::fixture("model.B"),
-                            general: DeclarationKey::fixture("model.no-such-type"),
-                        },
-                        detail: "object type model.B names supertype model.no-such-type, \
-                                 which is not a declared object type"
-                            .to_owned(),
-                    },
-                ]),
-            );
-        }
-        other => {
-            panic!("expected Refused([UnknownOwner for A.y, UnknownGeneral for B]), got {other:?}")
-        }
-    }
-}
-
 /// A root type plus seven levels of two distinct types apiece (15 records
 /// total, one `ObjectType` per type), each level's own pair both
 /// generalizing to *both* of the previous level's types via inline
@@ -2363,8 +2305,7 @@ fn fixture_single_redefiner_no_conflict() -> DomainPackage {
 #[test]
 fn n06_a_single_redefiner_completes() {
     let domain_package = fixture_single_redefiner_no_conflict();
-    let outcome =
-        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+    let outcome = crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
     assert!(matches!(outcome, NormalizeOutcome::Completed(_)));
 }
 
@@ -2596,8 +2537,7 @@ fn fixture_operation_redefinition() -> DomainPackage {
 fn operation_redefinition_retains_facts_visibility_and_bound() {
     let domain_package = fixture_operation_redefinition();
 
-    let outcome =
-        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+    let outcome = crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("the operation redefinition fixture completes");
     };
@@ -2708,11 +2648,13 @@ fn operation_redefinition_retains_facts_visibility_and_bound() {
         let limited = crate::kernel::normalize(&domain_package, limits);
         match limited {
             NormalizeOutcome::Incomplete(incomplete) => {
+                assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+                assert_eq!(incomplete.setting, Some("model.derivation_facts"));
+                assert_eq!(incomplete.bound, Some(fact_limit));
                 assert_eq!(
-                    incomplete.limit_kind,
-                    NormalizationLimitKind::DerivationFacts
+                    incomplete.needed.map(|needed| needed.amount),
+                    Some(filament_exact::Needed::Exact(fact_limit + 1))
                 );
-                assert_eq!(incomplete.actual, u128::from(fact_limit + 1));
             }
             other => panic!("expected operation fact cap {fact_limit} to deny, got {other:?}"),
         }
@@ -2743,8 +2685,7 @@ fn fixture_operation_redefinition_conflict() -> DomainPackage {
 fn operation_redefinition_group_with_two_same_owner_redefiners_refuses() {
     let domain_package = fixture_operation_redefinition_conflict();
 
-    let outcome =
-        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+    let outcome = crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
     match &outcome {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
@@ -2874,8 +2815,7 @@ fn operation_redefinition_group_resolved_by_a_dominating_owner_completes() {
         ],
     );
 
-    let outcome =
-        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+    let outcome = crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!(
             "D.op4 dominates every other redefiner of A.op (B and C are both \
@@ -3007,8 +2947,7 @@ fn a_resolved_field_contest_and_an_unresolved_operation_contest_report_one_refus
         ],
     );
 
-    let outcome =
-        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+    let outcome = crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
     match &outcome {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
@@ -3163,28 +3102,6 @@ fn fixture_two_owners(first: &str, second: &str) -> DomainPackage {
 #[trace(
     "FSpec-TC-195",
     "FSpec-TC-196",
-    "FSpec-FR-150-AC-3",
-    "FSpec-FR-150-AC-8",
-    "FSpec-FR-151-AC-2"
-)]
-#[test]
-fn n06_model_visit_limit_prevents_a_premature_specialization_cycle_refusal() {
-    let domain_package = fixture_n06_conflict_with_unrelated_cycle();
-
-    let mut limits = ModelNormalizationLimits::UNLIMITED;
-    limits.steps = 1;
-    match crate::kernel::normalize(&domain_package, limits) {
-        NormalizeOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limit_kind, NormalizationLimitKind::Steps);
-            assert_eq!(incomplete.limit, 1);
-        }
-        other => panic!("expected a model visit limit before cycle detection, got {other:?}"),
-    }
-}
-
-#[trace(
-    "FSpec-TC-195",
-    "FSpec-TC-196",
     "FSpec-FR-150-AC-8",
     "FSpec-FR-151-AC-2"
 )]
@@ -3229,13 +3146,12 @@ fn n06_conflict_refusal_requires_the_phase4_derivation_facts() {
     limits.derivation_facts = 17;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
+            assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+            assert_eq!(incomplete.setting, Some("model.derivation_facts"));
+            assert_eq!(incomplete.bound, Some(17));
             assert_eq!(
-                incomplete,
-                NormalizationStepLimit {
-                    limit_kind: NormalizationLimitKind::DerivationFacts,
-                    limit: 17,
-                    actual: 18,
-                }
+                incomplete.needed.map(|needed| needed.amount),
+                Some(filament_exact::Needed::Exact(18))
             );
         }
         other => panic!("expected Incomplete at the first phase-4 normalize.fact, got {other:?}"),
@@ -4103,8 +4019,7 @@ fn fixture_subset_direct() -> DomainPackage {
 #[test]
 fn a_subsetting_field_derives_one_phase_4_subset_fact() {
     let domain_package = fixture_subset_direct();
-    let outcome =
-        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+    let outcome = crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("the subsetting fixture completes");
     };
@@ -4127,11 +4042,13 @@ fn a_subsetting_field_derives_one_phase_4_subset_fact() {
     limits.derivation_facts = 6;
     match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
+            assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+            assert_eq!(incomplete.setting, Some("model.derivation_facts"));
+            assert_eq!(incomplete.bound, Some(6));
             assert_eq!(
-                incomplete.limit_kind,
-                NormalizationLimitKind::DerivationFacts
+                incomplete.needed.map(|needed| needed.amount),
+                Some(filament_exact::Needed::Exact(7))
             );
-            assert_eq!(incomplete.actual, 7);
         }
         other => panic!("expected the subset fact to be denied, got {other:?}"),
     }
@@ -4152,8 +4069,7 @@ fn an_inherited_subsetting_field_derives_a_subset_fact_at_each_descendant() {
             field_member_redefining("model.B.y", "model.B", "model.A", None, vec!["model.A.x"]),
         ],
     );
-    let outcome =
-        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+    let outcome = crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("the fixture completes");
     };
@@ -4199,8 +4115,7 @@ fn subset_and_redefine_facts_of_one_member_are_ordered_together() {
             ),
         ],
     );
-    let outcome =
-        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+    let outcome = crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("the fixture completes");
     };

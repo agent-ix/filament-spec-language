@@ -457,14 +457,10 @@ fn an_event_position_run_that_a_limit_or_cancellation_stops_decides_nothing() {
         let outcome = world
             .run(limits, &Cancel::new())
             .expect("the run is not refused");
-        let HyperOutcome::Stopped { cause, limit, .. } = outcome else {
+        let HyperOutcome::Stopped { stop, .. } = outcome else {
             panic!("{declaration}: expected a stop, got {outcome:?}");
         };
-        assert!(
-            matches!(cause, IncompleteCause::ResourceExhausted),
-            "{declaration}"
-        );
-        assert!(limit.is_some(), "{declaration}");
+        assert_eq!(stop.bound, Some(1), "{declaration}");
 
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
@@ -472,19 +468,14 @@ fn an_event_position_run_that_a_limit_or_cancellation_stops_decides_nothing() {
         let outcome = world
             .run(ModelCheckLimits::default(), fixture.bounds().cancel())
             .expect("the run is not refused");
-        let HyperOutcome::Stopped { cause, limit, .. } = outcome else {
+        let HyperOutcome::Stopped { stop, .. } = outcome else {
             panic!("{declaration}: expected a stop, got {outcome:?}");
         };
-        assert!(
-            matches!(
-                cause,
-                IncompleteCause::Cancelled {
-                    source: CancelCause::Requested
-                }
-            ),
+        assert_eq!(
+            stop.cause,
+            fsl_foundation::stop_record::StopCause::Cancelled,
             "{declaration}"
         );
-        assert_eq!(limit, None, "{declaration}");
     }
 }
 
@@ -514,15 +505,15 @@ fn an_event_position_single_existential_run_that_a_limit_stops_is_not_trapped() 
     let ExistentialOutcome::NoDecision { end, .. } = &instance.outcome else {
         panic!("no decision, not a trap: {instance:?}");
     };
-    let cause = match end {
-        RunEnd::Stopped { cause, limit: None } => cause,
-        RunEnd::StoppedShared { cause, limit: None } => cause.as_ref(),
+    let stop = match end {
+        RunEnd::Stopped(stop) => stop,
+        RunEnd::StoppedShared { stop } => stop.as_ref().as_ref(),
         _ => panic!("the body value limit must stop the run: {end:?}"),
     };
-    let IncompleteCause::Stopped { stop } = cause else {
-        panic!("the value stop is retained: {cause:?}");
-    };
-    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::ValueLimit
+    );
     assert_eq!(stop.setting, Some("value.integer_bits"));
     assert_eq!(stop.bound, Some(64));
 }

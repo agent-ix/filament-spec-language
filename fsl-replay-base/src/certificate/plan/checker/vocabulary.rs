@@ -7,8 +7,9 @@ use filament_contract_model::CheckedNodeId;
 use filament_exact::{CancelCause, Rational};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::budget::Budget;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::BarePackage;
 use fsl_semantics::check::CheckedSynthesis;
@@ -69,7 +70,7 @@ pub enum PlanCertificateCheckFailure {
     /// The original independent evaluator contract fault.
     Fault(filament_semantic_value::catalog::InternalFault),
     /// The model system could not expand the requested native state.
-    Expansion(ExpansionStop),
+    Expansion(ExpansionFailure),
     /// A native clause failed during model transition derivation.
     NativeEvaluation(Box<ClauseOutcome>),
     /// A retained native clause failed during stochastic derivation.
@@ -96,7 +97,7 @@ pub enum PlanCertificateCheckStop {
     Cancelled(CancelCause),
     /// The kernel stopped the check on a value or storage bound, or a
     /// physical failure, under the route's bounds.
-    Stopped(filament_exact::Stop),
+    Stopped(StopRecord),
     /// A contract clause was undefined at this state.
     ContractUndefined {
         /// The clause name.
@@ -114,9 +115,7 @@ pub enum PlanCertificateCheckStop {
     /// A semantic family could not complete the requested evaluation.
     FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original family cause retained in its native shared storage.
-    SharedFamilySemanticIncomplete(
-        fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
-    ),
+    SharedFamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// The original native clause outcome retaining its source authority.
     RetainedFamilySemanticIncomplete(SharedClauseOutcome),
 }

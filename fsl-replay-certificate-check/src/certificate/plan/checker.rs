@@ -5,7 +5,7 @@ use crate::certificate::subject::{subject_simulation, SubjectPackage};
 use filament_exact::{Rational, ValueType};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem, SharedClauseOutcome};
-use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, TransitionSystem};
 use fsl_foundation::setting::Setting;
 use ix_trace_rs::implements;
 
@@ -53,9 +53,23 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
 /// The check's stop for a kernel stop: a cancel or deadline keeps its cause,
 /// any other stop is carried unchanged.
 pub(super) fn kernel_cause(stop: filament_exact::Stop) -> PlanStopCause {
-    match stop {
-        filament_exact::Stop::Cancelled { cause } => PlanStopCause::Cancelled(cause),
-        other => PlanStopCause::Stopped(other),
+    match ExpansionFailure::from_stop(stop) {
+        ExpansionFailure::Stopped(record) => record_cause(Box::new(record)),
+        failure @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+            native_failure(PlanSearchError::Expansion(failure))
+        }
+    }
+}
+
+pub(super) fn record_cause(record: Box<fsl_foundation::stop_record::StopRecord>) -> PlanStopCause {
+    match &record.cause {
+        fsl_foundation::stop_record::StopCause::Cancelled => {
+            PlanStopCause::Cancelled(filament_exact::CancelCause::Requested)
+        }
+        fsl_foundation::stop_record::StopCause::Deadline => {
+            PlanStopCause::Cancelled(filament_exact::CancelCause::Deadline)
+        }
+        _ => PlanStopCause::Stopped(*record),
     }
 }
 
@@ -67,7 +81,12 @@ fn admission_failure(
 ) -> PlanStopCause {
     match failure {
         fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => kernel_cause(stop),
-        other => refused(other),
+        fsl_semantics::model::observation::AdmissionFailure::Recorded(record) => {
+            record_cause(Box::new(record))
+        }
+        other @ (fsl_semantics::model::observation::AdmissionFailure::Refused(_)
+        | fsl_semantics::model::observation::AdmissionFailure::Incomplete(_)
+        | fsl_semantics::model::observation::AdmissionFailure::Fault(_)) => refused(other),
     }
 }
 
@@ -109,10 +128,11 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
             PlanStopCause::SharedFamilySemanticIncomplete(cause)
         }
         RuleStop::Fault(fault) => native_failure(PlanSearchError::Fault(fault)),
+        RuleStop::NativeConstruction(ExpansionFailure::Stopped(record)) => {
+            record_cause(Box::new(record))
+        }
         RuleStop::NativeConstruction(stop) => native_failure(PlanSearchError::Expansion(stop)),
-        RuleStop::Stopped(record) => native_failure(PlanSearchError::Temporal(
-            fsl_eval::temporal::TemporalRefusal::Stopped(record),
-        )),
+        RuleStop::Stopped(record) => record_cause(record),
         RuleStop::IdentityLimit { value } => PlanStopCause::LimitReached {
             limit: "input_bytes",
             value,
@@ -125,13 +145,12 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
 
 /// A carried kernel stop is the check's stop; any other expansion stop is
 /// the native failure it reports.
-pub(super) fn expansion_stop(stop: ExpansionStop) -> Stop {
-    match stop.into_kernel_stop() {
-        Ok(filament_exact::Stop::Cancelled { cause }) => {
-            Stop::Cause(PlanStopCause::Cancelled(cause))
+pub(super) fn expansion_stop(stop: ExpansionFailure) -> Stop {
+    match stop {
+        ExpansionFailure::Stopped(record) => Stop::Cause(record_cause(Box::new(record))),
+        stop @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
+            Stop::Error(PlanSearchError::Expansion(stop))
         }
-        Ok(kernel) => Stop::Cause(PlanStopCause::Stopped(kernel)),
-        Err(stop) => Stop::Error(PlanSearchError::Expansion(stop)),
     }
 }
 
@@ -152,7 +171,7 @@ pub(super) fn admission(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     exec: &mut EvalContext<'_>,
-) -> Result<Admission, ExpansionStop> {
+) -> Result<Admission, ExpansionFailure> {
     let mut undetermined = None;
     for finding in system.invariant_findings_at(state, exec)? {
         match finding {
@@ -163,15 +182,10 @@ pub(super) fn admission(
             } => {
                 match evaluation.as_ref() {
                     ClauseOutcome::KernelStopped(stop) => {
-                        return Err(ExpansionStop::from_stop(stop.clone()));
+                        return Err(ExpansionFailure::Stopped(stop.clone()));
                     }
                     ClauseOutcome::Stopped(cause) => {
-                        return Err(ExpansionStop {
-                            cause: *cause,
-                            limit: None,
-                            allocation_requested: None,
-                            kernel: None,
-                        });
+                        return Err(ExpansionFailure::Fault(*cause));
                     }
                     _ => {}
                 }
@@ -349,7 +363,7 @@ pub fn check_plan_certificate(
         super::reader::CheckedPlanReader::new(package, synthesis, &system, policies, exec)
             .map_err(|error| match error {
                 super::reader::PlanReaderError::Policy(original) => stop_cause(original.into()),
-                super::reader::PlanReaderError::Stopped(stop) => kernel_cause(stop),
+                super::reader::PlanReaderError::Stopped(stop) => record_cause(Box::new(stop)),
                 super::reader::PlanReaderError::Native(original) => {
                     match expansion_stop(original) {
                         Stop::Cause(cause) => cause,
@@ -476,7 +490,10 @@ fn check_package_plan<'a>(
         .ok_or_else(|| invalid("checked package plan length domain is out of range"))?;
     let time = owner
         .plan_time_source(&projected, exec.bounds(), exec.builder())
-        .map_err(kernel_cause)?;
+        .map_err(|failure| match expansion_stop(failure) {
+            Stop::Cause(cause) => cause,
+            Stop::Error(original) => native_failure(original),
+        })?;
     let system =
         ModelSystem::over_model(input, &view.domain_package().model_selection.identity, exec)
             .map_err(|original| {
@@ -614,7 +631,7 @@ fn check_package_plan<'a>(
     )
     .map_err(|error| match error {
         super::reader::PlanReaderError::Policy(original) => stop_cause(original.into()),
-        super::reader::PlanReaderError::Stopped(stop) => kernel_cause(stop),
+        super::reader::PlanReaderError::Stopped(stop) => record_cause(Box::new(stop)),
         super::reader::PlanReaderError::Native(original) => match expansion_stop(original) {
             Stop::Cause(cause) => cause,
             Stop::Error(original) => native_failure(original),

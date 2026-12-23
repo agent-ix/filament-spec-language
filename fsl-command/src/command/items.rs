@@ -1089,6 +1089,7 @@ fn value_invariant_items(
                 AdmissionFailure::Incomplete(record) => (22, record),
                 AdmissionFailure::Fault(_) => return Err(RunCause::ItemsFault),
                 AdmissionFailure::Stopped(stop) => return Err(super::ctx_stop(route_ctx, stop)),
+                AdmissionFailure::Recorded(record) => return Err(super::ctx_stop_record(record)),
             };
             let result = item_document(
                 &fsl_replay::spine::ItemRunOutcome::Unadmitted {
@@ -1102,7 +1103,7 @@ fn value_invariant_items(
             Ok((vec![json!({"result": result})], exit))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Stopped(stop)) => {
-            Err(super::ctx_stop(route_ctx, stop))
+            Err(super::ctx_stop_record(stop))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Fault(_),

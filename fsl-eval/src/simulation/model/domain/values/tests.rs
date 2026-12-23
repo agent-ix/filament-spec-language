@@ -155,11 +155,14 @@ fn a_storage_bound_refusal_keeps_the_kernel_stop() {
     let ctx = EvalContext::route_root(&bounds, storage(8), SETTINGS);
     let mut values = Values::new(&ctx);
     assert_eq!(values.text("0123456789"), None);
-    let Some(ModelKeyExpansionError::Key(ModelKeyError::Stopped(Stop::Physical(_)))) =
-        values.stopped.take()
+    let Some(ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))) = values.stopped.take()
     else {
         panic!("the storage stop is kept as it arose");
     };
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::StorageLimit
+    );
 }
 
 #[test]
@@ -173,13 +176,9 @@ fn a_cancellation_is_kept_and_stops_every_later_step() {
     cancel.cancel(CancelCause::Requested);
     assert_eq!(values.text("b"), None);
     assert!(matches!(
-        values.stopped,
-        Some(ModelKeyExpansionError::Key(ModelKeyError::Stopped(
-            Stop::Cancelled {
-                cause: CancelCause::Requested,
-                ..
-            }
-        )))
+        &values.stopped,
+        Some(ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)))
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     assert_eq!(values.text("c"), None);
 }

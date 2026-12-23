@@ -1144,7 +1144,7 @@ fn transfer_subject_refusal(
                 })
             }
             AdmissionFailure::Fault(_) => TransferExecutionFailure::Fault,
-            source @ AdmissionFailure::Stopped(_) => {
+            source @ (AdmissionFailure::Stopped(_) | AdmissionFailure::Recorded(_)) => {
                 TransferExecutionFailure::Settlement(TransferSettlementRefusal::Model {
                     side,
                     index,

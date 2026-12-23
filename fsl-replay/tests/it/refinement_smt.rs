@@ -316,11 +316,7 @@ fn a_refinement_check_stops_at_its_byte_budget() {
         for _ in 0..2 {
             assert!(matches!(
                 check_refinement_smt_proof(&smt_request(request), &certificate, &limits, &mut ctx),
-                Ok(SmtProofCheck::Stopped(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::CertificateMaxBytes,
-                    value: 1,
-                    required: None
-                }))
+                Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop })) if stop.setting == Some(ModelCheckLimit::CertificateMaxBytes.setting()) && stop.bound == Some(1)
             ));
         }
         let cancel = Cancel::new();
@@ -375,11 +371,12 @@ fn polynomial_normalization_stops_at_the_certificate_edge_budget() {
             let candidate = too_small + (full_budget - too_small) / 2;
             match verified(candidate) {
                 Ok(SmtProofCheck::Verified) => full_budget = candidate,
-                Ok(SmtProofCheck::Stopped(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::CertificateMaxEdges,
-                    value,
-                    ..
-                })) if value == candidate => too_small = candidate,
+                Ok(SmtProofCheck::Stopped(IncompleteCause::Stopped { stop }))
+                    if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
+                        && stop.bound == Some(candidate) =>
+                {
+                    too_small = candidate
+                }
                 result => panic!("unexpected check at edge budget {candidate}: {result:?}"),
             }
         }
@@ -387,10 +384,8 @@ fn polynomial_normalization_stops_at_the_certificate_edge_budget() {
         assert!(matches!(verified(full_budget), Ok(SmtProofCheck::Verified)));
         let one_short = full_budget - 1;
         assert!(matches!(verified(one_short), Ok(SmtProofCheck::Stopped(
-            IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::CertificateMaxEdges, value, required: None
-            }
-        )) if value == one_short));
+            IncompleteCause::Stopped { stop }
+        )) if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting()) && stop.bound == Some(one_short)));
         let selected = smt_request(request);
         let limits = CertificateCheckLimits {
             max_certificate_edges: one_short,
@@ -410,9 +405,7 @@ fn polynomial_normalization_stops_at_the_certificate_edge_budget() {
         for index in 0..8 {
             assert!(
                 matches!(checked.certificate(index), BackendCertificate::StoppedShared(cause)
-                if matches!(cause.as_ref().as_ref(), IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::CertificateMaxEdges, value, required: None
-                } if *value == one_short))
+                if matches!(cause.as_ref().as_ref(), IncompleteCause::Stopped { stop } if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting()) && stop.bound == Some(one_short)))
             );
         }
     });

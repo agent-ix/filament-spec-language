@@ -12,10 +12,10 @@ use fsl_analyze::statistical::{
     QuantileComparison, RegenerationWalk, Sample, SampleHalt, SampledRequest, StatisticalClaim,
     TestSubject, WalkStep, Weight, DEFAULT_MAX_WITNESSES,
 };
+use fsl_engine_statistical::statistical::Numbers;
 use fsl_eval::simulation::model::NotMarkov;
 use fsl_eval::simulation::{weighted_choice, ChoicePoint};
 use fsl_eval::temporal::UndefinedCause;
-use fsl_engine_statistical::statistical::Numbers;
 use fsl_replay::statistical::{
     BoundComparison, ClaimForm, Coverage, Decision, MeasureValue, StatisticalConfidence,
     StatisticalLimit, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalStop,
@@ -49,7 +49,9 @@ fn num() -> Numbers<'static> {
 }
 
 fn boxed(value: Rational) -> StorageBox<Rational> {
-    num().boxed(value).expect("the fixture rational fits storage")
+    num()
+        .boxed(value)
+        .expect("the fixture rational fits storage")
 }
 
 include!("../../../fsl-engine-statistical/src/statistical/tests/sampler_fixtures.rs");
@@ -168,7 +170,7 @@ fn item(
         output_owner,
         &fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage()),
     )
-        .expect("the fixture's actual parent request admits its original terminal projection")
+    .expect("the fixture's actual parent request admits its original terminal projection")
 }
 
 /// FR-192-AC-2: FR-189-AC-1's Okamoto result at 5 ms settles `measured`,
@@ -372,10 +374,7 @@ fn an_undefined_sample_settles_measured_rejected() {
     assert_eq!(json["cause"]["kind"], "undefined-evaluation");
     assert_eq!(
         json["cause"]["where"],
-        format!(
-            "test 0, trace {}, position {}",
-            trace, position
-        )
+        format!("test 0, trace {}, position {}", trace, position)
     );
     assert_eq!(json["cause"]["cause"], "division-by-zero");
     let gate =
@@ -447,19 +446,19 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     serial_limit.limits.max_samples = 1_000;
     let serial_limited = run(serial_limit, &mut WorkerSampler::service(1, 5));
     let StatisticalOutcome::Stopped {
-        stop:
-            StatisticalStop::PreflightLimit {
-                limit: StatisticalLimit::MaxSamples,
-                value: 1_000,
-                required,
-            },
+        stop: StatisticalStop::Stopped(stop),
         partial,
         ..
     } = &serial_limited
     else {
         panic!("expected the serial Okamoto preflight limit, got {serial_limited:?}");
     };
-    assert_eq!(*required, fixture_integer_value(9_210_341));
+    assert_eq!(stop.setting, Some(StatisticalLimit::MaxSamples.setting()));
+    assert_eq!(stop.bound, Some(1_000));
+    assert!(stop
+        .needed
+        .as_ref()
+        .is_some_and(|needed| needed.amount == filament_exact::Needed::Exact(9_210_341)));
     assert_eq!((partial.samples, partial.draws), (0, 0));
     let mut serial_limited = fsl_replay::settle::statistical_terminal_record(
         settle(serial_limited),
@@ -491,17 +490,15 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     serial_limit_request.limits.max_samples = 100;
     let serial_limited = run(serial_limit_request, &mut WorkerSampler::balanced_p95(1));
     let StatisticalOutcome::Stopped {
-        stop:
-            StatisticalStop::Limit {
-                limit: StatisticalLimit::MaxSamples,
-                value: 100,
-            },
+        stop: StatisticalStop::Stopped(stop),
         partial: serial_partial,
         ..
     } = &serial_limited
     else {
         panic!("expected the serial max-samples stop, got {serial_limited:?}");
     };
+    assert_eq!(stop.setting, Some(StatisticalLimit::MaxSamples.setting()));
+    assert_eq!(stop.bound, Some(100));
     assert_eq!((serial_partial.samples, serial_partial.draws), (100, 100));
     let mut serial_limited = fsl_replay::settle::statistical_terminal_record(
         settle(serial_limited),
@@ -517,17 +514,15 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     let mut parallel_sampler = WorkerSampler::balanced_p95(4);
     let parallel_limited = run(parallel_limit_request, &mut parallel_sampler);
     let StatisticalOutcome::Stopped {
-        stop:
-            StatisticalStop::Limit {
-                limit: StatisticalLimit::MaxSamples,
-                value: 100,
-            },
+        stop: StatisticalStop::Stopped(stop),
         partial: parallel_partial,
         ..
     } = &parallel_limited
     else {
         panic!("expected the parallel max-samples stop, got {parallel_limited:?}");
     };
+    assert_eq!(stop.setting, Some(StatisticalLimit::MaxSamples.setting()));
+    assert_eq!(stop.bound, Some(100));
     assert_eq!(
         (parallel_partial.samples, parallel_partial.draws),
         (100, 100)
@@ -633,7 +628,11 @@ fn a_verdict_carries_the_claims_own_bound() {
             form: verdict.bound.form,
             comparison: verdict.bound.comparison,
             threshold: verdict.bound.threshold.fixture_copy(),
-            level: verdict.bound.level.as_ref().map(FixtureCheckedCopy::fixture_copy),
+            level: verdict
+                .bound
+                .level
+                .as_ref()
+                .map(FixtureCheckedCopy::fixture_copy),
         };
         let record = settle(StatisticalOutcome::Completed(Box::new(verdict)));
         assert_eq!(measured(&record).bound, expected);

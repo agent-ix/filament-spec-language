@@ -15,7 +15,7 @@ use fsl_eval::simulation::protocol::{
     CapacityRefusal, ProtocolFairness, ProtocolFairnessError, ProtocolRefusal, ProtocolTransition,
     ResolvedMemory, StepKind, UnboundCapacity, Unsupported,
 };
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_package_read::protocol_view::ViewRefusal;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
@@ -247,8 +247,8 @@ pub enum StepViewRefusal {
     #[error(transparent)]
     Protocol(ProtocolRefusal),
     /// An expansion stopped: a budget ran out or an evaluation broke.
-    #[error("the protocol expansion stopped: {}/{}", .0.cause.code(), .0.cause.cause())]
-    Stopped(ExpansionStop),
+    #[error("the protocol expansion stopped: {0:?}")]
+    Stopped(ExpansionFailure),
     /// A reached state's findings or terminal class are undetermined.
     #[error("state {0:?} is undetermined")]
     Undetermined(StateIndex),
@@ -276,8 +276,8 @@ pub enum StepViewRefusal {
     Fault,
 }
 
-impl From<ExpansionStop> for StepViewRefusal {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for StepViewRefusal {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Stopped(stop)
     }
 }
@@ -356,7 +356,7 @@ pub enum SubjectRefusal {
     ProtocolAbstractSide,
     /// Building the abstract initial states from the mapping stopped on a
     /// budget (FSL FR-630 "Request item"): the run is incomplete, naming it.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
     /// Mapping another distinct concrete initial state would exceed the
     /// explicit-state check's budget.
     InitialStateLimit(usize),

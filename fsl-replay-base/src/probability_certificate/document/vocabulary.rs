@@ -165,9 +165,9 @@ impl ProbabilityDocumentLimits {
             filament_exact::Needed::AtLeast(bits) => {
                 filament_exact::Needed::AtLeast(bits.div_ceil(INTERVAL_BITS_PER_PRECISION_BIT))
             }
-            filament_exact::Needed::Unrepresentable => filament_exact::Needed::AtLeast(
-                u64::MAX / INTERVAL_BITS_PER_PRECISION_BIT + 1,
-            ),
+            filament_exact::Needed::Unrepresentable => {
+                filament_exact::Needed::AtLeast(u64::MAX / INTERVAL_BITS_PER_PRECISION_BIT + 1)
+            }
         }
     }
 }
@@ -384,8 +384,8 @@ impl ProbabilityDocumentError {
     }
 }
 
-impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityDocumentError {
-    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+impl From<fsl_eval::simulation::ExpansionFailure> for ProbabilityDocumentError {
+    fn from(stop: fsl_eval::simulation::ExpansionFailure) -> Self {
         Self::Build(Box::new(
             crate::exact_probabilistic::ExactProbBuildIssue::Expansion(stop),
         ))

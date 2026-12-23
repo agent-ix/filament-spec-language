@@ -399,7 +399,7 @@ mod tests {
     };
     use crate::model::normalize::{normalize, ModelRefusalCause, NormalizeOutcome};
     use crate::model::population::{
-        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionOutcome, AdmissionSteps, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
     use filament_checked::key::DeclarationKey;
@@ -566,12 +566,12 @@ mod tests {
             &fsl_semantics_value::test_context::context().1,
         );
         if let AdmissionOutcome::Incomplete(incomplete) = &outcome {
+            assert_eq!(incomplete.setting, Some("admission.steps"));
+            assert_eq!(incomplete.bound, Some(steps));
             assert_eq!(
-                incomplete.denial().setting(),
-                fsl_foundation::Setting::AdmissionSteps
+                incomplete.needed.map(|needed| needed.amount),
+                Some(filament_exact::Needed::Exact(steps + 1))
             );
-            assert_eq!(incomplete.denial().limit(), steps);
-            assert_eq!(incomplete.denial().actual(), u128::from(steps) + 1);
         }
         outcome
     }
@@ -958,9 +958,9 @@ mod tests {
         };
         match binding_attempt(&view, vec![member], 3) {
             AdmissionOutcome::Stopped(filament_exact::Stop::Semantic(
-                filament_exact::SemanticStop::Refused(
-                    filament_exact::Refusal::CheckedInvariant { .. },
-                ),
+                filament_exact::SemanticStop::Refused(filament_exact::Refusal::CheckedInvariant {
+                    ..
+                }),
             )) => {}
             other => panic!("expected the kernel's comparison stop: {other:?}"),
         }

@@ -31,12 +31,11 @@ use filament_exact::{Cancel, CancelCause, Stop, ValueLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::ReadFailure;
 use fsl_replay::spine::{
-    self, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition,
-    ClauseRunRequest, ClauseRunSource, DependencyInput, ParseRequest,
-    RunRefusal, SpineLimits, SuppliedObservation,
+    self, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition, ClauseRunRequest,
+    ClauseRunSource, DependencyInput, ParseRequest, RunRefusal, SpineLimits, SuppliedObservation,
 };
-use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_replay_base::test_support::FixtureContext;
+use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     AdmissionFailure, AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision,
@@ -107,8 +106,16 @@ enum Observed {
     Completed(bool),
     Refused(String),
     Incomplete(String),
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
     Other(String),
+}
+
+fn record_stop(stop: Stop) -> fsl_foundation::stop_record::StopRecord {
+    fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+    )
+    .expect("the fixture stop is a common outcome stop")
 }
 
 fn observe_admission(failure: &AdmissionFailure) -> Observed {
@@ -122,7 +129,8 @@ fn observe_admission(failure: &AdmissionFailure) -> Observed {
             fault.stage(),
             fault.invariant()
         )),
-        AdmissionFailure::Stopped(stop) => Observed::Stopped(stop.clone()),
+        AdmissionFailure::Stopped(stop) => Observed::Stopped(record_stop(stop.clone())),
+        AdmissionFailure::Recorded(record) => Observed::Stopped(record.clone()),
     }
 }
 
@@ -140,8 +148,10 @@ fn observe(disposition: &ClauseDisposition) -> Observed {
             Observed::Incomplete("resource_exhausted".to_owned())
         }
         ClauseDisposition::ArgumentRefusal(refusal) => match refusal.as_ref() {
-            RunRefusal::Cancelled(cause) => Observed::Stopped(Stop::Cancelled { cause: *cause }),
-            RunRefusal::KernelStop(stop) => Observed::Stopped(stop.clone()),
+            RunRefusal::Cancelled(cause) => Observed::Stopped(
+                fsl_foundation::stop_record::StopRecord::interruption(*cause),
+            ),
+            RunRefusal::KernelStop(stop) => Observed::Stopped(record_stop(stop.clone())),
             _ => Observed::Other(format!("{disposition:?}")),
         },
         // A fault is pinned by its stable stage and invariant, not by Debug text.
@@ -196,8 +206,11 @@ fn compare(wanted: &Observed, actual: &Observed) -> Settled {
             (wanted, actual),
             (
                 Observed::Incomplete(code),
-                Observed::Stopped(Stop::Cancelled { cause: CancelCause::Requested }),
+                Observed::Stopped(stop),
             ) if code == "cancelled"
+                && *stop == fsl_foundation::stop_record::StopRecord::interruption(
+                    CancelCause::Requested,
+                )
         )
     {
         Settled::Matched
@@ -515,7 +528,7 @@ fn run_with_cancel(run: Run, cancel: Cancel) -> Result<Observed, String> {
             fixture.storage(),
         ) {
             Ok(packages) => packages,
-            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(stop)),
+            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(record_stop(stop))),
             Err(refusal) => return Err(format!("the model package: {refusal:?}")),
         },
         None => ModelPackageInput::new(),
@@ -646,7 +659,8 @@ fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
     let path = case["input"]["path"]
         .as_str()
         .ok_or("an invocation case names its file")?;
-    let document = serde_json::from_str::<Value>(&text(path)?).map_err(|error| error.to_string())?;
+    let document =
+        serde_json::from_str::<Value>(&text(path)?).map_err(|error| error.to_string())?;
     let frame = serde_json::from_str::<Value>(&text(
         document["frameBinding"]["path"]
             .as_str()
@@ -677,7 +691,10 @@ fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
             foreign.push(name.to_owned());
         }
         let identity = artifact(&document[name]["artifactRef"]);
-        snapshots.insert(identity.clone(), snapshot(&snapshot_document, name, &identity));
+        snapshots.insert(
+            identity.clone(),
+            snapshot(&snapshot_document, name, &identity),
+        );
         Ok(Some(identity))
     };
     let pre = side("pre")?;
@@ -744,7 +761,7 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
             fixture.storage(),
         ) {
             Ok(packages) => packages,
-            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(stop)),
+            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(record_stop(stop))),
             Err(refusal) => return Err(format!("the model package: {refusal:?}")),
         },
         None => ModelPackageInput::new(),
@@ -793,8 +810,10 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
 fn refusal_of(failure: spine::FrontEndFailure) -> Observed {
     match spine::refusal_or_fault(failure) {
         Ok(refusal) => Observed::Refused(refusal.code().as_str().to_owned()),
-        Err(spine::FrontEndStop::Cancelled(cause)) => Observed::Stopped(Stop::Cancelled { cause }),
-        Err(spine::FrontEndStop::Kernel(stop)) => Observed::Stopped(stop),
+        Err(spine::FrontEndStop::Cancelled(cause)) => {
+            Observed::Stopped(fsl_foundation::stop_record::StopRecord::interruption(cause))
+        }
+        Err(spine::FrontEndStop::Kernel(stop)) => Observed::Stopped(record_stop(stop)),
         Err(spine::FrontEndStop::Fault(fault)) => Observed::Other(format!(
             "InternalFault stage={} invariant={}",
             fault.stage(),
@@ -1260,7 +1279,8 @@ fn run_typing(case: &Value, input: &str) -> Result<Settled, String> {
         _ => {}
     }
     if case["anchor"] == "post" {
-        let actual = run_typing_invocation(case, &expression.replace(".n", ".versionNumber"), input)?;
+        let actual =
+            run_typing_invocation(case, &expression.replace(".n", ".versionNumber"), input)?;
         if id == "deleted-post-self"
             && actual == Observed::Refused("invalid_runtime_input".to_owned())
         {

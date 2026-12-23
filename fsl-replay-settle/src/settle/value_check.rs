@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-483's mapping from value-validity outcomes to terminal records.
 
-use fsl_replay_base::proof_result::ValueCheckUnsupported;
-use fsl_replay_base::outcome::engine::ValueOutcome;
-use fsl_replay_base::outcome::label::Stop;
 use crate::settling::refuted_record;
-use fsl_replay_engine::value_check::{ClaimForm, ReproducedViolation};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use crate::TerminalRecord;
-use fsl_replay_base::proof_result::{InconclusiveCause, };
-use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay_base::outcome::engine::ValueOutcome;
+use fsl_replay_base::outcome::label::Stop;
+use fsl_replay_base::proof_result::InconclusiveCause;
+use fsl_replay_base::proof_result::ValueCheckUnsupported;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
+use fsl_replay_engine::value_check::{ClaimForm, ReproducedViolation};
 
 type ValueOutcomeInput =
     ValueOutcome<Box<ReproducedViolation>, Stop, ClaimForm, ValueCheckUnsupported>;
@@ -72,16 +72,20 @@ pub(super) fn settle_value_outcome(
             TerminalRecord::incomplete(
                 index,
                 backend,
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ValueCheckMaxCases,
-                    value,
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::ValueCheckMaxCases.stop_record(value, None)),
                 },
             ),
             None,
         ),
         ValueOutcome::Stopped(Stop::Cancelled(source)) => (
-            TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
+            TerminalRecord::incomplete(
+                index,
+                backend,
+                IncompleteCause::Stopped {
+                    stop: Box::new(crate::settling::cancellation_stop(source)),
+                },
+            ),
             None,
         ),
         ValueOutcome::Stopped(Stop::Stopped(stop)) => (
@@ -92,11 +96,12 @@ pub(super) fn settle_value_outcome(
             TerminalRecord::incomplete(
                 index,
                 backend,
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::from_setting(limit.setting())
-                        .unwrap_or(ModelCheckLimit::ValueCheckMaxCases),
-                    value: limit.configured_bound(),
-                    required: None,
+                IncompleteCause::Stopped {
+                    stop: Box::new(
+                        ModelCheckLimit::from_setting(limit.setting())
+                            .unwrap_or(ModelCheckLimit::ValueCheckMaxCases)
+                            .stop_record(limit.configured_bound(), None),
+                    ),
                 },
             ),
             None,

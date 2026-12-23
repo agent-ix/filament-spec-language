@@ -85,7 +85,7 @@ fn stored(outcome: &ZoneCheckOutcome<serde_json::Value>) -> u64 {
         ZoneCheckOutcome::Holds { stats, .. }
         | ZoneCheckOutcome::HoldsReduced { stats, .. }
         | ZoneCheckOutcome::Violated { stats, .. } => stats.symbolic_states,
-        ZoneCheckOutcome::Stopped { cause, .. } => std::panic::panic_any(*cause),
+        ZoneCheckOutcome::Stopped { cause, .. } => panic!("unexpected stop: {cause:?}"),
         other => panic!("expected a completed run, got {other:?}"),
     }
 }
@@ -469,7 +469,9 @@ fn strong_fairness_reads_enabledness_between_positions() {
     );
     let total = delays(&counterexample)[lasso.entry..]
         .iter()
-        .fold(fixture_rational(0, 1), |sum, delay| fixture_add(&sum, delay));
+        .fold(fixture_rational(0, 1), |sum, delay| {
+            fixture_add(&sum, delay)
+        });
     assert_eq!(total, fixture_rational(1, 1));
     let settlement = replay(&weak, &counterexample).expect("replays");
     assert!(reproduced(&settlement), "{settlement:?}");

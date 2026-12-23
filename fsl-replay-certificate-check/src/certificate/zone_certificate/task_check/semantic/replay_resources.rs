@@ -79,6 +79,9 @@ impl Scope<'_, '_> {
                 Refused::Resources(TaskReplayResourceRefusal::Allocation)
             }
             super::funding::Stop::Kernel(stop) => Refused::Resources(self.kernel_stop(stop)),
+            super::funding::Stop::Stopped(stop) => {
+                Refused::Resources(TaskReplayResourceRefusal::Stopped(Box::new(stop)))
+            }
             super::funding::Stop::SourceKey(error) => Refused::Resources(self.key_stop(error)),
         }
     }
@@ -365,6 +368,10 @@ impl ReplayResources for Scope<'_, '_> {
     fn kernel(&self, stop: filament_exact::Stop) -> Self::Stop {
         self.kernel_stop(stop)
     }
+
+    fn stopped(&self, record: fsl_foundation::stop_record::StopRecord) -> Self::Stop {
+        TaskReplayResourceRefusal::Stopped(Box::new(record))
+    }
 }
 
 impl Scope<'_, '_> {
@@ -372,7 +379,7 @@ impl Scope<'_, '_> {
     /// route's context reports, never a verdict.
     fn key_stop(&self, error: ModelKeyError) -> TaskReplayResourceRefusal {
         match error {
-            ModelKeyError::Stopped(stop) => self.kernel_stop(stop),
+            ModelKeyError::Stopped(stop) => TaskReplayResourceRefusal::Stopped(Box::new(stop)),
             other => TaskReplayResourceRefusal::Identity(other),
         }
     }

@@ -1045,21 +1045,17 @@ fn a_transition_limit_stops_the_check() {
     limits.limits.max_transitions = 1;
     assert!(matches!(
         check_with(&world, &certificate, &limits),
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxTransitions,
-            value: 1,
-            required: None,
-        })
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
+                && stop.bound == Some(1)
     ));
     let mut states = ModelCheckLimits::default();
     states.limits.max_states = 1;
     assert!(matches!(
         check_with(&world, &certificate, &states),
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None,
-        })
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(1)
     ));
 }
 
@@ -1204,11 +1200,9 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
     .expect("the fixture native construction succeeds");
     assert!(matches!(
         stopped.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxTransitions,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
+                && stop.bound == Some(1)
     ));
     certificate.refinement = "OtherRefinement".to_owned();
     let mut output_owner = output_admission();

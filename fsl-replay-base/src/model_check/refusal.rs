@@ -12,7 +12,7 @@ use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::automaton::{AutomatonError, KeyRefusal};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelKeyError};
 use fsl_eval::simulation::protocol::{ProtocolFairnessError, ProtocolRefusal, UnboundCapacity};
-use fsl_eval::simulation::{ExpansionStop, RequiresBound};
+use fsl_eval::simulation::{ExpansionFailure, RequiresBound};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -188,7 +188,7 @@ pub enum ModelCheckRefusal {
     /// A state the check reached cannot be observed, so its `holds` atoms
     /// have no reading (QSL-1039).
     #[error("a state cannot be observed: {0:?}")]
-    StateUnobservable(ExpansionStop),
+    StateUnobservable(ExpansionFailure),
     /// A state or transition identity has no canonical encoding.
     #[error(transparent)]
     Encoding(#[from] EncodingRefusal),

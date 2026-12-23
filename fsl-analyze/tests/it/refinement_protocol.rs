@@ -139,9 +139,7 @@ fn native_replay_request<'p, 'r>(
     }
 }
 
-fn replay_request<'p, 'r>(
-    world: &'p World,
-) -> fsl_replay::RefinementReplayRequest<'p, 'r> {
+fn replay_request<'p, 'r>(world: &'p World) -> fsl_replay::RefinementReplayRequest<'p, 'r> {
     native_replay_request(
         world.concrete_request(),
         fsl_replay::RefinementRead::name(&world.refinement()),
@@ -275,20 +273,18 @@ fn a_one_byte_retention_allowance_stops_a_protocol_refinement_at_its_first_closu
     };
     let (stopped, retained) = run(Some(1));
     assert_eq!(retained.consumed(Setting::AnalysisRetainedBytes), Some(0));
-    let SafetyOutcome::Stopped { cause, limit, .. } = &stopped else {
+    let SafetyOutcome::Stopped { stop, .. } = &stopped else {
         panic!("expected a stop, got {stopped:?}");
     };
     assert!(matches!(
-        cause,
-        fsl_replay::IncompleteCause::ResourceExhausted
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     assert_eq!(
-        *limit,
-        Some(fsl_replay::ReachedLimit {
-            limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
-            value: 1,
-        })
+        stop.setting,
+        Some(fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.setting())
     );
+    assert_eq!(stop.bound, Some(1));
     assert_eq!(format!("{stopped:?}"), format!("{:?}", run(Some(1)).0));
     let (published, _) = run(None);
     assert!(
@@ -662,10 +658,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
     )
     .expect("the assumption lasso replays over its admitted systems");
     let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
-    let reached = fsl_replay::ReachedLimit {
-        limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
-        value: 1,
-    };
+    let reached = fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.stop_record(1, None);
     assert_eq!(
         fsl_replay::refinement::protocol_replay_transitions(protocol),
         (100_000_000, 0)
@@ -709,11 +702,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         replay_protocol_assumption_witness(&bounded_replay, witness, &mut bounded_replay_exec).expect("the replay settles"),
         ProtocolAssumptionReplaySettlement::Stopped(actual) if actual == reached
     ));
-    fsl_replay::refinement::protocol_bound_replay_retained(
-        protocol,
-        4_294_967_296,
-        &Cancel::new(),
-    );
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 4_294_967_296, &Cancel::new());
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
@@ -721,7 +710,8 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
     let mut bounded_replay = replay_request(&world);
     bounded_replay.retained = Some(&retained);
     assert!(!matches!(
-        replay_protocol_assumption_witness(&bounded_replay, witness, &mut bounded_replay_exec).expect("the replay settles"),
+        replay_protocol_assumption_witness(&bounded_replay, witness, &mut bounded_replay_exec)
+            .expect("the replay settles"),
         ProtocolAssumptionReplaySettlement::Stopped(_)
     ));
 }
@@ -794,9 +784,11 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
         .expect("a root")
         .expect("the root opens");
     let (root_key, _) =
-        fsl_replay::refinement::protocol_state_key(protocol, &root, &TestRoot::new().exec()).expect("the root has a key");
+        fsl_replay::refinement::protocol_state_key(protocol, &root, &TestRoot::new().exec())
+            .expect("the root has a key");
     let expansion =
-        fsl_replay::refinement::protocol_successors(protocol, &root, &mut TestRoot::new().exec()).expect("the root expands");
+        fsl_replay::refinement::protocol_successors(protocol, &root, &mut TestRoot::new().exec())
+            .expect("the root expands");
     let (_, after) = expansion
         .successors
         .into_iter()
@@ -805,8 +797,9 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
                 .is_some_and(|class| class.as_str() == "Twice::a1")
         })
         .expect("the root has the internal step a1");
-    let (target, _) = fsl_replay::refinement::protocol_state_key(protocol, &after, &TestRoot::new().exec())
-        .expect("the successor has a key");
+    let (target, _) =
+        fsl_replay::refinement::protocol_state_key(protocol, &after, &TestRoot::new().exec())
+            .expect("the successor has a key");
     let mut witness = witness.clone();
     witness.path.protocol_initial = target;
     let node_bytes = |key: &[u8]| {
@@ -814,10 +807,8 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
             + key.len() as u64
             + std::mem::size_of::<fsl_eval::simulation::protocol::ProtocolTransition>() as u64
     };
-    let reached = |bound| fsl_replay::ReachedLimit {
-        limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
-        value: bound,
-    };
+    let reached =
+        |bound| fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.stop_record(bound, None);
     // The root alone is more than one byte.
     fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1, &Cancel::new());
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
@@ -851,11 +842,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
         Some(allowance)
     );
     // Under the default allowance the closure is stored whole.
-    fsl_replay::refinement::protocol_bound_replay_retained(
-        protocol,
-        4_294_967_296,
-        &Cancel::new(),
-    );
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 4_294_967_296, &Cancel::new());
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
     let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
@@ -863,7 +850,8 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     let mut bounded_replay = replay_request(&world);
     bounded_replay.retained = Some(&retained);
     assert!(!matches!(
-        replay_protocol_assumption_witness(&bounded_replay, &witness, &mut bounded_replay_exec).expect("the replay settles"),
+        replay_protocol_assumption_witness(&bounded_replay, &witness, &mut bounded_replay_exec)
+            .expect("the replay settles"),
         ProtocolAssumptionReplaySettlement::Stopped(_)
     ));
 }
@@ -1153,16 +1141,11 @@ fn a_protocol_product_limit_stops_assumption_decision_incomplete() {
     .expect("the abstract protocol subject is admitted");
     assert!(
         matches!(
-            outcome.safety,
-            SafetyOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value: 1
-                }),
+            &outcome.safety,
+            SafetyOutcome::Stopped { stop,
                 ..
             }
-        ),
+        if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1)),
         "a product limit is incomplete, never proved: {:?}",
         outcome.safety
     );
@@ -1424,11 +1407,9 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     .expect("the limited subject is admitted");
     assert!(matches!(
         &limited_outcome.safety,
-        SafetyOutcome::Stopped {
-            limit: Some(reached),
-            ..
-        } if reached.limit == fsl_replay::ModelCheckLimit::MaxTransitions
-            && reached.value == 1
+        SafetyOutcome::Stopped { stop, .. }
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting())
+                && stop.bound == Some(1)
     ));
     replay.limits = limited;
     let incomplete = settle_refinement_safety_with_assumption_replay(
@@ -1440,11 +1421,9 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     .expect("the fixture native construction succeeds");
     assert!(matches!(
         incomplete.value(),
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-            value: 1,
-            ..
-        })
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting())
+                && stop.bound == Some(1)
     ));
     // FR-127 V-7: a limit stop settles `resource-incomplete` with basis
     // `unavailable`; only an inconclusive verdict is `unsettled`.
@@ -1493,7 +1472,7 @@ fn a_satisfied_ensure_does_not_change_the_assumption_relation() {
         )
         .expect("the abstract protocol subject is admitted");
         assert!(matches!(
-            outcome.safety,
+            &outcome.safety,
             SafetyOutcome::HoldsUncertified { .. }
         ));
         let systems = open_protocol_systems(
@@ -1769,8 +1748,9 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
             && matches!(identity.target, fsl_replay::AssumptionTarget::Model(ref fairness)
                 if fairness.operation().name() == "inc")
     }));
-    let replay = replay_protocol_assumption_witness(&native_replay, witness, &mut native_replay_exec)
-        .expect("the TSO fairness witness replays");
+    let replay =
+        replay_protocol_assumption_witness(&native_replay, witness, &mut native_replay_exec)
+            .expect("the TSO fairness witness replays");
     assert!(matches!(
         replay,
         ProtocolAssumptionReplaySettlement::Reproduced
@@ -1927,9 +1907,13 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     let mut replay_exec = replay_root.exec();
     let mut replay = replay_request(&world);
     let mut stale_safety = copied_assumption_safety(&safety);
-    let settled =
-        settle_refinement_safety_with_assumption_replay(safety, &replay, &mut output_admission(), &mut replay_exec)
-            .expect("the fixture native construction succeeds");
+    let settled = settle_refinement_safety_with_assumption_replay(
+        safety,
+        &replay,
+        &mut output_admission(),
+        &mut replay_exec,
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(settled.label(), fsl_replay::ResultLabel::Inconclusive);
     assert_eq!(settled.basis(), SettlementBasis::Unsettled);
     assert!(matches!(
@@ -1991,11 +1975,9 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     .expect("the fixture native construction succeeds");
     assert!(matches!(
         incomplete.value(),
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-            value: 1,
-            ..
-        })
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting())
+                && stop.bound == Some(1)
     ));
 }
 
@@ -2193,9 +2175,12 @@ fn refuted_and_replayed_with(
     let mut native_replay = replay_request(&world);
     native_replay.limits = *limits;
     native_replay.retained = retained;
-    let (settled, transitions) =
-        fsl_replay::replay_refinement_trace_accounted(&native_replay, &counterexample, &mut native_replay_exec)
-            .expect("counterexample replay runs");
+    let (settled, transitions) = fsl_replay::replay_refinement_trace_accounted(
+        &native_replay,
+        &counterexample,
+        &mut native_replay_exec,
+    )
+    .expect("counterexample replay runs");
     let (_, expanded) = transitions.expect("the checker opened a protocol subject");
     (settled, expanded, checked)
 }
@@ -2267,12 +2252,10 @@ fn an_item_retained_allowance_bounds_the_check_and_the_counterexample_replay() {
         panic!("the replay stops at the item's allowance");
     };
     assert_eq!(
-        reached,
-        fsl_replay::ReachedLimit {
-            limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
-            value: bound
-        }
+        reached.setting,
+        Some(fsl_replay::ModelCheckLimit::AnalysisRetainedBytes.setting())
     );
+    assert_eq!(reached.bound, Some(bound));
 }
 
 /// FR-255-AC-30: a replay bounded to two protocol transitions stops at the
@@ -2301,13 +2284,10 @@ fn a_replay_with_a_two_transition_allowance_stops_a_protocol_refinement_step() {
         panic!("two transitions stop the replay");
     };
     assert_eq!(
-        reached,
-        fsl_replay::ReachedLimit {
-            limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-            value: 2
-        }
+        reached.setting,
+        Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting())
     );
-    assert_eq!(reached.limit.setting(), "model_check.max_transitions");
+    assert_eq!(reached.bound, Some(2));
     // The closures expanded no third transition.
     assert!(expanded <= 2, "{expanded} transitions expanded");
     let (reproduced, needed) = at(usize::MAX);
@@ -2385,13 +2365,14 @@ fn protocol_closure_preserves_the_failure_with_fingerprints_and_spill() {
     };
     let minimum = Resident::minimum() + Resident::nested_index_bytes();
     let denied = run(Some(selected), Some(minimum - 1));
-    assert!(matches!(denied.unwrap(), SafetyOutcome::Stopped {
-        cause: fsl_replay::IncompleteCause::ResourceExhausted,
-        limit: Some(fsl_replay::ReachedLimit {limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes, value}), ..
-    } if value == minimum - 1));
+    assert!(
+        matches!(denied.unwrap(), SafetyOutcome::Stopped { stop, .. }
+        if stop.setting == Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
+            && stop.bound == Some(minimum - 1))
+    );
     let Ok(SafetyOutcome::Violated {
-            counterexample,
-            stats,
+        counterexample,
+        stats,
     }) = run(None, None)
     else {
         panic!("lost update must refute without search options")
@@ -2413,7 +2394,8 @@ fn protocol_closure_preserves_the_failure_with_fingerprints_and_spill() {
             assert_eq!(actual, counterexample);
             assert_eq!(reached, stats);
             assert!(matches!(
-                replay_refinement_trace(&replay_request(&world), &actual, &mut root.exec()).unwrap(),
+                replay_refinement_trace(&replay_request(&world), &actual, &mut root.exec())
+                    .unwrap(),
                 RefinementTraceSettlement::Reproduced { .. }
             ));
         }
@@ -3170,7 +3152,10 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
             &format!("Counter/{name}"),
         ))
         .expect("the concrete operation identity");
-        let expansion = systems.concrete.successors(concrete_state, &mut crate::route::TestRoot::new().exec()).unwrap();
+        let expansion = systems
+            .concrete
+            .successors(concrete_state, &mut crate::route::TestRoot::new().exec())
+            .unwrap();
         let (transition, post_state) = expansion
             .successors
             .into_iter()
@@ -3576,7 +3561,9 @@ fn counter_value(state: &fsl_semantics::model::state::ModelState) -> i64 {
         .and_then(|object| object.fields.get(&key(SPEC, "Counter/value")))
         .expect("the abstract counter value is present");
     match value.as_ref() {
-        filament_exact::Value::Integer(value) => value.fixture_to_string().parse().expect("small integer"),
+        filament_exact::Value::Integer(value) => {
+            value.fixture_to_string().parse().expect("small integer")
+        }
         other => panic!("integer counter value, got {other:?}"),
     }
 }
@@ -4566,16 +4553,11 @@ fn a_loop_of_failed_compensation_attempts_leaves_the_operation_unfair() {
 
     assert!(
         matches!(
-            outcome.safety,
-            SafetyOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value: 1
-                }),
+            &outcome.safety,
+            SafetyOutcome::Stopped { stop,
                 ..
             }
-        ),
+        if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1)),
         "the tight closure budget stops as incomplete: {:?}",
         outcome.safety
     );
@@ -4622,15 +4604,10 @@ fn protocol_initial_closures_share_the_product_transition_budget() {
 
     assert!(
         matches!(
-            outcome.safety,
-            SafetyOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value
-                }),
+            &outcome.safety,
+            SafetyOutcome::Stopped { stop,
                 ..
-            } if value == 1
+            } if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1)
         ),
         "the second initial closure exceeds the shared budget: {:?}",
         outcome.safety

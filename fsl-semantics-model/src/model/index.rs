@@ -418,7 +418,13 @@ impl ModelIndex {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<String, Stop> {
-        super::spelling::fsl_spelling(value_type, &self.source_spellings, Some(slot), bounds, storage)
+        super::spelling::fsl_spelling(
+            value_type,
+            &self.source_spellings,
+            Some(slot),
+            bounds,
+            storage,
+        )
     }
 
     /// FR-151 conformance after its owning axis charge has admitted.
@@ -428,7 +434,7 @@ impl ModelIndex {
         s: &DeclarationKey,
         t: &DeclarationKey,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
+    ) -> Result<bool, fsl_foundation::stop_record::StopRecord> {
         self.conformance_walk_counted(s, t, limit, || Ok::<(), std::convert::Infallible>(()))
             .unwrap_or_else(|never| match never {})
     }
@@ -440,7 +446,7 @@ impl ModelIndex {
         t: &DeclarationKey,
         limit: u64,
         mut visit: impl FnMut() -> Result<(), E>,
-    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
+    ) -> Result<Result<bool, fsl_foundation::stop_record::StopRecord>, E> {
         if s == t {
             return Ok(Ok(true));
         }
@@ -456,11 +462,12 @@ impl ModelIndex {
             }
             for general in &self.records.generals[current.0] {
                 if consumed == limit {
-                    return Ok(Err(crate::model::accounting::NormalizationStepLimit {
+                    return Ok(Err(crate::model::accounting::ModelStepLimit {
                         limit_kind: crate::model::accounting::NormalizationLimitKind::AncestorSteps,
                         limit,
                         actual: u128::from(consumed) + 1,
-                    }));
+                    }
+                    .stop_record()));
                 }
                 visit()?;
                 consumed += 1;
@@ -495,7 +502,7 @@ impl ModelIndex {
         s: &ValueTypeRef,
         t: &ValueTypeRef,
         limit: u64,
-    ) -> Result<bool, crate::model::accounting::NormalizationStepLimit> {
+    ) -> Result<bool, fsl_foundation::stop_record::StopRecord> {
         self.value_conformance_walk_counted(s, t, limit, || Ok::<(), core::convert::Infallible>(()))
             .unwrap_or_else(|never| match never {})
     }
@@ -508,7 +515,7 @@ impl ModelIndex {
         t: &ValueTypeRef,
         limit: u64,
         mut visit: impl FnMut() -> Result<(), E>,
-    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
+    ) -> Result<Result<bool, fsl_foundation::stop_record::StopRecord>, E> {
         match (s, t) {
             (ValueTypeRef::Resolved(a), ValueTypeRef::Resolved(b)) => {
                 self.resolved_conforms_counted(a, b, limit, &mut visit)
@@ -545,7 +552,7 @@ impl ModelIndex {
         mut target: &ValueType,
         limit: u64,
         visit: &mut impl FnMut() -> Result<(), E>,
-    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
+    ) -> Result<Result<bool, fsl_foundation::stop_record::StopRecord>, E> {
         loop {
             if source == target {
                 return Ok(Ok(true));
@@ -594,7 +601,7 @@ impl ModelIndex {
         target: &DeclarationKey,
         limit: u64,
         visit: &mut impl FnMut() -> Result<(), E>,
-    ) -> Result<Result<bool, crate::model::accounting::NormalizationStepLimit>, E> {
+    ) -> Result<Result<bool, fsl_foundation::stop_record::StopRecord>, E> {
         if source == target {
             return Ok(Ok(true));
         }
@@ -1567,7 +1574,8 @@ mod tests {
             )
             .expect("a collection type")
         };
-        let option = |payload| ValueType::option(payload, &bounds, &storage).expect("an option type");
+        let option =
+            |payload| ValueType::option(payload, &bounds, &storage).expect("an option type");
         let conforms = |source, target| {
             index
                 .value_conformance_walk(&resolved(source), &resolved(target), 10)
@@ -1593,10 +1601,7 @@ mod tests {
             collection(CollectionKind::Bag, ValueType::Integer, 0, 3),
             collection(CollectionKind::Set, ValueType::Integer, 0, 3)
         ));
-        assert!(!conforms(
-            ValueType::Integer,
-            option(ValueType::Integer)
-        ));
+        assert!(!conforms(ValueType::Integer, option(ValueType::Integer)));
         for (a, b) in [
             (
                 resolved(ValueType::Integer),
@@ -1796,7 +1801,9 @@ mod tests {
             "ix://filament/native/UUID"
         );
         assert_eq!(
-            string.identity(&bounds, &storage).expect("a native identity"),
+            string
+                .identity(&bounds, &storage)
+                .expect("a native identity"),
             "ix://filament/native/String"
         );
 

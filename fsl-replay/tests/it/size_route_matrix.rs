@@ -296,11 +296,12 @@ fn check_lower_keeps_enum_intake_and_s3_nodes_independent() {
     let fsl_semantics::model::intake::UnitIntakeCause::Limit(limit) = &refusal.cause else {
         panic!("expected the model declaration limit: {:?}", refusal.cause);
     };
-    assert_eq!(limit.limit_kind.setting(), Setting::ModelDeclarationRecords);
-    assert_eq!(limit.limit, 999);
-    let denial = limit.denial();
-    assert_eq!(denial.actual(), 1_000);
-    assert_eq!(denial.catalog_code().cause(), "node-count-exceeded");
+    assert_eq!(limit.setting, Some(Setting::ModelDeclarationRecords.name()));
+    assert_eq!(limit.bound, Some(999));
+    assert_eq!(
+        limit.needed.map(|needed| needed.amount),
+        Some(filament_exact::Needed::Exact(1_000))
+    );
 }
 
 /// FR-277-AC-11: both 1,000-edge link shapes retain their exact intake

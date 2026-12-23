@@ -606,11 +606,8 @@ fn excluded_keys_are_initially_unadmitted_and_deduplicated_in_instance_order() {
     let package = world.formula("Thing", "always holds(true)");
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let system = ModelSystem::new(
-        world.subject(&package, universes).simulation,
-        &mut exec,
-    )
-    .expect("the bounded subject admits");
+    let system = ModelSystem::new(world.subject(&package, universes).simulation, &mut exec)
+        .expect("the bounded subject admits");
     let [clause] = package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
@@ -770,11 +767,8 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
     let universe = universes(&[("P1", &["l", "s"])]);
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let system = ModelSystem::new(
-        world.subject(&package, universe).simulation,
-        &mut exec,
-    )
-    .expect("the subject admits");
+    let system = ModelSystem::new(world.subject(&package, universe).simulation, &mut exec)
+        .expect("the subject admits");
     let state = &system
         .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
@@ -1065,11 +1059,8 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
     .expect("agreeing shared reference admits");
     let initials = fsl_eval::simulation::TransitionSystem::try_initial(&system, &mut exec)
         .expect("the fixture native initial domain constructs");
-    let expansion = fsl_eval::simulation::TransitionSystem::successors(
-        &system,
-        &initials[0],
-        &mut exec,
-    );
+    let expansion =
+        fsl_eval::simulation::TransitionSystem::successors(&system, &initials[0], &mut exec);
     assert!(expansion.is_ok(), "{expansion:?}");
     assert!(matches!(
         agreeing.run(
@@ -1712,13 +1703,9 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
             V2ReadLimits::fixture(),
         )
         .expect("the written package admits");
-        let identities = fsl_package::identity_rows(
-            &emission,
-            &admitted,
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .expect("authentic identity rows");
+        let identities =
+            fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+                .expect("authentic identity rows");
         let equality = fsl_package::equality_witness(
             &emission,
             &admitted,
@@ -2529,15 +2516,10 @@ fn check_model_refuses_at_max_states_before_keying_the_later_initial_states() {
         .expect("checked");
     assert!(
         matches!(
-            stopped,
-            ModelCheckOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxStates,
-                    value: 0,
-                }),
-                ..
-            }
+            &stopped,
+            ModelCheckOutcome::Stopped { stop, .. }
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxStates.setting())
+                    && stop.bound == Some(0)
         ),
         "{stopped:?}"
     );
@@ -2549,15 +2531,10 @@ fn check_model_refuses_at_max_states_before_keying_the_later_initial_states() {
         .expect("checked");
     assert!(
         matches!(
-            stopped,
-            ModelCheckOutcome::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxStates,
-                    value: 1,
-                }),
-                ..
-            }
+            &stopped,
+            ModelCheckOutcome::Stopped { stop, .. }
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxStates.setting())
+                    && stop.bound == Some(1)
         ),
         "{stopped:?}"
     );
@@ -2577,14 +2554,10 @@ fn state_graph_refuses_at_max_states_before_keying_the_later_initial_states() {
         .expect("checked");
     assert!(
         matches!(
-            run.graph.end,
-            fsl_replay::RunEnd::Stopped {
-                cause: fsl_replay::IncompleteCause::ResourceExhausted,
-                limit: Some(fsl_replay::ReachedLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxStates,
-                    value: 0,
-                }),
-            }
+            &run.graph.end,
+            fsl_replay::RunEnd::Stopped(stop)
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxStates.setting())
+                    && stop.bound == Some(0)
         ),
         "{:?}",
         run.graph.end

@@ -18,9 +18,7 @@ use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::PredicateRole;
-use filament_exact::{
-    ObjectReference, Stop, StorageBudget,
-};
+use filament_exact::{ObjectReference, Stop, StorageBudget};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::context::EvalContext;
@@ -489,7 +487,10 @@ impl Phase<'_, '_> {
                 return Err(ModelCheckRefusal::Encoding(refusal));
             }
             // A stop of the walk stops phase 0; it is no fault.
-            Err(NotSimulated::Stopped(stop)) => return kernel_halt(stop, ctx).map(Err),
+            Err(NotSimulated::Stopped(stop)) => return Ok(Err(Halt::Stopped(stop))),
+            Err(NotSimulated::KernelFailure(stop)) => {
+                return expansion_stop(stop, self.budgets, ctx).map(Err)
+            }
             Err(_) => return Err(fault("phase-zero-walk-samples")),
         };
         let budget_stopped = provenance.as_ref().is_some_and(|provenance| {
@@ -522,7 +523,7 @@ mod tests {
     use fsl_eval::simulation::model::ClauseOutcome;
     use fsl_eval::simulation::test_route::with_ctx;
     use fsl_eval::simulation::{
-        sample_request, sample_request_observed, Expansion, ExpansionStop, InitialStream, Plain,
+        sample_request, sample_request_observed, Expansion, ExpansionFailure, InitialStream, Plain,
         SampleRequest, TransitionSystem,
     };
     use fsl_replay_base::limits::model_check_limits::DEFAULT_WITNESS_SAMPLES;
@@ -555,7 +556,7 @@ mod tests {
             &self,
             state: &Self::State,
             _ctx: &mut EvalContext<'_>,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
         {
             Ok(Expansion {
                 successors: self.0[*state].to_vec(),
@@ -586,15 +587,13 @@ mod tests {
             &self,
             state: &Self::State,
             _ctx: &mut EvalContext<'_>,
-        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure>
         {
             if *state == 1 {
-                return Err(ExpansionStop {
-                    allocation_requested: None,
-                    cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                    limit: None,
-                    kernel: None,
-                });
+                return Err(ExpansionFailure::fault(CatalogCode::new(
+                    "resource_exhausted",
+                    "insufficient-next-charge",
+                )));
             }
             Ok(Expansion {
                 successors: vec![(17, 1)],
@@ -606,7 +605,7 @@ mod tests {
             &self,
             state: &Self::State,
             _ctx: &mut EvalContext<'_>,
-        ) -> Option<Result<Vec<Self::Finding>, ExpansionStop>> {
+        ) -> Option<Result<Vec<Self::Finding>, ExpansionFailure>> {
             Some(Ok(if *state == 1 {
                 vec!["stopped-one"]
             } else {
@@ -745,9 +744,13 @@ mod tests {
                             assert_eq!(incoming.transition, 17);
                             assert_eq!(incoming.ordinal, 0);
                             assert_eq!(incoming.key.as_bytes(), b"1");
+                            let fsl_eval::simulation::ExpansionFailure::Stopped(record) = stop
+                            else {
+                                panic!("the sample reached a portable stop: {stop:?}");
+                            };
                             assert_eq!(
-                                stop.cause,
-                                CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+                                record.cause,
+                                fsl_foundation::stop_record::StopCause::StorageLimit
                             );
                             ObserverDecision::Stop
                         }

@@ -56,7 +56,7 @@ pub(super) enum Built {
 /// one; other expansion failures retain the build issue that describes them.
 fn expansion_stop(
     exec: &EvalContext<'_>,
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
 ) -> ProbabilityDocumentError {
     super::candidate::expansion_refusal(exec, ModelKeyExpansionError::Expansion(stop))
 }
@@ -362,13 +362,7 @@ pub(super) fn build(
             );
             continue;
         }
-        let rows = distributions(
-            system,
-            &state,
-            question.workload,
-            question.identity,
-            scope,
-        )?;
+        let rows = distributions(system, &state, question.workload, question.identity, scope)?;
         if rows.is_empty() {
             reading.reserve(scope, entry)?;
             states.insert(

@@ -34,9 +34,8 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
-    ClosureRule, ClosureStutter,
-    CounterexampleKind, DisagreementCause, Lasso, ModelCheckOutcome, ModelStep,
-    ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSubject,
+    ClosureRule, ClosureStutter, CounterexampleKind, DisagreementCause, Lasso, ModelCheckOutcome,
+    ModelStep, ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSubject,
     ModelTraceValue, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, StepSite,
     TemporalCounterexample,
 };
@@ -755,8 +754,12 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
 
     let reading_system = system.with_cycle_keys(reads);
     assert_ne!(
-        reading_system.loop_state_key(&s1, &TestRoot::new().exec()).unwrap(),
-        reading_system.loop_state_key(s2, &TestRoot::new().exec()).unwrap()
+        reading_system
+            .loop_state_key(&s1, &TestRoot::new().exec())
+            .unwrap(),
+        reading_system
+            .loop_state_key(s2, &TestRoot::new().exec())
+            .unwrap()
     );
     let explored = fsl_analyze::model_check::retain(
         &reading_system,
@@ -1269,7 +1272,9 @@ fn loop_received_message_ordinals_canonicalize_and_en1_closes() {
         .unwrap();
     for state in &loop_states {
         assert_eq!(
-            system.loop_state_key(state, &TestRoot::new().exec()).unwrap(),
+            system
+                .loop_state_key(state, &TestRoot::new().exec())
+                .unwrap(),
             initial_cycle_key,
             "unread message ordinal and received-message bounds are canonicalized"
         );
@@ -1288,7 +1293,9 @@ fn loop_received_message_ordinals_canonicalize_and_en1_closes() {
         .unwrap();
     for state in &sent_states {
         assert_eq!(
-            system.loop_state_key(state, &TestRoot::new().exec()).unwrap(),
+            system
+                .loop_state_key(state, &TestRoot::new().exec())
+                .unwrap(),
             sent_cycle_key,
             "post-send states retain one canonical queued-message identity"
         );
@@ -1793,7 +1800,11 @@ fn pending_interval_send_lifts_a_full_cycle_across_concrete_ordinals() {
             .canonical_state_key(state, &TestRoot::new().exec())
             .unwrap()
     };
-    let cycle = |state: &_| system.loop_state_key(state, &TestRoot::new().exec()).unwrap();
+    let cycle = |state: &_| {
+        system
+            .loop_state_key(state, &TestRoot::new().exec())
+            .unwrap()
+    };
     assert!(queue_delivery_indices(&full(&empty0)).is_empty());
     assert!(queue_delivery_indices(&full(&empty1)).is_empty());
     assert_ne!(full(&empty0), full(&empty1));
@@ -1910,7 +1921,9 @@ fn pending_interval_send_keeps_progress_without_copies_despite_drained_history()
                         && row["value"]["value"] == "3"
                 }));
         }
-        let key = raw.loop_state_key(&drained, &TestRoot::new().exec()).unwrap();
+        let key = raw
+            .loop_state_key(&drained, &TestRoot::new().exec())
+            .unwrap();
         assert_pending_progress(&key, "0", "2", "1");
         assert_eq!(tagged_key_members(&key, "next-delivery").len(), 1);
         assert_eq!(map_value_for_tag(&key, "bounds", "message-ordinal"), None);
@@ -2254,10 +2267,11 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
             certificate,
             &limits,
         ),
-        TemporalCertificateCheck::Stopped(fsl_replay::IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: u64::try_from(certificate.states.len() - 1).expect("a small closure"),
-            required: None,
+        TemporalCertificateCheck::Stopped(fsl_replay::IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(
+                u64::try_from(certificate.states.len() - 1).expect("a small closure"),
+                None,
+            )),
         }),
     );
     match (fair

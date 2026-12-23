@@ -14,7 +14,7 @@ pub(super) fn jcs_with_identity(
     crate::simulation::key::canonical_bytes(value, identity)
 }
 
-pub(super) fn default_expansion_stop(error: ModelKeyExpansionError) -> ExpansionStop {
+pub(super) fn default_expansion_stop(error: ModelKeyExpansionError) -> ExpansionFailure {
     match error {
         ModelKeyExpansionError::Expansion(stop) => stop,
         ModelKeyExpansionError::Key(_) => super::broken(),

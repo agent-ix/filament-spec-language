@@ -51,7 +51,7 @@ use crate::hyper::product::{
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
 use crate::simulation::model::{ModelSimState, ModelSystem};
-use crate::simulation::{Expansion, ExpansionStop, InitialStream, Plain, TransitionSystem};
+use crate::simulation::{Expansion, ExpansionFailure, InitialStream, Plain, TransitionSystem};
 
 /// What [`ProjectedProduct::new`] reads.
 pub struct ProjectedInputs<'r, 's> {
@@ -164,7 +164,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
     /// # Errors
     ///
     /// The stop the exploration engine takes; [`Self::take_halt`] says why.
-    pub fn start(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionStop> {
+    pub fn start(&mut self, ctx: &mut EvalContext<'_>) -> Result<(), ExpansionFailure> {
         let lists: Vec<Vec<ModelSimState>> = self
             .joint
             .systems
@@ -208,7 +208,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
 
     /// The property state a joint projected position reads into, from the
     /// monitor state `from` (the initial one for position 0).
-    fn read(&self, from: Option<StateId>, reading: &Reading) -> Result<Property, ExpansionStop> {
+    fn read(&self, from: Option<StateId>, reading: &Reading) -> Result<Property, ExpansionFailure> {
         let letter = match reading {
             Reading::Undefined { atom, cause } => {
                 return Ok(Property::Undefined {
@@ -239,7 +239,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
         )
     }
 
-    fn stop(&self, error: AutomatonError) -> ExpansionStop {
+    fn stop(&self, error: AutomatonError) -> ExpansionFailure {
         self.joint.record(match error {
             AutomatonError::StateLimit { limit } => HyperProductHalt::Automaton(limit),
             AutomatonError::Cancelled(cause) => HyperProductHalt::Cancelled(cause),
@@ -275,7 +275,7 @@ impl TransitionSystem for ProjectedProduct<'_, '_> {
         &self,
         state: &HyperState,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionStop> {
+    ) -> Result<Expansion<HyperTransition, HyperState, HyperFinding>, ExpansionFailure> {
         self.joint.poll(ctx)?;
         let monitor = match &state.property {
             // The first phase ends at this state; nothing follows it.

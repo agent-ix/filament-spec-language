@@ -50,13 +50,16 @@ fn capture(
         model_parameters(&mut accounting, protocol, output_owner, ctx)?;
     }
     if let Some(zone) = record.zone_check.as_deref() {
-        super::super::accounting::reached(&mut accounting, zone.limit_reached())?;
+        super::super::accounting::reached(&mut accounting, zone.stop().cloned())?;
     }
     if let Some(terminal) = terminal {
         record_fingerprint_collision(&mut accounting, terminal)?;
         let bytes = u64::try_from(terminal.warning_copy_bytes())
             .map_err(|_| AccountingError::WarningStorageOverflow)?;
-        let _copied = ctx.builder().reserve(bytes).map_err(AccountingError::Stopped)?;
+        let _copied = ctx
+            .builder()
+            .reserve(bytes)
+            .map_err(AccountingError::Stopped)?;
         for warning in terminal.warnings() {
             accounting.push_warning_once(warning, output_owner, ctx.bounds(), ctx.builder())?;
         }
@@ -74,8 +77,10 @@ pub(crate) fn value_stop(
     accounting: &mut ItemAccounting,
     value: &TerminalValue,
 ) -> Result<(), AccountingError> {
-    if let Some(cause) = value.incomplete_cause() {
-        super::super::accounting::incomplete_stop(accounting, cause)?;
+    if let Some(fsl_replay_base::result::terminal_data::IncompleteCause::Stopped { stop }) =
+        value.incomplete_cause()
+    {
+        super::super::accounting::incomplete_stop(accounting, stop)?;
     }
     Ok(())
 }
@@ -163,7 +168,7 @@ pub(crate) fn hyper_parameters(
         }
         accounting.set_limit(used.limit.as_str(), used.value)?;
     }
-    super::super::accounting::reached(accounting, hyper.limit_reached())
+    super::super::accounting::reached(accounting, hyper.stop().cloned())
 }
 
 /// Apply model-result metadata after the engine returns its terminal value.
@@ -195,16 +200,16 @@ pub(crate) fn graph_parameters(
     for (limit, value) in graph.limits() {
         accounting.set_limit(limit.as_str(), *value)?;
     }
-    super::super::accounting::reached(accounting, graph.limit_reached())
+    super::super::accounting::reached(accounting, graph.stop().cloned())
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
+    use crate::test_context::TestRoot;
     use fsl_replay::outcome::accounting::AccountingMethod;
     use fsl_replay::{AppliedReduction, Certification, ProofBasis, Proviso, TerminalValue};
-    use crate::test_context::TestRoot;
     use ix_trace_rs::trace;
 
     use super::exploration_method;
@@ -315,8 +320,15 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     ctx: &EvalContext<'_>,
 ) -> Result<(), AccountingError> {
     accounting.set_method(method, model.depth())?;
-    if let Some(reached) = model.limit_reached() {
-        accounting.mark_reached(reached.limit.as_str())?;
+    if let Some(fsl_replay_base::result::terminal_data::IncompleteCause::Stopped { stop: reached }) =
+        model.value().incomplete_cause()
+    {
+        if let Some(limit) = reached
+            .setting
+            .and_then(fsl_replay::ModelCheckLimit::from_setting_name)
+        {
+            accounting.mark_reached(limit.as_str())?;
+        }
     }
     if let Some(memory) = model.memory_bound() {
         accounting.set_limit(memory.bound.member.as_str(), memory.bound.value)?;

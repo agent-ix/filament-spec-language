@@ -139,10 +139,9 @@ fn a_stopped_row_is_a_stop_of_the_route_not_a_mapping_failure() {
     .expect_err("the cancelled run stops at the row");
     assert!(
         matches!(
-            stop.kernel_stop(),
-            Some(Stop::Cancelled {
-                cause: CancelCause::Requested
-            })
+            &stop,
+            fsl_eval::simulation::ExpansionFailure::Stopped(record)
+                if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{stop:?}"
     );

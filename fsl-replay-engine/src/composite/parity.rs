@@ -300,13 +300,7 @@ pub fn replay_composite_parity(
     let result = match route(wire, replay_limits, cancel).and_then(|(request, bounds)| {
         let mut ctx =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        let prepared = prepare(
-            request,
-            packages,
-            &claim,
-            replay_limits,
-            &mut ctx,
-        )?;
+        let prepared = prepare(request, packages, &claim, replay_limits, &mut ctx)?;
         falsified_rows(&prepared, &claim, &identity, falsified, &ctx)
     }) {
         Ok(result) => result,
@@ -454,7 +448,7 @@ fn admit(
                 other => return Err(other),
             },
             Err(Stopped::Supplied(failure)) => return stopped(index, failure),
-            Err(Stopped::Kernel(stop)) => return Err(crate::execute::stop_refusal(ctx, stop)),
+            Err(Stopped::Kernel(stop)) => return Err(ReplayRefusal::Stopped(Box::new(stop))),
         };
         let value = converted
             .values
@@ -582,13 +576,7 @@ pub fn settle_verified_shadow(
     let prepared = route(wire, replay_limits, cancel).and_then(|(request, bounds)| {
         let mut ctx =
             fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-        prepare(
-            request,
-            packages,
-            &claim,
-            replay_limits,
-            &mut ctx,
-        )
+        prepare(request, packages, &claim, replay_limits, &mut ctx)
     });
     let result = match prepared {
         Ok(prepared) => verified_rows(&prepared, verified),

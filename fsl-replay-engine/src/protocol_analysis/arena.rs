@@ -15,7 +15,7 @@ use fsl_eval::simulation::model::ModelFinding;
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind,
 };
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::identity_text::WireLimits;
 use fsl_package::protocol_view::ViewRefusal;
 use ix_trace_rs::implements;
@@ -51,7 +51,7 @@ pub enum ArenaError {
     View(#[from] ViewRefusal),
     /// An expansion stopped: an evaluation broke.
     #[error("the arena expansion stopped: {0:?}")]
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
     /// A step names a node the linked package does not hold.
     #[error("the step at `{0}` names no node of the linked package")]
     UnnamedNode(String),
@@ -63,8 +63,8 @@ impl From<fsl_replay_certificate_check::execute::refusal::ReplayRefusal> for Are
     }
 }
 
-impl From<ExpansionStop> for ArenaError {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ArenaError {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::Stopped(stop)
     }
 }
@@ -259,7 +259,11 @@ impl Seen {
                 "an arena-classified step names an existing role"
             );
         }
-        Ok(Self { captures, steps, storage })
+        Ok(Self {
+            captures,
+            steps,
+            storage,
+        })
     }
 
     /// Whether some role's own steps exceed `max_history`.
@@ -421,7 +425,8 @@ fn observation_storage<T>(count: usize, held: &mut StorageLease) -> Result<Vec<T
 }
 
 fn reserve_observation_storage(held: &mut StorageLease, bytes: usize) -> Result<(), ArenaError> {
-    let total = held.bytes()
+    let total = held
+        .bytes()
         .checked_add(filament_exact::length_amount(bytes))
         .ok_or_else(|| observation_capacity(usize::MAX))?;
     held.resize(total)?;
@@ -564,7 +569,8 @@ impl Arena<'_, '_> {
             .binder_record_bytes(transition)?
             .unwrap_or_default();
         reserve_observation_storage(storage, payload.capacity())?;
-        let mut observed = observation_storage(1 + usize::from(transition.actor().is_some()), storage)?;
+        let mut observed =
+            observation_storage(1 + usize::from(transition.actor().is_some()), storage)?;
         if let Some(actor) = transition.actor() {
             observed.push(Observed::ActingInstance {
                 object: actor.object.clone(),
@@ -578,7 +584,9 @@ impl Arena<'_, '_> {
                 Observed::Received { node, payload },
             ),
             None => (
-                StrategyAction::Send { node: copy_observation_node(&node, bounds, storage)? },
+                StrategyAction::Send {
+                    node: copy_observation_node(&node, bounds, storage)?,
+                },
                 Observed::Sent { node, payload },
             ),
         };
@@ -681,9 +689,7 @@ mod retained_prefix_tests {
             right_actor.object().as_str().as_ptr()
         );
         let mut left = Seen::new(1, &wire(fixture_storage())).unwrap();
-        left.steps[0].push(Observed::ActingInstance {
-            object: left_actor,
-        });
+        left.steps[0].push(Observed::ActingInstance { object: left_actor });
         let mut right = Seen::new(1, &wire(fixture_storage())).unwrap();
         right.steps[0].push(Observed::ActingInstance {
             object: right_actor,
@@ -968,7 +974,11 @@ mod retained_prefix_tests {
             panic!("the second prefix must use the first prefix's remaining space");
         };
         assert!(workspace_stop(&error, limit), "{error:?}");
-        assert_eq!(storage.live(), bytes, "the denied descendant releases its lease");
+        assert_eq!(
+            storage.live(),
+            bytes,
+            "the denied descendant releases its lease"
+        );
         assert!(
             matches!(first.steps[0].as_slice(), [Observed::Captures { instance: 4, payload }] if payload == &[42])
         );
@@ -1072,7 +1082,9 @@ mod retained_prefix_tests {
             assert_eq!(next.steps.iter().map(Vec::len).collect::<Vec<_>>(), [1, 2]);
             if limit < exact {
                 let Err(error) = observations else {
-                    panic!("one byte below the combined allowance must preserve the original refusal");
+                    panic!(
+                        "one byte below the combined allowance must preserve the original refusal"
+                    );
                 };
                 assert!(workspace_stop(&error, limit), "{error:?}");
                 assert_eq!(storage.live(), next.storage.bytes() + classes.bytes());

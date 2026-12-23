@@ -191,8 +191,8 @@ impl From<SampleStop> for Departs {
     }
 }
 
-impl From<crate::simulation::expansion::ExpansionStop> for Departs {
-    fn from(stop: crate::simulation::expansion::ExpansionStop) -> Self {
+impl From<crate::simulation::expansion::ExpansionFailure> for Departs {
+    fn from(stop: crate::simulation::expansion::ExpansionFailure) -> Self {
         Self::Refused(SampleStop::Expansion(stop).into())
     }
 }
@@ -214,9 +214,12 @@ fn broken() -> Departs {
 fn key_departs(error: crate::simulation::StateKeyError) -> Departs {
     match error {
         crate::simulation::StateKeyError::Stopped(stop) => {
-            crate::simulation::expansion::ExpansionStop::from(stop).into()
+            crate::simulation::expansion::ExpansionFailure::Stopped(stop).into()
         }
         crate::simulation::StateKeyError::Encoding(_) => broken(),
+        crate::simulation::StateKeyError::NotAStop(stop) => {
+            crate::simulation::ExpansionFailure::from_stop(stop.0).into()
+        }
     }
 }
 
@@ -588,12 +591,15 @@ pub fn replay_record(
         let key = system
             .canonical_state_key(&state, ctx)
             .map_err(|error| match error {
-                crate::simulation::StateKeyError::Stopped(stop) => {
-                    SampledReplayRefusal::from(SampleStop::Expansion(stop.into()))
-                }
+                crate::simulation::StateKeyError::Stopped(stop) => SampledReplayRefusal::from(
+                    SampleStop::Expansion(crate::simulation::ExpansionFailure::Stopped(stop)),
+                ),
                 crate::simulation::StateKeyError::Encoding(_) => {
                     SampledReplayRefusal::from(super::broken())
                 }
+                crate::simulation::StateKeyError::NotAStop(stop) => SampledReplayRefusal::from(
+                    SampleStop::Expansion(crate::simulation::ExpansionFailure::from_stop(stop.0)),
+                ),
             })?;
         Ok(SampledPosition { state, key })
     };

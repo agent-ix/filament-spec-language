@@ -3406,11 +3406,8 @@ fn measure_and_vacuity_limits_settle_incomplete_without_certification() {
         assert!(
             matches!(
                 terminal.value().native_value(),
-                TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: actual_limit,
-                    value: actual_value,
-                    required: None
-                }) if *actual_limit == limit && *actual_value == value
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(limit.setting()) && stop.bound == Some(value)
             ),
             "{name}: {:?}",
             record.settlement
@@ -3470,9 +3467,8 @@ fn vacuity_cancellation_retains_its_typed_cause() {
     assert!(
         matches!(
             terminal.value().native_value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Deadline
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ),
         "{:?}",
         stopped.settlement
@@ -3728,13 +3724,14 @@ fn a_restored_named_state_is_not_expanded_from_an_anchored_state_with_equal_byte
     let fsl_replay::ExactProbBuildIssue::Expansion(stop) = *issue else {
         panic!("expected an expansion refusal: {issue:?}");
     };
-    assert_eq!(
-        stop.cause,
-        filament_semantic_value::catalog::CatalogCode::new(
-            "invalid_runtime_input",
-            "missing-required-artifact"
-        )
-    );
+    assert!(matches!(
+        stop,
+        fsl_eval::simulation::ExpansionFailure::Fault(cause)
+            if cause == filament_semantic_value::catalog::CatalogCode::new(
+                "invalid_runtime_input",
+                "missing-required-artifact"
+            )
+    ));
 }
 
 /// FR-1043 "Objective", read by hand for AC-3's `quantile 0.6 of (…) >= 2`

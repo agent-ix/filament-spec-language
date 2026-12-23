@@ -10,6 +10,7 @@ use fsl_cst::{CompleteDiagnostic, HostCause};
 use fsl_forms::{ClauseTextRefusal, FormsCause, FormsRefusal};
 use fsl_foundation::diagnostic::{LimitExceeded, Locus};
 use fsl_foundation::source::provenance::SourceRegion;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::Setting;
 use fsl_foundation::{Code, NonEmptyVec, SourceIdentity, Span};
 use fsl_package_base::LinkRefusal;
@@ -32,7 +33,7 @@ mod messages;
 mod owned;
 mod types;
 
-pub use causes::{ReachedLimit, RefusalCause};
+pub use causes::RefusalCause;
 pub(crate) use messages::intake_message;
 use messages::{
     assembly_error_message, assembly_message, check_message, checked_diagnostic,
@@ -41,6 +42,21 @@ use messages::{
 };
 #[doc(hidden)]
 pub use types::LocatedAssemblyRefusal;
+
+/// The FR-255 limit fields of the bound `record` names: `kind`, `bound`,
+/// `actual` and `setting`. `None` for a record naming no setting's bound.
+#[doc(hidden)]
+pub fn limit_record_fields(
+    record: &StopRecord,
+) -> Option<std::collections::BTreeMap<&'static str, String>> {
+    use filament_exact::Needed;
+    let setting = Setting::from_name(record.setting?)?;
+    let actual = match record.needed?.amount {
+        Needed::Exact(amount) | Needed::AtLeast(amount) => u128::from(amount),
+        Needed::Unrepresentable => u128::MAX,
+    };
+    LimitExceeded::new(setting, record.bound?, actual).catalog_fields()
+}
 
 /// Why the spine's front-end operations produced no output. Each
 /// variant is the stage that refused, with its typed cause and, where the
@@ -356,6 +372,13 @@ impl CompileRefusal {
         }
     }
 
+    /// The common FR-286 stop record for this refusal, when it reached a
+    /// named bound. This is projected from the refusal's typed cause and is
+    /// the only public limit payload.
+    pub fn stop_record(&self) -> Option<StopRecord> {
+        self.causes().into_iter().find_map(|cause| cause.stop)
+    }
+
     /// This refusal's message with a reached limit's advice rendered for
     /// `request` (FR-255-AC-2), keeping the library prefix of a dependency
     /// chain. Every other refusal renders as its `Display`.
@@ -514,7 +537,7 @@ impl CompileRefusal {
                 leaf.limit()?.catalog_fields()
             }
             Self::Intake { refusal, .. } => {
-                refusal.cause.denial().map(|denial| denial.catalog_fields())
+                limit_record_fields(&refusal.cause.stop_record()?)
             }
             // FR-302: a family that stopped on a caller-budget ceiling
             // reports its retained charge.
@@ -529,7 +552,7 @@ impl CompileRefusal {
                             .iter()
                             .find_map(|refusal| match refusal.cause.unwrapped() {
                                 CheckCause::DispatchLink(cause) => {
-                                    cause.denial.as_ref().map(|denial| denial.catalog_fields())
+                                    cause.stop.as_ref().and_then(limit_record_fields)
                                 }
                                 _ => None,
                             })
@@ -831,9 +854,7 @@ impl CompileRefusal {
                         OutcomeDiagnostic::new(
                             Some(entry.cause.as_str()),
                             entry.code.as_str(),
-                            region
-                                .as_ref()
-                                .map(OutcomeLocus::of_region),
+                            region.as_ref().map(OutcomeLocus::of_region),
                             intake_entry_message(&refusal.alias, entry),
                         )
                         .with_selection(MissingSelection::of_model_refusal(entry))
@@ -849,9 +870,7 @@ impl CompileRefusal {
                     OutcomeDiagnostic::new(
                         Some(error.cause.catalog_code().cause()),
                         error.cause.code().as_str(),
-                        region
-                            .as_ref()
-                            .map(OutcomeLocus::of_region),
+                        region.as_ref().map(OutcomeLocus::of_region),
                         assembly_error_message(&error.cause),
                     )
                     .with_selection(MissingSelection::of_assembly_cause(&error.cause))

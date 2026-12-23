@@ -7,7 +7,7 @@ use super::{
 };
 use crate::context::EvalContext;
 use crate::simulation::model::ModelSystem;
-use filament_exact::{Bounds, Stop, StorageBudget};
+use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
 
 impl PackageModelInput<'_> {
@@ -64,14 +64,15 @@ impl PackageModelInput<'_> {
         synthesis: &fsl_package_read::BareSynthesis,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Option<&CheckedTimeSourceRef>, Stop> {
+    ) -> Result<Option<&CheckedTimeSourceRef>, crate::simulation::ExpansionFailure> {
         let Some(grammar) = synthesis.grammar() else {
             return Ok(None);
         };
         for source in &self.time_sources {
             if self
                 .model
-                .direct_dense_model_context(source.model_node(), bounds, storage)?
+                .direct_dense_model_context(source.model_node(), bounds, storage)
+                .map_err(crate::simulation::ExpansionFailure::from_stop)?
                 .as_ref()
                 == Some(grammar)
             {
@@ -171,7 +172,8 @@ impl PackageModelInput<'_> {
         storage: &StorageBudget,
         project: impl FnOnce(
             &mut fsl_package_read::input_preparation::InputPreparation<'_>,
-        ) -> Result<T, fsl_package_read::bare_synthesis::PlanSynthesisReadFailure>,
+        )
+            -> Result<T, fsl_package_read::bare_synthesis::PlanSynthesisReadFailure>,
     ) -> Result<T, PendingPackageForm> {
         if !self.original_binding_valid() {
             return Err(PendingPackageForm::InvalidBinding);

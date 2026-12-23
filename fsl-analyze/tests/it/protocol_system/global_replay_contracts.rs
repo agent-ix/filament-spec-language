@@ -6,15 +6,15 @@ use crate::route::TestRoot;
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::CatalogCoded;
 use fsl_analyze::analyze::{ClaimItem, ItemForm, TemporalItem};
-use fsl_eval::simulation::model::ReferenceExecution;
-use std::sync::Arc;
 use fsl_analyze::protocol_analysis::conformance::{
     replay_counterexample, ConformanceCounterexample, ConformanceReplay, ConformanceReplaySelection,
 };
+use fsl_eval::simulation::model::ReferenceExecution;
 use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_certificate_check::model_check::replay::global_conformance::{
     check_global_conformance_pending, GlobalConformanceScan,
 };
+use std::sync::Arc;
 
 fn selection_of(case: &Case, protocol: &str) -> ClaimItem {
     let (_, claim) = protocol_anchor(&case.checked, protocol);
@@ -551,12 +551,9 @@ fn diagnostic_global_replay_retains_requested_cancellation_on_both_routes() {
                         assert_original_cancellation(original);
                         assert!(matches!(
                             check_global_conformance_pending(&request, &mut output, &mut exec),
-                            Ok(GlobalConformanceScan::Stopped {
-                                cause: fsl_replay::IncompleteCause::Cancelled {
-                                    source: filament_exact::CancelCause::Requested,
-                                },
-                                limit: None,
-                            })
+                            Ok(GlobalConformanceScan::Stopped(stop))
+                                if stop.cause
+                                    == fsl_foundation::stop_record::StopCause::Cancelled
                         ));
                         let repeated =
                             fsl_replay::replay_global_conformance(&request, &payload, &mut exec)
@@ -589,29 +586,45 @@ fn diagnostic_global_replay_retains_requested_cancellation_on_both_routes() {
 /// boundaries.
 fn assert_global_storage_stop(refusal: &ReplayRefusal) {
     use filament_exact::{PhysicalStop, Stop, StorageClass};
+    use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
     use fsl_replay::NativeProtocolPrefixRefusal;
     use fsl_semantics::model::observation::AdmissionFailure;
-    if let ReplayRefusal::Stopped(record) = refusal {
-        assert_eq!(record.cause, fsl_foundation::stop_record::StopCause::StorageLimit);
-        assert_eq!(record.setting, Some(fsl_replay_spine::route::BUILDER_BYTES_SETTING));
-        assert_eq!(record.bound, Some(0));
-        return;
-    }
-    let stop = match refusal {
-        ReplayRefusal::ValueMaterialization(stop)
-        | ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => Some(stop),
-        ReplayRefusal::NativeExpansion(expansion) => expansion.kernel.as_deref(),
+    let record = match refusal {
+        ReplayRefusal::Stopped(record) => Some(record.as_ref()),
+        ReplayRefusal::Admission(AdmissionFailure::Recorded(record)) => Some(record),
+        ReplayRefusal::NativeExpansion(expansion) => expansion.stop_record(),
         ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
-            ModelTraceRefusal::Protocol(ProtocolRefusal::InitialStop(expansion)) => {
-                expansion.kernel.as_deref()
-            }
+            ModelTraceRefusal::Protocol(ProtocolRefusal::Stopped(record)) => Some(record),
             _ => None,
         },
         ReplayRefusal::NativeProtocolKey(original) => match original.as_ref() {
-            NativeProtocolPrefixRefusal::Stopped { stop, .. }
-            | NativeProtocolPrefixRefusal::Key(
-                fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
-            ) => Some(stop),
+            NativeProtocolPrefixRefusal::RecordedStop(record) => Some(record.as_ref()),
+            NativeProtocolPrefixRefusal::Key(ModelKeyError::Stopped(record))
+            | NativeProtocolPrefixRefusal::Expansion(ModelKeyExpansionError::Key(
+                ModelKeyError::Stopped(record),
+            )) => Some(record),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(record) = record {
+        assert_eq!(
+            record.cause,
+            fsl_foundation::stop_record::StopCause::StorageLimit
+        );
+        assert_eq!(
+            record.setting,
+            Some(fsl_replay_spine::route::BUILDER_BYTES_SETTING)
+        );
+        assert_eq!(record.bound, Some(0));
+        return;
+    }
+    // A stop that has not become a record is the kernel's own builder limit.
+    let stop = match refusal {
+        ReplayRefusal::ValueMaterialization(stop)
+        | ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => Some(stop),
+        ReplayRefusal::NativeProtocolKey(original) => match original.as_ref() {
+            NativeProtocolPrefixRefusal::Stopped { stop, .. } => Some(stop),
             _ => None,
         },
         _ => None,
@@ -806,7 +819,8 @@ fn global_settlement_retains_requested_cancellation_on_both_routes() {
                         &mut exec,
                     );
                     if cancelled {
-                        let error = settled.expect_err("settlement preserves requested cancellation");
+                        let error =
+                            settled.expect_err("settlement preserves requested cancellation");
                         let fsl_replay::ModelCheckSettlementError::ReplayMaterialization(original) =
                             error
                         else {
@@ -831,7 +845,7 @@ fn global_settlement_retains_requested_cancellation_on_both_routes() {
 #[trace("FR-896-AC-13", "FR-1051-AC-43", "FSpec-FR-331-AC-87")]
 fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_routes() {
     use fsl_foundation::budget::OutputAdmissionFailure;
-    use fsl_replay::{IncompleteCause, ModelCheckLimit, ReachedLimit};
+    use fsl_replay::ModelCheckLimit;
 
     let case = pending_case();
     let selected = selection(&case);
@@ -882,13 +896,9 @@ fn independent_pending_scan_preserves_positive_state_and_output_limits_on_both_r
                 .expect("a state cut is an independent scan outcome");
                 assert!(matches!(
                     scan,
-                    GlobalConformanceScan::Stopped {
-                        cause: IncompleteCause::ResourceExhausted,
-                        limit: Some(ReachedLimit {
-                            limit: ModelCheckLimit::MaxStates,
-                            value: 1,
-                        }),
-                    }
+                    GlobalConformanceScan::Stopped(stop)
+                        if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                            && stop.bound == Some(1)
                 ));
                 assert_eq!(output.projected_nodes(), 1);
             }

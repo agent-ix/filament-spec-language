@@ -43,7 +43,7 @@ enum Delays {
 
 /// What the search found.
 pub(super) enum Search {
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// A chain whose solved value crosses the threshold.
     Found(TimedChain),
     /// No refinement tried gave a crossing value, or the model is outside what
@@ -78,7 +78,7 @@ struct Grid {
 
 /// Why an exploration stopped before it completed.
 enum Stop {
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     Declined,
     Limit(ModelCheckLimit, u64),
     Cancelled(CancelCause),
@@ -1174,7 +1174,13 @@ mod tests {
             limit: 1,
             cancel: &cancel,
         };
-        let stop = match evaluate(&grid, &[true, true], &[Some(0), None], &mut iterations, &exec) {
+        let stop = match evaluate(
+            &grid,
+            &[true, true],
+            &[Some(0), None],
+            &mut iterations,
+            &exec,
+        ) {
             Err(stop) => stop,
             Ok(_) => panic!("over the iteration limit"),
         };
@@ -1219,7 +1225,13 @@ mod tests {
             limit: 100,
             cancel: &cancel,
         };
-        let stop = match evaluate(&grid, &[true, true], &[Some(0), None], &mut iterations, &exec) {
+        let stop = match evaluate(
+            &grid,
+            &[true, true],
+            &[Some(0), None],
+            &mut iterations,
+            &exec,
+        ) {
             Err(stop) => stop,
             Ok(_) => panic!("cancelled"),
         };

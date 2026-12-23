@@ -103,10 +103,11 @@ fn mixed_item_number_reads_keep_route_storage_bound_and_both_cancellation_source
     read(low, &Cancel::new())?;
     assert!(matches!(
         read(low - 1, &Cancel::new()),
-        Err(crate::NativeProtocolPrefixRefusal::Stopped {
-            stop: filament_exact::Stop::Physical(_),
-            ..
-        })
+        Err(crate::NativeProtocolPrefixRefusal::Key(
+            fsl_eval::simulation::model::ModelKeyError::Stopped(record)
+        )) if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+            && record.setting == Some("storage.builder_bytes")
+            && record.bound == Some(low - 1)
     ));
 
     for cause in [CancelCause::Requested, CancelCause::Deadline] {

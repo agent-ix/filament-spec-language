@@ -18,11 +18,11 @@ use filament_exact::{Cancel, Undefined};
 use fsl_analyze::model_check::{
     FingerprintBits, FingerprintOptions, FingerprintSeed, ModelCheckRefusal,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, StepMatch};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::AtomReading;
-use fsl_eval::context::EvalContext;
 use fsl_replay::{
     BoundCovers, Code, HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome,
     HyperStep, ModelCheckLimits, ModelTraceRefusal, ReplayRefusal, StepMark, UndecidedCause,
@@ -480,15 +480,16 @@ fn an_incomplete_or_refused_match_is_undetermined_and_never_holds() {
             &Cancel::new(),
         )
         .expect("the kernel Stop is an outcome");
-    assert!(matches!(
-        stopped,
-        HyperOutcome::Stopped {
-            cause: fsl_replay::IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested
-            },
-            ..
-        }
-    ), "the match Stop remains explicit: {stopped:?}");
+    assert!(
+        matches!(
+            &stopped,
+            HyperOutcome::Stopped {
+                stop,
+                ..
+            } if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ),
+        "the match Stop remains explicit: {stopped:?}"
+    );
 }
 
 /// FR-183-AC-7: FR-178-AC-9's `Undefined` counterexample, whose paths each
@@ -770,7 +771,11 @@ fn the_first_refuted_instance_ends_the_search_whatever_its_depth() {
 #[test]
 fn an_align_skip_key_selects_the_operation_of_its_own_declaring_type() {
     let world = World::busy(Vault::Busy, &IDLE, &aligned(&[]));
-    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let key = |declaring: DeclarationKey, operation: &str| OperationKey {
         declaring,
         operation: fsl_replay_base::test_support::fixture_identifier(operation),

@@ -15,13 +15,13 @@ pub(crate) use crate::proof_result::solver_basis::SolverHorizon;
 pub(crate) use crate::proof_result::solver_basis::{
     ClaimHorizon, SolverCoverage, SolverMethod, SolverOutcome, SolverStop,
 };
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, Rational, Stop};
 use ix_trace_rs::implements;
 #[cfg(test)]
 use std::collections::BTreeSet;
 
-use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::certificate::exact_ops::Route as _;
+use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::hybrid_replay::{
     check_certificate_for, exact_replay_for, static_replay_for, wire_ratio, Acceptance,
     CertificateOutcome, Decisive, ExactReal, ExactRecord, ExactReplay, HybridBounds,
@@ -253,13 +253,19 @@ impl SolverResult {
     ) -> Result<TerminalValue, HybridReplayRefusal> {
         Ok(match &self.outcome {
             SolverOutcome::Stopped(SolverStop::Time) => {
-                TerminalValue::Incomplete(IncompleteCause::TimedOut)
+                TerminalValue::Incomplete(IncompleteCause::Stopped {
+                    stop: Box::new(fsl_foundation::stop_record::StopRecord::from_kernel(
+                        Stop::Cancelled {
+                            cause: filament_exact::CancelCause::Deadline,
+                        },
+                        "storage.workspace_bytes",
+                    )
+                    .expect("deadline is a common stop record")),
+                })
             }
             SolverOutcome::Stopped(SolverStop::Steps(value)) => {
-                TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::SolverSteps,
-                    value: *value,
-                    required: None,
+                TerminalValue::Incomplete(IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::SolverSteps.stop_record(*value, None)),
                 })
             }
             SolverOutcome::NoInitialState => {
@@ -345,11 +351,7 @@ impl SolverResult {
         certificate: Option<&HybridCertificate>,
         bounds: HybridBounds<'_>,
     ) -> Result<HybridSettlement, HybridReplayRefusal> {
-        self.settle_certified_for(
-            HybridInput::source(graph, claim)?,
-            certificate,
-            bounds,
-        )
+        self.settle_certified_for(HybridInput::source(graph, claim)?, certificate, bounds)
     }
 
     /// Settle the solver result through the original checkers over a selected input.
@@ -502,12 +504,12 @@ impl SolverResult {
             CertificateOutcome::Rejected(rejection) => {
                 let rule = rejection.rule;
                 let at = RejectedCertificatePointer::admit(rule, rejection.at, bounds)?;
-                settled.value = TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-                    rule: CertificateRule::Hybrid(rule),
-                    at: at.0.clone(),
-                });
-                settled.certificate =
-                    Some(CertificateRecord::rejected(certificate, rule, at));
+                settled.value =
+                    TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
+                        rule: CertificateRule::Hybrid(rule),
+                        at: at.0.clone(),
+                    });
+                settled.certificate = Some(CertificateRecord::rejected(certificate, rule, at));
             }
         }
         Ok(())
@@ -654,7 +656,11 @@ impl CertificateRecord {
         Self::with(certificate, CertificateStatus::Accepted)
     }
 
-    fn rejected(certificate: &HybridCertificate, rule: HybridCertificateRule, at: RejectedCertificatePointer) -> Self {
+    fn rejected(
+        certificate: &HybridCertificate,
+        rule: HybridCertificateRule,
+        at: RejectedCertificatePointer,
+    ) -> Self {
         Self::with(certificate, CertificateStatus::Rejected { rule, at })
     }
 }
@@ -678,19 +684,27 @@ impl PartialEq for RejectedCertificatePointer {
 impl Eq for RejectedCertificatePointer {}
 
 impl RejectedCertificatePointer {
-    fn admit(rule: HybridCertificateRule, at: String, bounds: HybridBounds<'_>) -> Result<Self, HybridReplayRefusal> {
+    fn admit(
+        rule: HybridCertificateRule,
+        at: String,
+        bounds: HybridBounds<'_>,
+    ) -> Result<Self, HybridReplayRefusal> {
         let check = HybridCheck::certificate(bounds.check);
-        SharedCertificateLocus::try_new(CertificateLocus::CertificatePointer(at), check.bounds(), check.storage())
-            .map(Self)
-            .map_err(|(locus, failure)| {
-                let CertificateLocus::CertificatePointer(at) = locus else {
-                    unreachable!("retention returns the original certificate pointer");
-                };
-                HybridReplayRefusal::CertificateRetention {
-                    rejection: crate::hybrid_replay::Rejection { rule, at },
-                    failure,
-                }
-            })
+        SharedCertificateLocus::try_new(
+            CertificateLocus::CertificatePointer(at),
+            check.bounds(),
+            check.storage(),
+        )
+        .map(Self)
+        .map_err(|(locus, failure)| {
+            let CertificateLocus::CertificatePointer(at) = locus else {
+                unreachable!("retention returns the original certificate pointer");
+            };
+            HybridReplayRefusal::CertificateRetention {
+                rejection: crate::hybrid_replay::Rejection { rule, at },
+                failure,
+            }
+        })
     }
 
     /// The original pointer rooted at `/certificate`.
@@ -866,12 +880,7 @@ impl HybridSettlement {
         certificate: Option<&HybridCertificate>,
         bounds: HybridBounds<'_>,
     ) -> Result<Self, HybridReplayRefusal> {
-        Self::from_provider_certified_inner(
-            input,
-            counterexample,
-            certificate,
-            bounds,
-        )
+        Self::from_provider_certified_inner(input, counterexample, certificate, bounds)
     }
 
     fn from_provider_certified_inner(

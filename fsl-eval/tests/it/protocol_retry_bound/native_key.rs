@@ -83,10 +83,9 @@ fn native_key_projection_keeps_original_registration_rest_and_memory_fields() {
     let (_, registered) = bounded_step_successors(&system, StepKind::Event)
         .expect("the actual forward effect walk completes")
         .expect("the actual forward effect is reachable");
-    let (_, completed) =
-        recovery_cend_successors(&system)
-            .expect("the actual compensation walk completes")
-            .expect("the actual compensation reaches cend");
+    let (_, completed) = recovery_cend_successors(&system)
+        .expect("the actual compensation walk completes")
+        .expect("the actual compensation reaches cend");
     let states = std::iter::once(initial)
         .chain(registered.into_iter().map(|(_, state)| state))
         .chain(completed.into_iter().map(|(_, state)| state));
@@ -192,14 +191,19 @@ fn native_key_projection_keeps_spent_allowances_and_typed_cancellation() {
     let short = route::root_with_storage(&bounds, 0);
     assert!(matches!(
         system.concrete_key_with_budget(&state, system.identity_limits(), &short),
-        Err(ModelKeyError::Stopped(Stop::Physical(_)))
+        Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancelled = route::cancelled(cause);
         let ctx = route::root(&cancelled);
-        assert_eq!(
+        assert!(matches!(
             system.concrete_key_with_budget(&state, system.identity_limits(), &ctx),
-            Err(ModelKeyError::Stopped(Stop::Cancelled { cause }))
-        );
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == match cause {
+                    CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled,
+                    CancelCause::Deadline => fsl_foundation::stop_record::StopCause::Deadline,
+                }
+        ));
     }
 }

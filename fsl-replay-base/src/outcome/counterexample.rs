@@ -63,7 +63,20 @@ pub enum CounterexampleWireError {
     },
     /// Spelling a number or key stopped under the wire helper's bounds.
     #[error("the counterexample spelling stopped: {0:?}")]
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
+    /// Wire construction failed outside a configured limit or cancellation.
+    #[error("the counterexample spelling failed: {0:?}")]
+    KernelFailure(filament_exact::NotAStop),
+}
+
+fn wire_stop(stop: filament_exact::Stop) -> CounterexampleWireError {
+    match fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        "counterexample_wire.storage_bytes",
+    ) {
+        Ok(record) => CounterexampleWireError::Stopped(record),
+        Err(failure) => CounterexampleWireError::KernelFailure(failure),
+    }
 }
 
 /// The checked type and enum declarations used to spell probabilistic values.
@@ -1689,8 +1702,7 @@ fn read_protocol_subject(
 /// FR-364's `{numerator, denominator}` object, spelled under [`wire_context`].
 pub(crate) fn rational(value: &Rational) -> Result<Json, CounterexampleWireError> {
     let (bounds, storage) = wire_context();
-    crate::shared_wire::RationalObject::value(value, bounds, storage)
-        .map_err(CounterexampleWireError::Stopped)
+    crate::shared_wire::RationalObject::value(value, bounds, storage).map_err(wire_stop)
 }
 
 pub(crate) fn state(key: &fsl_eval::simulation::StateKey) -> Result<Json, CounterexampleWireError> {
@@ -1883,8 +1895,7 @@ fn engine_reference(reference: &ObjectReference) -> Result<Json, CounterexampleW
 fn locus(claim: Option<&OccurrenceKey>) -> Result<Json, CounterexampleWireError> {
     let claim = claim.ok_or(CounterexampleWireError::Unspelled("undefined locus"))?;
     let (bounds, storage) = wire_context();
-    let node = node_key_to_json(claim.node(), bounds, storage)
-        .map_err(CounterexampleWireError::Stopped)?;
+    let node = node_key_to_json(claim.node(), bounds, storage).map_err(wire_stop)?;
     Ok(json!({
         "node": node,
         "occurrence": {
@@ -2250,10 +2261,12 @@ fn write_temporal_as<T: Spelling>(
         .map(T::fairness)
         .collect::<Result<Vec<Json>, _>>()?;
     let mut kind = kind;
-    if !formula_kind && matches!(
-        counterexample.kind,
-        CounterexampleKind::UndefinedEvaluation(_)
-    ) {
+    if !formula_kind
+        && matches!(
+            counterexample.kind,
+            CounterexampleKind::UndefinedEvaluation(_)
+        )
+    {
         // A mixed engine lasso is written without its closure stutters, so
         // its positions are re-indexed past each dropped one.
         if let Some(position) = derived.undefined_position {
@@ -2511,7 +2524,7 @@ pub fn task_temporal_wire_with_queue_growth(
         || counterexample.prefix.is_empty()
         || !matches!(counterexample.kind, CounterexampleKind::Formula)
         || task_miss_position(counterexample) != Some(trace_position)
-        || !valid_queue_growth_envelope(&queue_growth).map_err(CounterexampleWireError::Stopped)?
+        || !valid_queue_growth_envelope(&queue_growth).map_err(wire_stop)?
     {
         return Err(CounterexampleWireError::Unspelled(
             "task queue-growth counterexample shape",
@@ -2791,8 +2804,7 @@ pub fn task_transition_wire(
     identity: &TaskTransitionIdentity,
 ) -> Result<Json, CounterexampleWireError> {
     let (bounds, storage) = wire_context();
-    let wire = super::TaskTransitionWire::of(identity, bounds, storage)
-        .map_err(CounterexampleWireError::Stopped)?;
+    let wire = super::TaskTransitionWire::of(identity, bounds, storage).map_err(wire_stop)?;
     serde_json::to_value(wire).map_err(|_| CounterexampleWireError::Unspelled("task transition"))
 }
 
@@ -3015,8 +3027,7 @@ fn assignments_wire_using(
         .zip(values)
         .map(|(parameter, value)| {
             let (bounds, storage) = wire_context();
-            let parameter = node_key_to_json(parameter, bounds, storage)
-                .map_err(CounterexampleWireError::Stopped)?;
+            let parameter = node_key_to_json(parameter, bounds, storage).map_err(wire_stop)?;
             Ok(json!({
                 "parameter": parameter,
                 "value": encode(value)

@@ -172,7 +172,9 @@ fn run(
     let letters = match system.clause_letters(node, &exec) {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                stop,
+            )))
         }
         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
     };
@@ -269,9 +271,9 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
     match refusal {
         TimedSubjectRefusal::NotSimulated(NotSimulated::RequiresBound(_)) => Refusal::RequiresBound,
         TimedSubjectRefusal::Cancelled(source) => {
-            Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
+            Refusal::Incomplete(crate::analyze::interrupted_cause(*source))
         }
-        TimedSubjectRefusal::Construction(stop) if stop.limit.is_some() => {
+        TimedSubjectRefusal::Construction(stop) if stop.limit().is_some() => {
             Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
         }
         TimedSubjectRefusal::Construction(stop) => super::items::native_construction(stop.clone()),
@@ -285,9 +287,7 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
                     Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
                 }
                 ExtentFailureDisposition::Failed(code) => Refusal::Failed(code),
-                ExtentFailureDisposition::Stopped(stop) => {
-                    super::items::kernel_stop_refusal(stop)
-                }
+                ExtentFailureDisposition::Stopped(stop) => super::items::kernel_stop_refusal(stop),
             }
         }
         TimedSubjectRefusal::NoTimedModel { .. } | TimedSubjectRefusal::NotSimulated(_) => {

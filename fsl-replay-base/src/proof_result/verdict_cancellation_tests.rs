@@ -96,7 +96,16 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
         );
         let diagnostic_signal = diagnostic_cancel.tripped();
 
-        let cancelled = original.into_cancelled(CancelCause::Requested);
+        let cancelled = original.into_stopped(fsl_foundation::stop_record::StopRecord {
+            cause: fsl_foundation::stop_record::StopCause::Cancelled,
+            setting: None,
+            bound: None,
+            needed: None,
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        });
 
         assert_eq!(cancelled.request_index(), index);
         assert_eq!(
@@ -109,9 +118,8 @@ fn owning_verdict_cancellation_moves_diagnostics_and_clears_prior_proof_evidence
         );
         assert!(matches!(
             cancelled.value().incomplete_cause(),
-            Some(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            })
+            Some(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
         assert!(
             cancelled.cross_check().is_none(),

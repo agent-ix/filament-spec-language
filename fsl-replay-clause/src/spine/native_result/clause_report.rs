@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The clause rank's side of the native writer: what `native-run-result/2`
 //! and a monitor item read from a [`ClauseRunReport`].
-use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use super::ClauseDispositionWire;
+use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 
 use fsl_replay_base::outcome::locus::WireLocusExt as _;
 #[cfg(test)]
@@ -23,11 +23,11 @@ use super::{
     run_limits, temporal, ClauseItemSource, ExtractionRecord, ItemRecord, NativeClauseRun,
     NativeRunResultError,
 };
-use fsl_replay_base::result::wire::witness_record::RecordWire;
 use crate::spine::clause::{run_correction, ClauseDisposition, ClauseRunReport};
+use fsl_replay_base::result::wire::witness_record::RecordWire;
 use fsl_replay_spine::spine::{
-    ClauseRunSelection, TemporalIndeterminateReason as Reason,
-    TemporalUndefinedCause, TemporalVerdict,
+    ClauseRunSelection, TemporalIndeterminateReason as Reason, TemporalUndefinedCause,
+    TemporalVerdict,
 };
 
 impl ClauseItemSource for ClauseRunReport {
@@ -254,7 +254,7 @@ fn write_document(
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     wire: &WireLimits<'_>,
 ) -> Result<ClauseResultBytes, NativeRunResultError> {
-    wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
+    wire.bounds.poll().map_err(super::record_stop)?;
     let witness = report
         .witness
         .as_ref()
@@ -265,18 +265,21 @@ fn write_document(
         .as_ref()
         .map(|ledger| {
             fsl_replay_spine::spine::write_ledger(ledger, wire.bounds, wire.storage)
-                .map_err(NativeRunResultError::Stopped)?
+                .map_err(super::record_stop)?
                 .map_err(NativeRunResultError::Ledger)
         })
         .transpose()?;
     let window = report.finite_window.as_ref();
     // FR-526: the result's place in its correction chain, settled from the
     // selection when the report does not already carry it.
-    let issued = selection.map(|selection| run_correction(report, selection, wire))
+    let issued = selection
+        .map(|selection| run_correction(report, selection, wire))
         .transpose()?
         .flatten();
-    let correction = window.and_then(|window| window.correction()).or(issued.as_deref());
-    let mut support_storage = wire.storage.reserve(0).map_err(NativeRunResultError::Stopped)?;
+    let correction = window
+        .and_then(|window| window.correction())
+        .or(issued.as_deref());
+    let mut support_storage = wire.storage.reserve(0).map_err(super::record_stop)?;
     // FR-267 "Run identity wire": a compile-stage disposition names neither
     // a package nor a claim.
     let binding = report.binding.as_deref().filter(|_| {
@@ -335,15 +338,15 @@ fn write_document(
                             .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
                         owner.admit_projected_nodes(length_amount(evaluation.support.len()))
                             .map_err(CauseCodecError::OutputAdmission)?;
-                        support_storage.resize(length_amount(bytes)).map_err(NativeRunResultError::Stopped)?;
+                        support_storage.resize(length_amount(bytes)).map_err(super::record_stop)?;
                         let mut support = Vec::new();
                         support.try_reserve_exact(evaluation.support.len()).map_err(|_| {
-                            NativeRunResultError::Stopped(Stop::Physical(PhysicalStop::Allocation {
+                            super::record_stop(Stop::Physical(PhysicalStop::Allocation {
                                 requested_bytes: bytes,
                             }))
                         })?;
                         for pair in &evaluation.support {
-                            wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
+                            wire.bounds.poll().map_err(super::record_stop)?;
                             let atom = window
                                 .atom_names
                                 .get(&filament_checked::model::temporal::FormulaNodeId::from_arena_index(
@@ -352,7 +355,7 @@ fn write_document(
                                 .ok_or(NativeRunResultError::Counterexample)?;
                             let requested = support_storage.bytes().checked_add(length_amount(atom.len()))
                                 .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-                            support_storage.resize(requested).map_err(NativeRunResultError::Stopped)?;
+                            support_storage.resize(requested).map_err(super::record_stop)?;
                             support.push(SupportWire {
                                 position: pair.position.index(),
                                 atom: atom.clone(),
@@ -409,8 +412,8 @@ fn encode_document(
     json.stopped()?;
     serialized?;
 
-    let mut reader = IdentityAdmission::new(wire.bounds, wire.storage)
-        .map_err(NativeRunResultError::Stopped)?;
+    let mut reader =
+        IdentityAdmission::new(wire.bounds, wire.storage).map_err(super::record_stop)?;
     let parsed = filament_canonical::read_with_reservation(
         &json.bytes,
         length_amount(json.bytes.len()),
@@ -421,8 +424,8 @@ fn encode_document(
     drop(json);
 
     let mut canonical = FundedBytes::new(wire)?;
-    let mut encoder = IdentityAdmission::new(wire.bounds, wire.storage)
-        .map_err(NativeRunResultError::Stopped)?;
+    let mut encoder =
+        IdentityAdmission::new(wire.bounds, wire.storage).map_err(super::record_stop)?;
     let encoded = filament_canonical::encode_with_reservation(
         &mut canonical,
         &parsed.root(),
@@ -432,7 +435,10 @@ fn encode_document(
     canonical.stopped()?;
     encoder.stopped()?;
     encoded?;
-    Ok(ClauseResultBytes::from_reserved(canonical.bytes, canonical.storage))
+    Ok(ClauseResultBytes::from_reserved(
+        canonical.bytes,
+        canonical.storage,
+    ))
 }
 
 struct FundedBytes<'a> {
@@ -447,25 +453,36 @@ impl<'a> FundedBytes<'a> {
         Ok(Self {
             bounds: wire.bounds,
             bytes: Vec::new(),
-            storage: wire.storage.reserve(0).map_err(NativeRunResultError::Stopped)?,
+            storage: wire.storage.reserve(0).map_err(super::record_stop)?,
             stop: None,
         })
     }
 
     fn stopped(&mut self) -> Result<(), NativeRunResultError> {
-        self.stop.take().map_or(Ok(()), |stop| Err(NativeRunResultError::Stopped(stop)))
+        self.stop
+            .take()
+            .map_or(Ok(()), |stop| Err(super::record_stop(stop)))
     }
 
     fn append(&mut self, bytes: &[u8]) -> Result<(), Stop> {
         self.bounds.poll()?;
-        let required = self.bytes.len().checked_add(bytes.len()).ok_or(
-            Stop::Physical(PhysicalStop::Capacity { requested: Needed::Unrepresentable }),
-        )?;
+        let required = self
+            .bytes
+            .len()
+            .checked_add(bytes.len())
+            .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))?;
         if required > self.bytes.capacity() {
             let capacity = required.max(self.bytes.capacity().saturating_mul(2));
             self.storage.resize(length_amount(capacity))?;
-            self.bytes.try_reserve_exact(capacity - self.bytes.len())
-                .map_err(|_| Stop::Physical(PhysicalStop::Allocation { requested_bytes: capacity }))?;
+            self.bytes
+                .try_reserve_exact(capacity - self.bytes.len())
+                .map_err(|_| {
+                    Stop::Physical(PhysicalStop::Allocation {
+                        requested_bytes: capacity,
+                    })
+                })?;
         }
         self.bytes.extend_from_slice(bytes);
         Ok(())
@@ -490,7 +507,9 @@ impl filament_canonical::Sink for FundedBytes<'_> {
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), filament_canonical::Error> {
         self.append(bytes).map_err(|stop| {
             self.stop = Some(stop);
-            filament_canonical::Error::ReservationDenied { requested: bytes.len() }
+            filament_canonical::Error::ReservationDenied {
+                requested: bytes.len(),
+            }
         })
     }
 }

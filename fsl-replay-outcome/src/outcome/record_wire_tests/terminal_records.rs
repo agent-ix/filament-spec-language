@@ -116,13 +116,10 @@ fn raw_kernel_stop_remains_incomplete_and_writes_no_limit_row() {
         crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner, &limits)
             .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(wire["result"], "incomplete");
-    let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(&stop);
+    let (code, cause) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&stop);
     assert_eq!(wire["cause"]["code"], code.as_str());
     assert_eq!(wire["cause"]["kind"], cause);
-    assert!(
-        wire.get("limit_reached").is_none(),
-        "no limit row is created"
-    );
+    assert!(wire.get("stop").is_none(), "no limit row is created");
     assert!(wire["cause"].get("limit").is_none());
     assert!(wire["cause"].get("setting").is_none());
 }
@@ -167,8 +164,9 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
     };
     let storage = StorageBudget::new(StorageClass::Retained, 65536);
     let limits = WireLimits::new(fixture_bounds(), &storage);
-    let original = RetainedSemanticIncomplete::admit(Box::new(make()), limits.bounds, limits.storage)
-        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    let original =
+        RetainedSemanticIncomplete::admit(Box::new(make()), limits.bounds, limits.storage)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let original_pointer = std::ptr::from_ref(&**original);
     let original_code = original.code.as_ptr();
     let lifetime = Arc::downgrade(&original);

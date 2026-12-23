@@ -2,7 +2,7 @@
 //! FR-1041-AC-1: the analyzer's fair-MDP W document is accepted by the
 //! independent `fsl-probability-check` process.
 
-use super::bounded::{document, mutate, try_request_with, try_requests_with_mode, run};
+use super::bounded::{document, mutate, run, try_request_with, try_requests_with_mode};
 use filament_exact::Stop;
 use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
@@ -75,10 +75,7 @@ fn a_partial_fair_lower_is_checked_with_its_source_fairness() -> Result<(), Stop
                     ..
                 },
             certification: fsl_replay::Certification::Certified,
-        } => Some(super::fixture_compare_rationals(
-            upper.value(),
-            &one,
-        )),
+        } => Some(super::fixture_compare_rationals(upper.value(), &one)),
         _ => None,
     };
     assert!(
@@ -163,11 +160,9 @@ fn a_partial_fair_lower_cannot_credit_an_omitted_target() -> Result<(), Stop> {
     assert!(
         matches!(
             record.value().incomplete_cause(),
-            Some(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
-                value: 2,
-                required: None,
-            })
+            Some(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::ExactProbMaxStates.setting())
+                    && stop.bound == Some(2) && stop.needed.is_none()
         ),
         "the complete original max-states cause is retained: {record:?}"
     );
@@ -187,7 +182,8 @@ fn a_partial_fair_lower_cannot_hide_a_fair_zero_component() -> Result<(), Stop> 
             "probability >= rational(1,2)",
             "probability <= rational(3,5)",
         );
-    let (request, settlement) = try_request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
+    let (request, settlement) =
+        try_request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
     let mut request =
         request.unwrap_or_else(|| panic!("the fair maximum is one half: {settlement:?}"));
     super::bounded::try_replace_source(
@@ -241,7 +237,8 @@ fn a_partial_fair_lower_cannot_hide_a_fair_zero_component() -> Result<(), Stop> 
 #[test]
 fn the_emitted_fair_w_document_is_accepted_in_a_separate_process() -> Result<(), Stop> {
     let source = fair_w_source();
-    let (request, settlement) = try_request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
+    let (request, settlement) =
+        try_request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
     let request =
         request.unwrap_or_else(|| panic!("the analyzer emits AC-1 evidence: {settlement:?}"));
     let document: Value =
@@ -284,7 +281,8 @@ fn the_emitted_fair_w_document_is_accepted_in_a_separate_process() -> Result<(),
 /// value in either document is rejected.
 #[trace("TC-3212", "FR-1042-AC-22")]
 #[test]
-fn fair_eventual_interval_documents_are_accepted_by_separate_checker_processes() -> Result<(), Stop> {
+fn fair_eventual_interval_documents_are_accepted_by_separate_checker_processes() -> Result<(), Stop>
+{
     let source = fair_w_source().replace("rational(1,2)", "rational(2,5)");
     let limits = ExactProbLimits {
         max_rational_bits: 1,

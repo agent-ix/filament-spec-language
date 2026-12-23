@@ -30,7 +30,7 @@ pub(super) struct KeyPlaces {
 /// expansion stops remain explicit so callers never treat them as a verdict.
 #[derive(Debug)]
 pub(super) enum WalkFailure {
-    Expansion(fsl_eval::simulation::ExpansionStop),
+    Expansion(fsl_eval::simulation::ExpansionFailure),
     Product(ProductRefusal),
     Arithmetic(Fail),
 }
@@ -262,11 +262,16 @@ fn raw_state_key(
     state: &ModelSimState,
     limits: filament_semantic_value::identity_limits::IdentityLimits,
     exec: &ItemExec<'_>,
-) -> Result<Option<Vec<u8>>, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Option<Vec<u8>>, fsl_eval::simulation::ExpansionFailure> {
     match system.state_key(state, limits, &exec.ctx()) {
         Ok(key) => Ok(Some(key.0)),
         Err(StateKeyError::Encoding(_)) => Ok(None),
-        Err(StateKeyError::Stopped(stop)) => Err(stop.into()),
+        Err(StateKeyError::Stopped(record)) => {
+            Err(fsl_eval::simulation::ExpansionFailure::Stopped(record))
+        }
+        Err(StateKeyError::NotAStop(stop)) => {
+            Err(fsl_eval::simulation::ExpansionFailure::from_stop(stop.0))
+        }
     }
 }
 

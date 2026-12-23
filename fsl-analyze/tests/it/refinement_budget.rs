@@ -5,7 +5,7 @@
 use crate::route::TestRoot;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_replay::{IncompleteCause, ModelCheckLimit, ModelCheckLimits, ReachedLimit, SafetyOutcome};
+use fsl_replay::{IncompleteCause, ModelCheckLimit, ModelCheckLimits, SafetyOutcome};
 use ix_trace_rs::trace;
 
 use crate::ring_world::{RingWorld, Variant};
@@ -72,15 +72,10 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
         let (outcome, keyed) = check(0, ceiling);
         assert!(
             matches!(
-                outcome,
-                SafetyOutcome::Stopped {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: 0,
-                    }),
-                    ..
-                }
+                &outcome,
+                SafetyOutcome::Stopped { stop, .. }
+                    if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                        && stop.bound == Some(0)
             ),
             "{outcome:?}"
         );

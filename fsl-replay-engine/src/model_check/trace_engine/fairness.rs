@@ -11,7 +11,7 @@ use fsl_eval::fairness::{
     check_loop, Constraint, EdgeLabel, Identity, LassoFairness, LoopStep, Strength,
 };
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::{ExpansionStop, SubjectSystem};
+use fsl_eval::simulation::{ExpansionFailure, SubjectSystem};
 use fsl_replay_base::model_check::counterexample::{Lasso, TemporalCounterexample};
 use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
 use std::collections::BTreeMap;
@@ -82,7 +82,7 @@ pub(super) fn loop_states_stopped<S: SubjectSystem>(
     positions: &[Position<S::State>],
     lasso: &Lasso,
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<LoopStates<S::TransitionId>, ExpansionStop>, ReplayRefusal> {
+) -> Result<Result<LoopStates<S::TransitionId>, ExpansionFailure>, ReplayRefusal> {
     let mut states = Vec::new();
     if lasso.terminal_stutter {
         return Ok(Ok(states));

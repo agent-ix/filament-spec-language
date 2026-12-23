@@ -17,11 +17,9 @@ fn each_listed_position_counts_at_the_exact_state_budget() {
         let matches_expected = if maximum < count {
             matches!(
                 actual,
-                TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::MaxStates,
-                    value,
-                    required: None,
-                }) if value == u64::try_from(maximum).expect("small fixture count")
+                TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                        && stop.bound == Some(u64::try_from(maximum).expect("small fixture count"))
             )
         } else {
             matches!(actual, TemporalCertificateCheck::Accepted)
@@ -47,11 +45,9 @@ fn the_last_listed_edge_requires_its_own_transition_unit() {
         let matches_expected = if maximum < edges {
             matches!(
                 actual,
-                TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::MaxTransitions,
-                    value,
-                    required: None,
-                }) if value == u64::try_from(maximum).expect("small fixture count")
+                TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
+                        && stop.bound == Some(u64::try_from(maximum).expect("small fixture count"))
             )
         } else {
             matches!(actual, TemporalCertificateCheck::Accepted)
@@ -102,11 +98,9 @@ fn a_terminal_stutter_edge_is_not_free_at_the_transition_ceiling() {
     limits.limits.max_transitions = edges - stutters;
     assert!(matches!(
         check_with(&world, &certificate, &limits),
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxTransitions,
-            value,
-            required: None,
-        }) if value == u64::try_from(edges - stutters).expect("fixture count")
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
+                && stop.bound == Some(u64::try_from(edges - stutters).expect("fixture count"))
     ));
     limits.limits.max_transitions = edges;
     assert!(matches!(

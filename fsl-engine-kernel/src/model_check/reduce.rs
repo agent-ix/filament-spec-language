@@ -16,11 +16,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::fairness::PropertyForm;
-use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::context::EvalContext;
+use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
-    ExpansionStop, InitialStateRefusal, InitialStream, OfferedReductions, Permutation,
+    ExpansionFailure, InitialStateRefusal, InitialStream, OfferedReductions, Permutation,
     StateKeyError, SubjectSystem, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
@@ -289,7 +289,11 @@ pub fn closure(
             let state = initial.next_with(ctx)?;
             let at = index;
             index = index.saturating_add(1);
-            Some(state.map(|state| (at, state)).map_err(ClosureRefusal::Stopped))
+            Some(
+                state
+                    .map(|state| (at, state))
+                    .map_err(ClosureRefusal::Stopped),
+            )
         },
         ctx,
     )
@@ -351,7 +355,10 @@ pub fn closure_under_limit(
 fn key_refusal(error: StateKeyError) -> ClosureRefusal {
     match error {
         StateKeyError::Encoding(refusal) => ClosureRefusal::Encoding(refusal),
-        StateKeyError::Stopped(stop) => ClosureRefusal::Stopped(ExpansionStop::from_stop(stop)),
+        StateKeyError::Stopped(stop) => ClosureRefusal::Stopped(stop.into()),
+        StateKeyError::NotAStop(failure) => {
+            ClosureRefusal::Stopped(super::state_key_failure(failure))
+        }
     }
 }
 
@@ -387,7 +394,7 @@ fn closure_of<S: Borrow<ModelSimState>>(
             let image = system
                 .permute(state, generator, ctx.bounds(), ctx.builder())
                 .map_err(|stop| {
-                    if stop.kernel_stop().is_some() || stop.allocation_requested.is_some() {
+                    if stop.stop_record().is_some() || stop.allocation_requested().is_some() {
                         ClosureRefusal::Stopped(stop)
                     } else {
                         ClosureRefusal::Unordered
@@ -425,7 +432,7 @@ pub enum ClosureRefusal {
     OverBudget,
     /// Canonicalising an orbit representative stopped.
     #[error("initial canonicalisation stopped: {0:?}")]
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
     /// A state key has no canonical encoding.
     #[error(transparent)]
     Encoding(EncodingRefusal),

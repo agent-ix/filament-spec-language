@@ -9,7 +9,7 @@ use crate::simulation::model::{
     DiagnosticValueBuild, ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem,
     PopulationUniverse,
 };
-use crate::simulation::ExpansionStop;
+use crate::simulation::ExpansionFailure;
 use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticStop, DiagnosticUsage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -26,7 +26,7 @@ enum Input {
     EmptyImage,
 }
 struct Attempt {
-    result: Result<Option<ModelSimState>, ExpansionStop>,
+    result: Result<Option<ModelSimState>, ExpansionFailure>,
     first: Option<ValueConstructionStop>,
     native: Option<DiagnosticStop>,
     usage: DiagnosticUsage,
@@ -98,12 +98,9 @@ fn measured(model: ModelSystem<'_>, retained: u64, cancelled: bool) -> Attempt {
             if first.borrow().is_none() {
                 *first.borrow_mut() = Some(original);
             }
-            Err(crate::simulation::ExpansionStop {
-                cause: crate::simulation::model::EXHAUSTED,
-                limit: None,
-                allocation_requested: None,
-                kernel: None,
-            })
+            Err(crate::simulation::ExpansionFailure::fault(
+                crate::simulation::model::EXHAUSTED,
+            ))
         }
     };
     #[cfg(feature = "test-support")]
@@ -363,12 +360,9 @@ fn original_first_state_cache_reuses_success_and_genuine_exhaustion_without_rege
                     if first.borrow().is_none() {
                         *first.borrow_mut() = Some(original);
                     }
-                    Err(crate::simulation::ExpansionStop {
-                        cause: crate::simulation::model::EXHAUSTED,
-                        limit: None,
-                        allocation_requested: None,
-                        kernel: None,
-                    })
+                    Err(crate::simulation::ExpansionFailure::fault(
+                        crate::simulation::model::EXHAUSTED,
+                    ))
                 }
             };
             #[cfg(feature = "test-support")]
@@ -428,12 +422,9 @@ fn original_first_state_cache_never_publishes_preparation_denial_as_exhaustion()
                 if first.borrow().is_none() {
                     *first.borrow_mut() = Some(original);
                 }
-                Err(crate::simulation::ExpansionStop {
-                    cause: crate::simulation::model::EXHAUSTED,
-                    limit: None,
-                    allocation_requested: None,
-                    kernel: None,
-                })
+                Err(crate::simulation::ExpansionFailure::fault(
+                    crate::simulation::model::EXHAUSTED,
+                ))
             }
         };
         assert!(

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Direct infinite-trace state-event witnesses use independent native replay.
+use crate::prob_world::{self, Operation, World};
 use crate::route::TestRoot;
 use crate::statistical_witness_support::{copy_step, copy_witness_with_system};
-use crate::prob_world::{self, Operation, World};
 use filament_exact::{Cancel, CancelCause, Rational};
-use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::analyze::claim_identity;
+use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
@@ -14,7 +14,9 @@ use fsl_replay::{
     ProbabilisticCounterexample, ProbabilityWitnessError, ProbabilityWitnessPath,
     ProbabilityWitnessReplay, TerminalValue,
 };
-use fsl_replay_base::test_support::{fixture_integer_value, fixture_rational, FixtureCheckedCopy, FixtureContext};
+use fsl_replay_base::test_support::{
+    fixture_integer_value, fixture_rational, FixtureCheckedCopy, FixtureContext,
+};
 use ix_trace_rs::trace;
 
 fn ratio(a: i64, b: i64) -> Rational {
@@ -88,10 +90,7 @@ fn evidence(world: &World) -> ProbabilisticCounterexample {
         "{record:?}"
     );
     assert!(record.exact_probabilistic.is_none());
-    let witness = record
-        .probabilistic_counterexample
-        .as_ref()
-        .unwrap();
+    let witness = record.probabilistic_counterexample.as_ref().unwrap();
     copy_witness(world, witness.evidence())
 }
 fn replay(
@@ -166,7 +165,9 @@ fn altered_semantics_prefixes_policy_and_duplicate_cylinders_have_no_token() {
         let world = world(event, "every scheduler", ">=", "0.5");
         let witness = evidence(&world);
         let mut changed = copy_witness(&world, &witness);
-        changed.paths.push(copy_witness(&world, &witness).paths.remove(0));
+        changed
+            .paths
+            .push(copy_witness(&world, &witness).paths.remove(0));
         no_token(&world, &changed);
         let mut changed = copy_witness(&world, &witness);
         changed.paths = vec![ProbabilityWitnessPath { steps: vec![] }];
@@ -178,8 +179,9 @@ fn altered_semantics_prefixes_policy_and_duplicate_cylinders_have_no_token() {
         changed.paths[0].steps[0].post_key = witness.initial_key.clone();
         no_token(&world, &changed);
         let mut changed = copy_witness(&world, &witness);
-        changed.paths[0].steps[0].draw =
-            Some(vec![filament_exact::Value::Integer(fixture_integer_value(7))]);
+        changed.paths[0].steps[0].draw = Some(vec![filament_exact::Value::Integer(
+            fixture_integer_value(7),
+        )]);
         no_token(&world, &changed);
         let mut changed = copy_witness(&world, &witness);
         changed.binding = None;
@@ -193,9 +195,13 @@ fn altered_semantics_prefixes_policy_and_duplicate_cylinders_have_no_token() {
             .push_str("-invalid");
         no_token(&world, &changed);
         let mut changed = copy_witness(&world, &witness);
-        changed.paths[0]
-            .steps
-            .push(copy_witness(&world, &witness).paths.remove(0).steps.remove(0));
+        changed.paths[0].steps.push(
+            copy_witness(&world, &witness)
+                .paths
+                .remove(0)
+                .steps
+                .remove(0),
+        );
         no_token(&world, &changed);
         let mut changed = copy_witness(&world, &witness);
         changed.scheduler.clear();
@@ -366,7 +372,12 @@ fn a_cancelled_witness_replay_cannot_release_a_token() {
         cancel.cancel(filament_exact::CancelCause::Requested);
         let fixture = FixtureContext::new().with_cancel(cancel);
         assert!(matches!(
-            replay(&world, &witness, &ExactProbLimits::default(), fixture.bounds().cancel()),
+            replay(
+                &world,
+                &witness,
+                &ExactProbLimits::default(),
+                fixture.bounds().cancel()
+            ),
             Err(ProbabilityWitnessError::Graph(
                 fsl_replay::ExactProbabilityGraphError::Cancelled(_)
             ))
@@ -400,7 +411,9 @@ fn disjoint_actual_draws_to_one_post_state_count_once_each() {
             .is_some_and(|(left, right)| !fsl_eval::simulation::model::same_values(left, right)));
         assert_eq!(mass(&world, &witness), ratio(1, 1));
         let mut repeated = copy_witness(&world, &witness);
-        repeated.paths.push(copy_witness(&world, &witness).paths.remove(0));
+        repeated
+            .paths
+            .push(copy_witness(&world, &witness).paths.remove(0));
         no_token(&world, &repeated);
         let mut changed = copy_witness(&world, &witness);
         let key: serde_json::Value =
@@ -434,7 +447,8 @@ fn choices_at_one_complete_key_and_workload_policies_must_be_consistent() {
     for event in [UNTIL, ALWAYS] {
         let world = world(event, "every scheduler", ">=", "0.5");
         let mut witness = evidence(&world);
-        let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+        let system =
+            ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let step = &witness.paths[0].steps[0];
         let other = system
             .actions(&witness.initial, &mut TestRoot::new().exec())
@@ -522,7 +536,7 @@ fn adapter_budget_exhaustion_keeps_incomplete_without_evidence() {
             assert!(
                 matches!(
                     record.terminal().unwrap().value(),
-                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached { .. })
+                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { .. })
                 ),
                 "{budget}: {:?}",
                 record.terminal().unwrap().value()
@@ -560,7 +574,9 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &Engines::fsl().unwrap(),
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
-                analysis_request, crate::route::value_limits())],
+                analysis_request,
+                crate::route::value_limits(),
+            )],
             analysis_root.bounds().cancel(),
             &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -586,7 +602,12 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
         let root = crate::route::TestRoot::new();
         let mut exec = root.exec();
         assert!(matches!(
-            subject.replay_witness(&witness.item, witness, &ExactProbLimits::default(), exec.bounds().cancel()),
+            subject.replay_witness(
+                &witness.item,
+                witness,
+                &ExactProbLimits::default(),
+                exec.bounds().cancel()
+            ),
             Ok(ProbabilityWitnessReplay::Reproduced(_))
         ));
         // FR-125: only a universe key an initial record admits is an instance,
@@ -597,7 +618,8 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &["m", "other"],
             std::slice::from_ref(&model.initial),
         );
-        let system = ModelSystem::new(both.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+        let system =
+            ModelSystem::new(both.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let initial = system
             .try_initial(&mut TestRoot::new().exec())
             .expect("the initial states construct")
@@ -605,7 +627,9 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
         let state_key = system
             .state_key(
                 &initial,
-                filament_semantic_value::identity_limits::IdentityLimits::default(), &TestRoot::new().exec())
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec(),
+            )
             .unwrap();
         let mut foreign_initial = copy_witness(&world, witness);
         foreign_initial.initial_key =

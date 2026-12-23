@@ -20,7 +20,6 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
-use std::sync::Arc;
 use filament_exact::{Cancel, ValueLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::model_subject::ModelInstance;
@@ -32,6 +31,7 @@ use fsl_replay::{
     ModelCheckLimits, ModelCheckOutcome, ProofCertificate, SmtEncodingLimits,
     TemporalCertificateCheck, TemporalCounterexample,
 };
+use std::sync::Arc;
 
 use fsl_semantics::model::observation::DocumentRef;
 
@@ -182,12 +182,15 @@ impl Fixture {
     ) -> CertificateRequest<'a> {
         CertificateRequest {
             temporal_clock_selections: &self.temporal_clock_selections,
-            subject: fsl_analyze::analyze::checked_model_subject(&subject(
-                &self.package,
-                &self.documents,
-                self.initial.clone(),
-                &self.keys,
-            ), &TestRoot::with_limits(value, &Cancel::new()).exec())
+            subject: fsl_analyze::analyze::checked_model_subject(
+                &subject(
+                    &self.package,
+                    &self.documents,
+                    self.initial.clone(),
+                    &self.keys,
+                ),
+                &TestRoot::with_limits(value, &Cancel::new()).exec(),
+            )
             .expect("the fixture proof bounds fit")
             .expect("the subject names its package"),
             item: fsl_analyze::model_check::ModelCheckRequest::check_item(
@@ -265,7 +268,9 @@ impl Fixture {
             .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
-            let expansion = system.successors(&current, &mut exec).expect("the state expands");
+            let expansion = system
+                .successors(&current, &mut exec)
+                .expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -418,28 +423,8 @@ pub(crate) fn is_zero(value: i64) -> Option<bool> {
 
 /// Compare the complete budget or cancellation stop asserted by these fixtures.
 pub(crate) fn assert_stop(
-    actual: (
-        fsl_replay::IncompleteCause,
-        Option<fsl_replay::ReachedLimit>,
-    ),
-    expected: (
-        fsl_replay::IncompleteCause,
-        Option<fsl_replay::ReachedLimit>,
-    ),
+    actual: fsl_foundation::stop_record::StopRecord,
+    expected: fsl_foundation::stop_record::StopRecord,
 ) {
-    match (&actual.0, &expected.0) {
-        (
-            fsl_replay::IncompleteCause::ResourceExhausted,
-            fsl_replay::IncompleteCause::ResourceExhausted,
-        ) => {}
-        (
-            fsl_replay::IncompleteCause::Cancelled { source: actual },
-            fsl_replay::IncompleteCause::Cancelled { source: expected },
-        ) => assert_eq!(actual, expected),
-        _ => panic!(
-            "stop differs: actual={:?}, expected={:?}",
-            actual.0, expected.0
-        ),
-    }
-    assert_eq!(actual.1, expected.1);
+    assert_eq!(actual, expected);
 }

@@ -348,24 +348,32 @@ mod witness_admission_tests {
                     first_charge.get_or_insert((bits, work, bytes));
                     let bytes = u64::try_from(bytes.unwrap()).unwrap();
                     admit_witness(&bounds, &storage, Some(bits), bytes)
-                        .map_err(PolicyStateError::Stopped)
+                        .map_err(PolicyStateError::from)
                 },
                 |bad| panic!("unexpected DBM shape refusal: {bad}"),
             );
 
             assert_eq!(first_charge, Some((129, 4, Some(16))));
             if integer_bits == 128 {
-                let Err(PolicyStateError::Stopped(Stop::ValueLimit {
-                    limit,
-                    bound,
-                    needed,
-                })) = result
-                else {
+                let Err(PolicyStateError::Stopped(stop)) = result else {
                     panic!("expected the integer width refusal, got {result:?}");
                 };
-                assert_eq!(limit, LimitKind::IntegerBits);
-                assert_eq!(bound, 128);
-                assert_eq!(needed, Needed::Exact(129));
+                assert_eq!(
+                    stop.cause,
+                    fsl_foundation::stop_record::StopCause::ValueLimit
+                );
+                assert_eq!(
+                    stop.setting,
+                    Some(filament_exact::limit_setting(LimitKind::IntegerBits))
+                );
+                assert_eq!(stop.bound, Some(128));
+                assert_eq!(
+                    stop.needed,
+                    Some(filament_exact::StopNeeded {
+                        amount: Needed::Exact(129),
+                        unit: filament_exact::StopUnit::Bits,
+                    })
+                );
                 assert_eq!(storage.live(), 0);
                 assert_eq!(zone.bound(1, 0).unwrap(), &Bound::Infinite);
             } else {

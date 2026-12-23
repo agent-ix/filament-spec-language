@@ -390,17 +390,17 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             match cancelled_result {
                 Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped {
                     stop:
-                        filament_exact::Stop::Cancelled {
+                        Some(filament_exact::Stop::Cancelled {
                             cause: filament_exact::CancelCause::Requested,
-                        },
+                        }),
                     record,
                 }) => record.cause == fsl_foundation::stop_record::StopCause::Cancelled,
                 Ok(settled) => settled.records.iter().any(|record| {
                     matches!(
                         record.value(),
                         fsl_replay::TerminalValue::Incomplete(
-                            fsl_replay::IncompleteCause::Cancelled { .. }
-                        )
+                            fsl_replay::IncompleteCause::Stopped { stop }
+                        ) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
                     )
                 }),
                 Err(_) => false,
@@ -437,10 +437,12 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             match storage_result {
                 Err(fsl_analyze::analyze::document::AnalyzeDocumentError::Stopped {
                     stop:
-                        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
-                            class: filament_exact::StorageClass::Builder,
-                            ..
-                        }),
+                        Some(filament_exact::Stop::Physical(
+                            filament_exact::PhysicalStop::WorkspaceLimit {
+                                class: filament_exact::StorageClass::Builder,
+                                ..
+                            },
+                        )),
                     record,
                 }) => {
                     record.cause == fsl_foundation::stop_record::StopCause::StorageLimit

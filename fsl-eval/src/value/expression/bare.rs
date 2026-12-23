@@ -480,6 +480,11 @@ fn clock_declarations(
                 }),
             )),
             AdmissionFailure::Stopped(stop) => package_stop(stop),
+            // The table is read under no search bound and records no stop.
+            AdmissionFailure::Recorded(_) => CallFailure::Fault(InternalFault::new(
+                "S6a",
+                "clock-declaration-table-stopped-with-only-a-record",
+            )),
         })
 }
 
@@ -1818,11 +1823,12 @@ fn selection_evaluation(
 }
 
 fn stopped_evaluation(stop: Stop, ctx: &EvalContext<'_>) -> Evaluation {
+    let record = ctx.stop_record(Some(&stop), None);
     Evaluation {
         outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
         location: None,
         losses: Vec::new(),
-        stop: Some(Box::new(ctx.stop_record(None))),
+        stop: Some(Box::new(record)),
         peak_live_occurrences: 0,
     }
 }
@@ -1933,7 +1939,7 @@ pub(crate) fn evaluate_bound_frame(
     if invocation.frame != *frame {
         return Err(InputRefusal::ObservationsMismatch.into());
     }
-    let (outcome, witness) =
+    let (outcome, witness, bound) =
         super::s6a::protocol_clause::frame_outcome(invocation, effect, ctx.bounds(), ctx.builder())
             .map_err(CallFailure::Fault)?;
     let outcome = match outcome {
@@ -1947,7 +1953,8 @@ pub(crate) fn evaluate_bound_frame(
             outcome: outcome.into(),
             location: None,
             losses: Vec::new(),
-            stop: None,
+            stop: bound
+                .map(|record| Box::new(super::s6a::protocol_clause::bound_stop(ctx, record))),
             peak_live_occurrences: 0,
         },
         witness,
@@ -2554,15 +2561,14 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
             )?;
             if options.function_case_limit == 0 {
                 function_case_limit_reached = true;
+                let stop =
+                    super::application_observation::function_case_stop(options.function_case_limit);
+                let record = ctx.stop_record(Some(&stop), None);
                 return Ok(Evaluation {
-                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(
-                        super::application_observation::function_case_stop(
-                            options.function_case_limit,
-                        ),
-                    )),
+                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
                     location: body_location.cloned(),
                     losses: Vec::new(),
-                    stop: Some(Box::new(ctx.stop_record(None))),
+                    stop: Some(Box::new(record)),
                     peak_live_occurrences: 0,
                 });
             }
@@ -2857,7 +2863,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, super::TemporalUseFailure> {
+    ) -> Result<Evaluation, super::TemporalUseFailure> {
         if &atom.clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -2899,7 +2905,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, super::TemporalUseFailure> {
+    ) -> Result<Evaluation, super::TemporalUseFailure> {
         if clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -2943,7 +2949,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, super::TemporalUseFailure> {
+    ) -> Result<Evaluation, super::TemporalUseFailure> {
         if &atom.clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -2987,7 +2993,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         observation: super::ObservationIdentity,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<ClauseEvaluation, super::TemporalUseFailure> {
+    ) -> Result<ClauseEvaluation, super::TemporalUseFailure> {
         if &atom.clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -3055,7 +3061,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         objects: &ObjectEnvironment,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, super::TemporalUseFailure> {
+    ) -> Result<Evaluation, super::TemporalUseFailure> {
         if clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -3101,7 +3107,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         reference_bindings: &crate::simulation::model::ReferenceBindings,
         ctx: &mut EvalContext<'_>,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
-        ) -> Result<Evaluation, super::TemporalUseFailure> {
+    ) -> Result<Evaluation, super::TemporalUseFailure> {
         if clause != claim.node() {
             return Err(CallFailure::Fault(InternalFault::new(
                 "FR-940",
@@ -3346,7 +3352,7 @@ pub(crate) fn evaluate_model_relation_tuple(
             );
     let declaration = match declaration {
         Some(Ok(node)) => node.node_id.clone(),
-        Some(Err(stop)) => return super::RelationBindHalt::Stopped(stop).settle(),
+        Some(Err(stop)) => return super::RelationBindHalt::from(stop).settle(),
         None => return Err(fault()),
     };
     let claim = fsl_package_read::analysis_view::ClaimOccurrence {
@@ -3359,7 +3365,7 @@ pub(crate) fn evaluate_model_relation_tuple(
     let form = match package.model_relation_form(&claim, ctx.bounds(), ctx.builder()) {
         Ok(form) => form,
         Err(fsl_package_read::model_relation_form::ModelRelationFormRefusal::Stopped(stop)) => {
-            return super::RelationBindHalt::Stopped(stop).settle();
+            return super::RelationBindHalt::from(stop).settle();
         }
         Err(_) => return Err(fault()),
     };
@@ -3367,7 +3373,7 @@ pub(crate) fn evaluate_model_relation_tuple(
         Ok(body) => body,
         Err(failure) => {
             return match selection_stop(&failure) {
-                Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
+                Some(stop) => super::RelationBindHalt::from(stop).settle(),
                 None => Err(fault()),
             };
         }
@@ -3394,7 +3400,7 @@ pub(crate) fn evaluate_model_relation_tuple(
         Ok(world) => world,
         Err(failure) => {
             return match selection_stop(&failure) {
-                Some(stop) => super::RelationBindHalt::Stopped(stop).settle(),
+                Some(stop) => super::RelationBindHalt::from(stop).settle(),
                 None => Err(fault()),
             };
         }
@@ -4262,12 +4268,11 @@ mod tests {
         .expect("source package emits and is admitted");
         let cancel = filament_exact::Cancel::new();
         let (bounds, storage) = limits.execution_resources(&cancel);
-        let mut wire: serde_json::Value = serde_json::from_slice(
-            original.emission().package().bytes(),
-        )
-        .expect("emitted package is valid JSON");
+        let mut wire: serde_json::Value =
+            serde_json::from_slice(original.emission().package().bytes())
+                .expect("emitted package is valid JSON");
         fsl_package_base::wire_id::resolve_operand_slots_bounded(&mut wire, &bounds, &storage)
-        .expect("emitted package resolves to its node ids");
+            .expect("emitted package resolves to its node ids");
         let nodes = wire["semantic_graph"]["nodes"]
             .as_array_mut()
             .expect("semantic graph has nodes");
@@ -4316,8 +4321,8 @@ mod tests {
             fsl_package_read::source_read::SourceWitnessSupplier::new(&emission),
         )
         .expect("the checked package with nested-population type nodes admits");
-        let (supply_bounds, supply_storage) = limits
-            .execution_resources(&filament_exact::Cancel::new());
+        let (supply_bounds, supply_storage) =
+            limits.execution_resources(&filament_exact::Cancel::new());
         let rows = fsl_package_read::source_read::identity_rows(
             admitted.emission(),
             admitted.admitted(),
@@ -4399,8 +4404,8 @@ mod tests {
             fsl_package_read::source_read::SourceWitnessSupplier::new(&emission),
         )
         .expect("the population-collection fixture admits");
-        let (supply_bounds, supply_storage) = limits
-            .execution_resources(&filament_exact::Cancel::new());
+        let (supply_bounds, supply_storage) =
+            limits.execution_resources(&filament_exact::Cancel::new());
         let rows = fsl_package_read::source_read::identity_rows(
             admitted.emission(),
             admitted.admitted(),

@@ -5,6 +5,7 @@ use crate::retention_fixtures::{original, reduction_buffer, uncertified_proof};
 use filament_exact::{StorageBudget, StorageClass};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::proof_result::RetainedUncertifiedProofExt as _;
 use fsl_replay_base::proof_result::*;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
@@ -175,16 +176,17 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
     ));
 
     let cancelled = retained(
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Requested,
+        TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(StopRecord::interruption(
+                filament_exact::CancelCause::Requested,
+            )),
         }),
         &wire_limits,
     );
     assert!(matches!(
         cancelled.incomplete_cause(),
-        Some(IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Requested
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     let observed = storage.live();
     assert_eq!(

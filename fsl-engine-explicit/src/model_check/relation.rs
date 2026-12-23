@@ -16,24 +16,24 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::{
-    Expansion, ExpansionStop, InitialStream, Outcome, StateKey, StateKeyError, SymmetryGroup,
+    Expansion, ExpansionFailure, InitialStream, Outcome, StateKey, StateKeyError, SymmetryGroup,
     TransitionSystem,
 };
-use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::stop_record::{StopNeeded, StopRecord, StopUnit};
 use fsl_package::CheckedPackage;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::hyper_counterexample::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined,
 };
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use super::check::{not_simulated, stopped_refusal, BOUND_POSITIONS};
 use super::graph::{
-    model_restore_error, retain_reduced_admitting_with_accounting, Reduction, ReconstructionError,
+    model_restore_error, retain_reduced_admitting_with_accounting, ReconstructionError, Reduction,
     RetainConfig, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
 };
 use crate::model_check::exec;
@@ -64,7 +64,7 @@ impl TransitionSystem for RelationSystem<'_, '_> {
     type Key = ModelKey;
     type Finding = ModelFinding;
 
-    type InitialError = ExpansionStop;
+    type InitialError = ExpansionFailure;
 
     fn same_successor_payload(&self, left: &ModelSimState, right: &ModelSimState) -> bool {
         self.system.same_successor_payload(left, right)
@@ -82,7 +82,7 @@ impl TransitionSystem for RelationSystem<'_, '_> {
         &self,
         state: &Self::State,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
+    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionFailure> {
         self.system.relation_successors(state, ctx)
     }
 }
@@ -116,7 +116,24 @@ impl RetainedTransitionSystem for RelationSystem<'_, '_> {
 /// invariant, or the route's kernel stop carried as it is.
 enum Fail {
     Fault(InternalFault),
-    Stop(Stop),
+    Stop(StopRecord),
+}
+
+impl From<Stop> for Fail {
+    fn from(stop: Stop) -> Self {
+        match ExpansionFailure::from_stop(stop) {
+            ExpansionFailure::Stopped(record) => Self::Stop(record),
+            ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
+                Self::Fault(InternalFault::new("S6a", "relation-stop-is-a-stop"))
+            }
+        }
+    }
+}
+
+impl From<StopRecord> for Fail {
+    fn from(stop: StopRecord) -> Self {
+        Self::Stop(stop)
+    }
 }
 
 impl Fail {
@@ -127,16 +144,21 @@ impl Fail {
         }
     }
 
-    fn expansion(stop: ExpansionStop, invariant: &'static str) -> Self {
-        match stop.into_kernel_stop() {
-            Ok(stop) => Self::Stop(stop),
-            Err(_) => Self::Fault(InternalFault::new("S6a", invariant)),
+    fn expansion(stop: ExpansionFailure, invariant: &'static str) -> Self {
+        match stop {
+            ExpansionFailure::Stopped(record) => Self::Stop(record),
+            ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
+                Self::Fault(InternalFault::new("S6a", invariant))
+            }
         }
     }
 
     fn key(error: StateKeyError, invariant: &'static str) -> Self {
         match error {
             StateKeyError::Stopped(stop) => Self::Stop(stop),
+            StateKeyError::NotAStop(stop) => {
+                Self::expansion(super::liveness::non_stop_expansion(stop), invariant)
+            }
             StateKeyError::Encoding(_) => Self::Fault(InternalFault::new("S6a", invariant)),
         }
     }
@@ -150,22 +172,17 @@ impl Fail {
     ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
         match self {
             Self::Fault(fault) => Err(ModelRelationRefusal::Fault(fault)),
-            Self::Stop(stop) => match exec::record(ctx, stop) {
-                Ok(record) => Ok(stopped(record, stats)),
-                Err(stop) => Err(ModelRelationRefusal::Model(stopped_refusal(stop))),
-            },
+            Self::Stop(record) => Ok(stopped(record, stats)),
         }
     }
 }
 
 /// The stopped outcome of a route stop record, naming the search limit it
 /// reached when it reached one.
-fn stopped(record: Box<StopRecord>, stats: ModelRelationStats) -> ModelRelationOutcome {
-    let (_, limit) = exec::incomplete(record.clone());
+fn stopped(record: StopRecord, stats: ModelRelationStats) -> ModelRelationOutcome {
     ModelRelationOutcome::Stopped {
-        limit,
         count: None,
-        stop: Some(record),
+        stop: record,
         stats,
     }
 }
@@ -262,12 +279,10 @@ pub enum ModelRelationOutcome {
     /// A graph or tuple budget, a value, storage or live-frame bound, or an
     /// interruption stopped the check: never a verdict.
     Stopped {
-        /// The reached request limit, when applicable.
-        limit: Option<ReachedLimit>,
         /// Number of tuples at the tuple budget, when applicable.
         count: Option<u64>,
-        /// The route's stop record, when the route stopped the check.
-        stop: Option<Box<StopRecord>>,
+        /// The typed stop record.
+        stop: StopRecord,
         /// Search counts.
         stats: ModelRelationStats,
     },
@@ -405,21 +420,11 @@ fn settle_relation_stop(
         Err(ModelRelationRefusal::Model(refusal)) => {
             match super::check::settle_stop::<ModelTransition>(Err(refusal), ctx) {
                 Ok(fsl_replay_base::model_check::outcome::ModelCheckOutcome::Stopped {
-                    cause,
-                    limit,
+                    stop,
                     ..
                 }) => Ok(ModelRelationOutcome::Stopped {
-                    limit,
                     count: None,
-                    stop: match cause {
-                        fsl_replay_base::result::terminal_data::IncompleteCause::Stopped {
-                            stop,
-                        } => Some(stop),
-                        fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled {
-                            source,
-                        } => exec::record(ctx, Stop::Cancelled { cause: source }).ok(),
-                        _ => None,
-                    },
+                    stop,
                     stats: ModelRelationStats::default(),
                 }),
                 Ok(_) => Err(ModelRelationRefusal::Fault(InternalFault::new(
@@ -477,41 +482,38 @@ fn relation_run(
             Ok(spill) => spill,
             Err(value) => {
                 return Ok(ModelRelationOutcome::Stopped {
-                    limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::SpillMemoryBytes,
-                        value,
-                    }),
+                    stop: ModelCheckLimit::SpillMemoryBytes.stop_record(value, None),
                     count: None,
-                    stop: None,
                     stats,
                 })
             }
         };
         let cancel = ctx.bounds().cancel().clone();
         let group = SymmetryGroup::default();
-        let graph = retain_reduced_admitting_with_accounting(
-            &relation_system,
-            Reduction {
-                group: &group,
-                ample: None,
-            },
-            RetainConfig {
-                limits: request.limits.limits,
-                identity: IdentityLimits::default(),
-                max_depth: request.max_depth,
-                fingerprint: request.fingerprint,
-                spill_memory_ceiling_bytes: spill,
-            },
-            || cancel.poll() && cancel.cause().is_some(),
-            |_: &ModelSimState, _: usize| Ok(()),
-            accounting.as_deref_mut(),
-            ctx,
-        )
-        .map_err(|error| {
-            ModelRelationRefusal::Model(error.model_refusal(
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            ))
-        })?;
+        let graph =
+            retain_reduced_admitting_with_accounting(
+                &relation_system,
+                Reduction {
+                    group: &group,
+                    ample: None,
+                },
+                RetainConfig {
+                    limits: request.limits.limits,
+                    identity: IdentityLimits::default(),
+                    max_depth: request.max_depth,
+                    fingerprint: request.fingerprint,
+                    spill_memory_ceiling_bytes: spill,
+                },
+                || cancel.poll() && cancel.cause().is_some(),
+                |_: &ModelSimState, _: usize| Ok(()),
+                accounting.as_deref_mut(),
+                ctx,
+            )
+            .map_err(|error| {
+                ModelRelationRefusal::Model(error.model_refusal(
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ))
+            })?;
         stats.states = stats
             .states
             .saturating_add(u64::try_from(graph.graph.states().len()).unwrap_or(u64::MAX));
@@ -533,31 +535,41 @@ fn relation_run(
                     }
                 };
                 return Ok(ModelRelationOutcome::Stopped {
-                    limit: Some(ReachedLimit {
-                        limit,
-                        value: u64::try_from(value).unwrap_or(u64::MAX),
-                    }),
+                    stop: limit.stop_record(u64::try_from(value).unwrap_or(u64::MAX), None),
                     count: None,
-                    stop: None,
                     stats,
                 });
             }
-            ref stopped @ (Outcome::Cancelled { .. } | Outcome::Stopped { .. }) => {
-                // An interruption is the route's own stop. An expansion
-                // that exhausted a bound is a stop too, never undecided;
-                // the retained graph keeps only its catalog cause.
+            Outcome::Cancelled { .. } => {
+                let Some(cause) = ctx.bounds().cancel().cause() else {
+                    return Err(ModelRelationRefusal::Fault(InternalFault::new(
+                        "EN-1",
+                        "a-cancelled-run-has-a-cause",
+                    )));
+                };
+                let stop = StopRecord::from_kernel(Stop::Cancelled { cause }, "model.relation")
+                    .expect("cancellation is a common stop record");
+                return Ok(stopped(stop, stats));
+            }
+            stopped @ Outcome::Stopped { .. } => {
                 if let Some(source) = cancel.cause() {
-                    return Fail::Stop(Stop::Cancelled { cause: source }).settle(stats, ctx);
+                    return Fail::from(Stop::Cancelled { cause: source }).settle(stats, ctx);
                 }
-                if matches!(stopped, Outcome::Cancelled { .. })
-                    || stopped.category() == Category::Incomplete
-                {
-                    return Ok(ModelRelationOutcome::Stopped {
-                        limit: None,
-                        count: None,
-                        stop: None,
-                        stats,
-                    });
+                // An expansion that exhausted a bound is a stop too, never
+                // undecided.
+                if stopped.category() == Category::Incomplete {
+                    return match graph.stop {
+                        Some(ExpansionFailure::Stopped(record)) => {
+                            Fail::from(record).settle(stats, ctx)
+                        }
+                        Some(failure) => Err(ModelRelationRefusal::Model(
+                            ModelCheckRefusal::StateUnobservable(failure),
+                        )),
+                        None => Err(ModelRelationRefusal::Fault(InternalFault::new(
+                            "S6a",
+                            "relation-kernel-failure",
+                        ))),
+                    };
                 }
                 return Ok(ModelRelationOutcome::Undecided { stats });
             }
@@ -619,15 +631,18 @@ fn relation_run(
     let mut positions = vec![0usize; edges.len()];
     loop {
         if stats.relation_tuples >= request.limits.max_relation_tuples {
+            let count = stats.relation_tuples.checked_add(1).ok_or_else(|| {
+                ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-count-fits"))
+            })?;
             return Ok(ModelRelationOutcome::Stopped {
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxRelationTuples,
-                    value: request.limits.max_relation_tuples,
-                }),
-                count: Some(stats.relation_tuples.checked_add(1).ok_or_else(|| {
-                    ModelRelationRefusal::Fault(InternalFault::new("EN-1", "relation-count-fits"))
-                })?),
-                stop: None,
+                stop: ModelCheckLimit::MaxRelationTuples.stop_record(
+                    request.limits.max_relation_tuples,
+                    Some(StopNeeded {
+                        amount: filament_exact::Needed::Exact(count),
+                        unit: StopUnit::Count,
+                    }),
+                ),
+                count: Some(count),
                 stats,
             });
         }
@@ -810,9 +825,9 @@ fn relation_run(
                     stats,
                 });
             }
-            fsl_eval::value::ModelRelationEvaluation::Undetermined(ClauseOutcome::KernelStopped(
-                stop,
-            )) => return Fail::Stop(stop).settle(stats, ctx),
+            fsl_eval::value::ModelRelationEvaluation::Undetermined(
+                ClauseOutcome::KernelStopped(stop),
+            ) => return Fail::from(stop).settle(stats, ctx),
             fsl_eval::value::ModelRelationEvaluation::Undetermined(_) => {
                 return Ok(ModelRelationOutcome::Undecided { stats });
             }
@@ -902,15 +917,15 @@ fn trace_to_edge(
     let mut current = last.source;
     let mut path = Vec::new();
     loop {
-        exec::poll(ctx).map_err(Fail::Stop)?;
+        exec::poll(ctx).map_err(Fail::from)?;
         if let Some((initial_index, _)) = graph
             .initial()
             .iter()
             .enumerate()
             .find(|(_, initial)| **initial == current)
         {
-            let initial = u32::try_from(initial_index)
-                .map_err(|_| fault("relation-initial-index-fits"))?;
+            let initial =
+                u32::try_from(initial_index).map_err(|_| fault("relation-initial-index-fits"))?;
             path.reverse();
             path.push(last.clone());
             let mut results = Vec::with_capacity(path.len());

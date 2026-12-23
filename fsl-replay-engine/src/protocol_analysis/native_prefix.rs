@@ -518,6 +518,17 @@ impl ProducerNativeProtocolPrefixScope<'_> {
             locus: Some(self.locus()),
         }
     }
+    /// The refusal of a record the identity codec built: the prefix keeps the
+    /// original kernel stop and its locus where the record has one.
+    fn record_stop(
+        &self,
+        record: fsl_foundation::stop_record::StopRecord,
+    ) -> NativeProtocolPrefixRefusal {
+        match fsl_eval::simulation::kernel_stop(&record) {
+            Some(stop) => self.stop(stop),
+            None => NativeProtocolPrefixRefusal::RecordedStop(Box::new(record)),
+        }
+    }
     #[implements("FR-895-AC-57")]
     fn remember<T>(
         &self,
@@ -541,7 +552,13 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         result
     }
     fn original_stop(&self) -> Result<(), NativeProtocolPrefixRefusal> {
-        self.remember(self.original.0.bounds().poll().map_err(|stop| self.stop(stop)))
+        self.remember(
+            self.original
+                .0
+                .bounds()
+                .poll()
+                .map_err(|stop| self.stop(stop)),
+        )
     }
     fn poll(&self) -> Result<(), NativeProtocolPrefixRefusal> {
         if let Some(error) = self.refused.borrow().as_ref() {
@@ -639,7 +656,9 @@ impl ProducerNativeProtocolPrefixScope<'_> {
             return Err(error.clone());
         }
         result.map_err(|error| match error {
-            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => self.stop(stop),
+            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                self.record_stop(stop)
+            }
             other => NativeProtocolPrefixRefusal::Key(other),
         })
     }
@@ -654,7 +673,7 @@ impl ProducerNativeProtocolPrefixScope<'_> {
         result.map_err(|error| match error {
             fsl_eval::simulation::model::ModelKeyExpansionError::Key(
                 fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
-            ) => self.stop(stop),
+            ) => self.record_stop(stop),
             other => NativeProtocolPrefixRefusal::Expansion(other),
         })
     }
@@ -1126,10 +1145,8 @@ mod tests {
     #[test]
     fn producer_wire_match_uses_the_written_native_value() {
         let bounds = fsl_replay_spine::route::test_bounds();
-        let ctx = fsl_replay_spine::route::route_ctx(
-            &bounds,
-            filament_eval::StorageLimits::default(),
-        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let original = (
             Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
                 ctx.bounds(),

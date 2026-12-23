@@ -33,9 +33,10 @@ mod funded_population_tests {
         )
         .unwrap();
         let (bounds, storage) = context();
-        let package = crate::model::intake::read_domain_package(selection, &document, &bounds, &storage)
-            .unwrap()
-            .unwrap();
+        let package =
+            crate::model::intake::read_domain_package(selection, &document, &bounds, &storage)
+                .unwrap()
+                .unwrap();
         let limits = crate::model::accounting::ModelNormalizationLimits::default();
         let crate::model::normalize::NormalizeOutcome::Completed(view) =
             crate::model::normalize::normalize(&package, limits, &bounds, &storage)
@@ -107,9 +108,8 @@ mod funded_population_tests {
         let result = populations_with_budget(&model, &FootprintAdmission::new(&bounds, &storage));
         assert!(matches!(
             result,
-            Err(FootprintDerivationError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            }))
+            Err(FootprintDerivationError::Stopped(stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
         assert_eq!(storage.live(), 0);
     }
@@ -125,13 +125,8 @@ mod funded_population_tests {
         let result = populations_with_budget(&model, &FootprintAdmission::new(&bounds, &storage));
         assert!(matches!(
             result,
-            Err(FootprintDerivationError::Stopped(Stop::Physical(
-                PhysicalStop::WorkspaceLimit {
-                    class: StorageClass::Builder,
-                    bound: 8,
-                    ..
-                }
-            )))
+            Err(FootprintDerivationError::Stopped(stop))
+                if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ));
         assert_eq!(storage.live(), 0);
     }

@@ -418,7 +418,7 @@ use proof_result::warning_retention::RecordWarning;
 #[cfg(test)]
 use proof_result::{RecordedWarning, TerminalRecord, UnavailabilityCause};
 #[cfg(test)]
-use result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use result::terminal_data::ModelCheckLimit;
 #[cfg(test)]
 use result::{
     runtime_value_path_json, DecidingElement, EvaluatedValue, InputArmResult,

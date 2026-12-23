@@ -892,6 +892,8 @@ fn manifest_halt(
         fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => Halt::Stop(stop),
         fsl_semantics::model::observation::AdmissionFailure::Refused(_)
         | fsl_semantics::model::observation::AdmissionFailure::Incomplete(_)
-        | fsl_semantics::model::observation::AdmissionFailure::Fault(_) => invariant(identifier),
+        | fsl_semantics::model::observation::AdmissionFailure::Fault(_)
+        // Manifest formation yields a kernel stop or a fault, never a record.
+        | fsl_semantics::model::observation::AdmissionFailure::Recorded(_) => invariant(identifier),
     }
 }

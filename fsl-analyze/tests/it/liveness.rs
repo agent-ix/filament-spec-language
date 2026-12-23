@@ -23,15 +23,15 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::{Product, ProductTransition, PropertyComponent};
 use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, TransitionSystem};
 use fsl_eval::temporal::{
     evaluate, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TemporalTrace, UndefinedCause,
 };
 use fsl_replay::{
     check_components_over_stutter_closure, ComponentWitness, CounterexampleKind, IncompleteCause,
-    Lasso, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ReachedLimit,
-    TemporalCertificateCheck, UndefinedLocus,
+    Lasso, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, TemporalCertificateCheck,
+    UndefinedLocus,
 };
 use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::model::observation::AnchorKind;
@@ -234,32 +234,20 @@ fn positions_past_a_dead_automaton_are_still_read() {
         .run(|v| Some(v == 1), None, limits, UNLIMITED, &Cancel::new())
         .expect("checked")
     {
-        ModelCheckOutcome::Stopped { cause, limit, .. } => (cause, limit),
+        ModelCheckOutcome::Stopped { stop, .. } => stop,
         other => panic!("expected a stopped run, got {other:?}"),
     };
     let mut states = ModelCheckLimits::default();
     states.limits.max_states = 1;
     assert!(matches!(
         stops(states),
-        (
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: 1
-            })
-        )
+        stop if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(1)
     ));
     let mut edges = ModelCheckLimits::default();
     edges.limits.max_transitions = 0;
     assert!(matches!(
         stops(edges),
-        (
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxTransitions,
-                value: 0
-            })
-        )
+        stop if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(0)
     ));
 
     let (certificate, stats) = fixture.certified(|v| Some(v == 1));
@@ -299,16 +287,11 @@ fn the_state_budget_is_shared_by_every_instance() {
     let outcome = both
         .run(always, None, limits, UNLIMITED, &Cancel::new())
         .expect("checked");
-    let ModelCheckOutcome::Stopped { limit, stats, .. } = outcome else {
+    let ModelCheckOutcome::Stopped { stop, stats, .. } = outcome else {
         panic!("expected a stopped run, got {outcome:?}");
     };
-    assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 20
-        })
-    );
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxStates.setting()));
+    assert_eq!(stop.bound, Some(20));
     assert!(stats.product_states <= 20, "{stats:?}");
 }
 
@@ -522,15 +505,10 @@ fn limits_and_cancellation_stop_a_liveness_run_naming_what_stopped_it() {
         }
     );
     let stopped = |outcome: ModelCheckOutcome| match outcome {
-        ModelCheckOutcome::Stopped { cause, limit, .. } => (cause, limit),
+        ModelCheckOutcome::Stopped { stop, .. } => stop,
         other => panic!("expected a stopped run, got {other:?}"),
     };
-    let reached = |limit, value| {
-        (
-            IncompleteCause::ResourceExhausted,
-            Some(ReachedLimit { limit, value }),
-        )
-    };
+    let reached = |limit: ModelCheckLimit, value| limit.stop_record(value, None);
     let mut states = defaults;
     states.limits.max_states = 2;
     crate::liveness_support::assert_stop(
@@ -554,12 +532,7 @@ fn limits_and_cancellation_stop_a_liveness_run_naming_what_stopped_it() {
     let cancelled = FixtureContext::new().with_cancel(cancelled);
     assert!(matches!(
         stopped(with(None, defaults, UNLIMITED, cancelled.bounds().cancel())),
-        (
-            IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            },
-            None
-        )
+        stop if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 
@@ -627,23 +600,11 @@ fn the_model_only_pass_spends_the_budget_the_next_instance_gets() {
         };
         assert_eq!((stats.product_states, stats.product_edges), (0, 0));
     }
-    let ModelCheckOutcome::Stopped {
-        cause,
-        limit,
-        stats,
-        ..
-    } = budget(31)
-    else {
+    let ModelCheckOutcome::Stopped { stop, stats } = budget(31) else {
         panic!("31 states do not cover both passes");
     };
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-    assert_eq!(
-        limit,
-        Some(ReachedLimit {
-            limit: ModelCheckLimit::MaxStates,
-            value: 31
-        })
-    );
+    assert_eq!(stop.setting, Some(ModelCheckLimit::MaxStates.setting()));
+    assert_eq!(stop.bound, Some(31));
     assert_eq!((stats.product_states, stats.product_edges), (0, 0));
 }
 
@@ -801,15 +762,15 @@ impl<M: TransitionSystem> PropertyComponent<M> for Silent {
         _source: &M::State,
         _transition: &ProductTransition<M::TransitionId>,
         _target: &M::State,
-    ) -> Result<Vec<usize>, ExpansionStop> {
+    ) -> Result<Vec<usize>, ExpansionFailure> {
         Ok(vec![*state])
     }
 
-    fn findings(&self, _state: &usize, _model: &M::State) -> Result<Vec<()>, ExpansionStop> {
+    fn findings(&self, _state: &usize, _model: &M::State) -> Result<Vec<()>, ExpansionFailure> {
         Ok(Vec::new())
     }
 
-    fn close(&self, _state: &usize, _model: &M::State) -> Result<Vec<()>, ExpansionStop> {
+    fn close(&self, _state: &usize, _model: &M::State) -> Result<Vec<()>, ExpansionFailure> {
         Ok(Vec::new())
     }
 }
@@ -986,11 +947,9 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
     let is_retained_denial = |value: &TerminalValue, bound| {
         matches!(
             value,
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::AnalysisRetainedBytes,
-                value,
-                ..
-            }) if *value == bound
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::AnalysisRetainedBytes.setting())
+                    && stop.bound == Some(bound)
         )
     };
     for bound in [1, 1_024] {

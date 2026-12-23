@@ -120,7 +120,7 @@ pub enum TemporalVerdict {
     /// A model-arm run's expansion stopped at a bound its request does not
     /// carry or at an `accounting.*` counter (FR-203, FR-255): the limit it
     /// reached and the value it ran under; no truth value.
-    ExpansionLimitReached(crate::result::terminal_data::ReachedLimit),
+    ExpansionLimitReached(fsl_foundation::stop_record::StopRecord),
 }
 
 impl TemporalVerdict {
@@ -335,7 +335,9 @@ impl TemporalTraceRefusal {
         use filament_semantic_value::catalog::CatalogCode;
         match self {
             Self::NativeConstruction(_) => fsl_foundation::diagnostic::ALLOCATION_FAILED,
-            Self::PopulationRefused { .. } => CatalogCode::new("cardinality_out_of_bound", "above-maximum"),
+            Self::PopulationRefused { .. } => {
+                CatalogCode::new("cardinality_out_of_bound", "above-maximum")
+            }
             Self::EmptyTrace
             | Self::EmptyLoop
             | Self::SameStampOrderUnavailable { .. }
@@ -417,7 +419,6 @@ pub struct SharedWindowEvaluation {
 }
 
 impl SharedWindowEvaluation {
-
     /// The retained content identity.
     #[implements("FR-100-AC-8")]
     pub fn identity(&self) -> &str {
@@ -551,14 +552,19 @@ pub fn verdict(outcome: crate::spine_eval_api::SpineEvalTemporalOutcome) -> Temp
 /// The spine's own form of the evaluator's trace refusal (FR-100-AC-8).
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 #[doc(hidden)]
-pub fn trace_refusal(refusal: crate::spine_eval_api::SpineEvalTemporalRefusal) -> TemporalTraceRefusal {
+pub fn trace_refusal(
+    refusal: crate::spine_eval_api::SpineEvalTemporalRefusal,
+) -> TemporalTraceRefusal {
     match refusal {
         TemporalRefusal::NativeConstruction(outcome) => TemporalTraceRefusal::NativeConstruction(
             NativeConstructionFailure::from_outcome(*outcome),
         ),
-        TemporalRefusal::PopulationRefused { at, refusal } => TemporalTraceRefusal::PopulationRefused {
-            position: at.index(), refusal,
-        },
+        TemporalRefusal::PopulationRefused { at, refusal } => {
+            TemporalTraceRefusal::PopulationRefused {
+                position: at.index(),
+                refusal,
+            }
+        }
         TemporalRefusal::Encoding(error) => {
             TemporalTraceRefusal::Encoding(IdentityEncodingRefusal::from_refusal(error))
         }

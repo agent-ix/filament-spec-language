@@ -98,7 +98,10 @@ impl TaskProductTraceReplayRefusal {
                     Code::RuntimeInvariant
                 }
                 fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                    fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
+                }
+                fsl_semantics::model::observation::AdmissionFailure::Recorded(record) => {
+                    fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).0
                 }
             },
             Self::StateKey(fsl_eval::simulation::model::TaskProductStateKeyRefusal::Source(
@@ -126,7 +129,8 @@ impl TaskProductTraceReplayRefusal {
                         Code::StageLimitExceeded
                     }
                     fsl_eval::simulation::model::TimedStop::Expansion(stop) => {
-                        Code::from_code(stop.cause.code()).unwrap_or(Code::RuntimeInvariant)
+                        Code::from_code(stop.catalog_code().code())
+                            .unwrap_or(Code::RuntimeInvariant)
                     }
                     fsl_eval::simulation::model::TimedStop::UnplacedElement { .. } => {
                         Code::RuntimeInvariant
@@ -138,9 +142,12 @@ impl TaskProductTraceReplayRefusal {
                     | fsl_eval::simulation::model::TimedStop::PredicateReadingRefused(_) => {
                         Code::InvalidRuntimeInput
                     }
-                    fsl_eval::simulation::model::TimedStop::PredicateStopped(stop) => {
-                        fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
-                    }
+                    fsl_eval::simulation::model::TimedStop::PredicateStopped(stop) => match stop {
+                        filament_exact::Stop::Cancelled { .. } => Code::Cancelled,
+                        filament_exact::Stop::ValueLimit { .. } => Code::StageLimitExceeded,
+                        filament_exact::Stop::Physical(_) => Code::ResourceExhausted,
+                        filament_exact::Stop::Semantic(_) => Code::RuntimeInvariant,
+                    },
                     fsl_eval::simulation::model::TimedStop::PredicateAllocation { .. } => {
                         Code::ResourceExhausted
                     }

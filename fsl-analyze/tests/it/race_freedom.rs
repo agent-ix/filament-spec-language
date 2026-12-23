@@ -30,13 +30,13 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{Location, SubjectSystem, TransitionSystem};
 use fsl_replay::node_occurrence;
-use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 use fsl_replay::{
     check_protocol_closure, CertificateRule, CounterexampleKind, DisagreementCause,
     IncompleteCause, MemoryBound, MemoryBoundMember, ModelCheckItem, ModelCheckLimit,
     ModelCheckLimits, ModelCheckOutcome, ModelStep, ModelTraceObservation, ProofCertificate, Race,
     ResultLabel, TemporalCertificateCheck, TemporalCounterexample, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 use fsl_route::deadlock::{
     ItemObligation, ModelTemporalItem, NoAnchor, ObligationKind, ProtocolTemporalItem,
 };
@@ -156,8 +156,12 @@ fn models_of(subject: &ProtocolSubject<'_>) -> Vec<(String, MemoryModelName)> {
 
 /// A second caller item's claim over `SB`, beside the unit's clause.
 fn other_claim() -> OccurrenceKey {
-    OccurrenceKey::generated(crate::fixture_ids::node_key([9]), fixture_bounds(), fixture_storage())
-        .expect("bounded claim occurrence")
+    OccurrenceKey::generated(
+        crate::fixture_ids::node_key([9]),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded claim occurrence")
 }
 
 /// The request over `case`'s two temporal items over `SB` under
@@ -229,7 +233,10 @@ fn has_reachable_non_atomic_access<M: MemoryModel>(
         .expect("protocol system");
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let mut queue: VecDeque<_> = system.try_initial(&mut exec).expect("initial states settle").into();
+    let mut queue: VecDeque<_> = system
+        .try_initial(&mut exec)
+        .expect("initial states settle")
+        .into();
     let mut seen = BTreeSet::new();
     while let Some(state) = queue.pop_front() {
         let (key, _) = system.state_key(&state, &exec).expect("state key");
@@ -242,7 +249,9 @@ fn has_reachable_non_atomic_access<M: MemoryModel>(
         if has_access {
             return true;
         }
-        let expansion = system.successors(&state, &mut exec).expect("state successors");
+        let expansion = system
+            .successors(&state, &mut exec)
+            .expect("state successors");
         for (_, successor) in expansion.successors {
             let (key, _) = system.state_key(&successor, &exec).expect("successor key");
             if !seen.contains(&key) {
@@ -401,7 +410,11 @@ fn disagreement_under(
 fn a_forged_race_settles_inconclusive_under_ra() {
     let relaxed = unit(&message_passing("", "relaxed", "relaxed"), &MP);
     let counterexample = violated(relaxed.check(&ra(), ModelCheckItem::RaceFreedom, None));
-    let CounterexampleKind::Race(race) = counterexample.kind.copy_within(fixture_bounds(), fixture_storage()).expect("bounded race kind") else {
+    let CounterexampleKind::Race(race) = counterexample
+        .kind
+        .copy_within(fixture_bounds(), fixture_storage())
+        .expect("bounded race kind")
+    else {
         panic!("a race counterexample");
     };
     let mut forged = counterexample.fixture_copy();
@@ -1621,7 +1634,13 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
         &selections,
     );
     request.protocol(&protocol_item(&other), &record);
-    let written = request.derived(&registry(), None, &DerivedLimits::default(), (fixture_bounds(), fixture_storage()))
+    let written = request
+        .derived(
+            &registry(),
+            None,
+            &DerivedLimits::default(),
+            (fixture_bounds(), fixture_storage()),
+        )
         .expect("bounded derived request");
 
     let kinds: Vec<_> = written.items().iter().map(RequestItem::item_kind).collect();
@@ -1738,8 +1757,12 @@ fn each_set_of_resolved_models_of_one_subject_gets_its_derived_items() {
     let graph = case.checked().checker_record();
     let (protocol, protocol_facts) = protocol_of(graph, "SB");
     let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
-    let between = OccurrenceKey::generated(crate::fixture_ids::node_key([8]), fixture_bounds(), fixture_storage())
-        .expect("bounded claim occurrence");
+    let between = OccurrenceKey::generated(
+        crate::fixture_ids::node_key([8]),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded claim occurrence");
     let other = other_claim();
     let sb = under_ra.protocol.clone();
     let elsewhere = "Elsewhere".to_owned();
@@ -1833,7 +1856,13 @@ fn one_clause_under_two_sets_of_resolved_models_is_two_items() {
     let second = request.protocol(&item(&tso_models), &record);
     assert_eq!(request.protocol(&item(&ra_models), &record), first);
     assert_ne!(first, second);
-    let written = request.derived(&registry(), None, &DerivedLimits::default(), (fixture_bounds(), fixture_storage()))
+    let written = request
+        .derived(
+            &registry(),
+            None,
+            &DerivedLimits::default(),
+            (fixture_bounds(), fixture_storage()),
+        )
         .expect("bounded derived request");
     let items: Vec<_> = written
         .items()
@@ -2144,15 +2173,23 @@ fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
                     record.request_index.get(),
                     backend,
                     terminal_kind(value),
-                    record
-                        .protocol_counterexample()
-                        .map(|counterexample| counterexample.kind.copy_within(fixture_bounds(), fixture_storage()).expect("bounded counterexample kind")),
+                    record.protocol_counterexample().map(|counterexample| {
+                        counterexample
+                            .kind
+                            .copy_within(fixture_bounds(), fixture_storage())
+                            .expect("bounded counterexample kind")
+                    }),
                 )
             })
             .collect();
         (
             summary,
-            fsl_analyze::analyze::split_records(records, case.checked(), &crate::route::TestRoot::new().exec()).1,
+            fsl_analyze::analyze::split_records(
+                records,
+                case.checked(),
+                &crate::route::TestRoot::new().exec(),
+            )
+            .1,
         )
     };
 
@@ -2231,9 +2268,13 @@ fn a_refuted_protocol_item_without_a_subject_settles_failed() {
     records[0].protocol_subject = None;
     let root = crate::route::TestRoot::new();
     let exec = root.exec();
-    let (mut terminals, found) = fsl_analyze::analyze::split_records(records, case.checked(), &exec);
+    let (mut terminals, found) =
+        fsl_analyze::analyze::split_records(records, case.checked(), &exec);
     assert!(found.is_empty());
-    assert!(matches!(terminals[0].value().native_value(), TerminalValue::Failed));
+    assert!(matches!(
+        terminals[0].value().native_value(),
+        TerminalValue::Failed
+    ));
     fsl_analyze::analyze::analyze_document(&mut terminals, &found, &exec, &mut output_admission)
         .expect("the document survives");
 }
@@ -2291,11 +2332,9 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
     let one_state = DerivedLimits::from_settings([("max_states", 1)]).expect("a member");
     assert!(matches!(
         settled(&settle(&one_state)).1.native_value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
+                && stop.bound == Some(1)
     ));
 
     let bound = |record: &AnalyzeRecord| {
@@ -2315,7 +2354,10 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
     let bounded = settle(&two);
     assert_eq!(bound(&bounded), Some(messages(2)));
     assert!(
-        matches!(settled(&bounded).1.native_value(), TerminalValue::Proved { .. }),
+        matches!(
+            settled(&bounded).1.native_value(),
+            TerminalValue::Proved { .. }
+        ),
         "{bounded:?}"
     );
 }
@@ -2394,7 +2436,11 @@ fn a_protocol_derived_item_refuses_a_run_over_other_resolved_models() {
             ModelCheckItem::DeadlockFreedom
         };
         let (derived, obligation) = written_item(
-            &derived_request(&case, &case.subject(&ra_selection), &DerivedLimits::default()),
+            &derived_request(
+                &case,
+                &case.subject(&ra_selection),
+                &DerivedLimits::default(),
+            ),
             kind,
         );
         let mismatch = Some(DerivedItemMismatch::OtherItem {
@@ -2416,7 +2462,11 @@ fn a_protocol_derived_item_refuses_a_run_over_other_resolved_models() {
             "{kind:?}: a tso certificate check for the ra item"
         );
         let (tso_derived, tso_obligation) = written_item(
-            &derived_request(&case, &case.subject(&tso_selection), &DerivedLimits::default()),
+            &derived_request(
+                &case,
+                &case.subject(&tso_selection),
+                &DerivedLimits::default(),
+            ),
             kind,
         );
         assert!(derived_protocol_item(

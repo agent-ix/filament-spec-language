@@ -14,12 +14,12 @@ use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::ObjectReference;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, PredicateReading, TimedSystem};
-use fsl_eval::simulation::ConstraintValue;
+use fsl_eval::simulation::{ConstraintValue, ExpansionFailure};
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::state_graph::ModelPath;
 use ix_trace_rs::implements;
 
-use super::search::{refusal_of_stop, TimedStateGraph, ZoneCheckLimits, ZoneCheckRefusal};
+use super::search::{TimedStateGraph, ZoneCheckLimits, ZoneCheckRefusal};
 use super::state_graph_zones::Zones;
 
 /// A state-graph decision over a timed zone graph.
@@ -203,7 +203,7 @@ pub fn decide_timed_state_graph_with_constraint(
             .map_err(|_| ZoneCheckRefusal::Fault("state-graph-key"))?;
         let locus = system
             .state_clause_locus(constraint, ctx)
-            .map_err(refusal_of_stop)?;
+            .map_err(|stop| ZoneCheckRefusal::from(ExpansionFailure::Stopped(stop)))?;
         undefined.push((
             node,
             fsl_replay_base::proof_result::state_graph_record::GraphUndefined {
@@ -266,7 +266,13 @@ fn decide_unique_path(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let decision = zones.unique_path(&x, &y)?;
-    Ok(prefer_undefined(system, graph, decision, undefined, &zones.ctx()))
+    Ok(prefer_undefined(
+        system,
+        graph,
+        decision,
+        undefined,
+        &zones.ctx(),
+    ))
 }
 
 #[implements("FR-852-AC-9", "FR-852-AC-13", "FR-852-AC-17", "FR-852-AC-25")]

@@ -3,6 +3,7 @@
 
 use super::super::BudgetStop;
 use crate::diagnostic::RefusalRecord;
+use crate::stop_record::StopRecord;
 use alloc::collections::BTreeMap;
 use alloc::{boxed::Box, string::String};
 use filament_exact::{PhysicalStop, Refusal, SemanticStop, Stop, Undefined};
@@ -101,8 +102,8 @@ pub enum DiagnosticStop {
     ProjectedFamilyUndefined(
         filament_semantic_value::catalog::projection::ProjectedUndefinedRecord,
     ),
-    /// A native catalog-only stop with no more specific original record.
-    Stopped(CatalogCode),
+    /// The canonical FR-286 record for a bound, deadline or cancellation stop.
+    Stopped(StopRecord),
     /// A native completed value was not Boolean; it was not Boolean false.
     NonBoolean,
     /// A required context is unavailable, rather than exhaustively empty.

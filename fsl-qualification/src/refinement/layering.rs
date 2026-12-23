@@ -1599,7 +1599,7 @@ mod tests {
                     vec![RefusalCause {
                         code: Code::UnsupportedConstruct,
                         cause: Some("declaration-form"),
-                        limit: None,
+                        stop: None,
                     }]
                 } else {
                     Vec::new()
@@ -1669,7 +1669,7 @@ mod tests {
                     vec![RefusalCause {
                         code: Code::UnsupportedConstruct,
                         cause: Some("declaration-form"),
-                        limit: None,
+                        stop: None,
                     }],
                 ),
                 "child.native" => Compilation::classified(A, Vec::new()),
@@ -2016,7 +2016,7 @@ mod tests {
                             vec![RefusalCause {
                                 code,
                                 cause: Some("unsupported_construct"),
-                                limit: None,
+                                stop: None,
                             }],
                         )
                     } else {

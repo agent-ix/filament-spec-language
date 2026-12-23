@@ -12,7 +12,7 @@ use crate::model_check::counterexample::RefinementFailure;
 use crate::model_check::counterexample::UndefinedEvaluation;
 use crate::proof_result::refinement_values::Undetermined;
 use crate::refinement::step::vocabulary::RefinementPosition;
-use crate::result::terminal_data::ReachedLimit;
+use fsl_foundation::stop_record::StopRecord;
 
 /// What `check_step` returns: the verdict and the number of abstract
 /// transition identities it judged or expanded, which FR-142 adds to the
@@ -30,7 +30,7 @@ pub struct StepResult {
 pub enum StepVerdict {
     /// Original physical native construction failure, with its requested
     /// bytes and no configured limit or refinement verdict.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// The initial state or step is an abstract one.
     Passes {
         /// The position after it.
@@ -61,7 +61,7 @@ pub enum StepVerdict {
     /// A run budget stopped the check: the evaluation meter, the candidate
     /// bound, or a result domain too large to order. It is no fault of FSL
     /// and no verdict; the run stops (FR-142).
-    Stopped(ReachedLimit),
+    Stopped(StopRecord),
     /// An internal fault of the evaluator, or of the calling engine code
     /// that passed a system that is not the refinement's own. It is not a
     /// verdict: the item settles `failed` (FSpec FR-383).

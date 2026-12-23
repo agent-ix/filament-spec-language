@@ -547,7 +547,10 @@ impl ValueSink for Retained<'_, '_> {
                 names,
             } => {
                 let (bounds, storage) = self.kernel();
-                match names.reference(model, object_type, object, bounds, storage)? {
+                match names
+                    .reference(model, object_type, object, bounds, storage)
+                    .map_err(ModelKeyError::Stopped)?
+                {
                     Some(named) => return self.push_named(named),
                     None => Enc::Unencodable("an object whose reference does not resolve"),
                 }
@@ -687,7 +690,7 @@ impl ValueSink for Retained<'_, '_> {
         match model.fields(object_type, bounds, storage) {
             Ok(fields) => Ok(fields),
             Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-                Err(ModelKeyError::Stopped(stop))
+                Err(ModelKeyError::from(stop))
             }
             // A field owner with no declaration key is a model fault: the
             // key has no encoding rather than a silently omitted field.
@@ -900,7 +903,7 @@ impl ValueSink for InitialProjectionSink<'_, '_, '_> {
                 let resolved = match model.object_reference(object_type, object, bounds, storage) {
                     Ok(reference) => Some(reference),
                     Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-                        return Err(ModelKeyError::Stopped(stop))
+                        return Err(ModelKeyError::from(stop))
                     }
                     // An unresolved reference writes as the retained sink
                     // writes it: unencodable.

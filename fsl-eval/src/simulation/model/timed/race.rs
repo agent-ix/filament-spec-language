@@ -132,6 +132,12 @@ impl From<Stop> for TimedRaceStop {
     }
 }
 
+impl From<fsl_foundation::stop_record::StopRecord> for TimedRaceStop {
+    fn from(record: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Timed(TimedStop::from(record))
+    }
+}
+
 /// A sampled timed run: its positions up to the end of its window, with the
 /// delay carried on each transition step.
 #[derive(Clone, Debug)]
@@ -195,6 +201,7 @@ fn key_of(
 ) -> Result<StateKey, TimedRaceStop> {
     system.state_key(state, ctx).map_err(|error| match error {
         ModelKeyError::Stopped(stop) => TimedRaceStop::from(stop),
+        ModelKeyError::KernelFailure(failure) => TimedRaceStop::from(failure.0),
         _ => TimedRaceStop::StateKey,
     })
 }

@@ -1922,7 +1922,9 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
             })
             .unwrap_or(Code::RuntimeInvariant),
         Read::Cancelled(_) => Code::Cancelled,
-        Read::Stopped(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0,
+        Read::Stopped(stop) => {
+            fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
+        }
         Read::ReplayStopped(stop) => replay_read_stop_catalog(stop).0,
         Read::Limit { .. } | Read::ReplayLimit => Code::StageLimitExceeded,
         Read::Unsupported(_) | Read::Meaning(AnalyzeMeaningError::Unavailable) => {
@@ -1977,7 +1979,7 @@ fn recording_read_code(error: &AnalyzeReadError) -> Code {
             fsl_replay::value_check::PackageSelection::Unread(failure) => failure
                 .stop()
                 .map_or(Code::UnsupportedConstruct, |stop| {
-                    fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).0
                 }),
         },
         Read::Json(_) | Read::Context(_) | Read::Item(_) | Read::Identity(_) => Code::InvalidResult,
@@ -2027,7 +2029,9 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
     use analyze::AnalyzeMeaningError;
     use AnalyzeReadError as Read;
     match error {
-        Read::Stopped(stop) => Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1),
+        Read::Stopped(stop) => {
+            Some(fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
+        }
         Read::ReplayStopped(stop) => Some(replay_read_stop_catalog(stop).1),
         Read::RecordingPreparation(failure) => Some(
             failure
@@ -2099,7 +2103,10 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
             if let fsl_replay::value_check::PackageSelection::Unread(failure) = error.as_ref() =>
         {
             failure.stop().map_or(Some("not-yet-implemented"), |stop| {
-                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+                Some(
+                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop)
+                        .1,
+                )
             })
         }
         Read::SourceTarget(_) | Read::PackageTarget(_) => match recording_read_code(error) {
@@ -2170,19 +2177,19 @@ fn recording_native_prefix_details(
         Prefix::NumberHintMismatch { pointer } => {
             Map::from_iter([("pointer".to_owned(), json!(pointer))])
         }
-        Prefix::Stopped { stop, .. }
-        | Prefix::Key(Key::Stopped(stop))
-        | Prefix::Expansion(Expansion::Key(Key::Stopped(stop))) => kernel_stop_details(stop),
+        Prefix::Stopped { stop, .. } => kernel_stop_details(stop),
+        Prefix::Key(Key::Stopped(record))
+        | Prefix::Expansion(Expansion::Key(Key::Stopped(record))) => stop_record_details(record),
         Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
         | Prefix::Expansion(Expansion::Key(Key::Encoding(EncodingRefusal::Allocation {
             requested,
         }))) => Map::from_iter([("requested".to_owned(), json!(requested))]),
         Prefix::Expansion(Expansion::Expansion(stop)) => {
             let mut fields = Map::new();
-            if let Some(requested) = stop.allocation_requested {
+            if let Some(requested) = stop.allocation_requested() {
                 fields.insert("requested".to_owned(), json!(requested));
             }
-            if let Some(limit) = stop.limit {
+            if let Some(limit) = stop.limit() {
                 fields.insert("resource".to_owned(), json!(limit.limit_name()));
             }
             fields
@@ -2192,6 +2199,20 @@ fn recording_native_prefix_details(
             Value::String((*invariant).to_owned()),
         )]),
         _ => Map::new(),
+    }
+}
+
+/// The details of a record carried in place of a kernel stop: that stop's
+/// members, or the FR-286 record itself where no kernel stop has its cause.
+fn stop_record_details(
+    record: &fsl_foundation::stop_record::StopRecord,
+) -> serde_json::Map<String, serde_json::Value> {
+    if let Some(stop) = fsl_eval::simulation::kernel_stop(record) {
+        return kernel_stop_details(&stop);
+    }
+    match serde_json::to_value(record.wire(|_| serde_json::Value::Null)) {
+        Ok(serde_json::Value::Object(members)) => members,
+        _ => serde_json::Map::new(),
     }
 }
 
@@ -2380,7 +2401,8 @@ impl RunError {
                 ])
             }
             RunCause::NativeStop(stop) => {
-                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                let (code, cause) =
+                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
                 OutcomeDocument::new(
                     operation,
                     None,
@@ -2451,15 +2473,13 @@ impl RunError {
             .with_diagnostics(vec![OutcomeDiagnostic::from_call_site_refusal(refusal)]),
             RunCause::SpineRun(refusal) => match cause::i2_read_stop_details(refusal) {
                 Some(details) => OutcomeDocument::new(operation, None, self.category())
-                    .with_diagnostics(vec![
-                        OutcomeDiagnostic::new(
-                            Some("input-bytes-exceeded"),
-                            Code::StageLimitExceeded.as_str(),
-                            None,
-                            self.to_string(),
-                        )
-                        .with_details(Some(details)),
-                    ]),
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some("input-bytes-exceeded"),
+                        Code::StageLimitExceeded.as_str(),
+                        None,
+                        self.to_string(),
+                    )
+                    .with_details(Some(details))]),
                 None => OutcomeDocument::from_run_refusal(operation, refusal),
             },
             RunCause::CancelledCallRequirements(retained) => {
@@ -3109,6 +3129,14 @@ pub(super) fn ctx_stop(
     stop: filament_exact::Stop,
 ) -> RunCause {
     stop_cause(stop, |stop| ctx.portable_stop(stop, None))
+}
+
+/// Preserve an evaluator call's canonical FR-286 record through the command
+/// refusal boundary.
+pub(super) fn ctx_stop_record(record: fsl_foundation::stop_record::StopRecord) -> RunCause {
+    RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(Box::new(
+        record,
+    ))))
 }
 
 fn poll_cancel(cancel: &filament_exact::Cancel) -> Result<()> {
@@ -4592,7 +4620,8 @@ fn inspect_handoff_result(
                 pointer,
             });
             if let crate::checked_handoff::Error::Stopped(stop) = &error {
-                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                let (code, cause) =
+                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
                 return OutcomeDocument::new(Operation::Inspect, None, code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
                         Some(cause),
@@ -6888,7 +6917,9 @@ fn intake_with_limit<'directory>(
                 fsl_replay_base::limits::default_value_limits(),
                 &filament_exact::Cancel::new(),
             );
-            let storage = fsl_replay_spine::route::route_exec(&bounds).storage().clone();
+            let storage = fsl_replay_spine::route::route_exec(&bounds)
+                .storage()
+                .clone();
             (bounds, storage)
         },
         |route| (route.bounds().clone(), route.storage().clone()),
@@ -8609,10 +8640,9 @@ mod tests {
             stopped.category(),
             filament_semantic_value::catalog::Category::Incomplete
         );
-        let stopped_wire = crate::outcome_format::outcome_document_value(
-            &stopped.outcome_document(),
-        )
-        .expect("the kernel stop outcome encodes");
+        let stopped_wire =
+            crate::outcome_format::outcome_document_value(&stopped.outcome_document())
+                .expect("the kernel stop outcome encodes");
         assert_eq!(stopped_wire["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(stopped_wire["diagnostics"][0]["cause"], "allocation-failed");
 
@@ -8625,10 +8655,9 @@ mod tests {
             cancelled.category(),
             filament_semantic_value::catalog::Category::Incomplete
         );
-        let cancelled_wire = crate::outcome_format::outcome_document_value(
-            &cancelled.outcome_document(),
-        )
-        .expect("the cancellation outcome encodes");
+        let cancelled_wire =
+            crate::outcome_format::outcome_document_value(&cancelled.outcome_document())
+                .expect("the cancellation outcome encodes");
         assert_eq!(cancelled_wire["diagnostics"][0]["code"], "cancelled");
         assert_eq!(cancelled_wire["diagnostics"][0]["cause"], "deadline");
 
@@ -8647,7 +8676,10 @@ mod tests {
         let failed_wire = crate::outcome_format::outcome_document_value(&failed.outcome_document())
             .expect("the fault outcome encodes");
         assert_eq!(failed_wire["diagnostics"][0]["code"], "runtime_invariant");
-        assert_eq!(failed_wire["diagnostics"][0]["details"]["stage"], "command-test");
+        assert_eq!(
+            failed_wire["diagnostics"][0]["details"]["stage"],
+            "command-test"
+        );
         assert_eq!(
             failed_wire["diagnostics"][0]["details"]["invariant"],
             "front-end-fault"

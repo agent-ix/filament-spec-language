@@ -592,10 +592,8 @@ fn elapsed_region_real_state_limit_never_emits_numeric_region_evidence() {
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxStates,
-                ..
-            }))
+            Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxStates.setting())
         ),
         "{record:#?}"
     );

@@ -25,7 +25,7 @@ use fsl_analyze::model_check::{
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{explore_model, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
-    ConstraintValue, Expansion, ExpansionStop, ExplorationLimits, OfferedReductions, Outcome,
+    ConstraintValue, Expansion, ExpansionFailure, ExplorationLimits, OfferedReductions, Outcome,
     Permutation, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
@@ -33,9 +33,9 @@ use fsl_foundation::ReductionKind;
 use fsl_replay::{
     settle_model_check, AppliedReduction, Certification, CounterexampleKind, IncompleteCause,
     InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ModelTraceObservation, ModelTraceValue, ProofBasis, ReachedLimit, ReductionCause, ResultLabel,
-    RunStats, SettlementBasis, SymmetryBrokenCause, SymmetryRefusal, TerminalValue,
-    UnavailabilityCause, UndefinedLocus,
+    ModelTraceObservation, ModelTraceValue, ProofBasis, ReductionCause, ResultLabel, RunStats,
+    SettlementBasis, SymmetryBrokenCause, SymmetryRefusal, TerminalValue, UnavailabilityCause,
+    UndefinedLocus,
 };
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::model_request::ModelRequest;
@@ -384,15 +384,11 @@ fn reductions_respect_max_states_during_initial_admission() {
             .expect("the reductions admit");
         assert!(
             matches!(
-                outcome,
+                &outcome,
                 ModelCheckOutcome::Stopped {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: Some(ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: 1
-                    }),
+                    stop,
                     ..
-                }
+                } if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(1)
             ),
             "{outcome:?}"
         );
@@ -479,12 +475,9 @@ fn emitting_constrained_and_por_witnesses_adds_no_transition_charge() {
         assert!(matches!(
             one_short,
             ModelCheckOutcome::Stopped {
-                limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::MaxTransitions,
-                    ..
-                }),
+                stop,
                 ..
-            }
+            } if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting())
         ));
     }
 }
@@ -1577,7 +1570,7 @@ impl TransitionSystem for Bare {
         &self,
         _state: &u8,
         _ctx: &mut fsl_eval::context::EvalContext<'_>,
-    ) -> Result<Expansion<String, u8, ()>, ExpansionStop> {
+    ) -> Result<Expansion<String, u8, ()>, ExpansionFailure> {
         Ok(Expansion {
             successors: Vec::new(),
             findings: Vec::new(),
@@ -1706,18 +1699,14 @@ fn boundary_states_count_toward_max_states() {
         )
         .expect("checked");
     assert!(matches!(
-        outcome,
+        &outcome,
         ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::ResourceExhausted,
-            limit: Some(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: 5
-            }),
+            stop,
             stats: RunStats {
                 product_states: 5,
                 ..
             },
-        }
+        } if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(5)
     ));
     assert_eq!(outcome.stats().product_states, 5);
 }

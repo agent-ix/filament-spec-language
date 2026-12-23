@@ -2,7 +2,7 @@
 //! Public refinement replay facts from the actual typed replay settlement.
 
 use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
-use fsl_replay_base::result::terminal_data::ReachedLimit;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::wire::CauseFamily;
 use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::result::DisagreementCause;
@@ -76,7 +76,7 @@ impl RefinementReplayOutput {
                 value,
                 setting,
                 ..
-            } => ReachedLimit::from_wire(limit, setting, *value)
+            } => ModelCheckLimit::from_wire(limit, setting)
                 .map(|_| ())
                 .ok_or(CauseCodecError::Shape("replay limit")),
         }
@@ -102,12 +102,16 @@ impl RefinementReplayOutput {
                 target,
                 cause: serde_json::from_str(&cause.to_json(None, super::writer_wire_limits())?)?,
             },
-            RefinementTraceSettlement::Stopped(reached) => Self::Stopped {
-                target,
-                limit: reached.limit.as_str().to_owned(),
-                value: reached.value,
-                setting: reached.limit.setting().to_owned(),
-            },
+            RefinementTraceSettlement::Stopped(record) => {
+                let (limit, value) = ModelCheckLimit::reached(record)
+                    .ok_or(CauseCodecError::Shape("replay limit"))?;
+                Self::Stopped {
+                    target,
+                    limit: limit.as_str().to_owned(),
+                    value,
+                    setting: limit.setting().to_owned(),
+                }
+            }
         };
         output.validate_shape()?;
         Ok(output)
@@ -459,10 +463,13 @@ mod tests {
     fn actual_replay_stop_retains_its_limit_and_refinement_target() {
         let settlement =
             fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement::Stopped(
-                fsl_replay_base::result::terminal_data::ReachedLimit {
-                    limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
-                    value: 17,
-                },
+                fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates.stop_record(
+                    17,
+                    Some(fsl_foundation::stop_record::StopNeeded {
+                        amount: filament_exact::Needed::Exact(18),
+                        unit: fsl_foundation::stop_record::StopUnit::Count,
+                    }),
+                ),
             );
         let output = RefinementReplayOutput::from_settlement("CasTwice", &settlement).unwrap();
         let row = output.replay_row().unwrap();

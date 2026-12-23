@@ -1666,7 +1666,7 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
 fn native_protocol_construction_retains_its_model_on_both_routes() {
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::simulation::protocol::{ProtocolRefusal, ResolvedMemory};
-    use fsl_eval::simulation::{ExpansionLimit, InitialStream, SubjectSystem};
+    use fsl_eval::simulation::{InitialStream, SubjectSystem};
     use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -1685,21 +1685,14 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
     )
     .expect("strict byte admission");
     let admission_bounds = fsl_replay_base::test_support::fixture_bounds();
-    let (_, admission_storage) = V2ReadLimits::fixture().execution_resources(admission_bounds.cancel());
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        admission_bounds,
-        &admission_storage,
-    )
-        .expect("native identity rows");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        admission_bounds,
-        &admission_storage,
-    )
-        .expect("native equality witness");
+    let (_, admission_storage) =
+        V2ReadLimits::fixture().execution_resources(admission_bounds.cancel());
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, admission_bounds, &admission_storage)
+            .expect("native identity rows");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, admission_bounds, &admission_storage)
+            .expect("native equality witness");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -1827,9 +1820,12 @@ fn native_protocol_construction_retains_its_model_on_both_routes() {
                         assert_eq!(retained.generated_initial_count(), generated,
                                 "classification borrows the retained first state rather than running its generator again");
                     }
-                    Err(ProtocolRefusal::InitialStop(stop)) => {
+                    Err(ProtocolRefusal::Stopped(stop)) => {
                         assert_eq!(cap, 0);
-                        assert_eq!(stop.limit, Some(ExpansionLimit::MaxCandidates));
+                        assert_eq!(
+                            stop.setting,
+                            Some(fsl_replay::ModelCheckLimit::MaxCandidates.setting())
+                        );
                         inspect(
                             &recovered.expect(
                                 "the original admitted model survives its construction stop",

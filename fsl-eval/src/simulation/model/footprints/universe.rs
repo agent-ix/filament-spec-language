@@ -9,9 +9,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Bounds, EffectiveId, Stop, StorageBudget, ValueType};
+use filament_exact::{Bounds, EffectiveId, StorageBudget, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::StatePopulation;
 
 use super::{FootprintBuildError, ModelSystem};
@@ -804,7 +803,7 @@ pub(in crate::simulation::model) trait ReferenceProvision<Input> {
 }
 
 impl ReferenceProvision<EffectiveId> for Legacy<'_> {
-    type Error = Stop;
+    type Error = filament_exact::StopRecord;
     type Query<'query> = (filament_exact::UniverseId, String);
     #[implements("FR-125-AC-9")]
     fn query<'query>(
@@ -844,8 +843,7 @@ impl ReferenceProvision<EffectiveId> for Legacy<'_> {
             .object_reference(type_key, key, self.bounds, self.storage)
         {
             Ok(reference) => Ok(Some(reference)),
-            Err(AdmissionFailure::Stopped(stop)) => Err(stop),
-            Err(_) => Ok(None),
+            Err(failure) => failure.stop_record().map_or(Ok(None), Err),
         }
     }
     #[implements("FR-125-AC-9")]

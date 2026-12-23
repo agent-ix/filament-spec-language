@@ -34,9 +34,7 @@ fn read(value: &Value) -> Result<fsl_replay_spine::spine::ClauseRunRecord, Strin
     }
 }
 
-fn restored_verdict(
-    record: &fsl_replay_spine::spine::TemporalRecord,
-) -> Option<TemporalVerdict> {
+fn restored_verdict(record: &fsl_replay_spine::spine::TemporalRecord) -> Option<TemporalVerdict> {
     let fixture = FixtureContext::new();
     record
         .verdict(fixture.bounds(), fixture.storage())
@@ -154,10 +152,10 @@ fn bounded_counter_package() -> Vec<u8> {
 #[test]
 fn a_candidate_bound_stop_names_its_bound_and_setting() {
     let stopped = document(&with_disposition(ClauseDisposition::Temporal(
-        TemporalVerdict::ExpansionLimitReached(fsl_replay_base::result::terminal_data::ReachedLimit {
-            limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates,
-            value: 1,
-        }),
+        TemporalVerdict::ExpansionLimitReached(
+            fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates
+                .stop_record(1, None),
+        ),
     )));
     assert_eq!(
         stopped["disposition"]["outcome"],
@@ -301,7 +299,9 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
     );
 
     let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.cancel.cancel(filament_exact::CancelCause::Requested);
+    starved
+        .cancel
+        .cancel(filament_exact::CancelCause::Requested);
     let starved = report(starved);
     assert_eq!(starved.basis, SettlementBasis::Unavailable);
     let incomplete = round_trips(&starved);
@@ -457,12 +457,9 @@ fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_l
     let fixture = FixtureContext::new();
     let package = bounded_counter_package();
     let mut holds_request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 0]);
-    holds_request.packages = fsl_model_intake::package_input(
-        [package.as_slice()],
-        fixture.bounds(),
-        fixture.storage(),
-    )
-        .expect("the replacement bounded model admits");
+    holds_request.packages =
+        fsl_model_intake::package_input([package.as_slice()], fixture.bounds(), fixture.storage())
+            .expect("the replacement bounded model admits");
     let holds = report(holds_request);
     assert_eq!(
         holds.disposition.exit_code(),
@@ -476,12 +473,9 @@ fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_l
     assert_eq!(holds["disposition"]["truth"], true);
 
     let mut request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 2]);
-    request.packages = fsl_model_intake::package_input(
-        [package.as_slice()],
-        fixture.bounds(),
-        fixture.storage(),
-    )
-        .expect("the replacement bounded model admits");
+    request.packages =
+        fsl_model_intake::package_input([package.as_slice()], fixture.bounds(), fixture.storage())
+            .expect("the replacement bounded model admits");
     let source = match &request.source {
         ClauseRunSource::Program { bytes, .. } => {
             std::str::from_utf8(bytes).expect("the test unit is UTF-8")
@@ -567,7 +561,9 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         "disposition.outcome",
     );
     let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.cancel.cancel(filament_exact::CancelCause::Requested);
+    starved
+        .cancel
+        .cancel(filament_exact::CancelCause::Requested);
     let incomplete = document(&report(starved));
     refuses(
         &edited(&incomplete, |value| {
@@ -597,7 +593,9 @@ fn temporal_only_outcomes_refuse_outside_their_rows() {
         ],
         true,
     );
-    exhausted.cancel.cancel(filament_exact::CancelCause::Requested);
+    exhausted
+        .cancel
+        .cancel(filament_exact::CancelCause::Requested);
     let exhausted = document(&run_clause(exhausted).expect("a well-formed request always reports"));
     assert_eq!(exhausted["disposition"]["stage"], "evaluate");
     assert_eq!(exhausted["disposition"]["outcome"]["kind"], "incomplete");
@@ -935,7 +933,10 @@ fn a_progress_contradiction_round_trips_its_typed_dimensions() {
         *ledger = Some(carried.clone());
         request
     };
-    let first = report(with_watermark(100, &fsl_eval::temporal::ProgressLedger::new()));
+    let first = report(with_watermark(
+        100,
+        &fsl_eval::temporal::ProgressLedger::new(),
+    ));
     let retained = first.ledger.expect("an accepted request keeps its ledger");
     let refused = report(with_watermark(60, &retained));
     let ClauseDisposition::ProgressContradiction(refusal) = &refused.disposition else {
@@ -1071,11 +1072,18 @@ fn insufficient_data_window_limit_and_family_undefined_rows_round_trip() {
         at: 2,
         cause: fsl_replay_spine::spine::TemporalUndefinedCause::Family(record.clone()),
     });
-    let Some(fsl_replay_base::model_check::counterexample::ObservedTemporalKind::UndefinedEvaluation { cause, .. }) = absent
+    let Some(
+        fsl_replay_base::model_check::counterexample::ObservedTemporalKind::UndefinedEvaluation {
+            cause,
+            ..
+        },
+    ) = absent
         .counterexample
         .as_mut()
         .and_then(|counterexample| match counterexample {
-            fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(observed) => Some(&mut observed.kind),
+            fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Observed(
+                observed,
+            ) => Some(&mut observed.kind),
             fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Model(_) => None,
         })
     else {

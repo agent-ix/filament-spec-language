@@ -297,7 +297,7 @@ impl<S: ClauseConstraints> Check<'_, '_, S> {
 
     fn capture_stop(&self, stop: AtomStop) -> Halt {
         match stop {
-            AtomStop::Stopped(stop) => Halt::Kernel(stop),
+            AtomStop::Stopped(stop) => super::record_halt(Box::new(stop)),
             AtomStop::FamilyIncomplete(cause) => family_incomplete(*cause),
             AtomStop::Encoding(error) => ClosureRefusal::Canonical(error).into(),
             AtomStop::Fault(internal) => ClosureRefusal::Fault(internal).into(),

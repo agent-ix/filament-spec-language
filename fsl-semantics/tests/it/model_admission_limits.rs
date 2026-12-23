@@ -22,8 +22,7 @@ use super::model_operations::{
 fn run(document: &[u8], limits: ModelNormalizationLimits) -> Result<(), Box<UnitIntakeRefusal>> {
     let (unit, packages) = config_unit(document);
     let built = parse_and_build(&unit);
-    crate::kernel::admit_unit(&built.selections().models, &packages, limits)
-        .map(|_| ())
+    crate::kernel::admit_unit(&built.selections().models, &packages, limits).map(|_| ())
 }
 
 fn with_sequence_maximum(bound: u32) -> ModelNormalizationLimits {
@@ -123,11 +122,18 @@ fn declaration_records_charge_only_top_level_declaration_records() {
         match refusal.cause {
             UnitIntakeCause::Limit(incomplete) => {
                 assert_eq!(
-                    incomplete.limit_kind,
-                    NormalizationLimitKind::DeclarationRecords
+                    incomplete.cause,
+                    fsl_foundation::stop_record::StopCause::InputLimit
                 );
-                assert_eq!(incomplete.limit, bound);
-                assert_eq!(incomplete.actual, u128::from(bound + 1));
+                assert_eq!(
+                    incomplete.setting,
+                    Some(fsl_foundation::Setting::ModelDeclarationRecords.name())
+                );
+                assert_eq!(incomplete.bound, Some(bound));
+                assert_eq!(
+                    incomplete.needed.map(|needed| needed.amount),
+                    Some(filament_exact::Needed::Exact(bound + 1))
+                );
             }
             other => panic!("expected a denied declaration_records charge, got {other:?}"),
         }
@@ -440,17 +446,15 @@ fn a_thousand_declarations_admit_at_the_default_and_refuse_typed_one_short() {
     match refusal.cause {
         UnitIntakeCause::Limit(incomplete) => {
             assert_eq!(
-                incomplete.limit_kind,
-                NormalizationLimitKind::DeclarationRecords
+                incomplete.cause,
+                fsl_foundation::stop_record::StopCause::InputLimit
             );
-            assert_eq!((incomplete.limit, incomplete.actual), (1_005, 1_006));
-            let denial = incomplete.denial();
+            assert_eq!(incomplete.bound, Some(1_005));
             assert_eq!(
-                denial.setting(),
-                fsl_foundation::Setting::ModelDeclarationRecords
+                incomplete.needed.map(|needed| needed.amount),
+                Some(filament_exact::Needed::Exact(1_006))
             );
             // A size counter reports the size reached, not consumed + size.
-            assert_eq!(denial.actual(), 1_006);
         }
         other => panic!("expected a denied declaration_records charge, got {other:?}"),
     }

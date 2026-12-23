@@ -14,7 +14,8 @@ use crate::certificate::simulation::{
 };
 use crate::execute::refusal::ReplayRefusal;
 use crate::limits::model_check_limits::ModelCheckLimits;
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 use crate::refinement::{ProtocolSystemsRefusal, RefinementSystems, SubjectRefusal};
 use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
@@ -79,7 +80,7 @@ impl ReplayCompletion for () {
 pub(crate) fn with_systems_accounted<'c, R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
     ctx: &mut EvalContext<'c>,
-    stopped: impl FnOnce(ReachedLimit) -> R,
+    stopped: impl FnOnce(StopRecord) -> R,
     read: impl FnOnce(
         &dyn RefinementRead,
         &RefinementSystems<'_>,
@@ -130,7 +131,7 @@ fn with_world_accounted<'c, R: ReplayCompletion>(
     concrete: &fsl_eval::simulation::model::ModelSimulationRequest<'_>,
     abstract_world: &dyn RefinementWorld,
     ctx: &mut EvalContext<'c>,
-    stopped: impl FnOnce(ReachedLimit) -> R,
+    stopped: impl FnOnce(StopRecord) -> R,
     read: impl FnOnce(
         &dyn RefinementRead,
         &RefinementSystems<'_>,
@@ -149,38 +150,20 @@ fn with_world_accounted<'c, R: ReplayCompletion>(
     match opened {
         Ok(result) => result,
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::InitialStateLimit(limit))) => Ok((
-            stopped(ReachedLimit {
-                limit: ModelCheckLimit::MaxStates,
-                value: crate::certificate::timed_explore::widen(limit),
-            }),
+            stopped(
+                ModelCheckLimit::MaxStates
+                    .stop_record(crate::certificate::timed_explore::widen(limit), None),
+            ),
             None,
         )),
-        Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)))
-            if stop.kernel.is_some() =>
-        {
-            match stop.kernel {
-                Some(kernel) => Err(crate::model_check::replay::stop_refusal(ctx, *kernel)),
-                None => Err(crate::model_check::replay::fault(
-                    "a-kernel-stop-keeps-its-stop",
-                )),
-            }
-        }
-        Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)))
-            if !stop.is_internal_failure() && stop.limit.is_some() =>
-        {
-            let reached = match &stop.limit {
-                Some(ExpansionLimit::MaxCandidates) => ReachedLimit {
-                    limit: ModelCheckLimit::MaxCandidates,
-                    value: concrete.limits.expansion.max_candidates,
-                },
-                Some(_) | None => {
-                    return Err(ReplayRefusal::RefinementSubject(Box::new(
-                        ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(stop)),
-                    )))
-                }
-            };
-            Ok((stopped(reached), None))
-        }
+        Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(
+            fsl_eval::simulation::ExpansionFailure::Stopped(record),
+        ))) if record.setting == Some("expansion.max_candidates") => Ok((stopped(record), None)),
+        Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Stopped(
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes },
+        ))) => Err(ReplayRefusal::NativeExpansion(
+            fsl_eval::simulation::ExpansionFailure::allocation(requested_bytes),
+        )),
         Err(ProtocolSystemsRefusal::Subject(SubjectRefusal::Admission(failure))) => {
             Err(ReplayRefusal::Admission(*failure))
         }
@@ -283,7 +266,7 @@ fn read_opened<'c, R: ReplayCompletion>(
 pub(crate) fn with_systems<'c, R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
     ctx: &mut EvalContext<'c>,
-    stopped: impl FnOnce(ReachedLimit) -> R,
+    stopped: impl FnOnce(StopRecord) -> R,
     read: impl FnOnce(
         &dyn RefinementRead,
         &RefinementSystems<'_>,

@@ -2,7 +2,7 @@
 //! EN-6 outcomes and refusal data consumed by replay-side settlement.
 
 use fsl_eval::simulation::model::ModelKeyError;
-use fsl_eval::simulation::{ExpansionStop, RequiresBound};
+use fsl_eval::simulation::{ExpansionFailure, RequiresBound};
 use fsl_foundation::Code;
 use fsl_semantics::family::ClassifyFailure;
 
@@ -14,8 +14,8 @@ use crate::model_check::counterexample::TemporalCounterexample;
 use crate::model_check::outcome::AppliedReduction;
 use crate::proof_result::refinement_values::Undetermined;
 use crate::proof_result::SymmetryRefusal;
-use crate::result::terminal_data::ReachedLimit;
 use fsl_eval::automaton::AutomatonError;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_route::deadlock::ItemObligation;
 
 /// FR-239's outcome.
@@ -56,7 +56,7 @@ pub enum ZoneCheckOutcome<S> {
         /// Why.
         cause: ZoneUndecided,
         /// The original evaluation counter and configured bound, if denied.
-        limit_reached: Option<ReachedLimit>,
+        limit_reached: Option<StopRecord>,
         /// `Refuted` when a liveness-product item has no admitted behavior.
         non_zeno: Option<NonZeno>,
         /// The run's counts.
@@ -76,7 +76,7 @@ pub enum ZoneCheckOutcome<S> {
 pub enum ZoneCheckRefusal {
     /// The original native constructor stopped before a value existed.
     #[error("native construction stopped: {0:?}")]
-    NativeConstruction(ExpansionStop),
+    NativeConstruction(ExpansionFailure),
     /// A checked source key could not be constructed.
     #[error("zone certificate source key refused ({code:?}): {original:?}")]
     SourceKey {
@@ -123,8 +123,8 @@ pub enum ZoneCheckRefusal {
     Fault(&'static str),
 }
 
-impl From<ExpansionStop> for ZoneCheckRefusal {
-    fn from(stop: ExpansionStop) -> Self {
+impl From<ExpansionFailure> for ZoneCheckRefusal {
+    fn from(stop: ExpansionFailure) -> Self {
         Self::NativeConstruction(stop)
     }
 }
@@ -142,7 +142,7 @@ impl From<fsl_eval::automaton::WindowRefusal> for ZoneCheckRefusal {
             ) => Self::Automaton(error),
             fsl_eval::automaton::WindowRefusal::Stopped(
                 fsl_eval::automaton::TimedClaimError::Stopped(stop),
-            ) => Self::NativeConstruction(ExpansionStop::from(stop)),
+            ) => Self::NativeConstruction(ExpansionFailure::from(stop)),
         }
     }
 }

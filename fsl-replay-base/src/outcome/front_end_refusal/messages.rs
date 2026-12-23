@@ -89,8 +89,8 @@ pub(crate) fn intake_message(cause: &UnitIntakeCause) -> String {
         UnitIntakeCause::Invariant => "the record reader refused with no refusal".to_owned(),
         UnitIntakeCause::Limit(incomplete) => format!(
             "model normalization reached its `{}` limit ({})",
-            incomplete.limit_kind.as_str(),
-            incomplete.limit
+            incomplete.cause.as_str(),
+            incomplete.bound.unwrap_or_default()
         ),
         // A stop of the caller's bounds is the stop it is, not a finding.
         UnitIntakeCause::Stopped(_) => "unit intake stopped".to_owned(),
@@ -1840,10 +1840,14 @@ fn value_type_source(value_type: &filament_exact::ValueType) -> String {
         unspelled(fsl_foundation::diagnostic::spell_int(interval, &spelling))
     };
     let spell_decimal = |decimal: &filament_exact::DecimalType| {
-        unspelled(fsl_foundation::diagnostic::spell_decimal(decimal, &spelling))
+        unspelled(fsl_foundation::diagnostic::spell_decimal(
+            decimal, &spelling,
+        ))
     };
     let spell_rational = |domain: &filament_exact::RationalDomain| {
-        unspelled(fsl_foundation::diagnostic::spell_rational(domain, &spelling))
+        unspelled(fsl_foundation::diagnostic::spell_rational(
+            domain, &spelling,
+        ))
     };
     let unit_spelling = |unit: &filament_exact::UnitId| {
         unspelled(fsl_foundation::diagnostic::unit_spelling(unit, &spelling))
@@ -1993,9 +1997,7 @@ fn spelled_rational(value: &filament_exact::Rational) -> String {
 }
 
 /// What a dimension-equivalence refusal retains, as its diagnostic names it.
-fn spelled_retained(
-    retained: &fsl_semantics::check::EquivalenceRetained,
-) -> String {
+fn spelled_retained(retained: &fsl_semantics::check::EquivalenceRetained) -> String {
     use fsl_semantics::check::EquivalenceRetained;
     match retained {
         EquivalenceRetained::Declaration {

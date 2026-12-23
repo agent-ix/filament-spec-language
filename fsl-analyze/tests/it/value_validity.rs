@@ -632,23 +632,20 @@ fn assert_matches_vector(
                     // The locus is the innermost undefined subexpression, an
                     // `expression` occurrence of its own, never the claim.
                     assert_eq!(at.locus.origin().role().as_str(), "expression", "{id}");
-                    assert_ne!(
-                        at.locus.node(),
-                        claim_node,
-                        "{id}: not the claim"
-                    );
+                    assert_ne!(at.locus.node(), claim_node, "{id}: not the claim");
                     undefined_reason = Some(at.reason);
                 }
                 None => assert!(undefined.is_none(), "{id}: a false goal names no locus"),
             }
         }
-        TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, value, .. }) => {
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => {
             let cause = &expected["cause"];
+            let (limit, value) = ModelCheckLimit::reached(stop).expect("a named limit stop");
             assert_eq!(cause["type"], "limit-reached", "{id}");
             assert_eq!(cause["limit"], limit.as_str(), "{id}");
             assert_eq!(cause["setting"], limit.setting(), "{id}");
-            assert_eq!(cause["value"], *value, "{id}");
-            assert_eq!(*limit, ModelCheckLimit::ValueCheckMaxCases, "{id}");
+            assert_eq!(cause["value"], value, "{id}");
+            assert_eq!(limit, ModelCheckLimit::ValueCheckMaxCases, "{id}");
         }
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_)) => {
             assert_eq!(expected["result"], "inconclusive", "{id}");
@@ -936,11 +933,9 @@ fn a_large_union_domain_stops_at_the_item_case_budget() {
     let (record, mut _record_output_owner) = run(&package, &key, "subject", Some(2));
     assert!(matches!(
         terminal(&record),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ValueCheckMaxCases,
-            value: 2,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ValueCheckMaxCases.setting())
+                && stop.bound == Some(2)
     ));
 }
 
@@ -1004,11 +999,9 @@ fn recursive_function_body_evaluations_consume_the_item_case_budget() {
     .remove(0);
     assert!(matches!(
         terminal(&record),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ValueCheckMaxCases,
-            value: 5,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::ValueCheckMaxCases.setting())
+                && stop.bound == Some(5)
     ));
 }
 
@@ -1369,9 +1362,12 @@ fn the_item_limit_replaces_the_descriptor_default_and_the_descriptor_default_app
         &serde_json::json!({"role": "claim", "ordinal": 0}),
     );
     let limit = |record: &AnalyzeRecord| match terminal(record) {
-        TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, value, .. }) => {
-            assert_eq!(*limit, ModelCheckLimit::ValueCheckMaxCases);
-            Some(*value)
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => {
+            assert_eq!(
+                stop.setting,
+                Some(ModelCheckLimit::ValueCheckMaxCases.setting())
+            );
+            stop.bound
         }
         TerminalValue::Proved { .. } => None,
         other => panic!("{other:?}"),
@@ -1441,7 +1437,7 @@ fn a_huge_domain_and_a_huge_budget_are_enumerated_lazily() {
     let (stopped, mut _stopped_output_owner) = run(&package, &wide, "wide", Some(1_000));
     assert!(matches!(
         terminal(&stopped),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached { value: 1_000, .. })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.bound == Some(1_000)
     ));
     let breaks = key_of(
         &package,
@@ -1540,7 +1536,8 @@ fn a_cancelled_run_is_incomplete_cancelled_and_evaluates_nothing() {
     .expect("the explicit analysis request admits its output");
     assert!(matches!(
         terminal(&records[0]),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
 }
 
@@ -2138,7 +2135,11 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
         .occurrences()
         .resolve(undefined.locus.node(), undefined.locus.origin())
         .expect("the division occurrence resolves in the checked body");
-    assert_eq!(location.path(), [0], "the division is the left claim operand");
+    assert_eq!(
+        location.path(),
+        [0],
+        "the division is the left claim operand"
+    );
     assert_eq!(undefined.reason, NATIVE_ZERO_DIVISOR_CAUSE);
     let reproduced = target
         .replay(&at, &found, &mut TestRoot::new().exec())
@@ -2546,7 +2547,10 @@ impl ExternalProvider for Serializing {
                 .lock()
                 .expect("the record")
                 .push(serde_json::to_value(request).expect("the request serializes"));
-            answers(request, (0..request.items().len()).map(|_| ProviderVerdict::Proved))
+            answers(
+                request,
+                (0..request.items().len()).map(|_| ProviderVerdict::Proved),
+            )
         })
     }
 }
@@ -2893,10 +2897,8 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     assert!(
         matches!(
             terminal(&record),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ValueCheckMaxCases,
-                ..
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ValueCheckMaxCases.setting())
         ),
         "{:?}",
         record.settlement
@@ -2947,7 +2949,8 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     .remove(0);
     assert!(matches!(
         terminal(&record),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 
@@ -2966,7 +2969,8 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     assert!(
         matches!(
             terminal(&record),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ),
         "{:?}",
         record.settlement

@@ -7199,6 +7199,9 @@ fn tied_pending_member(
                     fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
                         ExactProbabilityGraphError::NativeConstruction(stop.into())
                     }
+                    fsl_eval::simulation::model::ModelKeyError::KernelFailure(failure) => {
+                        ExactProbabilityGraphError::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0))
+                    }
                     _ => ExactProbabilityGraphError::InvalidDigitalKey,
                 })?;
         keyed.push((order, schedule));
@@ -9514,11 +9517,14 @@ fn append_checker_edge(
 /// a verdict or an unsupported row.
 pub(super) fn expansion_stop(
     meter: &ProbabilityCheck<'_>,
-    mut stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
 ) -> ProbabilityDocumentError {
-    match stop.kernel.take() {
-        Some(kernel) => meter.stop_error(*kernel),
-        None => {
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(Box::new(record))
+        }
+        stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
             ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
         }
     }
@@ -9587,12 +9593,14 @@ pub(super) fn key_error(
     use fsl_eval::simulation::model::ModelKeyError;
     use fsl_semantics::model::object_environment::ReferenceOriginProjectionError as Origin;
     match error {
-        ModelKeyError::Stopped(stop) | ModelKeyError::Origins(Origin::Stopped(stop)) => {
-            meter.stop_error(stop)
-        }
+        ModelKeyError::Stopped(stop) => meter.stop_record_error(stop),
+        ModelKeyError::Origins(Origin::Stopped(stop)) => meter.stop_error(stop),
         ModelKeyError::Encoding(refusal) => ProbabilityDocumentError::KeyEncoding(refusal),
         ModelKeyError::SizeOverflow | ModelKeyError::Origins(Origin::SizeOverflow) => {
             ProbabilityDocumentError::KeySizeOverflow
+        }
+        ModelKeyError::KernelFailure(failure) => {
+            ProbabilityDocumentError::Kernel(Box::new(failure.0))
         }
         _ => ProbabilityDocumentError::Unsupported,
     }
@@ -9673,7 +9681,12 @@ pub(super) fn state_key_error(
     error: fsl_eval::simulation::StateKeyError,
 ) -> ProbabilityDocumentError {
     match error {
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => meter.stop_error(stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => meter.stop_record_error(stop),
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+            ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(
+                crate::state_key_failure(failure),
+            )))
+        }
         fsl_eval::simulation::StateKeyError::Encoding(refusal) => {
             ProbabilityDocumentError::KeyEncoding(refusal)
         }

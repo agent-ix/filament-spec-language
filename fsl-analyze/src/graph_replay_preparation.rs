@@ -17,6 +17,15 @@ use fsl_replay_base::source_provision::SourceProvision;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::implements;
 
+fn portable_stop_refusal(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> Box<ReplayRefusal> {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => Box::new(ReplayRefusal::Stopped(record)),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+            Box::new(ReplayRefusal::ValueMaterialization(stop))
+        }
+    }
+}
+
 /// Original source provision or strict package handoff, without prepared replay
 /// observations or caller behavior. Acquisition remains at its native demand point.
 #[derive(Clone, Copy)]
@@ -75,13 +84,15 @@ pub(crate) fn prepare_graph_replay_data<'a>(
         .ok_or_else(|| fault("graph-claim-occurrence"))?;
     let node = occurrence.node().clone();
     let obligation = ObligationIdentity::new(node.clone(), None, 0);
-    let stopped = |stop| Box::new(ReplayRefusal::ValueMaterialization(stop));
+    let stopped_record = |stop: fsl_foundation::stop_record::StopRecord| {
+        Box::new(ReplayRefusal::Stopped(Box::new(stop)))
+    };
     let proof_bounds = request
         .proof_bounds
         .iter()
         .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(stopped)?;
+        .map_err(|stop| portable_stop_refusal(exec, stop))?;
     let subject_obligation = ItemObligation {
         subject: SubjectIdentity::of(
             &ModelSubject {
@@ -91,27 +102,12 @@ pub(crate) fn prepare_graph_replay_data<'a>(
             exec.bounds(),
             exec.builder(),
         )
-        .map_err(stopped)?,
+        .map_err(|stop| portable_stop_refusal(exec, stop))?,
         kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
         reductions,
     };
-    let system = ModelSystem::new(request.simulation(), exec)
-        .map_err(|error| Box::new(ReplayRefusal::Admission(error)))?
-        .with_identity_limits(method.limits.identity);
-    let over = match (claim.over(), evidence.over().first()) {
-        (Some(parameter), Some(instance)) => Some(
-            system
-                .written_reference(
-                    parameter.object().clone(),
-                    instance,
-                    exec.bounds(),
-                    exec.builder(),
-                )
-                .map_err(stopped)?
-                .map_err(|_| fault("graph-over-reference"))?,
-        ),
-        _ => None,
-    };
+    let bounds = (*exec.bounds()).clone();
+    let storage = (*exec.builder()).clone();
     let locus = match source {
         GraphReplaySource::Checked { package, .. } => {
             fsl_replay_base::outcome::counterexample::graph_undefined_occurrence(
@@ -125,11 +121,23 @@ pub(crate) fn prepare_graph_replay_data<'a>(
                 input,
                 evidence,
                 claim.occurrence(),
-                exec.bounds(),
-                exec.builder(),
+                &bounds,
+                &storage,
             )
-            .map_err(stopped)?
+            .map_err(|stop| portable_stop_refusal(exec, stop))?
         }
+    };
+    let system = ModelSystem::new(request.simulation(), exec)
+        .map_err(|error| Box::new(ReplayRefusal::Admission(error)))?
+        .with_identity_limits(method.limits.identity);
+    let over = match (claim.over(), evidence.over().first()) {
+        (Some(parameter), Some(instance)) => Some(
+            system
+                .written_reference(parameter.object().clone(), instance, &bounds, &storage)
+                .map_err(stopped_record)?
+                .map_err(|_| fault("graph-over-reference"))?,
+        ),
+        _ => None,
     };
     let form = match claim.form().view() {
         filament_checked::model::state_graph::StateGraphFormView::Possible { .. } => {
@@ -158,7 +166,7 @@ pub(crate) fn prepare_graph_replay_data<'a>(
         occurrence,
         node,
         Vec::<ProfileSelection>::new(),
-        *exec.bounds().limits(),
+        *bounds.limits(),
         Vec::new(),
         fsl_foundation::BackendId::new(fsl_route::tie::EN1),
         document,

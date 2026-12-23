@@ -25,7 +25,7 @@ use super::timed::TimedStop;
 use super::walk::{stop, stopped, walk_of};
 use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::temporal::UndefinedCause;
 use crate::value::evaluate_state_predicate_with_reference_bindings;
 
@@ -67,7 +67,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         predicates: &[(&P, Option<&ObjectReference>)],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
+    ) -> Result<Vec<PredicateReading>, ExpansionFailure> {
         let bound: Vec<_> = predicates
             .iter()
             .map(|(predicate, over)| (*predicate, *over, Vec::new()))
@@ -86,7 +86,7 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
+    ) -> Result<Vec<PredicateReading>, ExpansionFailure> {
         self.state_predicates_with_impl(
             state,
             predicates,
@@ -121,7 +121,7 @@ impl ModelSystem<'_> {
             Option<&ObjectReference>,
         )],
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
+    ) -> Result<Vec<PredicateReading>, ExpansionFailure> {
         let mut walk = walk_of(self, state, None, ctx)?;
         walk.observation
             .to_mut()
@@ -237,7 +237,7 @@ impl ModelSystem<'_> {
 
     #[implements("FR-940-AC-39", "FR-204-AC-45")]
     #[implements("FR-226-AC-13")]
-    fn state_predicates_with_impl<P: StatePredicate, E: From<ExpansionStop>>(
+    fn state_predicates_with_impl<P: StatePredicate, E: From<ExpansionFailure>>(
         &self,
         state: &ModelSimState,
         predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
@@ -338,7 +338,10 @@ impl ModelSystem<'_> {
                     )
                     .map_err(|failure| match failure {
                         fsl_semantics::model::observation::AdmissionFailure::Stopped(original) => {
-                            stopped(original)
+                            ExpansionFailure::from_stop(original)
+                        }
+                        fsl_semantics::model::observation::AdmissionFailure::Recorded(record) => {
+                            stopped(record)
                         }
                         _ => stop(BROKEN),
                     })?
@@ -355,13 +358,13 @@ impl ModelSystem<'_> {
 /// # Errors
 ///
 /// The kernel stop, with its observed cause, when the evaluation was stopped.
-fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, ExpansionStop> {
+fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, ExpansionFailure> {
     predicate_verdict(evaluation, |outcome| {
         if let Some(stop) = outcome.allocation_stop() {
             return Err(stop);
         }
         match outcome {
-            ClauseOutcome::KernelStopped(kernel) => Err(stopped(kernel)),
+            ClauseOutcome::KernelStopped(record) => Err(ExpansionFailure::Stopped(record)),
             original => Ok(PredicateReading::Refused(std::sync::Arc::new(original))),
         }
     })
@@ -371,7 +374,9 @@ fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading,
 fn timed_reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, TimedStop> {
     predicate_verdict(evaluation, |original| {
         Err(match original {
-            ClauseOutcome::KernelStopped(kernel) => TimedStop::PredicateStopped(kernel),
+            ClauseOutcome::KernelStopped(record) => {
+                TimedStop::Expansion(ExpansionFailure::Stopped(record))
+            }
             ClauseOutcome::Allocation {
                 requested,
                 location,
@@ -407,10 +412,10 @@ fn clone_further(
     further: &[filament_exact::Value],
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
-) -> Result<Vec<filament_exact::Value>, ExpansionStop> {
+) -> Result<Vec<filament_exact::Value>, ExpansionFailure> {
     let mut result = Vec::new();
     result.try_reserve_exact(further.len()).map_err(|_| {
-        ExpansionStop::from_stop(filament_exact::Stop::Physical(
+        ExpansionFailure::from_stop(filament_exact::Stop::Physical(
             filament_exact::PhysicalStop::Allocation {
                 requested_bytes: further
                     .len()
@@ -422,7 +427,7 @@ fn clone_further(
         result.push(
             value
                 .checked_copy(bounds, storage)
-                .map_err(ExpansionStop::from_stop)?,
+                .map_err(ExpansionFailure::from_stop)?,
         );
     }
     Ok(result)

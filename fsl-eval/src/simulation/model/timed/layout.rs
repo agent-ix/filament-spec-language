@@ -38,7 +38,7 @@ impl ClockPlace {
             Ok(())
         })
         .map_err(|stop| {
-            if stop.allocation_requested.is_some() {
+            if stop.allocation_requested().is_some() {
                 return crate::simulation::NotSimulated::native_construction(stop).into();
             }
             if let Err(filament_exact::Stop::Cancelled { cause }) = ctx.bounds().poll() {
@@ -145,8 +145,8 @@ impl TimedSystem<'_, '_> {
         holder: &ClockPlace,
         state: &ModelState,
         funded: &dyn KeyPolicy,
-        mut receive: impl FnMut(&[usize]) -> Result<bool, ExpansionStop>,
-    ) -> Result<(), ExpansionStop> {
+        mut receive: impl FnMut(&[usize]) -> Result<bool, ExpansionFailure>,
+    ) -> Result<(), ExpansionFailure> {
         let policy = Some(funded);
         visit(policy)?;
         let Some(stored) = holder
@@ -250,7 +250,7 @@ impl TimedSystem<'_, '_> {
         &self,
         state: &ModelSimState,
         funded: &dyn KeyPolicy,
-    ) -> Result<Layout, ExpansionStop> {
+    ) -> Result<Layout, ExpansionFailure> {
         let policy = Some(funded);
         let mut layout = Layout::default();
         if !self.has_nested_banks() {

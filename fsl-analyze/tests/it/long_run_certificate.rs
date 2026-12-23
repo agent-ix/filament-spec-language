@@ -16,7 +16,9 @@ use fsl_replay::{
     LongRunProbabilityDocument, ModelCheckLimit, ModelCheckLimits, ProbabilityDocumentError,
     ProbabilityDocumentLimits, TerminalValue,
 };
-use fsl_replay_base::test_support::prelude::{fixture_add, fixture_rational, FixtureCheckedCopy, FixtureContext};
+use fsl_replay_base::test_support::prelude::{
+    fixture_add, fixture_rational, FixtureCheckedCopy, FixtureContext,
+};
 use ix_trace_rs::trace;
 
 fn ratio(n: i64, d: i64) -> Rational {
@@ -209,7 +211,9 @@ fn assert_long_run_dense_limit(name: &str) {
         .terminal()
         .unwrap_or_else(|| panic!("{name} must settle incomplete: {:?}", records[0].settlement));
     assert!(
-        matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached { limit: ModelCheckLimit::CertificateMaxWorkingBytes, value, required: None }) if *value == bound),
+        matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::CertificateMaxWorkingBytes.setting())
+                && stop.bound == Some(bound)),
         "{name}"
     );
 }
@@ -304,7 +308,8 @@ fn availability_proofs_preserve_original_transitions_and_gain_bias() {
         );
         assert!(accepted(&world, name, &doc));
         for mutation in 0..4 {
-            let mut bad = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+            let mut bad =
+                read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
             match mutation {
                 0 => bad.components[0].bias[1].value = ratio(2001, 1801),
                 1 => bad.components[0].gain = ratio(0, 1),
@@ -498,18 +503,21 @@ fn independent_components_fix_terminal_values_transients_and_periodic_classes() 
                 assert!(doc.values.iter().any(|r| r.value == v));
             }
         }
-        let mut missing = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+        let mut missing =
+            read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
         missing.components.pop();
         assert!(!accepted(&world, "Fraction", &missing));
         if !periodic {
-            let mut merged = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+            let mut merged =
+                read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
             let extra = merged.components.pop().unwrap();
             merged.components[0].bias.extend(extra.bias);
             merged.components[0]
                 .bias
                 .sort_by(|a, b| a.state.cmp(&b.state));
             assert!(!accepted(&world, "Fraction", &merged));
-            let mut bad = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+            let mut bad =
+                read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
             bad.values
                 .iter_mut()
                 .find(|r| r.value == ratio(1, 3))
@@ -586,14 +594,7 @@ fn phase_observed_cancellation_uses_the_actual_checker_control() {
     ] {
         let mut probe = PhaseProbe::watching();
         let control = subject
-            .check_long_run_observing(
-                claims,
-                &item,
-                &bytes,
-                limits(),
-                &Cancel::new(),
-                &mut probe,
-            )
+            .check_long_run_observing(claims, &item, &bytes, limits(), &Cancel::new(), &mut probe)
             .unwrap();
         assert!(probe.has_reached(phase), "phase {phase:?}");
         assert!(matches!(
@@ -625,7 +626,8 @@ fn valid_long_run_equations_still_require_the_checked_initial_threshold() {
     let world = availability();
     let bytes = produce(&world, "Lower");
     for name in ["TooHigh", "TooLow"] {
-        let mut document = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+        let mut document =
+            read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
         document.identity = claim_identity(world.claim(name)).unwrap();
         let bytes =
             write_long_run_probability_certificate(&document, limits(), &Cancel::new()).unwrap();
@@ -1554,7 +1556,10 @@ fn pair_settles_ge_three_quarters_refuted_and_le_three_quarters_proved() {
     let proof = read_long_run_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
     assert_eq!(proof.components.len(), 2);
     for expected in [ratio(1, 2), ratio(3, 4)] {
-        assert!(proof.components.iter().any(|component| component.value == expected));
+        assert!(proof
+            .components
+            .iter()
+            .any(|component| component.value == expected));
     }
     assert!(matches!(
         check(&world, "Le", &bytes, &Cancel::new(), limits()).unwrap(),

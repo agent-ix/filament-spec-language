@@ -24,7 +24,9 @@ fn plugin_refusal_value_preserves_shared_source_and_backend_without_new_admissio
         predicate: "original-predicate".repeat(32),
     });
     let storage = owner();
-    let (original, sibling) = original.try_split_for_retention(fixture_bounds(), &storage).unwrap();
+    let (original, sibling) = original
+        .try_split_for_retention(fixture_bounds(), &storage)
+        .unwrap();
     let identity = original.native_value() as *const TerminalValue;
     let TerminalValue::Unsupported(UnavailabilityCause::RecoveryView { predicate }) =
         original.native_value()
@@ -148,7 +150,9 @@ fn plugin_refusal_value_keeps_existing_incomplete_shared_and_inline_failures() {
         lower: Box::new(crate::test_support::fixture_exact(0)),
         upper: Box::new(crate::test_support::fixture_exact(1)),
     });
-    let (original, sibling) = original.try_split_for_retention(fixture_bounds(), &storage).unwrap();
+    let (original, sibling) = original
+        .try_split_for_retention(fixture_bounds(), &storage)
+        .unwrap();
     assert!(matches!(original, TerminalValue::IncompleteShared(_)));
     let cause = original.incomplete_cause().unwrap() as *const IncompleteCause;
     let record = TerminalRecord::from_plugin_refusal_value(
@@ -170,7 +174,13 @@ fn plugin_refusal_value_keeps_existing_incomplete_shared_and_inline_failures() {
     for value in [
         TerminalValue::Failed,
         TerminalValue::ToolFailed(ToolFailure::Crash),
-        TerminalValue::Incomplete(IncompleteCause::TimedOut),
+        TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::search_limit(
+                "test.stop",
+                1,
+                2,
+            )),
+        }),
     ] {
         let category = value.category();
         let record = TerminalRecord::from_plugin_refusal_value(

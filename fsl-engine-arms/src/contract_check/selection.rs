@@ -2,6 +2,7 @@ use filament_contract_model::CheckedOccurrenceRole;
 use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::PackageModelInput;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_package::AnalysisView;
 use fsl_replay_base::contract_check::vocabulary::{
     ContractClaim, ContractSelection, ContractSubject,
@@ -16,7 +17,22 @@ type Target = ContractSubject;
 /// the caller's bounds that is carried, never read as a refusal.
 enum Failure {
     Refused(ContractSelection),
-    Stopped(Stop),
+    Stopped(StopRecord),
+}
+
+fn stop_failure(stop: Stop) -> Failure {
+    match fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        "contract_selection.storage_bytes",
+    ) {
+        Ok(record) => Failure::Stopped(record),
+        Err(filament_exact::NotAStop(_)) => Failure::Refused(ContractSelection::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "contract-selection",
+                "kernel-stop-is-portable",
+            ),
+        )),
+    }
 }
 
 impl From<ContractSelection> for Failure {
@@ -35,14 +51,15 @@ fn node_key(
     owner
         .package()
         .node_key(node, bounds, storage)
-        .map_err(Failure::Stopped)
+        .map_err(stop_failure)
 }
 
 /// An admission failure of the owner's input: a stop is carried, a fault
 /// stays a fault, and any other failure leaves the claim's operation unread.
 fn admission(failure: AdmissionFailure) -> Failure {
     match failure {
-        AdmissionFailure::Stopped(stop) => Failure::Stopped(stop),
+        AdmissionFailure::Stopped(stop) => stop_failure(stop),
+        AdmissionFailure::Recorded(record) => Failure::Stopped(record),
         AdmissionFailure::Fault(fault) => ContractSelection::Fault(fault).into(),
         AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => {
             ContractSelection::MissingNode.into()
@@ -63,11 +80,11 @@ pub fn select_package_contract(
     claim: &OccurrenceKey,
     bounds: &Bounds,
     storage: &StorageBudget,
-) -> Result<Result<ContractClaim, ContractSelection>, Stop> {
+) -> Result<Result<ContractClaim, ContractSelection>, fsl_eval::simulation::ExpansionFailure> {
     match select_in(owner, claim, bounds, storage) {
         Ok(claim) => Ok(Ok(claim)),
         Err(Failure::Refused(refusal)) => Ok(Err(refusal)),
-        Err(Failure::Stopped(stop)) => Err(stop),
+        Err(Failure::Stopped(stop)) => Err(fsl_eval::simulation::ExpansionFailure::Stopped(stop)),
     }
 }
 
@@ -83,7 +100,7 @@ fn select_in(
     let input = owner.input();
     let mut selected_clause = None;
     for candidate in &input.state_clauses {
-        bounds.poll().map_err(Failure::Stopped)?;
+        bounds.poll().map_err(stop_failure)?;
         if &candidate.identity == claim.node() && &candidate.claim == claim.origin() {
             selected_clause = Some(candidate);
             break;
@@ -115,7 +132,7 @@ fn select_in(
     }
     let mut row = None;
     for candidate in package.package().requirement_items() {
-        bounds.poll().map_err(Failure::Stopped)?;
+        bounds.poll().map_err(stop_failure)?;
         if candidate.kind == CapabilityKind::OperationContract
             && candidate.occurrence.role == CheckedOccurrenceRole::Claim
             && candidate.occurrence.ordinal == claim.origin().ordinal()
@@ -175,7 +192,7 @@ fn package_bindings(
         |fsl_package::AbstractionBindingRefusal::MalformedNode(_)| ContractSelection::MissingNode,
     )?;
     for object in &record.model_objects {
-        bounds.poll().map_err(Failure::Stopped)?;
+        bounds.poll().map_err(stop_failure)?;
         if !bindings.binds_object(object) {
             return Err(ContractSelection::Unbound(AbstractionKey::Object(
                 package
@@ -186,7 +203,7 @@ fn package_bindings(
         }
     }
     for population in &record.populations {
-        bounds.poll().map_err(Failure::Stopped)?;
+        bounds.poll().map_err(stop_failure)?;
         let declaration = fsl_eval::simulation::model::ModelCheckInput::contract_population(
             &owner.input(),
             &population.member_type,
@@ -195,7 +212,7 @@ fn package_bindings(
         .ok_or(ContractSelection::MissingNode)?;
         let mut bound = false;
         for node in &package.package().resolved_graph().nodes {
-            bounds.poll().map_err(Failure::Stopped)?;
+            bounds.poll().map_err(stop_failure)?;
             let Some(key) = node_key(owner, &node.node_id, bounds, storage)? else {
                 continue;
             };

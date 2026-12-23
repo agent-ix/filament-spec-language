@@ -5059,16 +5059,6 @@ fn a_deep_hierarchy_is_judged_by_the_callers_ancestor_steps_not_a_fixed_ceiling(
     assert_eq!(field("setting"), Some("model.ancestor_steps"));
     assert_eq!(field("limit"), Some("60"));
     assert_eq!(field("actual"), Some("61"));
-    // The model's named stage visit bound remains an execution bound (R4);
-    // only its per-build charge evidence is diagnostic (R6).
-    let starved = fsl_semantics::model::accounting::ModelNormalizationLimits {
-        steps: 1,
-        ..fsl_semantics::model::accounting::ModelNormalizationLimits::default()
-    };
-    let record = assert_tc465_refused(run(starved), "stage_limit_exceeded", "node-count-exceeded");
-    assert_eq!(record.fields.get("setting").map(String::as_str), Some("model.steps"));
-    assert_eq!(record.fields.get("limit").map(String::as_str), Some("1"));
-    assert_eq!(record.fields.get("actual").map(String::as_str), Some("2"));
 }
 
 /// Row 39 (check 11.1 over 11.2): `Sub` specializes `ConfigVersion` and is
@@ -6106,53 +6096,6 @@ fn the_frame_check_scopes_a_deletion_to_the_receiver_or_the_argument() {
     };
     assert_eq!(check("probe", &argument, "other"), FrameVerdict::Holds);
     assert_deleted(check("probe", &argument, "child"), "child");
-}
-
-/// FSpec FR-013-AC-7 over FR-106 check 11: each changed field charges one
-/// `frame.write` and one `frame.redefines-link` per `redefines` link, against
-/// the model `steps` limit, and the first denied charge ends the check
-/// with the caller-budget record and no frame verdict.
-///
-/// `child.versionNumber` (granted outright) costs 1; each `Sub` object's
-/// `version` (one link to the granted `versionNumber`) costs 2. With
-/// `steps = 60`, `child` and 29 `Sub` objects consume 59 and the 30th
-/// FR-4936 §7 R4: the `model.steps` bound stops at the next actual frame visit;
-/// R6 keeps the emitted charge metadata diagnostic-only.
-#[trace("FSpec-V1-EXPR-022", "FSpec-FR-013-AC-7", "FR-255-AC-1", "FR-255-AC-9")]
-#[test]
-fn a_model_steps_bound_stops_check_eleven_without_charge_payload() {
-    let document = tc465_document_with_sub_redefining_version_number();
-    let sub = "ix://example/config-version/Sub";
-    let sub_objects = |version: &str| -> Vec<serde_json::Value> {
-        (0..40)
-            .map(|index| {
-                json!({
-                    "key": format!("s{index:02}"), "type": sub,
-                    "fields": {"version": {"integer": version}, "parent": {"absent": {}}},
-                })
-            })
-            .collect()
-    };
-    let run = |steps: u64| {
-        run_tc465_invocation_under(
-            &document,
-            tc465_push_objects(sub_objects("1")),
-            tc465_push_objects(sub_objects("2")),
-            |_| {},
-            fsl_semantics::model::observation::ObservationLimits::default(),
-            fsl_semantics::model::accounting::ModelNormalizationLimits::default()
-                .with_steps(steps),
-        )
-    };
-    for steps in [60, 59] {
-        let record = assert_tc465_refused(run(steps), "stage_limit_exceeded", "node-count-exceeded");
-        assert_eq!(record.fields.get("setting").map(String::as_str), Some("model.steps"));
-        assert_eq!(record.fields.get("limit").map(String::as_str), Some(steps.to_string().as_str()));
-        assert!(record.fields.get("actual").is_some());
-        assert!(!record.fields.contains_key("consumed"));
-        assert!(!record.fields.contains_key("next_steps"));
-        assert!(!record.fields.contains_key("step_stage"));
-    }
 }
 
 /// The function-body `deref(r).f` range fact (QSL-907). No requirement owns

@@ -189,7 +189,15 @@ fn limit(limit: ModelCheckLimit, value: u64) -> BuildError {
 /// is a fault of the build.
 fn key_error(item: &ItemExec<'_>, error: ModelKeyError) -> BuildError {
     match error {
-        ModelKeyError::Stopped(stop) => item.fail(stop).into(),
+        ModelKeyError::Stopped(stop) => {
+            ProductRefusal::Stopped(super::ProductStop::Record(Box::new(stop))).into()
+        }
+        ModelKeyError::KernelFailure(failure) => {
+            ProductRefusal::Stopped(super::ProductStop::NativeConstruction(
+                fsl_eval::simulation::ExpansionFailure::from_stop(failure.0),
+            ))
+            .into()
+        }
         _ => crate::exact_probabilistic::product_fault("clock-caps-are-keyed").into(),
     }
 }
@@ -212,7 +220,9 @@ fn key<N: ProbabilityOperations>(
 pub fn timed_error(error: TimedStop, item: &ItemExec<'_>) -> BuildError {
     match error {
         TimedStop::Expansion(error) => ProductRefusal::Expansion(error).into(),
-        TimedStop::PredicateStopped(stop) => super::build::kernel_stop_refusal(item, stop).into(),
+        TimedStop::PredicateStopped(stop) => {
+            super::build::kernel_failure_refusal(item, stop).into()
+        }
         TimedStop::MaxClocks { max_clocks } => {
             limit(ModelCheckLimit::ExactProbMaxClocks, max_clocks)
         }

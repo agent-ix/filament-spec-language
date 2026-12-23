@@ -2,7 +2,7 @@
 //! Original caller admission for the ordinary timed initial constructor.
 
 use super::*;
-use filament_exact::{Bounds, CancelCause, PhysicalStop, Stop};
+use filament_exact::{Bounds, CancelCause};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
@@ -16,7 +16,8 @@ pub(super) fn starved(bounds: &Bounds) -> EvalContext<'_> {
 pub(super) fn workspace_refused(error: &ModelKeyError) -> bool {
     matches!(
         error,
-        ModelKeyError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
+        ModelKeyError::Stopped(record)
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     )
 }
 
@@ -124,12 +125,13 @@ fn paid_timed_initial_and_state_copy_preserve_optional_presence_and_provenance()
 
 /// Whether `stop` is the builder's workspace refusal, or with `cancelled`
 /// the deadline the route was cancelled with.
-pub(super) fn kernel_refused(stop: Option<&Stop>, cancelled: bool) -> bool {
-    match stop {
-        Some(Stop::Cancelled {
-            cause: CancelCause::Deadline,
-        }) => cancelled,
-        Some(Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => !cancelled,
+pub(super) fn kernel_refused(
+    stop: Option<&fsl_foundation::stop_record::StopRecord>,
+    cancelled: bool,
+) -> bool {
+    match stop.map(|record| record.cause) {
+        Some(fsl_foundation::stop_record::StopCause::Deadline) => cancelled,
+        Some(fsl_foundation::stop_record::StopCause::StorageLimit) => !cancelled,
         _ => false,
     }
 }
@@ -146,7 +148,7 @@ pub(super) fn initial_refused<T>(
             kernel_refused(Some(stop), cancelled)
         }
         Err(ModelKeyExpansionError::Expansion(stop)) => {
-            kernel_refused(stop.kernel_stop(), cancelled)
+            kernel_refused(stop.stop_record(), cancelled)
         }
         _ => false,
     }

@@ -12,7 +12,7 @@
 use filament_exact::Stop;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::ClauseOutcome;
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit};
 use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
@@ -91,8 +91,9 @@ pub fn settle_statistical(
         // every test row. A test that counted no sample, or a regenerative
         // run with no cycle of positive weight, has none (a test an
         // undefined sample rejected, and one whose first sample reached an
-        // undecided successor, are the FR-409 rows without an estimate), so the run did not complete its method: it settles `incomplete`, naming
-        // `max_samples` and the samples it counted, and no verdict is
+        // undecided successor, are the FR-409 rows without an estimate), so
+        // the run did not complete its method: it settles `incomplete`,
+        // naming `max_samples` and the samples it counted, and no verdict is
         // written.
         StatisticalOutcome::Completed(verdict)
             if verdict.tests.iter().any(|test| {
@@ -101,32 +102,22 @@ pub fn settle_statistical(
                     && test.decision != Decision::Undecided(UndecidedCause::UndecidedSuccessor)
             }) =>
         {
-            statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
-                value: verdict.basis.samples,
-                required: None,
+            statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(
+                    ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples)
+                        .stop_record(verdict.basis.samples, None),
+                ),
             }))
         }
         StatisticalOutcome::Completed(verdict) => {
             statistical_record_of(TerminalValue::Measured(verdict))
         }
         StatisticalOutcome::Stopped { stop, .. } => match stop {
-            StatisticalStop::Limit { limit, value } => {
-                statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::Statistical(limit),
-                    value,
-                    required: None,
+            StatisticalStop::Stopped(stop) => {
+                statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Stopped {
+                    stop: Box::new(stop),
                 }))
             }
-            StatisticalStop::PreflightLimit {
-                limit,
-                value,
-                required,
-            } => statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::Statistical(limit),
-                value,
-                required: Some(required),
-            })),
             StatisticalStop::FamilyIncomplete(cause) => statistical_record_of(
                 TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
             ),
@@ -137,18 +128,6 @@ pub fn settle_statistical(
             StatisticalStop::IdleTailUndecided(stop) => statistical_record_of(
                 TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop)),
             ),
-            StatisticalStop::AutomatonStates { value } => {
-                statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::MaxAutomatonStates,
-                    value,
-                    required: None,
-                }))
-            }
-            StatisticalStop::Cancelled(source) => {
-                statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                    source,
-                }))
-            }
         },
         StatisticalOutcome::Unsupported { cause, .. } => {
             statistical_record_of(TerminalValue::Unsupported(match cause {
@@ -175,39 +154,38 @@ pub fn settle_statistical(
 /// `runtime_invariant`/`established-invariant-broken` for an internal
 /// failure and the stop's own cause otherwise.
 fn expansion_stop(
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     subject: SubjectLimits<'_>,
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
-    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
-        return native_construction(stop, exec);
+    match stop {
+        ExpansionFailure::Stopped(record) => {
+            let stop = if record.setting == Some(ModelCheckLimit::MaxCandidates.setting()) {
+                Box::new(
+                    ModelCheckLimit::MaxCandidates
+                        .stop_record(subject.expansion.max_candidates, None),
+                )
+            } else {
+                exec.adopt_record(record)
+            };
+            Ok(statistical_record_of(TerminalValue::Incomplete(
+                IncompleteCause::Stopped { stop },
+            )))
+        }
+        ExpansionFailure::Allocation { .. } => Err(UnsettledRefusal::NativeConstruction(stop)),
+        ExpansionFailure::Fault(code) if stop.is_internal_failure() => {
+            Ok(statistical_record_failed(BROKEN))
+        }
+        ExpansionFailure::Fault(code) => Ok(statistical_record_failed(code)),
     }
-    let reached = |limit, value| {
-        statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit,
-            value,
-            required: None,
-        }))
-    };
-    Ok(match stop.limit {
-        // A value or storage limit with no kernel stop beside it names no
-        // configured budget.
-        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => statistical_record_of(
-            TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
-        ),
-        Some(ExpansionLimit::MaxCandidates) => reached(
-            ModelCheckLimit::MaxCandidates,
-            subject.expansion.max_candidates,
-        ),
-        None if stop.is_internal_failure() => statistical_record_failed(BROKEN),
-        None => statistical_record_failed(stop.cause),
-    })
 }
 
 /// Settle a portable stop while retaining its native payload on refusal.
 fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<StatisticalRecord, Stop> {
     let cause = match stop {
-        Stop::Cancelled { cause } => IncompleteCause::Cancelled { source: cause },
+        Stop::Cancelled { cause } => IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(cause)),
+        },
         other => IncompleteCause::Stopped {
             stop: exec
                 .stop_record(other)
@@ -218,13 +196,18 @@ fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<StatisticalRecord, Stop
 }
 
 fn native_construction(
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
-    match stop.kernel_stop() {
-        Some(kernel) => kernel_stopped(exec, kernel.clone())
-            .map_err(|_| UnsettledRefusal::NativeConstruction(stop)),
-        None => Err(UnsettledRefusal::NativeConstruction(stop)),
+    match &stop {
+        ExpansionFailure::Stopped(record) => Ok(statistical_record_of(TerminalValue::Incomplete(
+            IncompleteCause::Stopped {
+                stop: exec.adopt_record(record.clone()),
+            },
+        ))),
+        ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
+            Err(UnsettledRefusal::NativeConstruction(stop))
+        }
     }
 }
 
@@ -233,9 +216,24 @@ fn admission_refused(
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     match failure {
-        AdmissionFailure::Stopped(stop) => kernel_stopped(exec, stop)
-            .map_err(|stop| UnsettledRefusal::NativeConstruction(stop.into())),
-        _ => Err(UnsettledRefusal::Admission),
+        AdmissionFailure::Stopped(stop) => match exec.stop_record(stop) {
+            Ok(record) => Ok(statistical_record_of(TerminalValue::Incomplete(
+                IncompleteCause::Stopped { stop: record },
+            ))),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                Err(UnsettledRefusal::NativeConstruction(
+                    fsl_eval::simulation::ExpansionFailure::from_stop(stop),
+                ))
+            }
+        },
+        AdmissionFailure::Recorded(record) => Ok(statistical_record_of(TerminalValue::Incomplete(
+            IncompleteCause::Stopped {
+                stop: Box::new(record),
+            },
+        ))),
+        AdmissionFailure::Refused(_)
+        | AdmissionFailure::Incomplete(_)
+        | AdmissionFailure::Fault(_) => Err(UnsettledRefusal::Admission),
     }
 }
 
@@ -312,8 +310,8 @@ fn settle_on_each(
         ..statistical_record_of(TerminalValue::Unsupported(UnavailabilityCause::Disposition))
     };
     let cancelled = |source| {
-        statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source,
+        statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(crate::settling::cancellation_stop(source)),
         }))
     };
     Ok(match read {
@@ -414,7 +412,13 @@ fn predicate_record(outcome: &ClauseOutcome, exec: &Exec<'_>) -> Option<Statisti
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
             statistical_record_failed(*code)
         }
-        ClauseOutcome::KernelStopped(stop) => return kernel_stopped(exec, stop.clone()).ok(),
+        ClauseOutcome::KernelStopped(stop) => {
+            return Some(statistical_record_of(TerminalValue::Incomplete(
+                IncompleteCause::Stopped {
+                    stop: exec.adopt_record(stop.clone()),
+                },
+            )))
+        }
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::NotBoolean => statistical_record_failed(BROKEN),

@@ -19,17 +19,17 @@ use filament_checked::model::refinement::CheckedStepClass;
 use filament_exact::{ObjectReference, Stop, StorageBox, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
-    operation_identity_text, AbstractApplication, Judgement, ModelFinding,
-    ModelSystem, Rejection, ResolvedStep, RowReading,
+    operation_identity_text, AbstractApplication, Judgement, ModelFinding, ModelSystem, Rejection,
+    ResolvedStep, RowReading,
 };
 use fsl_eval::simulation::protocol::StepKind;
-use fsl_eval::context::EvalContext;
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, StateKeyError};
-use fsl_semantics::model::observation::AdmissionFailure;
+use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit, StateKeyError};
 use fsl_replay_base::refinement::read::vocabulary::{
     MappingExpression, MappingTarget as StepTarget, RefinementRead, StepMapping,
 };
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -39,6 +39,7 @@ use super::map::{
     lift_value, map_state, object_of, reserve, EvalFailure, Lifting, MapError, MappedState,
     MappingFailure, MappingRowRef, MappingUndetermined, StepArgument,
 };
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::certificate::simulation::vocabulary::{
     CandidateStep, ConcreteTransition, Taken,
 };
@@ -48,7 +49,6 @@ use fsl_replay_base::model_check::counterexample::{
 use fsl_replay_base::model_check::counterexample::{RefinementFailure, StepRejection};
 use fsl_replay_base::proof_result::refinement_values::Undetermined;
 use fsl_replay_base::refinement::failure::vocabulary::{StepResult, StepVerdict};
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
 
@@ -178,7 +178,12 @@ fn assign_post_candidates(
 ) -> Result<(), StepVerdict> {
     let mut keys = Vec::with_capacity(candidates.len());
     for candidate in candidates {
-        keys.push(key_bytes(system, candidate, ctx, "candidate-state-encodes")?);
+        keys.push(key_bytes(
+            system,
+            candidate,
+            ctx,
+            "candidate-state-encodes",
+        )?);
     }
     let mut ordinals = std::collections::BTreeMap::<(Vec<u8>, usize), usize>::new();
     let mut sources_by_key = std::collections::BTreeMap::<Vec<u8>, Vec<usize>>::new();
@@ -226,7 +231,7 @@ pub fn check_initial(
 ) -> StepVerdict {
     let history = match initial_history(refinement, concrete_system, concrete_initial, ctx) {
         Ok(history) => history,
-        Err(stop) => return stop_verdict(concrete_system, ExpansionStop::from_stop(stop)),
+        Err(stop) => return stop_verdict(concrete_system, ExpansionFailure::from_stop(stop)),
     };
     let mapped = match map_state(
         refinement,
@@ -246,8 +251,12 @@ pub fn check_initial(
         }
         Err(stop) => return stop_verdict(concrete_system, stop),
     };
-    let mapped_key = match key_bytes(abstract_system, &mapped.visible, ctx, "mapped-state-encodes")
-    {
+    let mapped_key = match key_bytes(
+        abstract_system,
+        &mapped.visible,
+        ctx,
+        "mapped-state-encodes",
+    ) {
         Ok(key) => key,
         Err(verdict) => return verdict,
     };
@@ -416,24 +425,28 @@ impl Soft {
     }
 }
 
-/// A verdict for an `ExpansionStop` of `system`. A kernel stop or a refused
+/// A verdict for an `ExpansionFailure` of `system`. A kernel stop or a refused
 /// allocation is carried whole in [`StepVerdict::NativeConstruction`], the
 /// one variant that holds the stop itself, and is never a verdict; the
 /// candidate bound (a result domain too large to order counts against it)
 /// is a [`StepVerdict::Stopped`] naming the bound and its value; a broken
 /// invariant is a fault.
-pub fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> StepVerdict {
-    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
+pub fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionFailure) -> StepVerdict {
+    if stop.allocation_requested().is_some() || stop.stop_record().is_some() {
         return StepVerdict::NativeConstruction(stop);
     }
     if stop.is_internal_failure() {
         return fault("system-invariant");
     }
-    match stop.limit {
-        Some(ExpansionLimit::MaxCandidates) | None => StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: system.max_candidates(),
-        }),
+    match stop.limit() {
+        Some(ExpansionLimit::MaxCandidates) | None => {
+            let bound = system.max_candidates();
+            StepVerdict::Stopped(StopRecord::search_limit(
+                fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates.setting(),
+                bound,
+                u128::from(bound) + 1,
+            ))
+        }
         Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => {
             StepVerdict::NativeConstruction(stop)
         }
@@ -443,17 +456,17 @@ pub fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionStop) -> StepVerdic
 /// A verdict for a kernel `stop` of `system`, carried as [`stop_verdict`]
 /// carries it.
 fn kernel_verdict(system: &ModelSystem<'_>, stop: Stop) -> StepVerdict {
-    stop_verdict(system, ExpansionStop::from_stop(stop))
+    stop_verdict(system, ExpansionFailure::from_stop(stop))
 }
 
-/// A verdict for an `ExpansionStop` of an evaluation whose own failure is the
+/// A verdict for an `ExpansionFailure` of an evaluation whose own failure is the
 /// broken invariant `invariant`: a carried stop stays the stop.
 fn evaluation_verdict(
     system: &ModelSystem<'_>,
-    stop: ExpansionStop,
+    stop: ExpansionFailure,
     invariant: &'static str,
 ) -> StepVerdict {
-    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
+    if stop.allocation_requested().is_some() || stop.stop_record().is_some() {
         stop_verdict(system, stop)
     } else {
         fault(invariant)
@@ -462,10 +475,17 @@ fn evaluation_verdict(
 
 /// A verdict for a state key `error` of `system`: an encoding refusal is the
 /// broken invariant `invariant`, and a stop is carried.
-fn key_verdict(system: &ModelSystem<'_>, error: StateKeyError, invariant: &'static str) -> StepVerdict {
+fn key_verdict(
+    system: &ModelSystem<'_>,
+    error: StateKeyError,
+    invariant: &'static str,
+) -> StepVerdict {
     match error {
         StateKeyError::Encoding(_) => fault(invariant),
-        StateKeyError::Stopped(stop) => kernel_verdict(system, stop),
+        StateKeyError::Stopped(stop) => stop_verdict(system, stop.into()),
+        StateKeyError::NotAStop(failure) => {
+            stop_verdict(system, super::super::state_key_failure(failure))
+        }
     }
 }
 
@@ -488,7 +508,10 @@ fn key_bytes(
 
 /// The receiver and arguments of `resolved` as row bindings, each argument
 /// copied under the route's bounds.
-fn step_bindings(resolved: &ResolvedStep, ctx: &EvalContext<'_>) -> Result<Vec<Value>, ExpansionStop> {
+fn step_bindings(
+    resolved: &ResolvedStep,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<Value>, ExpansionFailure> {
     let mut bindings = Vec::new();
     reserve(&mut bindings, resolved.arguments.len().saturating_add(1))?;
     bindings.push(Value::Reference(resolved.receiver.clone()));
@@ -638,7 +661,12 @@ fn decide_step(
     let Some(mapped) = mapped else {
         return fault("a-mapping-gives-a-state-or-a-verdict");
     };
-    let after_key = match key_bytes(abstract_system, &mapped.visible, ctx, "mapped-state-encodes") {
+    let after_key = match key_bytes(
+        abstract_system,
+        &mapped.visible,
+        ctx,
+        "mapped-state-encodes",
+    ) {
         Ok(key) => key,
         Err(verdict) => return verdict,
     };
@@ -793,7 +821,10 @@ fn decide_any_step(
                 mapped_keys.push(fsl_eval::simulation::StateKey::from_canonical_bytes(bytes));
             }
             Err(StateKeyError::Encoding(_)) => {}
-            Err(StateKeyError::Stopped(stop)) => return kernel_verdict(abstract_system, stop),
+            Err(StateKeyError::Stopped(stop)) => return stop_verdict(abstract_system, stop.into()),
+            Err(StateKeyError::NotAStop(failure)) => {
+                return stop_verdict(abstract_system, super::super::state_key_failure(failure))
+            }
         }
     }
     for (pre_candidate, candidate) in pre.abstract_states.iter().enumerate() {
@@ -858,11 +889,11 @@ fn decide_any_step(
             }
         });
         if let Some(contract) = relevant_undefined {
-            let pre_key = match key_bytes(abstract_system, candidate, ctx, "candidate-state-encodes")
-            {
-                Ok(key) => key,
-                Err(verdict) => return verdict,
-            };
+            let pre_key =
+                match key_bytes(abstract_system, candidate, ctx, "candidate-state-encodes") {
+                    Ok(key) => key,
+                    Err(verdict) => return verdict,
+                };
             return StepVerdict::Undefined(Box::new(UndefinedEvaluation::of_contract(
                 step.position,
                 fsl_eval::simulation::StateKey::from_canonical_bytes(pre_key),
@@ -1064,16 +1095,17 @@ pub fn evaluate_arguments(
     else {
         return Err(fault("an-abstract-row-names-an-operation"));
     };
-    let history = history_environment(&pre.history, concrete_system, &pre.concrete, ctx)
-        .map_err(|error| match error {
+    let history = history_environment(&pre.history, concrete_system, &pre.concrete, ctx).map_err(
+        |error| match error {
             MapError::Failed(_) => fault("pre-history-names-its-objects"),
             MapError::Stopped(stop) => stop_verdict(concrete_system, stop),
-        })?;
+        },
+    )?;
     let observed = concrete_system
         .observe_with_history(&pre.concrete, history, ctx)
         .map_err(|stop| evaluation_verdict(concrete_system, stop, "pre-state-observes"))?;
-    let bindings = step_bindings(resolved, ctx)
-        .map_err(|stop| stop_verdict(concrete_system, stop))?;
+    let bindings =
+        step_bindings(resolved, ctx).map_err(|stop| stop_verdict(concrete_system, stop))?;
     let object = object_of(concrete_system, &pre.concrete, &resolved.receiver);
     let parameters = abstract_system.operation_parameter_types(operation);
     // The receiver lifts against the row's target type, which is a subtype of
@@ -1083,12 +1115,12 @@ pub fn evaluate_arguments(
         .or_else(|| abstract_system.operation_declaring_type(operation))
         .map(filament_exact::ValueType::Reference);
     let mut evaluate = |expression: &dyn MappingExpression,
-                    argument: StepArgument|
+                        argument: StepArgument|
      -> Result<Value, StepVerdict> {
         let declared = match argument {
-            StepArgument::Parameter(index) => {
-                parameters.as_ref().and_then(|found| found.get(index).copied())
-            }
+            StepArgument::Parameter(index) => parameters
+                .as_ref()
+                .and_then(|found| found.get(index).copied()),
             StepArgument::Receiver => receiver_type.as_ref(),
         };
         let at = MappingRowRef::Argument {
@@ -1105,7 +1137,11 @@ pub fn evaluate_arguments(
             );
         }
         match read_expression(expression, concrete_system, &observed, copied, ctx) {
-            Err(stop) => Err(evaluation_verdict(concrete_system, stop, "argument-row-evaluates")),
+            Err(stop) => Err(evaluation_verdict(
+                concrete_system,
+                stop,
+                "argument-row-evaluates",
+            )),
             Ok(RowReading::Value(value)) => match lift_value(
                 refinement,
                 concrete_system,
@@ -1128,8 +1164,12 @@ pub fn evaluate_arguments(
                 Lifting::Fault => fault("argument-lifts"),
             }),
             Ok(RowReading::Undefined(cause)) => {
-                let bytes =
-                    key_bytes(concrete_system, step.post.state(), ctx, "post-state-encodes")?;
+                let bytes = key_bytes(
+                    concrete_system,
+                    step.post.state(),
+                    ctx,
+                    "post-state-encodes",
+                )?;
                 Err(undefined(UndefinedEvaluation {
                     site: UndefinedSite {
                         position: step.position,
@@ -1217,6 +1257,9 @@ fn completions(
                 objects.push(reference);
             }
             Err(AdmissionFailure::Stopped(stop)) => return Err(kernel_verdict(system, stop)),
+            Err(AdmissionFailure::Recorded(record)) => {
+                return Err(stop_verdict(system, record.into()))
+            }
             Err(_) => {}
         }
     }
@@ -1266,15 +1309,15 @@ fn completions(
             .poll()
             .map_err(|stop| kernel_verdict(system, stop))?;
         empty_domain |= domain.is_empty();
-        total = total.and_then(|total| {
-            total.checked_mul(u64::try_from(domain.len()).ok()?)
-        });
+        total = total.and_then(|total| total.checked_mul(u64::try_from(domain.len()).ok()?));
     }
     if total.is_none_or(|total| total > system.max_candidates()) {
-        return Err(StepVerdict::Stopped(ReachedLimit {
-            limit: ModelCheckLimit::MaxCandidates,
-            value: system.max_candidates(),
-        }));
+        let bound = system.max_candidates();
+        return Err(StepVerdict::Stopped(StopRecord::search_limit(
+            fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates.setting(),
+            bound,
+            u128::from(bound) + 1,
+        )));
     }
     let mut digits = vec![0_usize; domains.len()];
     let mut states = Vec::new();
@@ -1380,16 +1423,17 @@ fn judge_operation(
                     Judgement::Accepted => {
                         next.push(post.clone());
                         if !mapped.hidden.is_empty() {
-                            let keys = key_bytes(
-                                abstract_system,
-                                before,
-                                ctx,
-                                "candidate-state-encodes",
-                            )
-                            .and_then(|pre_key| {
-                                key_bytes(abstract_system, post, ctx, "candidate-state-encodes")
-                                    .map(|post_key| (pre_key, post_key))
-                            });
+                            let keys =
+                                key_bytes(abstract_system, before, ctx, "candidate-state-encodes")
+                                    .and_then(|pre_key| {
+                                        key_bytes(
+                                            abstract_system,
+                                            post,
+                                            ctx,
+                                            "candidate-state-encodes",
+                                        )
+                                        .map(|post_key| (pre_key, post_key))
+                                    });
                             let (pre_key, post_key) = match keys {
                                 Ok(keys) => keys,
                                 Err(verdict) => return verdict,

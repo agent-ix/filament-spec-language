@@ -2,9 +2,9 @@
 //! The certificate checkers' resource and key refusals that envelopes
 //! wrap; the checkers that raise them are `certificate`.
 
-use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::ModelKeyError;
+use fsl_foundation::stop_record::StopRecord;
 
 /// Resource failure preserves its native cause without a checking judgement.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -71,7 +71,7 @@ pub enum TaskProductKeyRefusal {
 #[derive(Debug, Eq, PartialEq)]
 pub enum ExactProbabilityGraphError {
     /// The original native construction failed physically.
-    NativeConstruction(fsl_eval::simulation::ExpansionStop),
+    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
     /// The caller cancelled the check, retaining its original cause.
     Cancelled(filament_exact::CancelCause),
     /// A listed successor has no state in the checker graph.

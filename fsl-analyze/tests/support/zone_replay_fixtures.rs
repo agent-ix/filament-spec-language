@@ -27,8 +27,8 @@ pub(crate) fn settlement_request<'a>(
 ) -> fsl_replay::settle::zone_check::ZoneSettlementRequest<'a> {
     use fsl_route::deadlock::{ItemObligation, ObligationKind};
     let simulation = world.request();
-    let subject = fsl_replay::checked_subject(&simulation, Vec::new())
-        .expect("the original zone subject");
+    let subject =
+        fsl_replay::checked_subject(&simulation, Vec::new()).expect("the original zone subject");
     let clause = &world.package.checked().temporal_clauses()[0];
     let derived = matches!(
         &item,
@@ -76,7 +76,7 @@ pub(crate) fn settlement_request<'a>(
                         fixture_bounds(),
                         fixture_storage(),
                     )
-                        .expect("the checked clause has a simple name"),
+                    .expect("the checked clause has a simple name"),
                 )
             },
             profile_selections: Some(Vec::new()),
@@ -103,7 +103,7 @@ pub(crate) fn settlement_request<'a>(
                     fixture_bounds(),
                     fixture_storage(),
                 )
-                    .expect("the checked clause has a simple name"),
+                .expect("the checked clause has a simple name"),
             )
         },
         limits: fsl_replay::ReplayLimits::default(),
@@ -208,10 +208,7 @@ pub(crate) fn walk_result(
     let root = TestRoot::new();
     let mut ctx = root.exec();
     let timed = TimedSystem::new(&system, "M", &ctx).map_err(WalkFailure::Subject)?;
-    let mut state: TimedState = timed
-        .initial(&ctx)
-        .map_err(WalkFailure::Initial)?
-        .remove(0);
+    let mut state: TimedState = timed.initial(&ctx).map_err(WalkFailure::Initial)?.remove(0);
     let mut steps = Vec::new();
     for (operation, delay) in moves {
         state = timed
@@ -226,9 +223,7 @@ pub(crate) fn walk_result(
             .unwrap_or_else(|| panic!("`{operation}` is enabled"));
         steps.push(ModelStep {
             transition: step.transition().clone(),
-            post_state: timed
-                .state_key(&next, &ctx)
-                .map_err(WalkFailure::Key)?,
+            post_state: timed.state_key(&next, &ctx).map_err(WalkFailure::Key)?,
             delay: Some(delay.fixture_copy()),
         });
         state = next;
@@ -239,7 +234,7 @@ pub(crate) fn walk_result(
 #[derive(Debug)]
 pub(crate) enum WalkFailure {
     Subject(TimedSubjectRefusal),
-    Initial(fsl_eval::simulation::ExpansionStop),
+    Initial(fsl_eval::simulation::ExpansionFailure),
     Delay(fsl_eval::simulation::model::TimedStop),
     Steps(fsl_eval::simulation::model::TimedStop),
     Key(fsl_eval::simulation::model::ModelKeyError),

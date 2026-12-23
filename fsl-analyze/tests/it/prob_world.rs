@@ -24,13 +24,13 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_engine_probabilistic::exact_probabilistic::ItemExec;
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse};
+use fsl_eval::simulation::model::{
+    ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
+};
 use fsl_eval::value::S6aRewardEvaluator;
 use fsl_package::CheckedPackage;
 use fsl_replay::ModelCheckLimits;
-use fsl_replay_base::test_support::{
-    fixture_bounds, fixture_object_reference, FixtureContext,
-};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_object_reference, FixtureContext};
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -82,7 +82,11 @@ pub(crate) fn fixture_written_reference(
         .expect("the fixture's type owner fits the bounds");
     let declared = filament_exact::EffectiveId::construct(
         owner.as_ref(),
-        object.owner_chain().last().expect("the effective declaration").clone(),
+        object
+            .owner_chain()
+            .last()
+            .expect("the effective declaration")
+            .clone(),
         context.bounds(),
         context.storage(),
     )
@@ -121,16 +125,15 @@ pub(crate) fn assert_dense_elimination_cancelled(request: ProductRequest<'_>) {
         &cancel,
         crate::route::value_limits(),
     )
-        .expect("the declared exact request admits terminal settlement");
+    .expect("the declared exact request admits terminal settlement");
     let terminal = record
         .terminal()
         .unwrap_or_else(|| panic!("cancellation must settle: {:?}", record.settlement));
     assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
     assert!(matches!(
         terminal.value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 
@@ -400,7 +403,7 @@ impl RewardEvaluator for ZeroRewardEvaluator {
         _arguments: Vec<Value>,
         _bounds: &filament_exact::Bounds,
         _storage: &filament_exact::StorageBudget,
-    ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::Stop> {
+    ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::StopRecord> {
         Ok(Ok(Value::Integer(Integer::zero())))
     }
 }
@@ -618,12 +621,9 @@ impl World {
             );
         }
         let fixture = FixtureContext::new();
-        let packages = fsl_model_intake::package_input(
-            documents,
-            fixture.bounds(),
-            fixture.storage(),
-        )
-        .expect("the fixture model packages admit");
+        let packages =
+            fsl_model_intake::package_input(documents, fixture.bounds(), fixture.storage())
+                .expect("the fixture model packages admit");
         let (selection, supplement) = if mixed_workload {
             (
                 "model Other = \"test/mixed-workload\";\n",
@@ -927,20 +927,12 @@ impl World {
         .expect("the emitted bytes admit");
         let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
         let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
-        let identities = fsl_package::identity_rows(
-            &emission,
-            &admitted,
-            witness_bounds,
-            &witness_storage,
-        )
-            .expect("the identity rows join the package");
-        let equality = fsl_package::equality_witness(
-            &emission,
-            &admitted,
-            witness_bounds,
-            &witness_storage,
-        )
-            .expect("the equality rows join the package");
+        let identities =
+            fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
+                .expect("the identity rows join the package");
+        let equality =
+            fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
+                .expect("the equality rows join the package");
         let bare = fsl_package::BarePackage::new(&admitted)
             .with_supply(
                 fsl_package::BareSupply {
@@ -977,15 +969,14 @@ impl World {
                     .occurrence()
                     .expect("a package claim has its occurrence");
                 let form = {
-                    let mut preparation =
-                        fsl_package::input_preparation::InputPreparation::new(
-                            witness_bounds,
-                            &witness_storage,
-                            filament_contract_model::NativeJoinLocus {
-                                source: filament_contract_model::NativeJoinLocusSource::Package,
-                                form: "timed-model-input",
-                            },
-                        );
+                    let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+                        witness_bounds,
+                        &witness_storage,
+                        filament_contract_model::NativeJoinLocus {
+                            source: filament_contract_model::NativeJoinLocusSource::Package,
+                            form: "timed-model-input",
+                        },
+                    );
                     bare.probability_claim_form(
                         occurrence,
                         owner.timed_model_nodes(),

@@ -33,7 +33,7 @@ impl TimedSystem<'_, '_> {
         (before, after): (&Layout, &Layout),
         policy: Option<&dyn KeyPolicy>,
         ctx: &EvalContext<'_>,
-    ) -> Result<Vec<(usize, usize)>, ExpansionStop> {
+    ) -> Result<Vec<(usize, usize)>, ExpansionFailure> {
         let mut carries = Vec::new();
         let Some(effect) = post.reached_by() else {
             return Ok(carries);
@@ -130,7 +130,7 @@ impl TimedSystem<'_, '_> {
         (before, after): (&Layout, &Layout),
         funded: &dyn KeyPolicy,
         ctx: &EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         let TimedTransitionStates { state, post } = states;
         let policy = Some(funded);
         let written: Vec<&str> = post
@@ -219,7 +219,7 @@ impl TimedSystem<'_, '_> {
         post: &ModelSimState,
         tuple: &[usize],
         funded: &dyn KeyPolicy,
-    ) -> Result<Origin, ExpansionStop> {
+    ) -> Result<Origin, ExpansionFailure> {
         let policy = Some(funded);
         let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
             return Ok(Origin::Unreadable);
@@ -356,7 +356,7 @@ impl TimedSystem<'_, '_> {
         after: &[Value],
         slot: usize,
         policy: Option<&dyn KeyPolicy>,
-    ) -> Result<Option<usize>, ExpansionStop> {
+    ) -> Result<Option<usize>, ExpansionFailure> {
         let mut used = Vec::new();
         visit(policy)?;
         reserve(policy, &mut used, before.len())?;

@@ -52,7 +52,7 @@ impl<'a> ModelKeyScope<'a> {
 
     #[doc(hidden)]
     pub fn poll(&self) -> Result<(), ModelKeyError> {
-        self.bounds.poll().map_err(ModelKeyError::Stopped)
+        self.bounds.poll().map_err(ModelKeyError::from)
     }
 
     #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
@@ -73,7 +73,7 @@ impl<'a> ModelKeyScope<'a> {
                 filament_exact::LimitKind::IntegerBits,
                 value.magnitude_bits(),
             )
-            .map_err(ModelKeyError::Stopped)
+            .map_err(ModelKeyError::from)
     }
 
     #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]

@@ -32,7 +32,7 @@ use super::{
     undetermined, Bound, Instance, ProtocolRefusal, ProtocolState, ProtocolSystem,
     ProtocolThreadDisposition, RoleStatus, Status, Thread,
 };
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::model::encode::value_enc;
 use crate::simulation::model::{ClauseEvaluationVerdict, ModelFinding, ModelSimState};
 use crate::simulation::subject::Cut;
@@ -225,7 +225,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-731-AC-3")]
-    pub(super) fn by_owner_typed<E: From<ExpansionStop> + From<ProtocolRefusal>>(
+    pub(super) fn by_owner_typed<E: From<ExpansionFailure> + From<ProtocolRefusal>>(
         &self,
         instance: &Instance,
         owner: Option<usize>,
@@ -314,7 +314,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         instance: &Instance,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure> {
         for (index, role) in self.program.replicated.iter().enumerate() {
             let known = instance.lifecycle.roles.get(&index);
             if self.spawn_possible(instance, index) {
@@ -442,7 +442,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         record: &Value,
         state: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<filament_eval::Evaluation, ExpansionStop> {
+    ) -> Result<filament_eval::Evaluation, ExpansionFailure> {
         match guard {
             super::program::ActivationGuard::Source(body) => {
                 let observation = self.model.observation_of(&state.model, ctx)?;
@@ -501,7 +501,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         gathered: &mut Gathered<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let Some(activation) = &self.program.activation else {
             return Ok(false);
         };
@@ -509,7 +509,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let ordinal = Self::free_instance_ordinal(state)?;
         let records = self
             .model
-            .values_of(&activation.record_type, &state.model, &mut gathered.budget, ctx)?
+            .values_of(
+                &activation.record_type,
+                &state.model,
+                &mut gathered.budget,
+                ctx,
+            )?
             .ok_or_else(|| ProtocolRefusal::fault("an-activation-type-is-bounded"))?;
         let mut enabled = false;
         for record in records {
@@ -563,12 +568,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when the guard's evaluation stops.
+    /// An [`ExpansionFailure`] when the guard's evaluation stops.
     pub fn instance_limited(
         &self,
         state: &ProtocolState<M>,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, ExpansionStop> {
+    ) -> Result<bool, ExpansionFailure> {
         let mut scratch = Gathered {
             rejected: None,
             identity: self.identity_limits(),

@@ -17,8 +17,9 @@ use super::{
     BROKEN,
 };
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::value::{ClauseEvaluation, ClauseHost, ClauseSetOutcome, OperationClause};
+use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::QualifiedName;
 
 mod imported;
@@ -57,7 +58,7 @@ pub fn verdict(
                 ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelRefused(refusal))
             }
             Outcome::Stopped(stop) => {
-                ClauseEvaluationVerdict::Undecided(ClauseOutcome::KernelStopped(stop))
+                ClauseEvaluationVerdict::Undecided(ClauseOutcome::from_kernel_stop(stop, None))
             }
         },
         FamilyOutcome::FamilyEvaluated(family) => {
@@ -112,7 +113,7 @@ pub(super) fn invariant_observations(
 /// Every invariant of the package, in ascending name order, for each object
 /// of the state whose most-specific type conforms to the clause's context, in
 /// ascending reference-key order (FR-120 "Invariants").
-pub(super) fn invariants(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
+pub(super) fn invariants(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFinding>, ExpansionFailure> {
     evaluate_invariants(walk, false, None)
 }
 
@@ -120,7 +121,9 @@ pub(super) fn invariants(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFinding>, E
 /// "Invariant findings"): a clause evaluation that breaks reports that
 /// invariant undetermined for that object, with the broken evaluation's
 /// cause, and the other clauses and objects are still evaluated.
-pub(super) fn invariants_alone(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFinding>, ExpansionStop> {
+pub(super) fn invariants_alone(
+    walk: &Walk<'_, '_, '_>,
+) -> Result<Vec<ModelFinding>, ExpansionFailure> {
     evaluate_invariants(walk, true, None)
 }
 
@@ -129,7 +132,7 @@ pub(super) fn invariants_alone(walk: &Walk<'_, '_, '_>) -> Result<Vec<ModelFindi
 pub(super) fn invariant_alone(
     walk: &Walk<'_, '_, '_>,
     name: &str,
-) -> Result<Vec<ModelFinding>, ExpansionStop> {
+) -> Result<Vec<ModelFinding>, ExpansionFailure> {
     evaluate_invariants(walk, true, Some(name))
 }
 
@@ -138,26 +141,26 @@ fn conforms(
     walk: &Walk<'_, '_, '_>,
     sub: &EffectiveId,
     sup: &EffectiveId,
-) -> Result<bool, ExpansionStop> {
+) -> Result<bool, ExpansionFailure> {
     let ctx = walk.ctx();
     walk.system
         .types
         .conforms(sub, sup, ctx.bounds(), ctx.builder())
-        .map_err(ExpansionStop::from_stop)
+        .map_err(ExpansionFailure::from_stop)
 }
 
 /// The stop a failed clause evaluation carries: its cancellation, the kernel
 /// stop of its storage, or its refused allocation. `None` for a refusal or
 /// fault, which is a broken invariant of the expansion.
-fn call_stop(failure: filament_eval::CallFailure) -> Option<ExpansionStop> {
+fn call_stop(failure: filament_eval::CallFailure) -> Option<ExpansionFailure> {
     match failure {
         filament_eval::CallFailure::Cancelled(cause) => {
-            Some(ExpansionStop::from_stop(Stop::Cancelled { cause }))
+            Some(ExpansionFailure::from_stop(Stop::Cancelled { cause }))
         }
-        filament_eval::CallFailure::Storage { stop, .. } => Some(ExpansionStop::from_stop(stop)),
+        filament_eval::CallFailure::Storage { stop, .. } => Some(ExpansionFailure::from_stop(stop)),
         filament_eval::CallFailure::Body(body) => match *body {
             filament_eval::BodyFailure::Allocation { requested_bytes } => {
-                Some(ExpansionStop::allocation(requested_bytes))
+                Some(ExpansionFailure::allocation(requested_bytes))
             }
             _ => None,
         },
@@ -167,7 +170,7 @@ fn call_stop(failure: filament_eval::CallFailure) -> Option<ExpansionStop> {
 
 /// A failed clause evaluation as the expansion's stop: the stop it carries,
 /// else a broken invariant.
-fn evaluation_stop(failure: filament_eval::CallFailure) -> ExpansionStop {
+fn evaluation_stop(failure: filament_eval::CallFailure) -> ExpansionFailure {
     call_stop(failure).unwrap_or_else(|| stop(BROKEN))
 }
 
@@ -183,7 +186,7 @@ fn evaluate_invariants(
     walk: &Walk<'_, '_, '_>,
     alone: bool,
     selected: Option<&str>,
-) -> Result<Vec<ModelFinding>, ExpansionStop> {
+) -> Result<Vec<ModelFinding>, ExpansionFailure> {
     let mut findings = Vec::new();
     visit_invariants(walk, alone, selected, |clause, reference, reading| {
         match reading {
@@ -220,7 +223,7 @@ fn evaluate_invariants(
 pub(super) fn invariant_values(
     walk: &Walk<'_, '_, '_>,
     selected: Option<&str>,
-) -> Result<Vec<(ObjectReference, ClauseEvaluationVerdict)>, ExpansionStop> {
+) -> Result<Vec<(ObjectReference, ClauseEvaluationVerdict)>, ExpansionFailure> {
     let mut values = Vec::new();
     visit_invariants(walk, true, selected, |_, reference, reading| {
         values.push((reference.clone(), reading));
@@ -239,8 +242,8 @@ fn visit_invariants(
         &ClauseInfo,
         &ObjectReference,
         ClauseEvaluationVerdict,
-    ) -> Result<(), ExpansionStop>,
-) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ExpansionFailure>,
+) -> Result<(), ExpansionFailure> {
     let system = walk.system;
     let order = reference_order(&walk.rows);
     for clause in &system.clauses.invariants {
@@ -278,7 +281,7 @@ fn visit_invariants(
             walk.ctx()
                 .bounds()
                 .poll()
-                .map_err(ExpansionStop::from_stop)?;
+                .map_err(ExpansionFailure::from_stop)?;
             let verdict = verdict(
                 evaluation.evaluation.outcome,
                 evaluation.evaluation.location.as_ref(),
@@ -310,7 +313,7 @@ pub(super) fn stopped_invariants(
     state: &ModelSimState,
     cause: CatalogCode,
     ctx: &EvalContext<'_>,
-) -> Result<Vec<ModelFinding>, ExpansionStop> {
+) -> Result<Vec<ModelFinding>, ExpansionFailure> {
     let rows = rows_of(system, state.state(), ctx)?;
     let order = reference_order(&rows);
     let mut findings = Vec::new();
@@ -325,7 +328,7 @@ pub(super) fn stopped_invariants(
                     ctx.bounds(),
                     ctx.builder(),
                 )
-                .map_err(ExpansionStop::from_stop)?;
+                .map_err(ExpansionFailure::from_stop)?;
             if conforms {
                 findings.push(ModelFinding::InvariantUndetermined {
                     clause: clause.name.clone(),
@@ -348,7 +351,7 @@ fn bound_findings(
     rows: &[Row],
     order: &[usize],
     ctx: &EvalContext<'_>,
-) -> Result<Vec<ModelFinding>, ExpansionStop> {
+) -> Result<Vec<ModelFinding>, ExpansionFailure> {
     let mut findings = Vec::new();
     for bound in &system.member_bounds {
         for row in order {
@@ -362,7 +365,7 @@ fn bound_findings(
             let violated = match value {
                 Some(value) => bound
                     .violation(value, system.types, ctx.bounds(), ctx.builder())
-                    .map_err(ExpansionStop::from_stop)?
+                    .map_err(ExpansionFailure::from_stop)?
                     .is_some(),
                 None => false,
             };
@@ -422,7 +425,7 @@ pub(super) fn operation_conjunction<
     clauses: &[OperationClause<'_>],
     observations: &fsl_semantics::model::observation::OperationContractObservations<O>,
     combined: Conjunction,
-) -> Result<Conjunction, ExpansionStop> {
+) -> Result<Conjunction, ExpansionFailure> {
     use filament_semantic_value::location::OperationClauseKind;
 
     let (mut combined, mut diagnostic_undecided) = match combined {
@@ -560,8 +563,8 @@ pub(super) fn operation_conjunction<
 pub(super) fn conjunction(
     walk: &Walk<'_, '_, '_>,
     clauses: &[&ClauseInfo],
-    observe: impl Fn(&ClauseInfo) -> Result<AdmittedObservations, ExpansionStop>,
-) -> Result<Conjunction, ExpansionStop> {
+    observe: impl Fn(&ClauseInfo) -> Result<AdmittedObservations, ExpansionFailure>,
+) -> Result<Conjunction, ExpansionFailure> {
     if walk.diagnostic_value_constructor.is_some() {
         return super::diagnostic_frames::clause_set::conjunction(walk, clauses, &observe);
     }
@@ -618,7 +621,7 @@ fn conjunction_outcome(
     clauses: &[&ClauseInfo],
     outcome: ClauseSetOutcome,
     results: impl IntoIterator<Item = (QualifiedName, ClauseEvaluation)>,
-) -> Result<Conjunction, ExpansionStop> {
+) -> Result<Conjunction, ExpansionFailure> {
     match outcome {
         ClauseSetOutcome::Incomplete => {
             for (_, entry) in results {
@@ -626,15 +629,19 @@ fn conjunction_outcome(
                     walk.system
                         .check_replay_evaluation(&entry.evaluation.outcome)?;
                 }
-                if let FamilyOutcome::Evaluated(Outcome::Stopped(original)) =
-                    entry.evaluation.outcome
-                {
-                    if !matches!(
-                        original,
-                        Stop::Semantic(SemanticStop::Undefined(_) | SemanticStop::Refused(_))
-                    ) {
-                        return Err(contract_stop(walk, original));
+                match entry.evaluation.outcome {
+                    FamilyOutcome::Evaluated(Outcome::Stopped(original))
+                        if !matches!(
+                            original,
+                            Stop::Semantic(SemanticStop::Undefined(_) | SemanticStop::Refused(_))
+                        ) =>
+                    {
+                        return Err(match ExpansionFailure::from_stop(original) {
+                            ExpansionFailure::Stopped(record) => contract_stop(walk, record),
+                            other => other,
+                        });
                     }
+                    _ => {}
                 }
             }
             Err(stop(BROKEN))
@@ -682,12 +689,15 @@ fn conjunction_outcome(
 /// The stop an undecided clause outcome carries out of the expansion: a native
 /// physical failure or a cancellation is the route's own stop, never a
 /// verdict about the clause.
-fn carried_stop(walk: &Walk<'_, '_, '_>, outcome: &ClauseOutcome) -> Option<ExpansionStop> {
+fn carried_stop(walk: &Walk<'_, '_, '_>, outcome: &ClauseOutcome) -> Option<ExpansionFailure> {
     if let Some(stop) = outcome.allocation_stop() {
         return Some(stop);
     }
     match outcome {
-        ClauseOutcome::KernelStopped(stopped @ (Stop::Cancelled { .. } | Stop::Physical(_))) => {
+        ClauseOutcome::KernelStopped(stopped)
+            if fsl_foundation::stop_record::is_interruption(stopped)
+                || stopped.cause == StopCause::StorageLimit =>
+        {
             Some(contract_stop(walk, stopped.clone()))
         }
         _ => None,
@@ -695,12 +705,20 @@ fn carried_stop(walk: &Walk<'_, '_, '_>, outcome: &ClauseOutcome) -> Option<Expa
 }
 
 #[implements("FR-941-AC-16", "FR-1012-AC-19")]
-fn contract_stop(walk: &Walk<'_, '_, '_>, original: Stop) -> ExpansionStop {
-    let expansion = ExpansionStop::from_stop(original.clone());
+fn contract_stop(
+    walk: &Walk<'_, '_, '_>,
+    original: fsl_foundation::stop_record::StopRecord,
+) -> ExpansionFailure {
+    let expansion = ExpansionFailure::Stopped(original.clone());
     if walk.candidate_visitor.is_some() {
-        let failure = match original {
-            Stop::Cancelled { cause } => NativeCandidateError::Cancelled(cause),
-            other => NativeCandidateError::ContractStopped(other),
+        let failure = match original.cause {
+            StopCause::Cancelled => {
+                NativeCandidateError::Cancelled(filament_exact::CancelCause::Requested)
+            }
+            StopCause::Deadline => {
+                NativeCandidateError::Cancelled(filament_exact::CancelCause::Deadline)
+            }
+            _ => NativeCandidateError::ContractStopped(original),
         };
         walk.plan_candidate_failure
             .borrow_mut()

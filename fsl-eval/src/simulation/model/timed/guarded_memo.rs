@@ -79,7 +79,7 @@ impl GuardedMemo {
         steps: &GuardedSteps,
         candidates: u64,
         ctx: &crate::context::EvalContext<'_>,
-    ) -> Result<(), filament_exact::Stop> {
+    ) -> Result<(), crate::simulation::ExpansionFailure> {
         let anchor = state.anchor();
         let base = {
             let entries = self.entries.lock().expect("task-source memo lock");

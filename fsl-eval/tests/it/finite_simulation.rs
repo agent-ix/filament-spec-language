@@ -20,7 +20,7 @@ use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_eval::simulation::{
-    explore_request, replay, sample_request, sample_request_until, Expansion, ExpansionStop,
+    explore_request, replay, sample_request, sample_request_until, Expansion, ExpansionFailure,
     ExplorationLimits, Limit, NotSimulated, Outcome, ReplayError, SampleRequest, StopReason, Trace,
     TransitionSystem,
 };
@@ -86,7 +86,7 @@ struct EdgeGraph {
     edges: Vec<(String, Transition, String)>,
     /// Findings each listed state's expansion returns, in order.
     findings: Vec<(String, String)>,
-    /// States whose expansion returns `ExpansionStop` with this cause.
+    /// States whose expansion returns `ExpansionFailure` with this cause.
     stops: Vec<(String, CatalogCode)>,
     /// Findings each listed state reports when evaluated for findings alone.
     stopped_findings: Vec<(String, String)>,
@@ -171,17 +171,12 @@ impl TransitionSystem for EdgeGraph {
         &self,
         state: &String,
         _ctx: &mut fsl_eval::context::EvalContext<'_>,
-    ) -> Result<Expansion<Transition, String, String>, ExpansionStop> {
+    ) -> Result<Expansion<Transition, String, String>, ExpansionFailure> {
         if self.cancel_at.as_ref() == Some(state) {
             self.reached.set(true);
         }
         if let Some((_, cause)) = self.stops.iter().find(|(at, _)| at == state) {
-            return Err(ExpansionStop {
-                allocation_requested: None,
-                cause: *cause,
-                limit: None,
-                kernel: None,
-            });
+            return Err(ExpansionFailure::fault(*cause));
         }
         Ok(Expansion {
             successors: self
@@ -203,7 +198,7 @@ impl TransitionSystem for EdgeGraph {
         &self,
         state: &String,
         _ctx: &mut fsl_eval::context::EvalContext<'_>,
-    ) -> Option<Result<Vec<String>, ExpansionStop>> {
+    ) -> Option<Result<Vec<String>, ExpansionFailure>> {
         let found: Vec<String> = self
             .stopped_findings
             .iter()
@@ -258,7 +253,7 @@ impl TransitionSystem for EnvelopeGraph {
         &self,
         state: &usize,
         _ctx: &mut fsl_eval::context::EvalContext<'_>,
-    ) -> Result<Expansion<Transition, usize, ()>, ExpansionStop> {
+    ) -> Result<Expansion<Transition, usize, ()>, ExpansionFailure> {
         Ok(Expansion {
             successors: self
                 .edges
@@ -313,7 +308,7 @@ impl TransitionSystem for RecordingSystem {
         &self,
         _state: &(),
         _ctx: &mut fsl_eval::context::EvalContext<'_>,
-    ) -> Result<Expansion<Transition, (), ()>, ExpansionStop> {
+    ) -> Result<Expansion<Transition, (), ()>, ExpansionFailure> {
         self.calls.set(self.calls.get() + 1);
         Ok(no_successors())
     }
@@ -348,7 +343,7 @@ impl TransitionSystem for BigIntKeyGraph {
         &self,
         _state: &(),
         _ctx: &mut fsl_eval::context::EvalContext<'_>,
-    ) -> Result<Expansion<Transition, (), ()>, ExpansionStop> {
+    ) -> Result<Expansion<Transition, (), ()>, ExpansionFailure> {
         Ok(no_successors())
     }
 }

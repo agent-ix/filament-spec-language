@@ -8,7 +8,7 @@ use fsl_eval::simulation::{StateKeyError, TransitionSystem};
 use ix_trace_rs::implements;
 
 use super::checker::{
-    admission, expansion_stop, kernel_cause, limit_reached, native_failure,
+    admission, expansion_stop, kernel_cause, limit_reached, native_failure, record_cause,
     retained_family_incomplete_stop, stop_cause, Admission, Certificate, CertificateOutcome,
     CertificateRule, Entry, Kind as CertificateKind, PlanSearchError, PlanStopCause, Stop,
 };
@@ -29,7 +29,7 @@ fn native_candidate_stop(original: NativeCandidateError, exec: &EvalContext<'_>)
             native_failure(PlanSearchError::PackageInput(Box::new(original)))
         }
         NativeCandidateError::Identity(original) => stop_cause(original.into()),
-        NativeCandidateError::ContractStopped(stop) => kernel_cause(stop),
+        NativeCandidateError::ContractStopped(stop) => record_cause(Box::new(stop)),
         NativeCandidateError::Cancelled(cause) => PlanStopCause::Cancelled(cause),
         NativeCandidateError::Expansion(original) => {
             if let Some(cause) = exec.bounds().cancel().cause() {
@@ -49,7 +49,10 @@ fn state_key_cause(original: StateKeyError) -> PlanStopCause {
         StateKeyError::Encoding(original) => native_failure(PlanSearchError::Temporal(
             fsl_eval::temporal::TemporalRefusal::Encoding(original),
         )),
-        StateKeyError::Stopped(stop) => kernel_cause(stop),
+        StateKeyError::Stopped(stop) => record_cause(Box::new(stop)),
+        StateKeyError::NotAStop(failure) => native_failure(PlanSearchError::Expansion(
+            crate::state_key_failure(failure),
+        )),
     }
 }
 
@@ -81,7 +84,10 @@ fn distribution_key(
         Err(super::distribution::DistributionKeyError::Limit) => {
             Err(limit_reached(PlanLimit::MaxStateKeyBytes, bound))
         }
-        Err(super::distribution::DistributionKeyError::Stopped(stop)) => Err(kernel_cause(stop)),
+        Err(super::distribution::DistributionKeyError::Stopped(stop)) => Err(record_cause(stop)),
+        Err(super::distribution::DistributionKeyError::Failure(failure)) => {
+            Err(native_failure(PlanSearchError::Expansion(failure)))
+        }
     }
 }
 
@@ -902,14 +908,9 @@ fn native_candidates<R: PlanRules>(
                         state: entry.key.state.clone(),
                     }
                 }
-                ClauseOutcome::KernelStopped(stop) => kernel_cause(stop.clone()),
+                ClauseOutcome::KernelStopped(stop) => record_cause(Box::new(stop.clone())),
                 ClauseOutcome::Stopped(cause) => {
-                    match expansion_stop(fsl_eval::simulation::ExpansionStop {
-                        cause: *cause,
-                        limit: None,
-                        allocation_requested: None,
-                        kernel: None,
-                    }) {
+                    match expansion_stop(fsl_eval::simulation::ExpansionFailure::Fault(*cause)) {
                         Stop::Cause(cause) => cause,
                         Stop::Error(original) => native_failure(original),
                     }

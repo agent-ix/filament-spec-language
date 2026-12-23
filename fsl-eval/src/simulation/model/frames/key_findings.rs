@@ -9,23 +9,24 @@ use filament_semantic_value::model_transition::{ModelTransition, TransitionFundi
 
 use super::super::walk::{ContractFinding, Walk};
 use super::super::{encode, ModelFinding, ModelKeyError};
-use super::{Application, ExpansionStop, Row};
+use super::{Application, ExpansionFailure, Row};
 use crate::context::EvalContext;
 use crate::simulation::StateKey;
 
 #[implements("FR-226-AC-13")]
 fn identity(
     walk: &Walk<'_, '_, '_>,
-) -> Result<filament_semantic_value::identity_limits::IdentityLimits, ExpansionStop> {
+) -> Result<filament_semantic_value::identity_limits::IdentityLimits, ExpansionFailure> {
     walk.diagnostic_identity
         .ok_or_else(|| super::stop(super::BROKEN))
 }
 
 /// The expansion stop of a refused key construction: a kernel stop travels
 /// unchanged, any other refusal is a broken invariant.
-fn key_stop(error: ModelKeyError) -> ExpansionStop {
+fn key_stop(error: ModelKeyError) -> ExpansionFailure {
     match error {
-        ModelKeyError::Stopped(stopped) => ExpansionStop::from_stop(stopped),
+        ModelKeyError::Stopped(stopped) => ExpansionFailure::Stopped(stopped),
+        ModelKeyError::KernelFailure(failure) => ExpansionFailure::from_stop(failure.0),
         _ => super::stop(super::BROKEN),
     }
 }
@@ -34,7 +35,7 @@ fn key_stop(error: ModelKeyError) -> ExpansionStop {
 /// reservation lasts as long as the lease.
 fn reserve(ctx: &EvalContext<'_>, bytes: usize) -> Result<StorageLease, ModelKeyError> {
     let bytes = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
-    ctx.builder().reserve(bytes).map_err(ModelKeyError::Stopped)
+    ctx.builder().reserve(bytes).map_err(ModelKeyError::from)
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
@@ -43,7 +44,7 @@ pub(super) fn transition(
     row: &Row,
     application: &Application,
     args: &[(String, Value)],
-) -> Result<ModelTransition, ExpansionStop> {
+) -> Result<ModelTransition, ExpansionFailure> {
     if walk.diagnostic_value_constructor.is_none() {
         return super::transition_of(row, application, args, walk.system.typing());
     }
@@ -108,7 +109,7 @@ fn transition_failure(original: TransitionFundingRefusal<ModelKeyError>) -> Mode
 pub(super) fn bytes(
     walk: &Walk<'_, '_, '_>,
     transition: &ModelTransition,
-) -> Result<Vec<u8>, ExpansionStop> {
+) -> Result<Vec<u8>, ExpansionFailure> {
     if walk.diagnostic_value_constructor.is_none() {
         return filament_canonical::to_vec(transition, super::text_limits())
             .map_err(|_| super::stop(super::BROKEN));
@@ -154,7 +155,7 @@ pub(super) fn push(
     candidate: Option<&StateKey>,
     clause: String,
     evaluation: super::super::SharedClauseOutcome,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), ExpansionFailure> {
     let ctx = walk.ctx();
     let mut leases = Vec::new();
     let finding = (|| {
@@ -191,7 +192,7 @@ pub(super) fn push(
 pub(super) fn candidate_key(
     walk: &Walk<'_, '_, '_>,
     candidate: &fsl_semantics::model::state::ModelState,
-) -> Result<StateKey, ExpansionStop> {
+) -> Result<StateKey, ExpansionFailure> {
     let identity = identity(walk)?;
     let ctx = walk.ctx();
     let bytes = encode::bounded::model_bytes(

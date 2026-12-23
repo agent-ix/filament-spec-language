@@ -26,7 +26,7 @@ fn read(
         .collect::<Vec<_>>();
     system
         .state_predicates(state, &inputs, &mut meter.ctx_mut())
-        .map_err(|stop| cancelled_expansion(stop, cancel))?
+        .map_err(|stop| cancelled_expansion(stop, cancel, meter))?
         .into_iter()
         .map(|reading| match reading {
             PredicateReading::True => Ok(true),
@@ -134,7 +134,7 @@ fn residual_choice(
                 bounded::document_error(admission.refusal(error))
             }
             fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(error) => {
-                cancelled_expansion(error, cancel)
+                cancelled_expansion(error, cancel, meter)
             }
         })?
         .map_err(|_| ExactProbabilityGraphError::UnsupportedDraw)?;
@@ -769,7 +769,7 @@ pub(super) fn replay_undefined(
                 .collect::<Vec<_>>();
             let readings = system
                 .state_predicates(&state, &inputs, &mut meter.ctx_mut())
-                .map_err(|stop| cancelled_expansion(stop, cancel))?;
+                .map_err(|stop| cancelled_expansion(stop, cancel, meter))?;
             let mut truths = Vec::new();
             for (index, reading) in readings.into_iter().enumerate() {
                 match reading {

@@ -3380,8 +3380,8 @@ pub enum CheckCause {
     },
     /// A completed model conformance stage retains every axis failure.
     ModelConformance(Box<super::model_conformance::ModelConformanceFailure>),
-    /// An unfinished model stage names the reached bound and required count.
-    ModelIncomplete(crate::model::accounting::NormalizationStepLimit),
+    /// An unfinished model stage's common bounded-execution stop record.
+    ModelIncomplete(fsl_foundation::stop_record::StopRecord),
     /// Completing the staged type admission after a conformance stage that
     /// found nothing refused, or reading it while pending, reached a type
     /// environment refusal or ceiling.
@@ -3776,7 +3776,7 @@ pub enum CheckCause {
 /// FSpec FR-272 `ambiguous_dispatch` record names one closed subtype; any other
 /// failure has one value for the family. A compile that fails several
 /// families holds all of them in its one refusal.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DispatchLinkCause {
     /// The called operation: the root of the family that failed.
     pub operation: filament_checked::key::DeclarationKey,
@@ -3786,10 +3786,9 @@ pub struct DispatchLinkCause {
     /// limit's cause for a ceiling, `ambiguous_dispatch`/
     /// `no-applicable` or `multiple-undominated` for an ambiguous family.
     pub catalog: filament_semantic_value::catalog::CatalogCode,
-    /// The caller-budget ceiling the family stopped on, when it did: the
-    /// setting that raises it, the limit, the count the refused step would
-    /// have reached (FR-255 Behavior 1).
-    pub denial: Option<fsl_foundation::diagnostic::BudgetDenial>,
+    /// The family's common bounded-execution stop record, when it reached a
+    /// named model bound.
+    pub stop: Option<fsl_foundation::stop_record::StopRecord>,
     /// The subtype that did not link, with its candidates and dominance
     /// pairs; `None` unless the family was ambiguous.
     pub subtype: Option<DispatchSubtypeFailure>,
@@ -4600,7 +4599,7 @@ impl CheckCause {
             Self::Probabilistic(cause) => cause.code(),
             Self::RewardEvaluation(failure) => failure.diagnostic_code,
             Self::ModelConformance(failure) => failure.code,
-            Self::ModelIncomplete(limit) => limit.denial().code(),
+            Self::ModelIncomplete(_) => Code::StageLimitExceeded,
             Self::TypeAdmission { code, .. } => *code,
             Self::EmptyPackage { .. } => Code::MissingDeclaration,
             Self::TypeCheckStorage(_) => Code::ResourceExhausted,
@@ -4707,7 +4706,7 @@ impl CheckCause {
             Self::Probabilistic(cause) => Some(cause.tag()),
             Self::RewardEvaluation(failure) => Some(failure.catalog.cause()),
             Self::ModelConformance(failure) => Some(failure.cause.as_str()),
-            Self::ModelIncomplete(limit) => Some(limit.denial().catalog_code().cause()),
+            Self::ModelIncomplete(_) => Some("search-limit"),
             Self::TypeAdmission { cause, .. } => Some(cause),
             Self::EmptyPackage { .. } => Some("empty-package"),
             Self::TypeCheckStorage(filament_exact::PhysicalStop::Allocation { .. }) => {
@@ -4970,7 +4969,10 @@ mod tests {
             name: name.clone(),
             actual: Box::new(
                 actual
-                    .checked_copy(crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+                    .checked_copy(
+                        crate::check::test_exact::bounds(),
+                        crate::check::test_exact::storage(),
+                    )
                     .expect("within the fixture limits"),
             ),
         };

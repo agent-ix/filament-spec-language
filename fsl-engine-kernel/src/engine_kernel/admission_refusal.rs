@@ -30,17 +30,31 @@ pub fn admission_refusal(
         }
         AdmissionFailure::Fault(fault) => (fault.catalog_code(), fault.category(), None),
         AdmissionFailure::Stopped(stop) => {
-            // A stop is the run's, never a refusal: it keeps its own
-            // catalog code, and its category is the run being incomplete or
-            // the code's own.
-            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
-            let category = fsl_foundation::diagnostic::catalog_category(code.as_str())
-                .unwrap_or(Category::Incomplete);
-            let diagnostic = OutcomeDiagnostic::new(Some(cause), code.as_str(), None, message);
-            return (category, diagnostic);
+            return stopped(
+                fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop),
+                message,
+            );
+        }
+        AdmissionFailure::Recorded(record) => {
+            return stopped(
+                fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record),
+                message,
+            );
         }
     };
     let diagnostic = OutcomeDiagnostic::new(Some(catalog.cause()), catalog.code(), None, message)
         .with_details(details);
+    (category, diagnostic)
+}
+
+/// A stop is the run's, never a refusal: it keeps its own catalog code, and
+/// its category is the run being incomplete or the code's own.
+fn stopped(
+    (code, cause): (fsl_foundation::Code, &'static str),
+    message: String,
+) -> (Category, OutcomeDiagnostic) {
+    let category =
+        fsl_foundation::diagnostic::catalog_category(code.as_str()).unwrap_or(Category::Incomplete);
+    let diagnostic = OutcomeDiagnostic::new(Some(cause), code.as_str(), None, message);
     (category, diagnostic)
 }

@@ -13,8 +13,8 @@ use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
 use fsl_analyze::analyze::{analyze_items, AnalyzeLimits, AnalyzeRecord, DeadlineSupply, Engines};
 use fsl_analyze::protocol_analysis::{
     self, projection_item, realizability_item, realize, realize_tampered, replay_counterexample,
-    replay_strategy, ProjectionRequest, RealizabilityOutcome,
-    RealizabilityRefusal, RealizabilityRequest,
+    replay_strategy, ProjectionRequest, RealizabilityOutcome, RealizabilityRefusal,
+    RealizabilityRequest,
 };
 use fsl_eval::model_subject::{ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::protocol::StepKind;
@@ -85,16 +85,37 @@ impl Fixture {
     pub(crate) fn native_read(&self) -> fsl_package::AdmittedPackageRead<'_> {
         fsl_package::read_evaluation_package(
             &self.checked,
-            fsl_semantics::library::LibraryName::new(self.checked.checked().package_name().to_owned()).unwrap(),
+            fsl_semantics::library::LibraryName::new(
+                self.checked.checked().package_name().to_owned(),
+            )
+            .unwrap(),
             &self.documents.packages,
             fsl_package::V2ReadLimits::fixture(),
             fsl_package::EmitLimits::fixture(),
-        ).expect("the original checked source and its own emission admit together")
+        )
+        .expect("the original checked source and its own emission admit together")
     }
 
-    pub(crate) fn bind_native<'a>(&'a self, read: &'a fsl_package::AdmittedPackageRead<'_>, mut request: RealizabilityRequest<'a>) -> RealizabilityRequest<'a> {
-        assert!(std::ptr::eq(request.subject.model.simulation.input.reference_source_owner().unwrap(), &self.checked));
-        request.subject.model.simulation.input.source_read = Some(fsl_package::SourceRead::new(read, &self.documents.packages, &[]));
+    pub(crate) fn bind_native<'a>(
+        &'a self,
+        read: &'a fsl_package::AdmittedPackageRead<'_>,
+        mut request: RealizabilityRequest<'a>,
+    ) -> RealizabilityRequest<'a> {
+        assert!(std::ptr::eq(
+            request
+                .subject
+                .model
+                .simulation
+                .input
+                .reference_source_owner()
+                .unwrap(),
+            &self.checked
+        ));
+        request.subject.model.simulation.input.source_read = Some(fsl_package::SourceRead::new(
+            read,
+            &self.documents.packages,
+            &[],
+        ));
         request
     }
 
@@ -330,9 +351,7 @@ impl Fixture {
         projected_nodes: u64,
     ) -> RealizabilityOutcome {
         let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                projected_nodes,
-            },
+            fsl_foundation::budget::OutputAdmissionLimits { projected_nodes },
         );
         realize(
             &self.admitted,
@@ -451,7 +470,10 @@ fn the_hidden_choice_refutes_by_indistinguishable_histories() {
     let DecidingElement::Protocol(deciding_node) = &separating_witness.deciding_element else {
         panic!("the counterexample is decided by its protocol node");
     };
-    assert_eq!(deciding_node, &node_text(&obligation).expect("the node encodes"));
+    assert_eq!(
+        deciding_node,
+        &node_text(&obligation).expect("the node encodes")
+    );
     let longer = history_a.steps.len().max(history_b.steps.len()) - 1;
     assert_eq!(position(&separating_witness), Some(longer.to_string()));
 }
@@ -695,7 +717,10 @@ fn an_admitted_loss_is_an_environment_defeat() {
     let DecidingElement::Protocol(deciding_node) = &separating_witness.deciding_element else {
         panic!("the counterexample is decided by its protocol node");
     };
-    assert_eq!(deciding_node, &node_text(&obligation).expect("the node encodes"));
+    assert_eq!(
+        deciding_node,
+        &node_text(&obligation).expect("the node encodes")
+    );
     assert_eq!(
         position(&separating_witness),
         Some((defeat.play.steps.len() - 1).to_string())
@@ -810,8 +835,13 @@ fn two_runs_on_one_key_return_one_result() {
     ] {
         let request = fixture.request(64);
         let mut owner = request_output_admission(&request);
-        let first = realize(&fixture.admitted, request, &mut TestRoot::new().exec(), &mut owner)
-            .expect("the original first request admits");
+        let first = realize(
+            &fixture.admitted,
+            request,
+            &mut TestRoot::new().exec(),
+            &mut owner,
+        )
+        .expect("the original first request admits");
         let second = fixture.run();
         assert_realizability_equal(&first, &second, &mut owner);
     }
@@ -1324,13 +1354,10 @@ fn to_two_sends(fixture: &Fixture) -> (Play, fsl_replay::protocol_analysis::Play
     let subject = fixture.subject();
     let root = TestRoot::new();
     let mut exec = root.exec();
-    let model = fsl_eval::simulation::model::ModelSystem::new(
-        subject.model.simulation.clone(),
-        &mut exec,
-    )
-    .expect("the model admits");
-    let system = ProtocolSystem::new(model, &subject, Sc, &mut exec)
-        .expect("the protocol admits");
+    let model =
+        fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone(), &mut exec)
+            .expect("the model admits");
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut exec).expect("the protocol admits");
     let mut state = system
         .try_initial(&mut exec)
         .expect("initial states settle")
@@ -1444,22 +1471,14 @@ fn assert_protocol_terminal(actual: &TerminalValue, expected: &TerminalValue) {
             .incomplete_cause()
             .expect("the original incomplete cause");
         match (actual, expected) {
-            (
-                IncompleteCause::LimitReached {
-                    limit: a,
-                    value: av,
-                    required: ar,
-                },
-                IncompleteCause::LimitReached {
-                    limit: b,
-                    value: bv,
-                    required: br,
-                },
-            ) => assert_eq!((a, av, ar), (b, bv, br)),
-            (
-                IncompleteCause::Cancelled { source: a },
-                IncompleteCause::Cancelled { source: b },
-            ) => assert_eq!(a, b),
+            (IncompleteCause::Stopped { stop: a }, IncompleteCause::Stopped { stop: b }) => {
+                assert_eq!(a.setting, b.setting);
+                assert_eq!(a.bound, b.bound);
+                assert_eq!(a.needed, b.needed);
+            }
+            (IncompleteCause::Stopped { stop: a }, IncompleteCause::Stopped { stop: b }) => {
+                assert_eq!(a, b)
+            }
             _ => panic!("unexpected protocol incomplete shapes: {actual:?} / {expected:?}"),
         }
         return;
@@ -1697,10 +1716,8 @@ fn a_driver_run_settles_each_kind_under_each_label() {
         certification: Certification::Uncertified,
     };
     let limit = || {
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-            required: None,
+        TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(1, None)),
         })
     };
     for (at, (value, label, basis, execution, truth)) in records.iter().map(axes).enumerate() {
@@ -1724,10 +1741,8 @@ fn a_driver_run_settles_each_kind_under_each_label() {
             3 | 9 => (None, unsupported),
             4 | 10 => (Some(limit()), stopped),
             11 => (
-                Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::MaxTransitions,
-                    value: 1,
-                    required: None,
+                Some(TerminalValue::Incomplete(IncompleteCause::Stopped {
+                    stop: Box::new(ModelCheckLimit::MaxTransitions.stop_record(1, None)),
                 })),
                 stopped,
             ),
@@ -1802,8 +1817,12 @@ fn written_records_read_back(
             "item {at}"
         );
         let kind = match artifact.key() {
-            fsl_replay::protocol_analysis::ProtocolAnalysisKey::Projection(_) => ProtocolAnalysisKind::LocalProjection,
-            fsl_replay::protocol_analysis::ProtocolAnalysisKey::Realizability(_) => ProtocolAnalysisKind::Realizability,
+            fsl_replay::protocol_analysis::ProtocolAnalysisKey::Projection(_) => {
+                ProtocolAnalysisKind::LocalProjection
+            }
+            fsl_replay::protocol_analysis::ProtocolAnalysisKey::Realizability(_) => {
+                ProtocolAnalysisKind::Realizability
+            }
         };
         let witness = artifact.separating_witness();
         assert_eq!(read.kind(), kind, "item {at}");
@@ -2326,10 +2345,16 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
             )
         })
         .collect();
-    let (mut terminals, mut found) = split_records(records, &hidden.checked, &TestRoot::new().exec());
+    let (mut terminals, mut found) =
+        split_records(records, &hidden.checked, &TestRoot::new().exec());
     assert_eq!(found.len(), 2);
     assert!(matches!(
-        fsl_analyze::analyze::analyze_item(&mut terminals[0], &[], &TestRoot::new().exec(), &mut engine_output_admission),
+        fsl_analyze::analyze::analyze_item(
+            &mut terminals[0],
+            &[],
+            &TestRoot::new().exec(),
+            &mut engine_output_admission
+        ),
         Err(fsl_replay::OutcomeItemError::MissingCounterexample)
     ));
     assert!(matches!(
@@ -2573,8 +2598,13 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
             "the real histories exercise send-record encoding"
         );
     }
-    let document = analyze_document(&mut terminals, &found, &TestRoot::new().exec(), &mut engine_output_admission)
-        .expect("refutations have their bodies");
+    let document = analyze_document(
+        &mut terminals,
+        &found,
+        &TestRoot::new().exec(),
+        &mut engine_output_admission,
+    )
+    .expect("refutations have their bodies");
     let wire: serde_json::Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
     )
@@ -2612,7 +2642,8 @@ fn protocol_counterexample_outcomes_keep_both_realizability_bodies() {
         &mut engine_output_admission,
     )
     .expect("the declared request owner admits this fixture");
-    let (mut other_terminals, mut other_found) = split_records(records, &hidden.checked, &TestRoot::new().exec());
+    let (mut other_terminals, mut other_found) =
+        split_records(records, &hidden.checked, &TestRoot::new().exec());
     assert_eq!(other_found.len(), 1, "the second genuine analysis refutes");
     assert_eq!(
         terminals[0].protocol_analysis_key(),
@@ -2722,9 +2753,8 @@ fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
             .expect("a terminal cancellation")
             .value()
             .incomplete_cause(),
-        Some(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 
@@ -2744,12 +2774,9 @@ fn package_source_over_local(
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::intake::admit_unit;
     let fixture = FixtureContext::new();
-    let packages = fsl_model_intake::package_input(
-        [document.as_slice()],
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("the model package admits");
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .expect("the model package admits");
     let context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &context,
@@ -2800,4 +2827,3 @@ fn package_source_over_local(
     .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
     CheckedPackage::link(graph)
 }
-

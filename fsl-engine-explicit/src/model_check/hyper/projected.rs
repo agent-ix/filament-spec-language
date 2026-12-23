@@ -162,12 +162,10 @@ impl<'a> Run<'_, 'a> {
         match outcome {
             TemporalOutcome::Violated { .. } => Ok(Ok(())),
             TemporalOutcome::Incomplete(record) => Ok(Err(Self::record_stop(record, totals))),
-            TemporalOutcome::WindowLimitReached(_) => Ok(Err(stopped(
-                IncompleteCause::ResourceExhausted,
-                None,
-                None,
-                totals,
-            ))),
+            TemporalOutcome::WindowLimitReached(_) => Ok(Err(HyperOutcome::Incomplete {
+                cause: IncompleteCause::ResourceExhausted,
+                stats: totals.stats(),
+            })),
             _ => Err(fault("the-evaluator-confirms-the-monitor")),
         }
     }

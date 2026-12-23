@@ -65,8 +65,14 @@ fn projection_record_control(expected: &ProjectionCounterexample) -> fsl_replay:
     };
     let root = fsl_replay::protocol_analysis::AssessedRoot::new(Some(root()))
         .expect("the fixture root is complete");
-    let control = fsl_replay::RefinementWitness::new(&root, deciding, position, fixture_bounds(), fixture_storage())
-        .expect("the native decision names its witness");
+    let control = fsl_replay::RefinementWitness::new(
+        &root,
+        deciding,
+        position,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the native decision names its witness");
     control
 }
 
@@ -297,7 +303,11 @@ pub(crate) fn root() -> AssessedRootDraft {
             authority: "test".to_owned(),
             identity: "protocol-claim".to_owned(),
         }),
-        object: Some(fixture_object_reference(universe_id("u"), effective_id("e"), "flow-1")),
+        object: Some(fixture_object_reference(
+            universe_id("u"),
+            effective_id("e"),
+            "flow-1",
+        )),
     }
 }
 
@@ -1779,7 +1789,11 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
             &mut output_admission,
         );
         let record: serde_json::Value = serde_json::from_slice(
-            &artifact.record(exec.bounds(), exec.builder()).unwrap().to_bytes().unwrap(),
+            &artifact
+                .record(exec.bounds(), exec.builder())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
         )
         .unwrap();
         assert!(record.get("counterexample").is_none());
@@ -1882,7 +1896,8 @@ fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
                 assert_eq!(decision["maximum"], "18446744073709551615");
             }
         }
-        let document = analyze_document(&mut terminals, &found, &exec, &mut output_admission).unwrap();
+        let document =
+            analyze_document(&mut terminals, &found, &exec, &mut output_admission).unwrap();
         let wire: serde_json::Value = serde_json::from_slice(
             &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
         )
@@ -1938,10 +1953,11 @@ fn pre_cancelled_projection_returns_cancelled_before_analysis() {
             .terminal()
             .expect("a terminal cancellation")
             .value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
+        &TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                CancelCause::Requested,
+            )),
         }),
         &mut output_admission,
     );
 }
-

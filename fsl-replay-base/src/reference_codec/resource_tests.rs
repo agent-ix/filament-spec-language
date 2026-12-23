@@ -102,7 +102,8 @@ fn written_native_json_integer_boundaries_admit_exact_digits_before_construction
         let storage_short = Budget::new(digits - 1);
         assert!(matches!(
             storage_short.admission().json_written_integer(number),
-            Err(ModelKeyError::Stopped(Stop::Physical(_)))
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ));
         assert_eq!(
             storage_short.spent_storage(),
@@ -269,9 +270,8 @@ fn recording_number_hints_keep_storage_and_cancellation_bounds() {
             storage_short.resources(),
             RECORDING_HINT_IDENTITY,
         ),
-        Err(super::RecordingJsonBuildError::Key(ModelKeyError::Stopped(
-            Stop::Physical(_)
-        )))
+        Err(super::RecordingJsonBuildError::Key(ModelKeyError::Stopped(record)))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
@@ -279,7 +279,10 @@ fn recording_number_hints_keep_storage_and_cancellation_bounds() {
         let unspent = Budget::under(1_000_000, cancel);
         assert!(
             matches!(super::materialize_recording_document_with_budget(&document, &original, unspent.resources(), RECORDING_HINT_IDENTITY),
-            Err(super::RecordingJsonBuildError::Key(ModelKeyError::Stopped(Stop::Cancelled { cause: actual }))) if actual == cause)
+            Err(super::RecordingJsonBuildError::Key(ModelKeyError::Stopped(record))) if record.cause == match cause {
+                CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled,
+                CancelCause::Deadline => fsl_foundation::stop_record::StopCause::Deadline,
+            })
         );
         assert_eq!(unspent.storage.live(), 0);
     }
@@ -329,9 +332,8 @@ fn recording_number_hints_accept_actual_native_canonical_spelling_without_roundi
     assert!(storage > 0);
     assert!(matches!(
         materialize(&document, &original, storage - 1),
-        Err(super::RecordingJsonBuildError::Key(ModelKeyError::Stopped(
-            Stop::Physical(_)
-        )))
+        Err(super::RecordingJsonBuildError::Key(ModelKeyError::Stopped(record)))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     let unsafe_original: Value = serde_json::from_str(r#"{"a":9007199254740993}"#).unwrap();
     assert!(matches!(

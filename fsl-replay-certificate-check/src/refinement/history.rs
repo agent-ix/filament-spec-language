@@ -25,7 +25,7 @@ use filament_exact::{ObjectReference, Stop, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, ResolvedStep, RowReading};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
@@ -277,7 +277,7 @@ pub fn step_history(
     transition: &ModelTransition,
     post: &ModelSimState,
     ctx: &mut EvalContext<'_>,
-) -> Result<Result<HistoryValues, MappingFailure>, ExpansionStop> {
+) -> Result<Result<HistoryValues, MappingFailure>, ExpansionFailure> {
     MapError::split(stepped(
         refinement,
         concrete_system,

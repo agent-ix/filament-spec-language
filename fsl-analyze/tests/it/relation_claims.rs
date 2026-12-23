@@ -110,12 +110,12 @@ fn relation_tuple_limit_and_depth_bound_are_reported() {
         &mut exec,
     )
     .expect("the relation check is admitted");
-    let ModelRelationOutcome::Stopped { limit, stats, .. } = stopped else {
+    let ModelRelationOutcome::Stopped { stop, stats, .. } = stopped else {
         panic!("the relation tuple limit stops the run: {stopped:?}");
     };
     assert_eq!(
-        limit.expect("a named limit").limit,
-        ModelCheckLimit::MaxRelationTuples
+        stop.setting,
+        Some(ModelCheckLimit::MaxRelationTuples.setting())
     );
     assert_eq!(stats.relation_tuples, 10);
 
@@ -180,7 +180,7 @@ fn a_violated_relation_returns_a_replayable_step_tuple() {
     let cancel = Cancel::new();
     let root = TestRoot::with_cancel(&cancel);
     let mut exec = root.exec();
-    let nondeterministic ="post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
+    let nondeterministic = "post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
     let (package, relation, document) =
         package_and_relation(Vault::Custom(nondeterministic), DETERMINISTIC);
     let (packages, snapshots, initial) = initial_world(&document);

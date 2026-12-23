@@ -49,14 +49,12 @@ pub(crate) fn assert_verdict(actual: &ZoneCertificateVerdict, expected: &ZoneCer
                 _ => panic!("the concrete zone locus fields differ or require an explicit fixture oracle: {:?}, {:?}", actual.at, expected.at),
             }
         }
-        (ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached { limit, value, required }),
-         ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached { limit: expected_limit, value: expected_value, required: expected_required })) => {
-            assert_eq!(limit, expected_limit);
-            assert_eq!(value, expected_value);
-            assert_eq!(required, expected_required);
+        (ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop }),
+         ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop: expected_stop })) => {
+            assert_eq!(stop, expected_stop);
         }
         (ZoneCertificateVerdict::Stopped(IncompleteCause::ResourceExhausted), ZoneCertificateVerdict::Stopped(IncompleteCause::ResourceExhausted)) => {}
-        (ZoneCertificateVerdict::Stopped(IncompleteCause::Cancelled { source }), ZoneCertificateVerdict::Stopped(IncompleteCause::Cancelled { source: expected })) => assert_eq!(source, expected),
+        (ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop }), ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop: expected })) => assert_eq!(stop.cause, expected.cause),
         _ => panic!("the concrete zone verdict fields differ or require an explicit fixture oracle: {actual:?}, {expected:?}"),
     }
 }

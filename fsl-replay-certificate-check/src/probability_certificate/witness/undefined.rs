@@ -234,7 +234,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
                     .collect::<Vec<_>>();
                 let readings = system
                     .state_predicates(&state, &inputs, &mut meter.ctx_mut())
-                    .map_err(|stop| cancelled_expansion(stop, cancel))?;
+                    .map_err(|stop| cancelled_expansion(stop, cancel, meter))?;
                 poll_cancel(cancel)?;
                 for ((_, locus), reading) in predicates.iter().zip(readings) {
                     match reading {
@@ -519,7 +519,7 @@ fn contract_witness(
 ) -> Result<ProbabilityWitnessReplay, ProbabilityWitnessError> {
     let expansion = system
         .actions(state, &mut meter.ctx_mut())
-        .map_err(|stop| cancelled_expansion(stop, cancel))?;
+        .map_err(|stop| cancelled_expansion(stop, cancel, meter))?;
     poll_cancel(cancel)?;
     let Err(undecided) = expansion else {
         return Ok(ProbabilityWitnessReplay::Parity);

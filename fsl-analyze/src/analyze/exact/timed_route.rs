@@ -210,7 +210,11 @@ fn time_lock(
         &mut exec.ctx_mut(),
     );
     if let Ok(ZoneCheckOutcome::Stopped { cause, .. }) = &outcome {
-        observe(&search_limits, timed.max_clocks().get(), Some(*cause));
+        observe(
+            &search_limits,
+            timed.max_clocks().get(),
+            Some(cause.clone()),
+        );
     }
     let stopped = |limit, value| TimeLockFact::Stopped(ProductStop::Limit { limit, value });
     match outcome {

@@ -14,7 +14,7 @@ pub enum PlanReaderError {
     PackageUnsupported(String),
     /// An original native model constructor stopped before a domain existed.
     #[error("native model construction stopped: {0:?}")]
-    Native(fsl_eval::simulation::ExpansionStop),
+    Native(fsl_eval::simulation::ExpansionFailure),
     /// An admitted source form whose plan adapter is not implemented yet.
     #[error("source planning of {form} is not yet implemented")]
     UnsupportedForm {

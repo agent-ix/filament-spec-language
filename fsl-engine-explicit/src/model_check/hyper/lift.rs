@@ -20,7 +20,7 @@
 
 use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{copy_population, ComponentStep, HyperState, HyperTransition};
-use fsl_eval::simulation::{ExpansionStop, Permutation, TransitionSystem};
+use fsl_eval::simulation::{ExpansionFailure, Permutation, TransitionSystem};
 
 use crate::model_check::graph::{ProductStateId, RetainedEdge};
 use crate::model_check::refusal::fault;
@@ -31,8 +31,11 @@ use super::{Explored, Run};
 /// What a permutation or a concrete expansion that failed refuses with: a
 /// kernel stop stays the stop it is, carried for the entry to settle; any
 /// other failure breaks `invariant`.
-pub(super) fn permute_refusal(stop: ExpansionStop, invariant: &'static str) -> ModelCheckRefusal {
-    if stop.kernel_stop().is_some() {
+pub(super) fn permute_refusal(
+    stop: ExpansionFailure,
+    invariant: &'static str,
+) -> ModelCheckRefusal {
+    if stop.stop_record().is_some() {
         ModelCheckRefusal::StateUnobservable(stop)
     } else {
         fault(invariant)

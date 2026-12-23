@@ -15,10 +15,9 @@ use std::ops::ControlFlow;
 
 use filament_semantic_value::model_transition::ModelTransition;
 
-use super::walk::stopped;
 use super::{check_model_bounds, identity_limits, ModelSimState, ModelSystem};
 use crate::context::EvalContext;
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::ExpansionFailure;
 use crate::simulation::key::StateKey;
 use crate::simulation::not_simulated::NotSimulated;
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
@@ -38,7 +37,7 @@ pub enum BehavioursEnd<B> {
     /// Every behaviour of 1 to `max_steps` steps was visited.
     Exhausted,
     /// The system stopped an expansion.
-    Stopped(ExpansionStop),
+    Stopped(ExpansionFailure),
     /// The visitor stopped the walk.
     Broken(B),
 }
@@ -77,7 +76,7 @@ pub fn model_behaviours<B>(
             };
             while let Some(frame) = frames.last_mut() {
                 if let Err(stop) = ctx.bounds().poll() {
-                    return Ok(BehavioursEnd::Stopped(stopped(stop)));
+                    return Ok(BehavioursEnd::Stopped(ExpansionFailure::from_stop(stop)));
                 }
                 let Some(next) = frame.next() else {
                     frames.pop();
@@ -120,7 +119,9 @@ fn successors<B>(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Result<Frame, BehavioursEnd<B>>, NotSimulated> {
     if let Err(stop) = ctx.begin_dispatch() {
-        return Ok(Err(BehavioursEnd::Stopped(stopped(stop))));
+        return Ok(Err(BehavioursEnd::Stopped(ExpansionFailure::from_stop(
+            stop,
+        ))));
     }
     Ok(match expand(system, state, identity_limits(), ctx)? {
         Expanded::Successors { successors, .. } => Ok(successors.into_iter()),

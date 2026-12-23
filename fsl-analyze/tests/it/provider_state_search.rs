@@ -124,7 +124,7 @@ fn published_search_pairs_bind_options_to_the_protocol_and_its_cause() {
                 );
             }
             fsl_replay::TerminalValue::Incomplete(_) => {
-                assert_eq!(entry.limit_reached.as_ref().unwrap().value, 37);
+                assert_eq!(entry.stop.as_ref().unwrap().bound, Some(37));
             }
             other => panic!("unexpected search result {other:?}"),
         }

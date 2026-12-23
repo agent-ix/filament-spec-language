@@ -21,7 +21,12 @@ fn node_key(
     owner
         .package()
         .node_key(node, exec.bounds(), exec.storage().budget())
-        .map_err(Selected::Stopped)
+        .map_err(|stop| match exec.stop_record(stop) {
+            Ok(record) => Selected::Stopped(*record),
+            Err(filament_exact::NotAStop(stop)) => {
+                Selected::Failure(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
+            }
+        })
 }
 
 /// Select an authored contract from its admitted row and original model input.
@@ -117,7 +122,10 @@ pub(super) fn select_package_contract(
 /// failure leaves the claim's operation unread.
 fn admission(failure: AdmissionFailure) -> Selected {
     match failure {
-        AdmissionFailure::Stopped(stop) => Selected::Stopped(stop),
+        AdmissionFailure::Stopped(stop) => {
+            Selected::Failure(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
+        }
+        AdmissionFailure::Recorded(record) => Selected::Stopped(record),
         AdmissionFailure::Fault(fault) => ContractSelection::Fault(fault).into(),
         AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => {
             ContractSelection::MissingNode.into()

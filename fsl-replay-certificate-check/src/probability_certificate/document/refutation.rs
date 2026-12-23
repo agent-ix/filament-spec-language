@@ -47,7 +47,7 @@ pub(super) fn timed_refusal(
         TimedSubjectRefusal::Construction(stop) => Err(stop.into()),
         TimedSubjectRefusal::Cancelled(cause) => Err(ProbabilityDocumentError::Cancelled(cause)),
         TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
-            Err(meter.stop_error(stop))
+            Err(meter.stop_record_error(stop))
         }
         other => Ok(other),
     }
@@ -82,7 +82,12 @@ pub(super) fn state_key_error(
         fsl_eval::simulation::StateKeyError::Encoding(refusal) => {
             ProbabilityDocumentError::KeyEncoding(refusal)
         }
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => meter.stop_error(stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => meter.stop_record_error(stop),
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+            ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(
+                crate::state_key_failure(failure),
+            )))
+        }
     }
 }
 
@@ -429,7 +434,7 @@ fn subject(input: SubjectInput<'_, '_, '_>) -> Result<Subject, ProbabilityDocume
         }
         Err(TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(
             stop,
-        ))) => return Err(meter.stop_error(stop)),
+        ))) => return Err(meter.stop_record_error(stop)),
         _ => return Err(ProbabilityDocumentError::Unsupported),
     }
     let bindings = claim_bindings(system, claim, meter.bounds(), meter.storage())?;

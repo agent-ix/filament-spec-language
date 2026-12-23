@@ -53,7 +53,18 @@ pub(crate) fn report_with_inputs(inputs: &ParityInputs) -> Result<fsl_qualificat
     )];
     run_parity(&backends, inputs, &ParityLimits::default(), &Cancel::new()).map_err(|refusal| {
         match refusal {
-            ParityRefusal::Stopped(stop) => Error::QualificationStopped(Box::new(stop)),
+            ParityRefusal::Stopped(stop) => {
+                match fsl_foundation::stop_record::StopRecord::from_kernel(
+                    stop,
+                    fsl_foundation::Setting::StorageBuilderBytes.name(),
+                ) {
+                    Ok(record) => Error::QualificationStopped(Box::new(record)),
+                    Err(stop) => Error::QualificationRefusal(format!(
+                        "parity operation refused outside a stop: {:?}",
+                        stop
+                    )),
+                }
+            }
             refusal => Error::QualificationRefusal(refusal_message(refusal)),
         }
     })

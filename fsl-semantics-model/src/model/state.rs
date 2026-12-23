@@ -40,10 +40,9 @@ use crate::model::index::ModelIndex;
 use crate::model::intake::{ModelPackageInput, NormalizedModel};
 use crate::model::normalize::EffectiveView;
 use crate::model::observation::{
-    admit_initial_state, model_views, observation_facts,
-    observe_state, observe_state_with_budget, state_fields, state_reference, AdmissionFailure,
-    DocumentRef, ModelFacts, ModelSelections, ModelView, Observation, ObservationLimits, PathStep,
-    SelectedAnchor,
+    admit_initial_state, model_views, observation_facts, observe_state, observe_state_with_budget,
+    state_fields, state_reference, AdmissionFailure, DocumentRef, ModelFacts, ModelSelections,
+    ModelView, Observation, ObservationLimits, PathStep, SelectedAnchor,
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::EndSide;
@@ -223,7 +222,12 @@ impl ModelDeclarationTable {
         let mut found = Vec::new();
         for (ordinal, population, canonical) in self.population_domains() {
             if any_member(&population.member_types, covers)? {
-                found.push((ordinal, &population.key, canonical, bounds.get(&population.key)));
+                found.push((
+                    ordinal,
+                    &population.key,
+                    canonical,
+                    bounds.get(&population.key),
+                ));
             }
         }
         Ok(found)
@@ -251,7 +255,12 @@ impl ModelDeclarationTable {
         let mut found = Vec::new();
         for (ordinal, population, canonical) in self.population_domains() {
             if any_member(&population.member_types, overlaps)? {
-                found.push((ordinal, &population.key, canonical, bounds.get(&population.key)));
+                found.push((
+                    ordinal,
+                    &population.key,
+                    canonical,
+                    bounds.get(&population.key),
+                ));
             }
         }
         Ok(found)
@@ -357,7 +366,11 @@ impl MemberBound {
     ///
     /// # Errors
     /// The kernel stop of rendering the spelling.
-    pub fn canonical_bound(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<String, Stop> {
+    pub fn canonical_bound(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<String, Stop> {
         let numerator = self.bound.numerator().to_decimal_text(bounds, storage)?;
         if self.bound.denominator() == &filament_exact::Integer::from(1_i64) {
             Ok(numerator.as_str().to_owned())
@@ -399,7 +412,12 @@ impl MemberBound {
     ///
     /// # Errors
     /// The kernel stop of the comparison.
-    pub fn admits(&self, value: &Value, bounds: &Bounds, storage: &StorageBudget) -> Result<bool, Stop> {
+    pub fn admits(
+        &self,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<bool, Stop> {
         let Value::Quantity(quantity) = value else {
             return Ok(true);
         };
@@ -1180,7 +1198,7 @@ pub enum RetainedModelFailure {
         /// Index of the original owner whose meter denied the inspection.
         owner: usize,
         /// The original normalization refusal, unchanged.
-        incomplete: crate::model::accounting::NormalizationStepLimit,
+        incomplete: fsl_foundation::stop_record::StopRecord,
     },
     /// The invocation's bounds stopped wrapper work or refused its storage.
     #[error("retained model wrapper charge was stopped")]
@@ -1206,11 +1224,13 @@ impl StateModel {
     ) {
         self.population_domains = domains
             .into_iter()
-            .map(|(declaration, member_types, domain)| PopulationDomainEntry {
-                declaration,
-                member_types,
-                domain,
-            })
+            .map(
+                |(declaration, member_types, domain)| PopulationDomainEntry {
+                    declaration,
+                    member_types,
+                    domain,
+                },
+            )
             .collect();
     }
 
@@ -1373,7 +1393,12 @@ impl StateModel {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<Self, RetainedModelFailure> {
-        let lease = Self::reserve_retained_wrapper(selections.len(), size_of::<TypeEnvironment>(), bounds, storage)?;
+        let lease = Self::reserve_retained_wrapper(
+            selections.len(),
+            size_of::<TypeEnvironment>(),
+            bounds,
+            storage,
+        )?;
         Self::from_retained_parts(
             selections,
             StateTypes::Owned(Box::new(types)),
@@ -1412,12 +1437,17 @@ impl StateModel {
         storage: &StorageBudget,
     ) -> Result<StorageLease, RetainedModelFailure> {
         bounds.poll().map_err(RetainedModelFailure::Stopped)?;
-        let bytes = selections.checked_mul(size_of::<ModelView>())
+        let bytes = selections
+            .checked_mul(size_of::<ModelView>())
             .and_then(|views| views.checked_add(owned_type_bytes))
-            .ok_or(RetainedModelFailure::Stopped(Stop::Physical(filament_exact::PhysicalStop::Capacity {
-                requested: filament_exact::Needed::Unrepresentable,
-            })))?;
-        storage.reserve(filament_exact::length_amount(bytes)).map_err(RetainedModelFailure::Stopped)
+            .ok_or(RetainedModelFailure::Stopped(Stop::Physical(
+                filament_exact::PhysicalStop::Capacity {
+                    requested: filament_exact::Needed::Unrepresentable,
+                },
+            )))?;
+        storage
+            .reserve(filament_exact::length_amount(bytes))
+            .map_err(RetainedModelFailure::Stopped)
     }
 
     #[implements("FR-940-AC-61")]
@@ -1579,11 +1609,9 @@ impl StateModel {
         }
         Self::from_retained_parts(&selected, types(), owners, None).map_err(|failure| match failure
         {
-            RetainedModelFailure::Normalization { incomplete, .. } => {
-                AdmissionFailure::Refused(Box::new(
-                    crate::model::observation::normalization_limit_record(&incomplete),
-                ))
-            }
+            RetainedModelFailure::Normalization { incomplete, .. } => AdmissionFailure::Recorded(
+                crate::model::observation::normalization_limit_record(&incomplete),
+            ),
             RetainedModelFailure::Allocation => AdmissionFailure::Refused(Box::new(
                 admission_record(fsl_foundation::Code::ResourceExhausted, "allocation-failed")
                     .with(
@@ -1632,7 +1660,8 @@ impl StateModel {
         storage: &StorageBudget,
     ) -> Result<Self, AdmissionFailure> {
         let selections = selections.into();
-        let owners = Self::prepare_normalized_models(selections, packages, limits, bounds, storage)?;
+        let owners =
+            Self::prepare_normalized_models(selections, packages, limits, bounds, storage)?;
         Self::from_prepared_models(selections, types, &owners)
     }
 
@@ -1694,15 +1723,16 @@ impl StateModel {
                 break;
             }
         }
-        let (Some(member_type), Ok(ordinal)) =
-            (member_type, u32::try_from(population.ordinal()))
+        let (Some(member_type), Ok(ordinal)) = (member_type, u32::try_from(population.ordinal()))
         else {
             return Ok(None);
         };
-        Ok(Some(filament_semantic_value::bound::DomainKey::Population {
-            member_type,
-            ordinal,
-        }))
+        Ok(Some(
+            filament_semantic_value::bound::DomainKey::Population {
+                member_type,
+                ordinal,
+            },
+        ))
     }
 
     /// Re-admit and re-normalize the domain packages `model_selections` name
@@ -1893,7 +1923,11 @@ impl StateModel {
         bounds: &Bounds,
         storage: &StorageBudget,
     ) -> Result<
-        (ModelState, SelectedAnchor, crate::model::object_environment::ObjectEnvironment),
+        (
+            ModelState,
+            SelectedAnchor,
+            crate::model::object_environment::ObjectEnvironment,
+        ),
         AdmissionFailure,
     > {
         crate::model::observation::admit_initial_state_scoped_with_clock_shapes(
@@ -2121,8 +2155,7 @@ impl StateModel {
         identity: DocumentRef,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Observation, crate::model::observation::ObservationPreparationError>
-    {
+    ) -> Result<Observation, crate::model::observation::ObservationPreparationError> {
         self.prepared_observation_with_budget(state, identity, bounds, storage)
             .map(|(observation, _facts)| observation)
     }
@@ -2148,8 +2181,15 @@ impl StateModel {
     ) -> Result<(Observation, ModelFacts), crate::model::observation::ObservationPreparationError>
     {
         let facts = observation_facts(self, &self.views, &self.types, bounds, storage)?;
-        let observation =
-            observe_state_with_budget(&self.views, &self.types, state, identity, &facts, bounds, storage)?;
+        let observation = observe_state_with_budget(
+            &self.views,
+            &self.types,
+            state,
+            identity,
+            &facts,
+            bounds,
+            storage,
+        )?;
         Ok((observation, facts))
     }
 
@@ -2177,10 +2217,11 @@ impl StateModel {
         writes: Option<&crate::model::object_environment::ReferenceOriginWrites>,
         bounds: &Bounds,
         storage: &StorageBudget,
-    ) -> Result<Observation, crate::model::observation::ObservationPreparationError>
-    {
-        self.observation_with_origins_using_facts(state, identity, indices, writes, bounds, storage, drop)
-            .map(|(observation, ())| observation)
+    ) -> Result<Observation, crate::model::observation::ObservationPreparationError> {
+        self.observation_with_origins_using_facts(
+            state, identity, indices, writes, bounds, storage, drop,
+        )
+        .map(|(observation, ())| observation)
     }
 
     /// The same paid observer and authentic origin installer, preserving the
@@ -2226,8 +2267,7 @@ impl StateModel {
         bounds: &Bounds,
         storage: &StorageBudget,
         keep: impl FnOnce(ModelFacts) -> Kept,
-    ) -> Result<(Observation, Kept), crate::model::observation::ObservationPreparationError>
-    {
+    ) -> Result<(Observation, Kept), crate::model::observation::ObservationPreparationError> {
         let (observation, facts) =
             self.prepared_observation_with_budget(state, identity, bounds, storage)?;
         let kept = keep(facts);
@@ -2264,10 +2304,8 @@ impl StateModel {
             crate::model::object_environment::ReferenceOrigins,
         )>,
         crate::model::observation::ObservationPreparationError,
-    >
-    {
-        crate::model::observation::origin_shadow_rows(self, state, indices, writes, bounds, storage,
-        )
+    > {
+        crate::model::observation::origin_shadow_rows(self, state, indices, writes, bounds, storage)
     }
 
     /// Observe the complete simulated state with the population authority
@@ -2637,7 +2675,8 @@ impl StateModel {
         if let Some(fields) = cache.get(identity) {
             return Ok(Some(Arc::clone(fields)));
         }
-        let Some(fields) = state_fields(&self.views, &self.types, type_key, bounds, storage)? else {
+        let Some(fields) = state_fields(&self.views, &self.types, type_key, bounds, storage)?
+        else {
             return Ok(None);
         };
         let fields = Arc::new(fields);
@@ -2750,7 +2789,8 @@ impl StateModel {
         let Some(owner) = self.field_owner_with_work(field, &mut |_: u64| bounds.poll())? else {
             return Ok(None);
         };
-        let mut admission = crate::model::object_environment::OriginAdmission::new(bounds, storage)?;
+        let mut admission =
+            crate::model::object_environment::OriginAdmission::new(bounds, storage)?;
         admission.reserve(field.name.len())?;
         let mut name = String::new();
         name.try_reserve_exact(field.name.len()).map_err(|_| {
@@ -2819,8 +2859,7 @@ impl StateModel {
     ) -> Result<
         Option<filament_semantic_value::declaration::FieldRef>,
         crate::model::observation::ObservationPreparationError,
-    >
-    {
+    > {
         let Some(owner) = self.field_owner_with_work(field, &mut |_: u64| bounds.poll())? else {
             return Ok(None);
         };
@@ -2861,8 +2900,7 @@ impl StateModel {
             crate::model::object_environment::ReferenceOrigins,
         )>,
         crate::model::observation::ObservationPreparationError,
-    >
-    {
+    > {
         crate::model::observation::field_origin_rows(self, indices, fields, bounds, storage)
     }
 

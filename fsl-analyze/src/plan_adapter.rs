@@ -625,13 +625,7 @@ fn search_plan<'a>(
         cancel,
         fault,
     } = input;
-    let mut rules = CheckedPlanReader::new(
-        package,
-        synthesis,
-        system,
-        policies,
-        exec,
-    )?;
+    let mut rules = CheckedPlanReader::new(package, synthesis, system, policies, exec)?;
     let result = search_with_reader(
         system,
         &mut rules,
@@ -889,7 +883,16 @@ pub fn execute_package_plan_with<'a, T, E>(
             .map_err(|original| PlanRenderFailure::analysis(PlanModelError::Admission(original)))?;
     let time = owner
         .plan_time_source(projected, exec.bounds(), exec.builder())
-        .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?;
+        .map_err(|stop| match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                PlanRenderFailure::analysis(PlanAdapterError::Search(PlanSearchError::RuleStopped(
+                    Box::new(RuleStop::Stopped(Box::new(record))),
+                )))
+            }
+            failure => PlanRenderFailure::analysis(PlanAdapterError::Search(
+                PlanSearchError::Expansion(Box::new(failure)),
+            )),
+        })?;
     let plan = owner
         .admit_plan_shape(
             projected,
@@ -1019,10 +1022,9 @@ pub fn execute_package_plan_with<'a, T, E>(
                 parameter: Some(parameter),
             }),
     );
-    let mut rules = CheckedPlanReader::in_package(
-        owner, projected, name, plan, &system, policies, time, exec,
-    )
-    .map_err(|original| PlanRenderFailure::analysis(PlanAdapterError::Source(original)))?;
+    let mut rules =
+        CheckedPlanReader::in_package(owner, projected, name, plan, &system, policies, time, exec)
+            .map_err(|original| PlanRenderFailure::analysis(PlanAdapterError::Source(original)))?;
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         subject,
         fsl_replay::PlanCertificateSelection::Package {

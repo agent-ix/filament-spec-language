@@ -39,8 +39,8 @@ pub struct PackageAtomAttributionFailure {
     pub reason: UseSourceRefusal,
     /// The exact owning artifact row or member.
     pub pointer: String,
-    /// The original budget denial, when the owning reader supplied one.
-    pub budget_context: Option<fsl_foundation::diagnostic::BudgetDenial>,
+    /// The original reached bound, when the owning reader supplied one.
+    pub budget_context: Option<fsl_foundation::stop_record::StopRecord>,
     /// The original finite-window result, before any label was rendered.
     pub original_window: Option<Box<crate::PackageWindowEvaluation>>,
     /// The original condition refusal, before any locus was rendered.

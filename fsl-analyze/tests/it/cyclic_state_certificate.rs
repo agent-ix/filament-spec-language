@@ -3,12 +3,11 @@
 //! the independent checker's own component classification, and limits.
 use crate::long_run_support::limits;
 use crate::prob_world::{Model, Operation, World};
+use crate::route::TestRoot;
 use filament_exact::Rational;
-use fsl_replay_base::test_support::prelude::*;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
-use crate::route::TestRoot;
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_until, ProbBuild, UnboundedError, UnboundedObjective,
 };
@@ -22,6 +21,7 @@ use fsl_replay::{
     ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityObjective,
     ProbabilityStateEvent, ProofBasis, TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -41,11 +41,8 @@ fn is_incomplete_limit(
 ) -> bool {
     matches!(
         record.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: actual_limit,
-            value: actual_value,
-            required: None,
-        })) if *actual_limit == limit && *actual_value == value
+        Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+            if stop.setting == Some(limit.setting()) && stop.bound == Some(value)
     )
 }
 
@@ -111,7 +108,11 @@ fn settle(
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().unwrap(),
-            vec![exact_probabilistic_item(RequestIndex::new(0), request, crate::route::value_limits())],
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                request,
+                crate::route::value_limits(),
+            )],
             &Cancel::new(),
             &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -566,10 +567,8 @@ fn a_storage_stop_while_reading_the_cyclic_subject_names_the_storage_budget() {
     request.limits.document.storage_bytes = short;
     let limits = request.limits;
     let root = TestRoot::new();
-    let item_exec = fsl_analyze::exact_probabilistic::ItemExec::new(
-        root.exec(),
-        limits.max_state_edge_visits,
-    );
+    let item_exec =
+        fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits.max_state_edge_visits);
     let ProbBuild::Built(product) = build_product(
         request,
         &item_exec,
@@ -617,7 +616,11 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), request(), crate::route::value_limits());
+        let item = exact_probabilistic_item(
+            RequestIndex::new(0),
+            request(),
+            crate::route::value_limits(),
+        );
         {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -636,12 +639,15 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let fixture = cancelled_fixture(cause);
         let record = run(fixture.bounds().cancel());
-        let TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) =
+        let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) =
             record.terminal().expect("a terminal record").value()
         else {
             panic!("{record:#?}");
         };
-        assert_eq!(*source, cause);
+        assert_eq!(
+            stop.cause,
+            fsl_foundation::stop_record::StopCause::from(cause)
+        );
         assert!(record.exact_probabilistic.is_none());
     }
 }
@@ -719,7 +725,8 @@ fn an_always_claim_past_the_rational_budget_settles_on_its_own_value() {
         panic!("{record:#?}");
     };
     assert!(
-        !fixture_less(&ratio(24, 25), lower.value()) && !fixture_less(upper.value(), &ratio(24, 25)),
+        !fixture_less(&ratio(24, 25), lower.value())
+            && !fixture_less(upper.value(), &ratio(24, 25)),
         "{lower:?} {upper:?}"
     );
     let terminal = record.terminal().unwrap();
@@ -804,7 +811,10 @@ fn an_item_past_the_rational_budget_settles_from_interval_iteration() {
     assert!(fixture_less(&ratio(12, 25), lower.value()), "{lower:?}");
     assert!(!fixture_less(&ratio(1, 2), lower.value()), "{lower:?}");
     assert!(!fixture_less(upper.value(), &ratio(1, 2)), "{upper:?}");
-    assert!(fixture_less(lower.value(), upper.value()), "{lower:?} {upper:?}");
+    assert!(
+        fixture_less(lower.value(), upper.value()),
+        "{lower:?} {upper:?}"
+    );
 
     let record = run(4);
     let terminal = record.terminal().unwrap();
@@ -814,7 +824,8 @@ fn an_item_past_the_rational_budget_settles_from_interval_iteration() {
         panic!("{record:#?}");
     };
     assert!(
-        !fixture_less(&ratio(12, 25), lower.value()) && !fixture_less(upper.value(), &ratio(12, 25)),
+        !fixture_less(&ratio(12, 25), lower.value())
+            && !fixture_less(upper.value(), &ratio(12, 25)),
         "{lower:?} {upper:?}"
     );
     assert!(terminal.exact_certificate_document().is_none());
@@ -914,14 +925,20 @@ fn cancellation_and_limits_keep_their_cause_across_every_cyclic_state_stage() {
         let cancel = Cancel::new();
         let mut tight = limits();
         tight.scalar_bits = 1;
-        let bounds =
-            fsl_replay_certificate_check::probability_certificate::ProbabilityBounds::new(&tight, &cancel);
+        let bounds = fsl_replay_certificate_check::probability_certificate::ProbabilityBounds::new(
+            &tight, &cancel,
+        );
         let check =
             fsl_replay_certificate_check::probability_certificate::ProbabilityCheck::start(&bounds);
         assert!(matches!(
             subject.check_document_as_with_work_scope(
-                claims, &item, &bytes, fsl_replay::CertificateRole::Claim,
-                limits(), &cancel, &check,
+                claims,
+                &item,
+                &bytes,
+                fsl_replay::CertificateRole::Claim,
+                limits(),
+                &cancel,
+                &check,
             ),
             Err(ProbabilityDocumentError::Stopped(_))
         ));
@@ -945,7 +962,8 @@ fn an_undefined_state_predicate_is_not_read_as_false() {
             )
         };
         let bytes = produce(&valid, "Likely", ModelCheckLimits::default());
-        let mut document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
+        let mut document =
+            read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
         let certificate = fsl_replay::ExactProbabilityCertificate {
             values: std::mem::take(&mut document.document_mut().values),
         };
@@ -962,7 +980,11 @@ fn an_undefined_state_predicate_is_not_read_as_false() {
             .with_zero_mod(),
             CheckMode::Kernel,
         );
-        let system = ModelSystem::new(undefined.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+        let system = ModelSystem::new(
+            undefined.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let item = claim_identity(undefined.claim("Likely")).unwrap();
         let root = TestRoot::new();
         let item_exec = fsl_analyze::exact_probabilistic::ItemExec::new(
@@ -1880,40 +1902,45 @@ fn is_cause(label: &str, error: &ProbabilityDocumentError, bound: u64) -> bool {
             record.cause == fsl_foundation::stop_record::StopCause::InputLimit
                 && record.setting == Some(L::Bytes.setting())
                 && record.bound == Some(bound)
-                && record.needed.as_ref().is_some_and(|needed|
-                    needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
+                && record.needed.as_ref().is_some_and(|needed| {
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+                })
         }
         ("storage", ProbabilityDocumentError::Stopped(record)) => {
             record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
                 && record.setting == Some("certificate_check.max_working_bytes")
                 && record.bound == Some(bound)
-                && record.needed.is_some_and(|needed|
-                    needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
+                && record.needed.is_some_and(|needed| {
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+                })
         }
         ("states", ProbabilityDocumentError::Stopped(record)) => {
             record.cause == fsl_foundation::stop_record::StopCause::SearchLimit
                 && record.setting == Some(L::States.setting())
                 && record.bound == Some(bound)
-                && record.position == Some(fsl_foundation::stop_record::RoutePosition {
-                    kind: "state",
-                    index: bound,
-                })
+                && record.position
+                    == Some(fsl_foundation::stop_record::RoutePosition {
+                        kind: "state",
+                        index: bound,
+                    })
         }
         ("edges", ProbabilityDocumentError::Stopped(record)) => {
             record.cause == fsl_foundation::stop_record::StopCause::SearchLimit
                 && record.setting == Some(L::Edges.setting())
                 && record.bound == Some(bound)
-                && record.position == Some(fsl_foundation::stop_record::RoutePosition {
-                    kind: "edge",
-                    index: bound,
-                })
+                && record.position
+                    == Some(fsl_foundation::stop_record::RoutePosition {
+                        kind: "edge",
+                        index: bound,
+                    })
         }
         ("scalar bits", ProbabilityDocumentError::Stopped(record)) => {
             record.cause == fsl_foundation::stop_record::StopCause::ValueLimit
                 && record.setting == Some(L::RationalBits.setting())
                 && record.bound == Some(bound)
-                && record.needed.as_ref().is_some_and(|needed|
-                    needed.unit == fsl_foundation::stop_record::StopUnit::Bits)
+                && record.needed.as_ref().is_some_and(|needed| {
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Bits
+                })
         }
         ("scalar bits", ProbabilityDocumentError::IntegerText { .. }) => true,
         _ => false,
@@ -2314,7 +2341,9 @@ fn refuted_witness(world: &World) -> fsl_replay::ProbabilisticCounterexample {
         &mut output_admission,
     )
     .expect("the declared analysis output allowance admits this request");
-    captured.into_inner().expect("the producer created a real witness")
+    captured
+        .into_inner()
+        .expect("the producer created a real witness")
 }
 
 fn assert_reproduced(world: &World, witness: &fsl_replay::ProbabilisticCounterexample) {
@@ -2456,7 +2485,11 @@ fn a_reachable_noninitial_state_cannot_be_a_cyclic_witness_root() {
         let world = two_initials(&until_chain(&text), order);
         let witness = refuted_witness(&world);
         assert_reproduced(&world, &witness);
-        let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+        let system = ModelSystem::new(
+            world.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let mut actions = system
             .actions(&witness.initial, &mut crate::route::TestRoot::new().exec())
             .unwrap()
@@ -2475,7 +2508,10 @@ fn a_reachable_noninitial_state_cannot_be_a_cyclic_witness_root() {
             fsl_replay::model_state_product_key(forged.binding.as_ref(), &raw).unwrap();
         forged.initial = reached;
         assert_eq!(phase_of(&forged.initial_key), 4);
-        for initial in system.try_initial(&mut crate::route::TestRoot::new().exec()).unwrap() {
+        for initial in system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .unwrap()
+        {
             let raw = system
                 .state_key(
                     &initial,
@@ -2550,13 +2586,15 @@ fn cyclic_state_proof_document_refuses_multiple_bindings_directly() {
     let claims = claim("V", ">= rational(1,4)", UNTIL);
     let model = until_chain(&claims);
     let world = World::with_objects(&model, &["x", "y"]);
-    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(world.claim("V")).unwrap();
     let root = TestRoot::new();
-    let item_exec = fsl_analyze::exact_probabilistic::ItemExec::new(
-        root.exec(),
-        limits().state_edge_visits,
-    );
+    let item_exec =
+        fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
     let result = fsl_analyze::analyze::probability_proof_document(
         &system,
         world.claim("V"),
@@ -2579,4 +2617,3 @@ fn cyclic_state_proof_document_refuses_multiple_bindings_directly() {
 fn claim_text(scope: &str, event: &str) -> String {
     format!("probabilistic V using inf on M over (x: M::Item) under {scope} on origin {{ probability >= rational(1,2) [ {event} ] }}\n")
 }
-

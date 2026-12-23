@@ -8,6 +8,8 @@ use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::implements;
 
+use crate::simulation::expansion::kernel_stop;
+
 use super::admission::ProjectionStop;
 use super::retained::LogicalValueRetention;
 use crate::simulation::model::ModelKeyError;
@@ -30,7 +32,16 @@ mod reference_construction_tests;
 #[derive(Debug)]
 pub(super) enum ValueConstructionStop {
     Projection(ProjectionStop),
-    Expansion(crate::simulation::expansion::ExpansionStop),
+    Expansion(crate::simulation::expansion::ExpansionFailure),
+}
+
+/// A construction stop: a kernel stop under the owner's bounds is the owner's
+/// stop; any other failure stays an expansion failure.
+fn construction_stop(failure: crate::simulation::ExpansionFailure) -> ValueConstructionStop {
+    match failure.stop_record().and_then(kernel_stop) {
+        Some(stop) => ValueConstructionStop::Projection(ProjectionStop::from(stop)),
+        None => ValueConstructionStop::Expansion(failure),
+    }
 }
 
 /// Required actual prepared-context roots, borrowed for liveness only. There
@@ -345,19 +356,16 @@ impl<'owner> NativeValues<'owner> {
                     ModelKeyError::Origins(original) => ProjectionStop::Origins(original),
                     // A kernel stop under the owner's bounds is the owner's stop.
                     ModelKeyError::Stopped(stop) => {
-                        ProjectionStop::Owned(fsl_foundation::budget::BudgetStop::from(stop))
+                        return Err(construction_stop(
+                            crate::simulation::ExpansionFailure::Stopped(stop),
+                        ));
                     }
                     original => ProjectionStop::Native(original),
                 };
                 return Err(ValueConstructionStop::Projection(original));
             }
-            Err(crate::simulation::model::ModelKeyExpansionError::Expansion(mut original)) => {
-                return Err(match original.kernel.take() {
-                    Some(stop) => ValueConstructionStop::Projection(ProjectionStop::Owned(
-                        fsl_foundation::budget::BudgetStop::from(*stop),
-                    )),
-                    None => ValueConstructionStop::Expansion(original),
-                });
+            Err(crate::simulation::model::ModelKeyExpansionError::Expansion(original)) => {
+                return Err(construction_stop(original));
             }
         };
         self.retained
@@ -933,9 +941,9 @@ mod tests {
                     .checked_copy(admission.bounds(), admission.storage())
                     .map(Some)
                     .map_err(|stop| {
-                        crate::simulation::model::ModelKeyExpansionError::Key(
-                            ModelKeyError::Stopped(stop),
-                        )
+                        crate::simulation::model::ModelKeyExpansionError::Key(ModelKeyError::from(
+                            stop,
+                        ))
                     })
             };
         let result = values.construct_value(&mut stopped, CONSTRUCTION_SESSION);
@@ -973,9 +981,9 @@ mod tests {
                     .checked_copy(admission.bounds(), admission.storage())
                     .map(Some)
                     .map_err(|stop| {
-                        crate::simulation::model::ModelKeyExpansionError::Key(
-                            ModelKeyError::Stopped(stop),
-                        )
+                        crate::simulation::model::ModelKeyExpansionError::Key(ModelKeyError::from(
+                            stop,
+                        ))
                     })
             };
         let Some(Value::Text(text)) = values

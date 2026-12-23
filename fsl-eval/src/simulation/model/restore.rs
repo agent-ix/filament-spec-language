@@ -254,6 +254,7 @@ fn unreadable(stop: Stop) -> ModelRestoreError {
 fn refused_key(failure: AdmissionFailure) -> ModelRestoreError {
     match failure {
         AdmissionFailure::Stopped(stop) => stopped(stop),
+        AdmissionFailure::Recorded(record) => ModelKeyError::Stopped(record).into(),
         AdmissionFailure::Fault(fault) => ModelKeyError::Fault(fault.into()).into(),
         AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_) => bad(),
     }
@@ -266,7 +267,7 @@ fn stopped(stop: Stop) -> ModelRestoreError {
             })
             .into()
         }
-        stop => ModelKeyError::Stopped(stop).into(),
+        stop => ModelKeyError::from(stop).into(),
     }
 }
 struct Restore<'s, 'm, 'b> {
@@ -514,14 +515,18 @@ impl Restore<'_, '_, '_> {
             .system
             .clock_reference_candidates(None, self.ctx)
             .map_err(|failure| match failure {
-                super::ClockDomainRefusal::Stopped(expansion) => match expansion.kernel_stop() {
-                    Some(stop) => stopped(stop.clone()),
-                    None => match expansion.allocation_requested {
-                        Some(requested) => ModelRestoreError::Key(ModelKeyError::Encoding(
-                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-                        )),
-                        None => bad(),
-                    },
+                super::ClockDomainRefusal::Stopped(expansion) => match expansion {
+                    super::ExpansionFailure::Stopped(stop) => {
+                        ModelRestoreError::Key(ModelKeyError::Stopped(stop))
+                    }
+                    super::ExpansionFailure::Allocation { requested_bytes } => {
+                        ModelRestoreError::Key(ModelKeyError::Encoding(
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                requested: requested_bytes,
+                            },
+                        ))
+                    }
+                    super::ExpansionFailure::Fault(_) => bad(),
                 },
                 _ => bad(),
             })?;
@@ -1479,9 +1484,7 @@ mod scalar_stop_tests {
             .expect_err("a cancelled handle stops the division");
         assert!(matches!(
             stopped(stop),
-            ModelRestoreError::Key(ModelKeyError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            }))
+            ModelRestoreError::Key(ModelKeyError::Stopped(stop)) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
 
         let mut limits = crate::test_support::value_limits();
@@ -1491,7 +1494,7 @@ mod scalar_stop_tests {
             .expect_err("the integer bound stops the division");
         assert!(matches!(
             stopped(stop),
-            ModelRestoreError::Key(ModelKeyError::Stopped(Stop::ValueLimit { .. }))
+            ModelRestoreError::Key(ModelKeyError::Stopped(stop)) if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
         ));
     }
 }
@@ -1506,10 +1509,10 @@ mod semantic_stop_tests {
     #[test]
     fn a_semantic_stop_is_malformed_only_from_a_key_text_parser() {
         let stop = Stop::Semantic(SemanticStop::IntegerSpelling);
-        assert_eq!(
+        assert!(matches!(
             stopped(stop.clone()),
-            ModelRestoreError::Key(ModelKeyError::Stopped(stop.clone()))
-        );
+            ModelRestoreError::Key(ModelKeyError::Unsupported(_))
+        ));
         assert_eq!(unreadable(stop), bad());
     }
 }

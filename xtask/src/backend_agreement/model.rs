@@ -46,10 +46,9 @@ pub(super) fn from_refusal(refusal: &ReplayRefusal) -> Recheck {
         ReplayRefusal::ValueMaterialization(stop) => {
             super::driver::recheck_kernel_stop(stop.clone())
         }
-        ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionStop {
-            kernel: Some(stop),
-            ..
-        }) => super::driver::recheck_kernel_stop(stop.as_ref().clone()),
+        ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionFailure::Stopped(stop)) => {
+            super::driver::recheck_stop_record(stop)
+        }
         ReplayRefusal::Fault(fault) => Recheck::Fault {
             detail: format!("{fault:?}"),
         },
@@ -181,10 +180,9 @@ pub(super) fn recheck_model(
             ModelTraceObservation::FamilyIncompleteShared(incomplete) => {
                 refused(&incomplete.code, &incomplete.cause)
             }
-            ModelTraceObservation::Stopped { reached, .. } => Recheck::Refused {
-                code: "resource_exhausted".to_owned(),
-                cause: reached.limit.setting().to_owned(),
-            },
+            ModelTraceObservation::Stopped { stop, .. } => {
+                super::driver::recheck_stop_record(&stop)
+            }
         },
         Err(refusal) => from_refusal(&refusal),
     }

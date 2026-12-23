@@ -57,8 +57,9 @@ pub fn parameter_instances(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<Vec<ParameterBinding>>, NoClaimInstances> {
-    let stopped =
-        |stop| NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(stop));
+    let stopped = |stop: filament_exact::Stop| {
+        NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::from(stop))
+    };
     for parameter in parameters {
         parameter
             .system

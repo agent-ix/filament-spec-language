@@ -523,10 +523,8 @@ fn try_initial_rechecks_cancellation_after_initial_states_were_read() {
         .try_initial(&mut route::root(&bounds))
         .expect_err("a later caller's cancellation still applies");
     assert!(matches!(
-        failure.kernel.as_deref(),
-        Some(Stop::Cancelled {
-            cause: CancelCause::Requested
-        })
+        failure.stop_record().map(|record| record.cause),
+        Some(fsl_foundation::stop_record::StopCause::Cancelled)
     ));
 }
 
@@ -1362,8 +1360,9 @@ fn finite_replay_admission_and_its_request_copy_stop_on_a_cancelled_handle() {
     };
     assert!(
         matches!(
-            stop,
-            PolicyStateError::Cancelled(filament_exact::CancelCause::Deadline)
+            &stop,
+            PolicyStateError::Stopped(record)
+                if record.cause == fsl_foundation::stop_record::StopCause::Deadline
         ),
         "{stop:?}"
     );
@@ -1373,9 +1372,8 @@ fn finite_replay_admission_and_its_request_copy_stop_on_a_cancelled_handle() {
         model
             .finite_replay_simulation(&route::root(&cancelled))
             .err(),
-        Some(PolicyStateError::Cancelled(
-            filament_exact::CancelCause::Deadline
-        ))
+        Some(PolicyStateError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     let copy = model
         .finite_replay_simulation(&route::root(&route::bounds()))
@@ -1408,7 +1406,10 @@ fn finite_replay_universe_admission_stops_on_a_short_storage_bound() {
         panic!("a one-byte builder stops setup before the universe copy");
     };
     assert!(
-        matches!(stop, filament_exact::Stop::Physical(_)),
+        matches!(
+            stop.cause,
+            fsl_foundation::stop_record::StopCause::StorageLimit
+        ),
         "{stop:?}"
     );
     let admitted = admit_replay(&simulation, &mut route::root(&bounds)).expect("funded");
@@ -2272,7 +2273,7 @@ fn an_undecided_contract_is_an_undecided_successor() {
             matches!(
                 &denied,
                 fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(stop)
-                    if matches!(stop.kernel.as_deref(), Some(filament_exact::Stop::Physical(_)))
+                    if stop.stop_record().is_some_and(|record| record.cause == fsl_foundation::stop_record::StopCause::StorageLimit)
             ),
             "{denied:?}"
         );
@@ -2646,7 +2647,8 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
     assert!(
         matches!(
             key_at(refused),
-            Err(ModelKeyError::Stopped(filament_exact::Stop::Physical(_)))
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ),
         "an empty builder refuses the key"
     );
@@ -2662,7 +2664,8 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
     assert!(
         matches!(
             key_at(held - 1),
-            Err(ModelKeyError::Stopped(filament_exact::Stop::Physical(_)))
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ),
         "one byte below the held bound refuses"
     );
@@ -2682,12 +2685,11 @@ fn raw_model_key_preserves_legacy_reference_enum_and_extent_vectors() {
         ));
     }
     let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
-    assert_eq!(
+    assert!(matches!(
         enum_system.state_key_bytes_with_budget(&states[0], identity, &route::root(&cancelled)),
-        Err(ModelKeyError::Stopped(filament_exact::Stop::Cancelled {
-            cause: filament_exact::CancelCause::Deadline
-        }))
-    );
+        Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Deadline
+    ));
     assert_eq!(bounded(&enum_system, &states[0]), first.0);
     assert_eq!(
         enum_system
@@ -2824,8 +2826,9 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
     );
     assert!(
         matches!(
-            denied,
-            Err(ModelKeyError::Stopped(filament_exact::Stop::Physical(_)))
+            &denied,
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ),
         "the large source reaches before-growth admission: {denied:?}"
     );
@@ -2895,7 +2898,7 @@ fn bounded_raw_model_key_refuses_large_initial_and_post_state_growth() {
         matches!(
             &denied,
             ModelKeyExpansionError::Expansion(stop)
-                if matches!(stop.kernel.as_deref(), Some(filament_exact::Stop::Physical(_)))
+                if stop.stop_record().is_some_and(|record| record.cause == fsl_foundation::stop_record::StopCause::StorageLimit)
         ),
         "{denied:?}"
     );

@@ -133,7 +133,7 @@ pub(super) fn replay(
         let activation = activation_instance(system, claim, evidence.instance.as_ref(), meter)?;
         let deterministic = deterministic_scheduler_rows(&evidence.scheduler)?;
         let scheduler = step::scheduler(&deterministic, limits, meter, &mut storage, cancel)?;
-        let initial = timed.initial(&meter.ctx()).map_err(expansion)?;
+        let initial = timed.initial(&meter.ctx()).map_err(|stop| expansion(stop, meter))?;
         let [current] = initial.as_slice() else {
             return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
         };
@@ -475,7 +475,7 @@ pub(super) fn replay(
         for (place, clock) in timed.places().iter().zip(current.clocks().values()) {
             if timed
                 .live(place, current.discrete(), &meter.ctx())
-                .map_err(expansion)?
+                .map_err(|stop| expansion(stop, meter))?
             {
                 live_clocks.push(clock);
             }
@@ -660,12 +660,16 @@ fn unique_deterministic_due_winner(
 /// A kernel stop inside an expansion refusal is carried as the error; a
 /// refusal alone is `Ok`, for the caller to read as its own answer.
 fn carried(
-    mut stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
     meter: &ProbabilityCheck<'_>,
 ) -> Result<(), ProbabilityWitnessError> {
-    match stop.kernel.take() {
-        Some(kernel) => Err(meter.stop_error(*kernel).into()),
-        None => Ok(()),
+    let _ = meter;
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            Err(ProbabilityDocumentError::Stopped(Box::new(record)).into())
+        }
+        fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+        | fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(()),
     }
 }
 
@@ -711,7 +715,7 @@ fn refused_or_stop(
 /// An expansion stop as the replay's error: a kernel stop is carried, a
 /// refusal refuses the witness.
 fn expansion_refused(
-    stop: fsl_eval::simulation::ExpansionStop,
+    stop: fsl_eval::simulation::ExpansionFailure,
     meter: &ProbabilityCheck<'_>,
 ) -> ProbabilityWitnessError {
     match carried(stop, meter) {
@@ -746,12 +750,9 @@ fn activation_instance<'a>(
                     _ => ProbabilityWitnessError::Refused,
                 })?;
             for instance in instances.as_slice() {
-                let written = meter.kernel(system.written_reference(
-                    object.clone(),
-                    instance,
-                    meter.bounds(),
-                    meter.storage(),
-                ))?;
+                let written = system
+                    .written_reference(object.clone(), instance, meter.bounds(), meter.storage())
+                    .map_err(|stop| meter.stop_record_error(stop))?;
                 if written.as_ref() == Ok(named) {
                     return Ok(Some(named));
                 }
@@ -1162,11 +1163,14 @@ fn read_predicate(
             &[(predicate, binding, Vec::new())],
             &mut meter.ctx_mut(),
         )
-        .map_err(|mut stop| match stop.kernel.take() {
-            Some(kernel) => ProbabilityWitnessError::from(meter.stop_error(*kernel)),
-            None => ProbabilityWitnessError::Build(Box::new(
-                crate::ExactProbBuildIssue::Expansion(stop),
-            )),
+        .map_err(|stop| match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                ProbabilityWitnessError::from(ProbabilityDocumentError::Stopped(Box::new(record)))
+            }
+            stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
+            | fsl_eval::simulation::ExpansionFailure::Fault(_)) => ProbabilityWitnessError::Build(
+                Box::new(crate::ExactProbBuildIssue::Expansion(stop)),
+            ),
         })?;
     let reading = readings.pop().ok_or(ProbabilityWitnessError::Refused)?;
     Ok(meter.kernel(reading.at(state.clocks(), &meter.ctx()))?)
@@ -1369,6 +1373,7 @@ fn elapsed_truths(
             &mut meter.ctx_mut(),
         ),
         cancel,
+        meter,
     )?;
     match readings.as_slice() {
         [PredicateReading::True, PredicateReading::True] => Ok(Some((true, true))),
@@ -1387,10 +1392,11 @@ fn elapsed_truths(
 
 #[implements("FR-202-AC-24")]
 fn elapsed_readings(
-    readings: Result<Vec<PredicateReading>, fsl_eval::simulation::ExpansionStop>,
+    readings: Result<Vec<PredicateReading>, fsl_eval::simulation::ExpansionFailure>,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Vec<PredicateReading>, ProbabilityWitnessError> {
-    readings.map_err(|stop| cancelled_expansion(stop, cancel))
+    readings.map_err(|stop| cancelled_expansion(stop, cancel, meter))
 }
 
 #[ix_trace_rs::string_edge]
@@ -1966,7 +1972,7 @@ mod tests {
     #[trace("FR-202-AC-24")]
     #[test]
     fn state_predicate_expansion_stops_remain_build_stops() {
-        let stop = fsl_eval::simulation::ExpansionStop::allocation(17);
+        let stop = fsl_eval::simulation::ExpansionFailure::allocation(17);
         let error = ProbabilityWitnessError::from(stop.clone());
         assert!(matches!(
             error,
@@ -1980,10 +1986,16 @@ mod tests {
     fn cancelled_elapsed_predicate_read_is_a_cancellation_stop() {
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        let readings = Err(fsl_eval::simulation::ExpansionStop::allocation(17));
+        let readings = Err(fsl_eval::simulation::ExpansionFailure::allocation(17));
+
+        let limits = crate::ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default());
+        let bounds =
+            crate::probability_certificate::check::ProbabilityBounds::new(&limits, &cancel);
 
         assert!(matches!(
-            elapsed_readings(readings, &cancel),
+            ProbabilityCheck::within(None, &bounds, |meter| elapsed_readings(
+                readings, &cancel, meter
+            )),
             Err(ProbabilityWitnessError::Graph(
                 ExactProbabilityGraphError::Cancelled(filament_exact::CancelCause::Requested)
             ))

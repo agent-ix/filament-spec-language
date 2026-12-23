@@ -298,6 +298,9 @@ pub(super) fn run_selected(
             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
                 super::ctx_stop(route_ctx, stop)
             }
+            fsl_semantics::model::observation::AdmissionFailure::Recorded(record) => {
+                super::ctx_stop_record(record)
+            }
             fsl_semantics::model::observation::AdmissionFailure::Fault(_) => RunCause::AnalyzeFault,
         })?;
     }
@@ -695,13 +698,16 @@ pub(super) fn plan_refusal(
             format!("the step `{step}` consumes `{member}`"),
         ),
         PlanRefusal::OutputAdmission(failure) => RunCause::PlanOutputAdmission(failure),
-        PlanRefusal::Stopped(stop) => super::ctx_stop(route_ctx, stop),
+        PlanRefusal::Stopped(stop) => super::ctx_stop_record(stop),
         PlanRefusal::ModelBasedTest(error) => {
             super::model_based_test::model_input_error(*error, route_ctx)
         }
         PlanRefusal::Initial(
             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
         ) => super::ctx_stop(route_ctx, stop),
+        PlanRefusal::Initial(
+            fsl_semantics::model::observation::AdmissionFailure::Recorded(record),
+        ) => super::ctx_stop_record(record),
         refusal @ PlanRefusal::Initial(_) => {
             // FSpec FR-824: the snapshot admission's own refusal, at `/initial`.
             let catalog = filament_semantic_value::catalog::CatalogCoded::catalog_code(&refusal);

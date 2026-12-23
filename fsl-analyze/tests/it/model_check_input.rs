@@ -108,13 +108,9 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             V2ReadLimits::fixture(),
         )
         .expect("admit producer bytes");
-        let identities = fsl_package::identity_rows(
-            &emission,
-            &admitted,
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .expect("identity rows include the model-union join");
+        let identities =
+            fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+                .expect("identity rows include the model-union join");
         let clock_union = emission
             .selected_model_union_rows()
             .iter()
@@ -318,20 +314,12 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         V2ReadLimits::fixture(),
     )
     .expect("admit bytes");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("identities");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("equality");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("identities");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("equality");
     let handoff = Handoff {
         admitted,
         identities,
@@ -499,20 +487,12 @@ fn direct_handoff(world: &crate::timed_world::World) -> Handoff {
         V2ReadLimits::fixture(),
     )
     .expect("admit bytes");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("identities");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("equality");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("identities");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("equality");
     Handoff {
         admitted,
         identities,
@@ -702,20 +682,12 @@ fn a_clockful_terminal_package_reaches_model_admission() {
         V2ReadLimits::fixture(),
     )
     .expect("strictly admit emitted bytes");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("authentic identities");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("authentic equality");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("authentic identities");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("authentic equality");
     let handoff = Handoff {
         admitted,
         identities,
@@ -920,20 +892,12 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
         V2ReadLimits::fixture(),
     )
     .expect("admit bytes");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("identities");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("equality");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("identities");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("equality");
     let handoff = Handoff {
         admitted,
         identities,
@@ -1310,10 +1274,9 @@ fn gap_a_graph_replay_rechecks_its_certificate_under_the_request_bounds() {
     assert!(
         matches!(
             bounded.settlement,
-            fsl_replay::GraphReplaySettlement::Stopped(fsl_replay::ReachedLimit {
-                limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
-                value: 1,
-            })
+            fsl_replay::GraphReplaySettlement::Stopped(stop)
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::CertificateMaxBytes.setting())
+                    && stop.bound == Some(1)
         ),
         "graph replay rechecks its certificate under the caller's byte limit"
     );
@@ -1344,20 +1307,12 @@ fn handoff(package: &CheckedPackage, documents: &ModelDocuments) -> Handoff {
         V2ReadLimits::fixture(),
     )
     .expect("the strict reader admits the written bytes");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("the identity rows");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("the equality rows");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("the identity rows");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("the equality rows");
     Handoff {
         admitted,
         identities,
@@ -2171,7 +2126,10 @@ fn deadlock_parity_with_terminal_variant(
     assert_eq!(source_check.method(), package_check.method());
     assert_eq!(source_check.depth(), package_check.depth());
     assert_eq!(source_check.limits(), package_check.limits());
-    assert_eq!(source_check.limit_reached(), package_check.limit_reached());
+    assert_eq!(
+        format!("{:?}", source_check.value().incomplete_cause()),
+        format!("{:?}", package_check.value().incomplete_cause())
+    );
     assert_eq!(
         source_check.counterexample(),
         package_check.counterexample()

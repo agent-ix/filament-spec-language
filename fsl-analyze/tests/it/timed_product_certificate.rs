@@ -63,7 +63,9 @@ fn ratio(numerator: i64, denominator: i64) -> Rational {
 pub(super) fn copy_object_reference(
     reference: &filament_exact::ObjectReference,
 ) -> filament_exact::ObjectReference {
-    use filament_exact::{EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId};
+    use filament_exact::{
+        EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId,
+    };
 
     let bounds = fsl_replay_base::test_support::fixture_bounds();
     let storage = fsl_replay_base::test_support::fixture_storage();
@@ -958,8 +960,12 @@ fn workload_infinite_mean_checker_keeps_mixed_shapes_on_the_region_route() {
             .and_then(|terminal| terminal.exact_certificate_document())
             .expect("the source claim retains its certificate");
         let root = crate::route::TestRoot::new();
-        let mut typed = fsl_replay::read_probability_certificate(source_bytes, limits(), root.bounds().cancel())
-            .expect("source certificate parses");
+        let mut typed = fsl_replay::read_probability_certificate(
+            source_bytes,
+            limits(),
+            root.bounds().cancel(),
+        )
+        .expect("source certificate parses");
         let target_claim =
             crate::claims::claim_ref(target_world.package.checker_record(), "MeanTime");
         typed.identity = claim_identity(target_claim).expect("target identity");
@@ -1246,7 +1252,7 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
         limits(),
         root.bounds().cancel(),
     )
-            .unwrap_or_else(|error| std::panic::panic_any(error));
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(decoded.side, fsl_replay::SubsystemBoundKind::Lower);
     assert_eq!(
         decoded.document.document().optimization,
@@ -1490,29 +1496,20 @@ fn a_timed_witness_with_another_binding_is_refused() {
     let record = settle_witness_tampered(&world, "Max", |witness| {
         let token = match from_source(witness) {
             Ok(ProbabilityWitnessReplay::Reproduced(token)) => token,
-            Err(fsl_replay::ProbabilityWitnessError::Stopped(stop)) => {
-                std::panic::panic_any(stop)
-            }
-            Err(fsl_replay::ProbabilityWitnessError::Kernel(stop)) => {
-                std::panic::panic_any(stop)
-            }
+            Err(fsl_replay::ProbabilityWitnessError::Stopped(stop)) => std::panic::panic_any(stop),
+            Err(fsl_replay::ProbabilityWitnessError::Kernel(stop)) => std::panic::panic_any(stop),
             Err(error) => std::panic::panic_any(error),
             Ok(other) => panic!("the produced witness reproduces: {other:?}"),
         };
         assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
-        let refused = |name, altered: &fsl_replay::ProbabilisticCounterexample| {
-            match from_source(altered) {
+        let refused =
+            |name, altered: &fsl_replay::ProbabilisticCounterexample| match from_source(altered) {
                 Err(ProbabilityWitnessError::Refused) => {}
-                Err(ProbabilityWitnessError::Stopped(stop)) => {
-                    std::panic::panic_any(stop)
-                }
-                Err(ProbabilityWitnessError::Kernel(stop)) => {
-                    std::panic::panic_any(stop)
-                }
+                Err(ProbabilityWitnessError::Stopped(stop)) => std::panic::panic_any(stop),
+                Err(ProbabilityWitnessError::Kernel(stop)) => std::panic::panic_any(stop),
                 Err(error) => std::panic::panic_any(error),
                 Ok(other) => panic!("{name}: {other:?}"),
-            }
-        };
+            };
         let bound = witness.binding.take().expect("the claim binds `c`");
         assert_eq!(bound.object().as_str(), "c");
         refused("unbound", witness);
@@ -2410,11 +2407,9 @@ fn timed_dense_working_bytes_limit_settles_incomplete() {
         assert!(
             matches!(
                 terminal.value(),
-                TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                    value: 1,
-                    required: None,
-                })
+                TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                    if stop.setting == Some(ModelCheckLimit::CertificateMaxWorkingBytes.setting())
+                        && stop.bound == Some(1)
             ),
             "{claim}"
         );
@@ -2961,11 +2956,9 @@ fn a_chain_search_over_an_endless_grid_stops_at_the_iteration_limit() {
     assert!(
         matches!(
             record.terminal().expect("a terminal record").value(),
-            TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ExactProbMaxIterations,
-                value: 10_000,
-                required: None,
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.setting == Some(ModelCheckLimit::ExactProbMaxIterations.setting())
+                    && stop.bound == Some(10_000)
         ),
         "{record:#?}"
     );
@@ -3156,11 +3149,9 @@ fn a_timed_deadline_past_the_rational_budget_settles_incomplete_naming_the_limit
     assert!(
         matches!(
             record.terminal().expect("a terminal record").value(),
-            TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits,
-                value: 4,
-                required: None,
-            })
+            TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::ExactProbMaxRationalBits.setting())
+                    && stop.bound == Some(4)
         ),
         "{record:#?}"
     );
@@ -3227,8 +3218,11 @@ fn a_cancelled_timed_refutation_settles_incomplete_with_the_cancel_source() {
         .expect("a terminal record")
         .value()
     {
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled { source }) => {
-            assert_eq!(*source, cause);
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop }) => {
+            assert_eq!(
+                stop.cause,
+                fsl_foundation::stop_record::StopCause::Cancelled
+            );
         }
         other => panic!("a cancelled run settled {other:?}"),
     }
@@ -3492,13 +3486,15 @@ fn a_given_draw_product_over_the_edge_limit_is_refused() {
             if record.cause == fsl_foundation::stop_record::StopCause::SearchLimit
                 && record.setting == Some("exact_prob.max_transitions")
                 && record.bound == Some(3)
-                && record.position == Some(fsl_foundation::stop_record::RoutePosition {
-                    kind: "edge",
-                    index: 3,
-                })
-                && record.needed.as_ref().is_some_and(|needed|
+                && record.position
+                    == Some(fsl_foundation::stop_record::RoutePosition {
+                        kind: "edge",
+                        index: 3,
+                    })
+                && record.needed.as_ref().is_some_and(|needed| {
                     needed.unit == fsl_foundation::stop_record::StopUnit::Count
-                        && needed.amount == filament_exact::Needed::Exact(4)) => {}
+                        && needed.amount == filament_exact::Needed::Exact(4)
+                }) => {}
         other => panic!("expected the edge limit at 4 against 3, got {other:?}"),
     }
 }
@@ -3596,11 +3592,8 @@ fn a_region_subject_over_a_region_limit_settles_limit_reached_naming_the_setting
             assert!(
                 matches!(
                     refused.terminal().expect("a terminal record").value(),
-                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                        limit: actual_limit,
-                        value: actual_value,
-                        required: None,
-                    }) if *actual_limit == limit && *actual_value == admitted - 1
+                    TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                        if stop.setting == Some(limit.setting()) && stop.bound == Some(admitted - 1)
                 ),
                 "{limit:?} one below {admitted}: {refused:#?}"
             );
@@ -4522,11 +4515,9 @@ fn limits_and_cancellation_keep_their_own_cause() {
     .remove(0);
     assert!(matches!(
         record.terminal().expect("terminal").value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-            value: 1,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::CertificateMaxWorkingBytes.setting())
+                && stop.bound == Some(1)
     ));
     assert_eq!(record.region_cause, None);
     let cancel = Cancel::new();
@@ -4556,7 +4547,8 @@ fn limits_and_cancellation_keep_their_own_cause() {
     assert!(
         matches!(
             record.terminal().expect("terminal").value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{record:#?}"
     );

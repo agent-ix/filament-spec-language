@@ -37,6 +37,7 @@ use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
 };
 use fsl_eval::simulation::model::{ModelFinding, ModelSimState, PlaceConstraint};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::certificate::simulation::vocabulary::{CandidateStep, Taken};
 use fsl_replay_base::model_check::counterexample::refinement::RefinementFailure;
 use fsl_replay_base::model_check::counterexample::{
@@ -47,7 +48,6 @@ use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosi
 use fsl_replay_base::refinement::vocabulary::{
     AbstractClass, CandidateFairState, CandidateFairStep,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
@@ -62,8 +62,8 @@ use super::{
 };
 use crate::numbers::not_positive;
 use crate::zone_check::concretise::{Stage, Target};
-use crate::zone_check::refine::copy_transform;
 use crate::zone_check::liveness::{next_cell, CellAtom, Cells, Sign};
+use crate::zone_check::refine::copy_transform;
 use crate::zone_check::search::{
     widen, zone_bytes, Halt, Run, ZoneCheckRefusal, ZoneStats, ZoneUndecided,
 };
@@ -252,7 +252,11 @@ impl Product<'_, '_> {
     }
 
     /// The decision over `live`, built here.
-    fn decide_live(&mut self, run: &mut Run<'_, '_, '_, '_>, live: &mut Live) -> Result<Lived, Halt> {
+    fn decide_live(
+        &mut self,
+        run: &mut Run<'_, '_, '_, '_>,
+        live: &mut Live,
+    ) -> Result<Lived, Halt> {
         if let Some(ends) = self.build(run, live)? {
             return Ok(Lived::Ends(ends));
         }
@@ -481,8 +485,7 @@ impl Product<'_, '_> {
                     None => {
                         let timed = run.timed;
                         let read = timed.is_quiescent(&node.state, run.ctx_mut());
-                        run.timed(read)?
-                            && run.elapses(&node.state)?
+                        run.timed(read)? && run.elapses(&node.state)?
                     }
                 };
             if idles {
@@ -596,7 +599,8 @@ impl Product<'_, '_> {
                                 part: part_index,
                             },
                             taken: Some(taken.clone()),
-                            auxiliary_transform: run.kernel(copy_transform(&run.num(), &auxiliary_transform))?,
+                            auxiliary_transform: run
+                                .kernel(copy_transform(&run.num(), &auxiliary_transform))?,
                             candidate_stutters: candidate_stutters.clone(),
                             cut: Vec::new(),
                         };
@@ -921,10 +925,11 @@ impl Product<'_, '_> {
                 }
                 Err(_) => {
                     run.poll()?;
-                    let reached = ReachedLimit {
-                        limit: ModelCheckLimit::MaxCandidates,
-                        value: self.abstract_system.max_candidates(),
-                    };
+                    let reached = StopRecord::search_limit(
+                        fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates.setting(),
+                        self.abstract_system.max_candidates(),
+                        u128::from(self.abstract_system.max_candidates()) + 1,
+                    );
                     return Ok(Err(Decided::Stopped {
                         cause: TimedRefinementStop::Step(reached),
                         stats: run.stats(),
@@ -999,7 +1004,12 @@ impl Product<'_, '_> {
                 .abstract_system
                 .state_key_of(candidate, &run.ctx())
                 .map_err(|error| match error {
-                    fsl_eval::simulation::StateKeyError::Stopped(stop) => run.stopped(stop),
+                    fsl_eval::simulation::StateKeyError::Stopped(stop) => stop.into(),
+                    fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+                        Halt::from(ZoneCheckRefusal::NativeConstruction(
+                            super::super::state_key_failure(failure),
+                        ))
+                    }
                     _ => Halt::from(ZoneCheckRefusal::Fault("abstract-view-state-key")),
                 })?
                 .0;
@@ -1095,7 +1105,12 @@ impl Product<'_, '_> {
                 .abstract_system
                 .state_key_of(candidate, &run.ctx())
                 .map_err(|error| match error {
-                    fsl_eval::simulation::StateKeyError::Stopped(stop) => run.stopped(stop),
+                    fsl_eval::simulation::StateKeyError::Stopped(stop) => stop.into(),
+                    fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+                        Halt::from(ZoneCheckRefusal::NativeConstruction(
+                            super::super::state_key_failure(failure),
+                        ))
+                    }
                     _ => Halt::from(ZoneCheckRefusal::Fault("candidate-loop-state-key")),
                 })?;
             let expanded = self.abstract_system.expand_state(candidate, run.ctx_mut());
@@ -1106,10 +1121,11 @@ impl Product<'_, '_> {
                 }
                 Err(_) => {
                     run.poll()?;
-                    let reached = ReachedLimit {
-                        limit: ModelCheckLimit::MaxCandidates,
-                        value: self.abstract_system.max_candidates(),
-                    };
+                    let reached = StopRecord::search_limit(
+                        fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxCandidates.setting(),
+                        self.abstract_system.max_candidates(),
+                        u128::from(self.abstract_system.max_candidates()) + 1,
+                    );
                     return Ok(Err(Decided::Stopped {
                         cause: TimedRefinementStop::Step(reached),
                         stats: run.stats(),

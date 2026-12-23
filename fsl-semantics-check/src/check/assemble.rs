@@ -119,9 +119,7 @@ use filament_semantic_value::declaration::{
     FieldDeclaration, FieldRef, InvalidDeclaration, ObjectTypeDeclaration, TypeEnvironment,
     TypeEnvironmentLimits, UnionMemberDeclaration,
 };
-use filament_semantic_value::semantic_node::{
-    IdentityRefusal, InvalidSemanticGraph,
-};
+use filament_semantic_value::semantic_node::{IdentityRefusal, InvalidSemanticGraph};
 use fsl_foundation::selection::{AuthoredProfileSelection, SourceSelections};
 use units::Assembled;
 
@@ -320,7 +318,7 @@ pub enum SourceObjectFault {
     /// Normalizing the source objects as a domain package refused.
     Normalization(Box<crate::model::normalize::ModelRefusal>),
     /// Normalizing the source objects as a domain package reached a limit.
-    Limit(crate::model::accounting::NormalizationStepLimit),
+    Limit(fsl_foundation::stop_record::StopRecord),
 }
 
 /// Why the assembler refused one part of a unit (FR-091 "The assembler
@@ -643,7 +641,7 @@ impl AssemblyCause {
                 | SourceObjectFault::ModelAliasAsType { .. } => Code::MissingDeclaration,
                 SourceObjectFault::SupertypeCycle { .. } => Code::InvalidPackage,
                 SourceObjectFault::Normalization(refusal) => refusal.code,
-                SourceObjectFault::Limit(limit) => limit.denial().code(),
+                SourceObjectFault::Limit(_) => Code::StageLimitExceeded,
                 SourceObjectFault::NotAnObjectType { .. }
                 | SourceObjectFault::NotAReference { .. } => Code::InvalidModelBinding,
             },
@@ -770,7 +768,7 @@ impl AssemblyCause {
                 | SourceObjectFault::ModelAliasAsType { .. } => "missing-name",
                 SourceObjectFault::SupertypeCycle { .. } => "definition-cycle",
                 SourceObjectFault::Normalization(refusal) => refusal.cause.as_str(),
-                SourceObjectFault::Limit(limit) => limit.denial().catalog_code().cause(),
+                SourceObjectFault::Limit(_) => "search-limit",
                 SourceObjectFault::NotAnObjectType { .. }
                 | SourceObjectFault::NotAReference { .. } => "malformed-declaration",
             },
@@ -858,12 +856,10 @@ impl AssemblyCause {
         CatalogCode::new(self.code().as_str(), cause)
     }
 
-    /// The typed payload for model stage bounds and kernel storage refusals.
+    /// Additional fields for non-stop causes and kernel storage refusals.
     pub fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
-            Self::SourceObject(SourceObjectFault::Limit(limit)) => {
-                Some(limit.denial().catalog_fields())
-            }
+            Self::SourceObject(SourceObjectFault::Limit(_)) => None,
             Self::Stopped(Stop::Physical(PhysicalStop::Allocation { requested_bytes })) => Some(
                 BTreeMap::from([("requested", format!("bytes:{requested_bytes}"))]),
             ),
@@ -5874,9 +5870,10 @@ impl PackageDeclarations {
                 });
                 continue;
             };
-            let mut declared = AdmittedModel::from_view(&model.view, exact.bounds(), exact.storage())
-                .map_err(|stop| stopped(selection.span, stop))?
-                .with_alias(&selection.alias);
+            let mut declared =
+                AdmittedModel::from_view(&model.view, exact.bounds(), exact.storage())
+                    .map_err(|stop| stopped(selection.span, stop))?
+                    .with_alias(&selection.alias);
             if super::source_model::is_source_alias(&selection.alias) {
                 declared = declared.of_package(&stage_0.package_name);
             }
@@ -6875,7 +6872,11 @@ impl PackageDeclarations {
                     model.view.domain_package(),
                 );
                 let mut inherited_clock_layouts = BTreeMap::new();
-                for held in stage_1.admitted.iter().filter(|held| held.alias() != Some("")) {
+                for held in stage_1
+                    .admitted
+                    .iter()
+                    .filter(|held| held.alias() != Some(""))
+                {
                     inherited_clock_layouts.extend(
                         held.value_clock_layouts(&needed_clock_types, exact)
                             .map_err(|stop| stopped(Span { start: 0, end: 0 }, stop))?,
@@ -8976,26 +8977,22 @@ fn protocol_attempts(
                     continue;
                 }
             };
-            let frame_population = match population_of(
-                models,
-                operation.declaring().clone(),
-                types,
-                exact,
-            )
-            .map_err(|stop| stopped(attempt.context.span, stop))?
-            {
-                Ok(domain) => domain,
-                Err(populations) => {
-                    errors.push(error(
-                        AssemblyCause::AmbiguousPopulation {
-                            context: attempt.context.name.clone(),
-                            populations,
-                        },
-                        attempt.context.span,
-                    ));
-                    continue;
-                }
-            };
+            let frame_population =
+                match population_of(models, operation.declaring().clone(), types, exact)
+                    .map_err(|stop| stopped(attempt.context.span, stop))?
+                {
+                    Ok(domain) => domain,
+                    Err(populations) => {
+                        errors.push(error(
+                            AssemblyCause::AmbiguousPopulation {
+                                context: attempt.context.name.clone(),
+                                populations,
+                            },
+                            attempt.context.span,
+                        ));
+                        continue;
+                    }
+                };
             attempts.push(AttemptDeclaration {
                 declaration: attempt.declaration,
                 operation,

@@ -114,11 +114,7 @@ impl<'bounds> Exec<'bounds> {
         let next = count.saturating_add(1);
         if next > bound {
             drop(searches);
-            let needed = StopNeeded {
-                amount: Needed::Exact(next),
-                unit: StopUnit::Count,
-            };
-            let record = StopRecord::limit(StopCause::SearchLimit, setting, bound, needed);
+            let record = StopRecord::search_limit(setting, bound, u128::from(next));
             return Err(self.finish(record));
         }
         *count = next;
@@ -131,7 +127,8 @@ impl<'bounds> Exec<'bounds> {
             amount: Needed::Exact(needed),
             unit: StopUnit::Frames,
         };
-        let record = StopRecord::limit(StopCause::LiveFrames, LIVE_FRAMES_SETTING, bound, needed);
+        let record = StopRecord::limit(StopCause::LiveFrames, LIVE_FRAMES_SETTING, bound, needed)
+            .expect("live-frames is a bound cause with a constant setting");
         self.finish(record)
     }
 
@@ -146,7 +143,8 @@ impl<'bounds> Exec<'bounds> {
             amount: needed,
             unit: StopUnit::Bytes,
         };
-        let record = StopRecord::limit(StopCause::InputLimit, setting, bound, needed);
+        let record = StopRecord::limit(StopCause::InputLimit, setting, bound, needed)
+            .expect("input-limit is a bound cause and every route setting is named");
         self.finish(record)
     }
 
@@ -159,7 +157,10 @@ impl<'bounds> Exec<'bounds> {
         bound: u64,
         needed: StopNeeded,
     ) -> Box<StopRecord> {
-        self.finish(StopRecord::limit(cause, setting, bound, needed))
+        self.finish(
+            StopRecord::limit(cause, setting, bound, needed)
+                .expect("a route limit is a bound cause with a named setting"),
+        )
     }
 
     /// The common record for a kernel stop, filled with this context's
@@ -181,6 +182,25 @@ impl<'bounds> Exec<'bounds> {
         setting: &'static str,
     ) -> Result<Box<StopRecord>, NotAStop> {
         StopRecord::from_kernel(stop, setting).map(|record| self.finish(record))
+    }
+
+    /// Adopt a record built below this route: a stop at a kernel storage class
+    /// names this route's storage setting, any other setting is kept, and
+    /// every stop takes the route's position.
+    pub fn adopt_record(&self, mut record: StopRecord) -> Box<StopRecord> {
+        if matches!(
+            record.setting,
+            Some(
+                "storage.workspace_bytes"
+                    | "storage.builder_bytes"
+                    | "storage.pending_bytes"
+                    | "storage.retained_bytes"
+                    | "storage.cache_bytes"
+            )
+        ) {
+            record.setting = Some(self.storage.setting);
+        }
+        self.finish(record)
     }
 
     fn finish(&self, mut record: StopRecord) -> Box<StopRecord> {
@@ -308,8 +328,12 @@ mod tests {
             Err(NotAStop(Stop::Semantic(SemanticStop::IntegerSpelling)))
         ));
         assert!(matches!(
-            exec.stop_record(Stop::Physical(PhysicalStop::Allocation { requested_bytes: 8 })),
-            Err(NotAStop(Stop::Physical(PhysicalStop::Allocation { requested_bytes: 8 })))
+            exec.stop_record(Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: 8
+            })),
+            Err(NotAStop(Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: 8
+            })))
         ));
         assert!(matches!(
             exec.stop_record(Stop::Physical(PhysicalStop::Capacity {

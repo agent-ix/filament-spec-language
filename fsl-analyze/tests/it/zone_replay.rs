@@ -24,8 +24,8 @@ use fsl_replay::{
     ProofBasis, ReplayRefusal, ResultLabel, SettlementBasis, StepSite, TemporalCounterexample,
     TerminalValue, UnavailabilityCause,
 };
-use fsl_semantics::family::UnsupportedItem;
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
+use fsl_semantics::family::UnsupportedItem;
 use ix_trace_rs::trace;
 
 use crate::timed_world::{document, world, World, DENSE};
@@ -302,16 +302,12 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
             eprintln!("fixture claim role construction stopped: {stop:?}");
             std::panic::panic_any(stop)
         });
-        let origin = filament_exact::Origin::construct(
-            role,
-            node.claim().ordinal(),
-            &bounds,
-            &storage,
-        )
-        .unwrap_or_else(|stop| {
-            eprintln!("fixture claim origin construction stopped: {stop:?}");
-            std::panic::panic_any(stop)
-        });
+        let origin =
+            filament_exact::Origin::construct(role, node.claim().ordinal(), &bounds, &storage)
+                .unwrap_or_else(|stop| {
+                    eprintln!("fixture claim origin construction stopped: {stop:?}");
+                    std::panic::panic_any(stop)
+                });
         let refused = crate::model_intake_support::replay_model_trace(
             crate::model_settle_support::request(
                 &world.package,
@@ -438,7 +434,11 @@ fn an_undefined_evaluation_replays_at_its_time() {
     assert_eq!(*trace_position, Some(2));
     assert_eq!(undefined.site.position, 2);
     assert_eq!(
-        undefined.site.time.as_ref().map(|time| time.stamp.fixture_copy()),
+        undefined
+            .site
+            .time
+            .as_ref()
+            .map(|time| time.stamp.fixture_copy()),
         Some(whole(2))
     );
     assert_eq!(
@@ -549,13 +549,10 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
         matches!(
             &settlement,
             ModelTraceObservation::Stopped {
-                reached: fsl_replay::ReachedLimit {
-                    limit: ModelCheckLimit::MaxTransitions,
-                    value: 0,
-                },
+                stop,
                 ..
             }
-        ),
+        if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(0)),
         "{settlement:?}"
     );
     let record = settle_zone_check(
@@ -671,8 +668,8 @@ fn a_violation_on_time_locked_behaviour_does_not_reproduce() {
             assert!(
                 matches!(
                     &stopped,
-                    ModelTraceObservation::Stopped { reached, .. }
-                        if reached.limit == ModelCheckLimit::MaxStates && reached.value == 1
+                    ModelTraceObservation::Stopped { stop, .. }
+                        if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(1)
                 ),
                 "{stopped:?}"
             );
@@ -814,11 +811,9 @@ fn each_timed_verdict_row_settles_as_stated() {
     );
     assert!(matches!(
         record.value().incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::CertificateMaxEdges,
-            value: 1,
-            required: None,
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::CertificateMaxEdges.setting())
+                && stop.bound == Some(1)
     ));
     assert_eq!(record.value().category(), Category::Incomplete);
 
@@ -883,9 +878,8 @@ fn each_timed_verdict_row_settles_as_stated() {
     assert!(
         matches!(
             record.value().incomplete_cause(),
-            Some(IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested
-            })
+            Some(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{:?}",
         record.value()
@@ -1092,13 +1086,10 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         .expect("the original budget stop");
     assert!(matches!(
         limit,
-        IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::ZoneMaxSymbolicStates,
-            value: 2,
-            required: None,
-        }
+        IncompleteCause::Stopped { stop }
+            if stop.setting == Some(ModelCheckLimit::ZoneMaxSymbolicStates.setting())
+                && stop.bound == Some(2)
     ));
-    assert_eq!(limit.as_str(), "limit-reached");
     assert_eq!(
         ModelCheckLimit::ZoneMaxSymbolicStates.setting(),
         "zone_check.max_symbolic_states"
@@ -1500,7 +1491,10 @@ fn malformed_timed_counterexamples_are_refused() {
         .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .expect("A admits the delay");
     let go = timed
-        .guarded_steps(delayed.discrete(), &mut crate::route::TestRoot::new().exec())
+        .guarded_steps(
+            delayed.discrete(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into_iter()
         .find(|step| step.operation().contains("Call/go\""))
@@ -1815,7 +1809,9 @@ fn live_clocks_beyond_max_clocks_settle_limit_reached() {
         )
         .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("letters");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("letters");
         fsl_analyze::zone_check::check_timed_model(
             fsl_analyze::zone_check::ZoneCheckRequest {
                 subject: &timed,
@@ -1853,11 +1849,8 @@ fn live_clocks_beyond_max_clocks_settle_limit_reached() {
     let record = settle(&world, &mut output_admission, &stopped, Err(fault()));
     assert!(matches!(
         (record.value()).incomplete_cause(),
-        Some(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::MaxClocks,
-            value: 1,
-            required: None,
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.setting == Some(ModelCheckLimit::MaxClocks.setting()) && stop.bound == Some(1)
     ));
     assert_eq!(ModelCheckLimit::MaxClocks.as_str(), "max_clocks");
     assert_eq!(

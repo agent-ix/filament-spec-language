@@ -7,6 +7,17 @@ use fsl_replay_base::proof_result::settling::SettlementWrite;
 use fsl_replay_base::proof_result::{CrossCheckRun, RetainedWarningSource, TerminalValue};
 use fsl_replay_base::proof_result::{InconclusiveCause, RecordWarnings};
 
+/// Preserve deadline and caller cancellation in the common stop shape.
+pub(crate) fn cancellation_stop(
+    cause: filament_exact::CancelCause,
+) -> fsl_foundation::stop_record::StopRecord {
+    fsl_foundation::stop_record::StopRecord::from_kernel(
+        filament_exact::Stop::Cancelled { cause },
+        "storage.workspace_bytes",
+    )
+    .expect("a deadline or cancellation maps to a stop record")
+}
+
 /// The only issuer of settlement writes. No instance leaves this module.
 #[derive(Debug)]
 pub struct Authority(());
@@ -225,9 +236,9 @@ fn cause_of(
 ) -> Option<fsl_replay_base::result::terminal_data::IncompleteCause> {
     use fsl_replay_base::result::terminal_data::IncompleteCause;
     match stop {
-        filament_exact::Stop::Cancelled { cause } => {
-            Some(IncompleteCause::Cancelled { source: cause })
-        }
+        filament_exact::Stop::Cancelled { cause } => Some(IncompleteCause::Stopped {
+            stop: Box::new(cancellation_stop(cause)),
+        }),
         other => match record(other) {
             Ok(stop) => Some(IncompleteCause::Stopped { stop }),
             Err(fsl_foundation::stop_record::NotAStop(filament_exact::Stop::Physical(_))) => {

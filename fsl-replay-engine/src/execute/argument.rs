@@ -61,12 +61,24 @@ pub(crate) enum Stopped {
     Supplied(SuppliedFailure),
     /// A kernel constructor stopped at a value limit, the route's storage or
     /// a cancellation: the stop, carried to the caller's context.
-    Kernel(Stop),
+    Kernel(fsl_foundation::stop_record::StopRecord),
 }
 
 impl From<ReplayRefusal> for Stopped {
     fn from(refusal: ReplayRefusal) -> Self {
         Self::Refusal(Box::new(refusal))
+    }
+}
+
+fn kernel_stop(stop: Stop) -> Stopped {
+    match fsl_foundation::stop_record::StopRecord::from_kernel(
+        stop,
+        "replay_argument.storage_bytes",
+    ) {
+        Ok(record) => Stopped::Kernel(record),
+        Err(filament_exact::NotAStop(stop)) => Stopped::Refusal(Box::new(
+            ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionFailure::from_stop(stop)),
+        )),
     }
 }
 
@@ -306,7 +318,7 @@ impl<'a> ReferenceModel<'a> {
         for (position, value) in values.iter().enumerate() {
             let defect = unit_bound_defect(&declared, types, value, None, (bounds, storage))
                 .map_err(|stop| match stop {
-                    UnitBoundStop::Stopped(stop) => Stopped::Kernel(stop),
+                    UnitBoundStop::Stopped(stop) => kernel_stop(stop),
                     UnitBoundStop::Refused(refusal) => {
                         Stopped::from(ReplayRefusal::PackageEvidence(refusal))
                     }
@@ -376,8 +388,11 @@ impl<'a> ReferenceModel<'a> {
             storage,
         )
         .map_err(|failure| match failure {
-            AdmissionFailure::Stopped(stop) => Stopped::Kernel(stop),
-            failure => ReplayRefusal::Admission(failure).into(),
+            AdmissionFailure::Stopped(stop) => kernel_stop(stop),
+            AdmissionFailure::Recorded(record) => Stopped::Kernel(record),
+            failure @ (AdmissionFailure::Refused(_)
+            | AdmissionFailure::Incomplete(_)
+            | AdmissionFailure::Fault(_)) => ReplayRefusal::Admission(failure).into(),
         })
     }
 }
@@ -464,9 +479,11 @@ fn invariant(what: &'static str) -> Stopped {
 /// A model admission failure: a stop of the caller's bounds is carried as
 /// the kernel stop it is, every other failure is the environment's refusal.
 fn admission_stop(failure: AdmissionFailure) -> Stopped {
+    use super::object_environment::AdmissionStop;
     match super::object_environment::environment_refusal_or_stop(failure) {
         Ok(refusal) => refusal.into(),
-        Err(stop) => Stopped::Kernel(stop),
+        Err(AdmissionStop::Kernel(stop)) => kernel_stop(stop),
+        Err(AdmissionStop::Recorded(record)) => Stopped::Kernel(record),
     }
 }
 
@@ -490,7 +507,7 @@ fn integer_of(
 fn completed(outcome: Outcome<Value>) -> Result<Value, Stopped> {
     match outcome {
         Outcome::Completed(value) => Ok(value),
-        Outcome::Stopped(stop) => Err(Stopped::Kernel(stop)),
+        Outcome::Stopped(stop) => Err(kernel_stop(stop)),
     }
 }
 
@@ -511,7 +528,7 @@ impl<'a> Converter<'a, '_> {
         match result {
             Ok(value) => Ok(value),
             Err(Stop::Semantic(_)) => Err(self.wrong(parameter)),
-            Err(stop) => Err(Stopped::Kernel(stop)),
+            Err(stop) => Err(kernel_stop(stop)),
         }
     }
 
@@ -519,7 +536,7 @@ impl<'a> Converter<'a, '_> {
     /// refusal when the witness holds no integer.
     fn integer(&self, parameter: usize, value: &WitnessValue) -> Result<Integer, Stopped> {
         integer_of(value, self.run.bounds(), self.run.storage())
-            .map_err(Stopped::Kernel)?
+            .map_err(kernel_stop)?
             .ok_or_else(|| self.wrong(parameter))
     }
 
@@ -621,7 +638,7 @@ impl<'a> Converter<'a, '_> {
     fn check_occurrences(&self, parameter: usize, value: &Value) -> Result<(), Stopped> {
         let occurrences = value
             .occ(self.run.bounds(), self.run.storage())
-            .map_err(Stopped::Kernel)?;
+            .map_err(kernel_stop)?;
         if occurrences <= Integer::from(self.run.bounds().limits().value_occurrences) {
             return Ok(());
         }
@@ -682,7 +699,7 @@ impl<'a> Converter<'a, '_> {
                     };
                     let payload_copy = payload_type
                         .checked_copy(self.run.bounds(), self.run.storage())
-                        .map_err(Stopped::Kernel)?;
+                        .map_err(kernel_stop)?;
                     let built = match payload {
                         None => OptionValue::construct(
                             payload_copy,
@@ -801,7 +818,7 @@ impl<'a> Converter<'a, '_> {
                         Outcome::Completed(_) | Outcome::Stopped(Stop::Semantic(_)) => {
                             return Err(self.wrong(parameter))
                         }
-                        Outcome::Stopped(stop) => return Err(Stopped::Kernel(stop)),
+                        Outcome::Stopped(stop) => return Err(kernel_stop(stop)),
                     }
                 }
             }
@@ -929,7 +946,7 @@ impl<'a> Converter<'a, '_> {
                             Stop::Semantic(SemanticStop::Construction(refusal)) => {
                                 native_payload(parameter, refusal)
                             }
-                            stop => Stopped::Kernel(stop),
+                            stop => kernel_stop(stop),
                         })?;
                 values.push(Value::Timestamp(bound));
             }
@@ -937,7 +954,7 @@ impl<'a> Converter<'a, '_> {
             // refusal exists (FR-056). It fits only a String slot.
             (ValueType::String, WitnessValue::String(text)) => {
                 let string = Value::string(text, self.run.bounds(), self.run.storage())
-                    .map_err(Stopped::Kernel)?;
+                    .map_err(kernel_stop)?;
                 values.push(string);
             }
             (ValueType::Text(text_type), WitnessValue::Text(text)) => {
@@ -947,7 +964,7 @@ impl<'a> Converter<'a, '_> {
                 match admit_text(&payload, text_type, self.run.bounds(), self.run.storage()) {
                     Outcome::Completed(admitted) => values.push(Value::Text(admitted)),
                     Outcome::Stopped(Stop::Semantic(_)) => return Err(self.wrong(parameter)),
-                    Outcome::Stopped(stop) => return Err(Stopped::Kernel(stop)),
+                    Outcome::Stopped(stop) => return Err(kernel_stop(stop)),
                 }
             }
             (
@@ -962,7 +979,7 @@ impl<'a> Converter<'a, '_> {
                 for (at, candidate) in self.enums.iter().enumerate() {
                     if candidate.key == *declaration
                         && declares_shape(candidate, shape, self.run.bounds(), self.run.storage())
-                            .map_err(Stopped::Kernel)?
+                            .map_err(kernel_stop)?
                     {
                         index = Some(at);
                         break;
@@ -1128,7 +1145,7 @@ impl<'a> Converter<'a, '_> {
                 self.charge(parameter, SuppliedEvent::DescriptorQuery)?;
                 let tuple = types
                     .composite(key, self.run.bounds(), self.run.storage())
-                    .map_err(Stopped::Kernel)?
+                    .map_err(kernel_stop)?
                     .ok_or_else(|| self.wrong(parameter))?;
                 let CompositeShape::Tuple(positions) = tuple.shape() else {
                     return Err(self.wrong(parameter));
@@ -1175,7 +1192,7 @@ impl<'a> Converter<'a, '_> {
                 }
                 let (_, declared) = types
                     .union_member_named(slot_key, member, self.run.bounds(), self.run.storage())
-                    .map_err(Stopped::Kernel)?
+                    .map_err(kernel_stop)?
                     .ok_or_else(|| self.wrong(parameter))?;
                 let binding = declared.member().ok_or_else(|| self.wrong(parameter))?;
                 let positions = declared.positions();

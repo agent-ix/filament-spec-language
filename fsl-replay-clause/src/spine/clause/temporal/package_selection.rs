@@ -187,7 +187,9 @@ fn evaluate_snapshots(
     let input = input.as_inner();
     let early = |disposition| Ok(report(disposition, ClauseRunUsage::default()));
     if let Some(cause) = cancel.cause() {
-        return early(ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)));
+        return early(ClauseDisposition::Temporal(TemporalVerdict::Cancelled(
+            cause,
+        )));
     }
     let Some((clause, key)) = clause else {
         return early(ClauseDisposition::MissingName {
@@ -236,7 +238,9 @@ fn evaluate_snapshots(
 
     let progressed = super::package_window::progressed(clause, trace, ctx);
     if let Some(cause) = cancel.tripped() {
-        return early(ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)));
+        return early(ClauseDisposition::Temporal(TemporalVerdict::Cancelled(
+            cause,
+        )));
     }
     let progressed = match progressed {
         Ok(progressed) => progressed,
@@ -746,7 +750,10 @@ fn run_model(
             return stopped(ClauseDisposition::Admit(failure), admitted);
         }
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return stopped(super::carried_stop(ctx, stop), admitted);
+            return stopped(
+                ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop))),
+                admitted,
+            );
         }
         Err(_) => return fault("model-clause-has-letters"),
     };

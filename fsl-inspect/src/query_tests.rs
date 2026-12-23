@@ -5,11 +5,11 @@ use core::num::NonZeroU64;
 
 use filament_exact::{NodeKey, Origin, PathSegment};
 use filament_semantic_value::catalog::CatalogCoded;
+use fsl_engine_kernel::model_check::graph::ReconstructionError;
 use fsl_foundation::{
     diagnostic::StageFailure,
     source::provenance::{RawSourceRef, SourceRegion},
 };
-use fsl_engine_kernel::model_check::graph::ReconstructionError;
 use fsl_replay::test_support::{fixture_identifier, fixture_key, fixture_origin, FixtureContext};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
@@ -652,8 +652,7 @@ fn a_retained_state_graph_reports_its_frontier_and_no_graph_refuses() {
         5,
         InspectLimits::default(),
     );
-    let Err(QueryFailure::Stage(StageFailure::Refused(QueryCause::Inspect(cause)))) = result
-    else {
+    let Err(QueryFailure::Stage(StageFailure::Refused(QueryCause::Inspect(cause)))) = result else {
         panic!("no retained graph refuses");
     };
     assert_eq!(cause, InspectCause::UnavailableRetainedContent);
@@ -701,7 +700,7 @@ impl fsl_eval::simulation::TransitionSystem for Chain {
         _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<
         fsl_eval::simulation::Expansion<String, usize, usize>,
-        fsl_eval::simulation::ExpansionStop,
+        fsl_eval::simulation::ExpansionFailure,
     > {
         let successors = if state + 1 < self.0 {
             vec![(String::from("step"), state + 1)]

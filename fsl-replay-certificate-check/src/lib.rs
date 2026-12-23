@@ -12,6 +12,35 @@
 
 #![forbid(unsafe_code)]
 
+pub(crate) fn state_key_failure(
+    failure: fsl_foundation::stop_record::NotAStop,
+) -> fsl_eval::simulation::ExpansionFailure {
+    use filament_exact::{PhysicalStop, Stop};
+    use fsl_eval::simulation::ExpansionFailure;
+    match failure.0 {
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+            ExpansionFailure::allocation(requested_bytes)
+        }
+        Stop::Physical(PhysicalStop::Capacity { .. }) => {
+            ExpansionFailure::fault(filament_semantic_value::catalog::CatalogCode::new(
+                "resource_exhausted",
+                "reservation-size-overflow",
+            ))
+        }
+        Stop::Semantic(_) => {
+            ExpansionFailure::fault(filament_semantic_value::catalog::CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken",
+            ))
+        }
+        Stop::Cancelled { .. }
+        | Stop::ValueLimit { .. }
+        | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            unreachable!("portable kernel stops carry StopRecord")
+        }
+    }
+}
+
 #[cfg(test)]
 extern crate self as fsl_replay_certificate_check;
 
@@ -47,9 +76,15 @@ macro_rules! test_support_public {
 
 pub mod certificate;
 pub mod contract_check;
+#[cfg(test)]
+mod exec_fixture;
 pub mod execute;
 pub mod hybrid;
 pub mod hybrid_replay;
+/// Test-only counters for owner-retained bytes during one checker call.
+#[cfg(feature = "test-support")]
+#[path = "test_support.rs"]
+pub mod measurement_support;
 pub mod model_check;
 pub mod not_digitisable;
 pub mod probability_certificate;
@@ -57,13 +92,7 @@ pub mod probability_certificate_wire;
 pub mod refinement;
 pub mod request;
 pub mod settlement_diagnostics;
-/// Test-only counters for owner-retained bytes during one checker call.
-#[cfg(feature = "test-support")]
-#[path = "test_support.rs"]
-pub mod measurement_support;
 mod task_candidates;
-#[cfg(test)]
-mod exec_fixture;
 #[cfg(test)]
 pub(crate) use fsl_replay_spine::route;
 /// Read plugin evidence and the base result vocabulary.
@@ -72,15 +101,12 @@ pub mod proof_result {
     pub mod plugin_read;
 }
 
-use fsl_foundation::task_transition::{
-    TaskProductTransition, TaskTransitionAction,
-};
+use fsl_foundation::task_transition::{TaskProductTransition, TaskTransitionAction};
 use fsl_package_base::obligation_identity::ModelIdentity;
 use fsl_package_base::obligation_identity::ObligationIdentity;
 use fsl_replay_base::{
     bounds, exact_probabilistic, fault, identity, limits, plan_certificate_transport,
-    product_action, reference_codec, result, shared_wire,
-    target, task_transition, timed, witness,
+    product_action, reference_codec, result, shared_wire, target, task_transition, timed, witness,
     written_operation,
 };
 use fsl_replay_spine::scalar;
@@ -141,14 +167,13 @@ use outcome::counterexample::{
 };
 use probability_certificate::witness::ProbabilisticCounterexample;
 use probability_certificate::{
-    digital_probability_product_key, ActivationPhase, ClaimClock, ClockPlace,
-    Corner, DigitalProductKeyInput, DigitalTail, ExactProbabilityCertificateCheck,
-    GeneralLongRunControl, GeneralLongRunDocument, LongRunOptimization,
-    LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent, MonitorMember,
-    ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
-    ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentLimit,
-    ProbabilityKeyAdmission, ProbabilityLimitReading,
-    ProbabilityProductKey, ProbabilitySourceError,
+    digital_probability_product_key, ActivationPhase, ClaimClock, ClockPlace, Corner,
+    DigitalProductKeyInput, DigitalTail, ExactProbabilityCertificateCheck, GeneralLongRunControl,
+    GeneralLongRunDocument, LongRunOptimization, LongRunPolicyChoice, LongRunPolicyRow,
+    LongRunProbabilityComponent, MonitorMember, ProbabilityCertificateLocus,
+    ProbabilityCertificatePart, ProbabilityCertificateRejection, ProbabilityCertificateRule,
+    ProbabilityConditional, ProbabilityDocumentLimit, ProbabilityKeyAdmission,
+    ProbabilityLimitReading, ProbabilityProductKey, ProbabilitySourceError,
     ProbabilityWitnessError, ProbabilityWitnessReplay, RegionClock, RegionKey,
     ReproducedProbabilityWitness,
 };
@@ -159,8 +184,7 @@ use reference_codec::{ReferenceCodecError, ReferenceScope};
 use refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 use refinement::{OpenArgumentRows, SubjectRefusal};
 use request::{
-    ByteProvision, PackageMemberCause, ReplayPackageAdmissionRefusal,
-    ReplayRequestRefusal,
+    ByteProvision, PackageMemberCause, ReplayPackageAdmissionRefusal, ReplayRequestRefusal,
 };
 use result::{
     CauseCodecError, DecidingElement, DisagreementCause, ReplayResultVerdict,
@@ -319,9 +343,7 @@ use target::ModelSubjectTarget;
 #[cfg(test)]
 use task_transition::TaskTransitionTemplate;
 #[cfg(test)]
-use test_support::{
-    fixture_effective, fixture_node, fixture_universe, test_invocation_ref,
-};
+use test_support::{fixture_effective, fixture_node, fixture_universe, test_invocation_ref};
 #[cfg(test)]
 use witness::{NoPayload, WitnessEnvelope, WitnessPacket};
 #[cfg(test)]
@@ -340,21 +362,22 @@ mod timed_fixture_tests {
     #[test]
     fn prepared_fixture_cannot_suppress_an_excluded_clock_guard() {
         let document = timed_world::document(&["x"], &[("read", &[])]);
-        let packages = fsl_eval::simulation::test_route::with_ctx(|ctx| {
-            match fsl_model_intake::package_input(
-                [document.as_slice()],
-                ctx.bounds(),
-                ctx.builder(),
-            ) {
-                Ok(packages) => packages,
-                Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
-                    panic!("the timed fixture package admits: {refusal:?}")
-                }
-                Err(fsl_model_intake::ReadFailure::Stopped(stop)) => {
-                    std::panic::panic_any(stop)
-                }
-            }
-        });
+        let packages =
+            fsl_eval::simulation::test_route::with_ctx(
+                |ctx| match fsl_model_intake::package_input(
+                    [document.as_slice()],
+                    ctx.bounds(),
+                    ctx.builder(),
+                ) {
+                    Ok(packages) => packages,
+                    Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+                        panic!("the timed fixture package admits: {refusal:?}")
+                    }
+                    Err(fsl_model_intake::ReadFailure::Stopped(stop)) => {
+                        std::panic::panic_any(stop)
+                    }
+                },
+            );
         let prepare = |lower| {
             let body = format!(
                 "{}pre ReadReady using v on M::Call::read {{ self.x >= {lower} ms or self.phase > 0 }}\n",
@@ -375,9 +398,7 @@ mod timed_fixture_tests {
                 Vec::new(),
             ) {
                 Ok(declarations) => declarations,
-                Err(shared_world::UnitFailure::Stopped(stop)) => {
-                    std::panic::panic_any(stop)
-                }
+                Err(shared_world::UnitFailure::Stopped(stop)) => std::panic::panic_any(stop),
                 Err(failure) => panic!("the timed guard assembles: {failure:?}"),
             };
             declarations.emit_unwritten_timed_members = true;

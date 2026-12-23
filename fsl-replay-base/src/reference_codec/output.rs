@@ -63,10 +63,10 @@ impl ReferenceOutputError {
             Self::ZoneWire(ZoneCertificateWireError::ClockLayout { source, .. }) => {
                 match source.as_ref() {
                     fsl_eval::simulation::model::ModelRestoreError::Key(
-                        fsl_eval::simulation::model::ModelKeyError::Stopped(
-                            stop @ filament_exact::Stop::Cancelled { .. },
-                        ),
-                    ) => (crate::shared_wire::diagnostic::stop_catalog(stop).0, None),
+                        fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+                    ) if fsl_foundation::stop_record::is_interruption(stop) => {
+                        (crate::shared_wire::diagnostic::stop_catalog(stop).0, None)
+                    }
                     _ => (
                         fsl_foundation::Code::ResourceExhausted,
                         Some("insufficient-next-charge"),
@@ -102,19 +102,31 @@ impl ReferenceOutputError {
     #[implements("FR-531-AC-69")]
     #[implements("FR-230-AC-78")]
     pub fn cancellation(&self) -> Option<filament_exact::CancelCause> {
+        let kernel = match self {
+            Self::Catalog(fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(
+                stop,
+            )) => Some(stop),
+            Self::Codec(cause) => super::refusal::reference_kernel_stop(cause),
+            _ => None,
+        };
+        if let Some(filament_exact::Stop::Cancelled { cause }) = kernel {
+            return Some(*cause);
+        }
         match self.stop()? {
-            filament_exact::Stop::Cancelled { cause } => Some(*cause),
+            record if record.cause == fsl_foundation::stop_record::StopCause::Cancelled => {
+                Some(filament_exact::CancelCause::Requested)
+            }
+            record if record.cause == fsl_foundation::stop_record::StopCause::Deadline => {
+                Some(filament_exact::CancelCause::Deadline)
+            }
             _ => None,
         }
     }
 
-    /// Borrow the kernel stop from an admitted identity conversion.
+    /// Borrow the stop record FSL holds for an admitted identity conversion.
     #[doc(hidden)]
-    pub fn stop(&self) -> Option<&filament_exact::Stop> {
+    pub fn stop(&self) -> Option<&fsl_foundation::stop_record::StopRecord> {
         match self {
-            Self::Catalog(fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(
-                stop,
-            )) => Some(stop),
             Self::Codec(cause) => super::refusal::reference_stop(cause),
             Self::ZoneWire(ZoneCertificateWireError::ClockLayout { source, .. }) => {
                 match source.as_ref() {

@@ -52,12 +52,17 @@ impl<'a> NativeProbabilityAdmission<'a> {
         FundingDenied
     }
 
-    fn stop_error(&self, stop: Stop) -> ProbabilityDocumentError {
+    fn stop_error(
+        &self,
+        stop: Box<fsl_foundation::stop_record::StopRecord>,
+    ) -> ProbabilityDocumentError {
+        ProbabilityDocumentError::Stopped(stop)
+    }
+
+    fn kernel_error(&self, stop: Stop) -> ProbabilityDocumentError {
         match self.item.stop_record(stop) {
-            Ok(record) => ProbabilityDocumentError::Stopped(record),
-            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-                ProbabilityDocumentError::Kernel(Box::new(stop))
-            }
+            Ok(record) => self.stop_error(record),
+            Err(_) => ProbabilityDocumentError::KeySizeOverflow,
         }
     }
 
@@ -75,10 +80,15 @@ impl<'a> NativeProbabilityAdmission<'a> {
             )))
         };
         match error {
-            ModelKeyError::Stopped(stop) | ModelKeyError::Origins(OriginError::Stopped(stop)) => {
-                self.stop_error(stop)
-            }
+            ModelKeyError::Stopped(record) => self.stop_error(Box::new(record)),
+            ModelKeyError::Origins(OriginError::Stopped(stop)) => self.kernel_error(stop),
             ModelKeyError::Encoding(error) => ProbabilityDocumentError::KeyEncoding(error),
+            ModelKeyError::KernelFailure(filament_exact::NotAStop(Stop::Physical(
+                filament_exact::PhysicalStop::Allocation { requested_bytes },
+            ))) => allocation(requested_bytes),
+            ModelKeyError::KernelFailure(_) => {
+                ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::BrokenInvariant))
+            }
             ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Unsupported,
             ModelKeyError::Fault(_) | ModelKeyError::Origins(OriginError::InvalidPrefix { .. }) => {
                 ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::BrokenInvariant))
@@ -141,7 +151,7 @@ impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
             .storage()
             .reserve(bytes)
             .map(|_| ())
-            .map_err(|stop| self.deny(self.stop_error(stop)))
+            .map_err(|stop| self.deny(self.kernel_error(stop)))
     }
 
     #[implements("FR-204-AC-45")]
@@ -151,7 +161,7 @@ impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
             .item
             .storage()
             .reserve(bytes)
-            .map_err(|stop| self.deny(self.stop_error(stop)))?;
+            .map_err(|stop| self.deny(self.kernel_error(stop)))?;
         self.leases.push(lease);
         Ok(())
     }
@@ -167,7 +177,7 @@ impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
         self.item
             .bounds()
             .check(LimitKind::IntegerBits, value.magnitude_bits())
-            .map_err(|stop| self.deny(self.stop_error(stop)))
+            .map_err(|stop| self.deny(self.kernel_error(stop)))
     }
 
     #[implements("FR-204-AC-45")]
@@ -236,29 +246,20 @@ impl<'a> fsl_analyze::exact_probabilistic::route::ProbabilityFunding<'a>
     }
 
     #[implements("FR-204-AC-45")]
-    fn refusal(
-        &mut self,
-        error: ModelKeyError,
-    ) -> ProbabilityDocumentError {
+    fn refusal(&mut self, error: ModelKeyError) -> ProbabilityDocumentError {
         self.stopped.take().unwrap_or_else(|| self.key_error(error))
     }
 
     #[implements("FR-204-AC-45")]
-    fn expansion_refusal(
-        &mut self,
-        error: ModelKeyExpansionError,
-    ) -> ProbabilityDocumentError {
+    fn expansion_refusal(&mut self, error: ModelKeyExpansionError) -> ProbabilityDocumentError {
         if let Some(error) = self.stopped.take() {
             return error;
         }
         match error {
             ModelKeyExpansionError::Key(error) => self.key_error(error),
-            ModelKeyExpansionError::Expansion(stop) => match stop.kernel {
-                Some(kernel) => self.stop_error(*kernel),
-                None => {
-                    ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
-                }
-            },
+            ModelKeyExpansionError::Expansion(stop) => {
+                ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
+            }
         }
     }
 }

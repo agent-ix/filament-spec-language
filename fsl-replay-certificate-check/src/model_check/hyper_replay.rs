@@ -93,7 +93,8 @@ use crate::model_check::replay::{
     unfair_constraint, LoopState, ModelTraceObservation, ModelTraceRefusal, ModelTraceSettlement,
     ModelTraceValue, Position,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 pub(crate) mod letters;
 
@@ -910,7 +911,7 @@ fn universal_reading(
 ) -> Result<Option<MatchReading>, ReplayRefusal> {
     match replay.matcher.universal(replay.instance, labels, ctx) {
         Ok(reading) => Ok(Some(reading)),
-        Err(stop) => Err(stop_refusal(ctx, stop.stop)),
+        Err(stop) => Err(ReplayRefusal::Stopped(Box::new(stop.stop))),
     }
 }
 
@@ -929,7 +930,7 @@ fn matched_existentially(
         .collect();
     match replay.matcher.existential(replay.instance, &labels, ctx) {
         Ok(reading) => Ok(Some(reading)),
-        Err(stop) => Err(stop_refusal(ctx, stop.stop)),
+        Err(stop) => Err(ReplayRefusal::Stopped(Box::new(stop.stop))),
     }
 }
 
@@ -1012,7 +1013,7 @@ fn universal_lasso(
                 ..
             }) => {
                 return Err(crate::model_check::replay::native_construction(
-                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    fsl_eval::simulation::ExpansionFailure::allocation(requested),
                 ))
             }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
@@ -1282,30 +1283,34 @@ fn witness_halt_result(
     ctx: &EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     match halt {
-        Some(HyperProductHalt::Stopped(stop)) => Err(stop_refusal(ctx, stop)),
+        Some(HyperProductHalt::Stopped(stop)) => Err(ReplayRefusal::Stopped(Box::new(stop))),
         Some(HyperProductHalt::Cancelled(cause)) => {
             Err(stop_refusal(ctx, filament_exact::Stop::Cancelled { cause }))
         }
-        Some(HyperProductHalt::Expansion { stop, .. })
-            if stop
-                .kernel
-                .as_deref()
-                .is_some_and(|kernel| !matches!(kernel, filament_exact::Stop::Semantic(_))) =>
-        {
-            match stop.kernel {
-                Some(kernel) => Err(stop_refusal(ctx, *kernel)),
-                None => Err(fault("a-kernel-halt-keeps-its-stop")),
-            }
-        }
+        Some(HyperProductHalt::Expansion {
+            stop: fsl_eval::simulation::ExpansionFailure::Stopped(record),
+            ..
+        }) => Err(ReplayRefusal::Stopped(Box::new(record))),
+        Some(HyperProductHalt::Expansion {
+            stop: stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. },
+            ..
+        }) => Err(ReplayRefusal::NativeExpansion(stop)),
+        Some(HyperProductHalt::Expansion {
+            stop: fsl_eval::simulation::ExpansionFailure::Fault(_),
+            ..
+        }) => Err(fault("model-expansion")),
         Some(HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause)))
         | Some(HyperProductHalt::ConstraintFamilyIncomplete(cause)) => {
             Ok(ModelTraceObservation::FamilyIncomplete(*cause))
         }
         Some(HyperProductHalt::WitnessSet(count)) => Ok(ModelTraceObservation::Stopped {
-            reached: ReachedLimit {
-                limit: ModelCheckLimit::MaxWitnessSet,
-                value: max_witness_set,
-            },
+            stop: ModelCheckLimit::MaxWitnessSet.stop_record(
+                max_witness_set,
+                Some(fsl_foundation::stop_record::StopNeeded {
+                    amount: filament_exact::Needed::Exact(count),
+                    unit: fsl_foundation::stop_record::StopUnit::Count,
+                }),
+            ),
             count: Some(count),
         }),
         Some(HyperProductHalt::Encoding(error)) => Err(refused(ModelTraceRefusal::Identity(error))),
@@ -1419,7 +1424,7 @@ fn undefined(
                     ..
                 }) => {
                     return Err(crate::model_check::replay::native_construction(
-                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                        fsl_eval::simulation::ExpansionFailure::allocation(requested),
                     ))
                 }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
@@ -1450,7 +1455,7 @@ fn undefined(
                     ..
                 }) => {
                     return Err(crate::model_check::replay::native_construction(
-                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                        fsl_eval::simulation::ExpansionFailure::allocation(requested),
                     ))
                 }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
@@ -1845,7 +1850,12 @@ fn closed_found_key(
         Err(fsl_eval::simulation::StateKeyError::Encoding(error)) => {
             Err(refused(ModelTraceRefusal::Identity(error)))
         }
-        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => Err(stop_refusal(ctx, stop)),
+        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
+            Err(ReplayRefusal::Stopped(Box::new(stop)))
+        }
+        Err(fsl_eval::simulation::StateKeyError::NotAStop(failure)) => Err(
+            ReplayRefusal::NativeExpansion(crate::state_key_failure(failure)),
+        ),
     }
 }
 
@@ -1937,7 +1947,7 @@ fn projected(
                 ..
             }) => {
                 return Err(crate::model_check::replay::native_construction(
-                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    fsl_eval::simulation::ExpansionFailure::allocation(requested),
                 ))
             }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
@@ -2257,10 +2267,7 @@ fn closed(
             Ok(list) => lists.push(list),
             Err(ClosedStop::Executions { .. }) => {
                 return Ok(ModelTraceObservation::Stopped {
-                    reached: ReachedLimit {
-                        limit: ModelCheckLimit::MaxStates,
-                        value: replay.max_states,
-                    },
+                    stop: ModelCheckLimit::MaxStates.stop_record(replay.max_states, None),
                     count: None,
                 });
             }
@@ -2291,10 +2298,7 @@ fn closed(
                 }));
             }
             PartnerSearch::TooMany { limit } => ModelTraceObservation::Stopped {
-                reached: ReachedLimit {
-                    limit: ModelCheckLimit::MaxWitnessSet,
-                    value: limit,
-                },
+                stop: ModelCheckLimit::MaxWitnessSet.stop_record(limit, None),
                 count: None,
             },
             PartnerSearch::Stopped(ClosedVerdict::Fault(_)) => {

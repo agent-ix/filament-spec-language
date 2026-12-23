@@ -15,11 +15,12 @@ mod tests {
             needed: filament_exact::Needed::Unrepresentable,
         };
         let failure = expansion_failure(ModelKeyExpansionError::Expansion(
-            ExpansionStop::from_stop(kernel.clone()),
+            ExpansionFailure::from_stop(kernel.clone()),
         ));
         assert!(matches!(
             failure,
-            AdmissionFailure::Stopped(stop) if stop == kernel
+            AdmissionFailure::Recorded(stop)
+                if stop.cause == fsl_foundation::stop_record::StopCause::LiveFrames
         ));
     }
 
@@ -68,9 +69,9 @@ mod tests {
             "family refusal remains a distinct outcome"
         );
         assert!(
-            ClauseOutcome::KernelStopped(Stop::Cancelled {
-                cause: filament_exact::CancelCause::Requested,
-            })
+            ClauseOutcome::KernelStopped(fsl_foundation::stop_record::StopRecord::interruption(
+                filament_exact::CancelCause::Requested,
+            ))
             .into_family_incomplete(|cause| cause)
             .is_none(),
             "a kernel stop remains a distinct outcome"

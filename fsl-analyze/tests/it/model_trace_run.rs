@@ -268,10 +268,13 @@ fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     else {
         panic!("{:?}", report.disposition);
     };
-    assert_eq!(reached.limit, ModelCheckLimit::MaxCandidates);
-    assert_eq!(reached.value, STOPS_AT);
+    assert_eq!(
+        reached.setting,
+        Some(ModelCheckLimit::MaxCandidates.setting())
+    );
+    assert_eq!(reached.bound, Some(STOPS_AT));
     let setting = "expansion.max_candidates";
-    assert_eq!(reached.limit.setting(), setting);
+    assert_eq!(reached.setting, Some(setting));
     assert_eq!(
         report.disposition.category(),
         filament_semantic_value::catalog::Category::Incomplete
@@ -288,7 +291,11 @@ fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     );
     let outcome = &written["disposition"]["outcome"];
     assert_eq!(outcome["kind"], "incomplete", "{written}");
-    assert_eq!(outcome["value"], reached.value.to_string(), "{written}");
+    assert_eq!(
+        outcome["value"],
+        reached.bound.expect("a bound").to_string(),
+        "{written}"
+    );
     assert_eq!(outcome["setting"], setting, "{written}");
     let fsl_replay::spine::NativeRunResult::Clause(read_back) =
         fsl_replay::spine::read_native_run_result(&bytes).expect("the written record reads back")
@@ -394,9 +401,12 @@ fn a_model_trace_over_its_candidate_bound_is_incomplete() {
     else {
         panic!("{:?}", report.disposition);
     };
-    assert_eq!(reached.limit, ModelCheckLimit::MaxCandidates);
-    assert_eq!(reached.value, LARGEST_STEP - 1);
-    assert_eq!(reached.limit.setting(), "expansion.max_candidates");
+    assert_eq!(
+        reached.setting,
+        Some(ModelCheckLimit::MaxCandidates.setting())
+    );
+    assert_eq!(reached.bound, Some(LARGEST_STEP - 1));
+    assert_eq!(reached.setting, Some("expansion.max_candidates"));
     assert_eq!(report.disposition.exit_code(), 22);
     assert!(report.counterexample.is_none() && report.decisive.is_none());
     let bytes = fsl_replay::spine::write_clause_run_result(&report).expect("the report writes");

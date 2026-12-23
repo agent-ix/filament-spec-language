@@ -230,11 +230,10 @@ fn measure_bounds_are_checked_over_a_prefix(one_state: ExactProbLimits) {
     assert!(request.is_none(), "{request:?}");
     assert!(
         matches!(&stopped, fsl_analyze::analyze::AnalysisSettlement::Terminal(record)
-        if matches!(record.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
-                value: 1,
-                required: None,
-            }))),
+        if matches!(record.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::ExactProbMaxStates.setting())
+                && stop.bound == Some(1)
+                && stop.needed.is_none())),
         "one state settles nothing: {stopped:?}"
     );
 
@@ -341,10 +340,7 @@ fn value_bounds_certificates_are_accepted() -> Result<(), Stop> {
                     ..
                 },
             ..
-        } => Some(super::fixture_compare_rationals(
-            value.value(),
-            &one,
-        )),
+        } => Some(super::fixture_compare_rationals(value.value(), &one)),
         _ => None,
     };
     assert!(

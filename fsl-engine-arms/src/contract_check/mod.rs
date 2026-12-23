@@ -39,7 +39,7 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_engine_kernel::contract_selection::select_contract;
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::contract_check::vocabulary::{
@@ -227,8 +227,8 @@ fn evaluate_contract<E>(
     let mut initial = target
         .initial_cases(ctx)
         .map_err(ContractRefusal::Expansion)?;
-    let stopped = |stop: ExpansionStop| {
-        if stop.allocation_requested.is_some() {
+    let stopped = |stop: ExpansionFailure| {
+        if stop.allocation_requested().is_some() {
             return Err(ContractRefusal::Expansion(stop));
         }
         Ok(ContractOutcome::Stopped {
@@ -484,6 +484,7 @@ fn authenticate_claim(
             }
         }
         select_contract(package, request.claim.claim(), ctx.bounds(), ctx.builder())
+            .map_err(fsl_eval::simulation::ExpansionFailure::from_stop)
     } else if matches!(request.input, Some(ContractInput::Simulation(_))) {
         // Generated simulation rows retain their separately admitted refinement input.
         return Ok(());
@@ -499,7 +500,7 @@ fn authenticate_claim(
         Ok(Ok(selected)) if selected == request.claim => Ok(()),
         Ok(Err(ContractSelection::Fault(fault))) => Err(ContractRefusal::Fault(fault)),
         Ok(_) => Err(ContractRefusal::Admission),
-        Err(stop) => Err(ContractRefusal::Expansion(stop.into())),
+        Err(failure) => Err(ContractRefusal::Expansion(failure)),
     }
 }
 
@@ -562,7 +563,7 @@ fn open<'a>(
         .map_err(|refusal| match refusal {
             SubjectRefusal::Admission(failure) => admission(*failure),
             SubjectRefusal::Stopped(stop)
-                if stop.allocation_requested.is_some() || !stop.is_internal_failure() =>
+                if stop.allocation_requested().is_some() || !stop.is_internal_failure() =>
             {
                 ContractRefusal::Expansion(stop)
             }
@@ -610,6 +611,7 @@ fn open<'a>(
 fn admission(failure: AdmissionFailure) -> ContractRefusal {
     match failure {
         AdmissionFailure::Stopped(stop) => ContractRefusal::Expansion(stop.into()),
+        AdmissionFailure::Recorded(record) => ContractRefusal::Expansion(record.into()),
         AdmissionFailure::Refused(_)
         | AdmissionFailure::Incomplete(_)
         | AdmissionFailure::Fault(_) => ContractRefusal::Admission,

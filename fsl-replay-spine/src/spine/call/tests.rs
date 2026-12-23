@@ -910,7 +910,7 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
     use fsl_semantics::model::intake::SelectedModel;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionOutcome, AdmissionSteps, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
 
@@ -1310,7 +1310,7 @@ fn tc_792_lookup_present_absent_malformed_and_cancelled_vectors_preserve_owners(
     use filament_semantic_value::absence::AbsenceMode;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_binding, lookup, AdmissionSteps, AdmissionOutcome, LookupKey, LookupOutcome,
+        admit_binding, lookup, AdmissionOutcome, AdmissionSteps, LookupKey, LookupOutcome,
         PopulationAdmissionLimits, PopulationDocument, PopulationMember,
     };
 
@@ -2352,7 +2352,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     .unwrap()
     {
         // FR-255 AC-1/9: a reached named model limit uses the common
-        // BudgetDenial payload and catalog code.
+        // StopRecord cause, setting, bound and needed count.
         CallOutcome::Refused(CallRefusal::Record { code, fields, .. }) => {
             assert_eq!(
                 code,
@@ -2838,7 +2838,7 @@ fn an_unrecordable_kernel_allocation_stop_is_preserved_by_outcome_mapping() {
     let stop = Stop::Physical(PhysicalStop::Allocation {
         requested_bytes: 17,
     });
-    let refusal = convert_stop(stop.clone(), None, None, &[], &exec)
+    let refusal = convert_stop(stop.clone(), None, None, None, &[], &exec)
         .expect_err("an unrecordable kernel stop remains a typed refusal");
 
     assert!(

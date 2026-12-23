@@ -7,15 +7,15 @@ use fsl_engine_kernel::model_check::refinement_kernel::{
     subject::{open_systems_inner, RefinementSystems},
 };
 use fsl_engine_kernel::model_check::refinement_protocol_system::AbstractProtocolSystem;
+use fsl_eval::context::EvalContext;
 #[cfg(test)]
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, RoleBinding};
-use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::Capacities;
 #[cfg(test)]
 use fsl_eval::simulation::protocol::ResolvedMemory;
-use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 use fsl_replay_base::refinement::vocabulary::{
     AbstractInitial, ProtocolBindingData, ProtocolSystemsRefusal, SubjectRefusal,
@@ -98,7 +98,7 @@ fn held_initial(
         .map_err(SubjectRefusal::Stopped)?
         .iter()
         .map(|state| Ok((state.state().clone(), state.required_anchor()?.clone())))
-        .collect::<Result<Vec<_>, ExpansionStop>>()
+        .collect::<Result<Vec<_>, ExpansionFailure>>()
         .map_err(SubjectRefusal::Stopped)
 }
 
@@ -122,16 +122,18 @@ pub(crate) fn open_protocol_systems<'a>(
     over: ModelInstance,
     capacities: &[CapacityBinding],
 ) -> Result<RefinementSystems<'a>, ProtocolSystemsRefusal> {
-    fsl_eval::simulation::test_route::with_ctx(|ctx| open_protocol_systems_with_initial_limit(
-        refinement,
-        concrete,
-        abstract_package,
-        abstract_initial.into(),
-        over,
-        capacities,
-        None,
-        ctx,
-    ))
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        open_protocol_systems_with_initial_limit(
+            refinement,
+            concrete,
+            abstract_package,
+            abstract_initial.into(),
+            over,
+            capacities,
+            None,
+            ctx,
+        )
+    })
 }
 
 /// Open a protocol refinement with the optional explicit-state budget for
@@ -220,7 +222,7 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
         &systems.abstract_model,
         ctx,
     )
-        .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?;
+    .map_err(|failure| SubjectRefusal::Admission(Box::new(failure)))?;
     let model = if mapped {
         let initial = systems
             .abstract_system
@@ -228,7 +230,7 @@ pub(super) fn open_protocol_systems_with_initial_limit<'a>(
             .map_err(SubjectRefusal::Stopped)?
             .iter()
             .map(|state| Ok((state.state().clone(), state.required_anchor()?.clone())))
-            .collect::<Result<Vec<_>, ExpansionStop>>()
+            .collect::<Result<Vec<_>, ExpansionFailure>>()
             .map_err(SubjectRefusal::Stopped)?;
         model
             .with_initial_states(initial, ctx)
@@ -390,7 +392,7 @@ pub fn with_bound_systems<'c, R>(
                             .package()
                             .node_key(form.protocol.clause(), ctx.bounds(), ctx.builder())
                             .map_err(|stop| {
-                                SubjectRefusal::Stopped(ExpansionStop::from_stop(stop))
+                                SubjectRefusal::Stopped(ExpansionFailure::from_stop(stop))
                             })?,
                         None => None,
                     };
