@@ -2368,7 +2368,7 @@ fn timed_objectives_admit_only_supported_continuous_extrema() {
         let (exit, value) = fixture(
             "timed-go",
             &|unit| unit.replace("minimize Reach.elapsed", objective),
-            json!({"limits":{"max_states":1}}),
+            json!({"limits":{"max_steps":1}}),
         );
         assert_eq!(exit, 21, "{value}");
         assert_eq!(value["code"], "unsupported_construct", "{value}");
@@ -6229,7 +6229,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         (4, json!({"policy":["NeverFour"]}), "infeasible", 10, 1),
         (
             4,
-            json!({"policy":["NeverFour"], "limits":{"max_states":1}}),
+            json!({"policy":["NeverFour"], "limits":{"max_steps":1}}),
             "incomplete",
             22,
             1,
