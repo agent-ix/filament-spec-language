@@ -6,7 +6,7 @@
 
 `expected-observation.json` is the ORIGINAL-PROFILE-R6 oracle value (inputs independently authored; package byte-compared with the owner's and derived with owner-dumped doc-held nodes; counters owner-pinned) (`expected.value.r6.json` in `r6-correction/` of the off-repo packet, SHA256 `4a2d1c7863f78300b8151ee970864f64b40f1c7caed874330346da7729344be2`) with the specific changes documented below. It was authored off-repo without running the product and is never a system input.
 
-Compared exactly against the oracle value: the package bytes (`payload.package_bytes`, currently 9,191,621 bytes with no trailing newline, SHA256 `bc58fdad4f7646c79a6a4c5c8f21cddf9c5f720c1f0458d6005ea631c7fbbd8f`; the R6 package of 9,189,759 bytes (SHA256 `4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2`) plus the authored temporal interval retention and source-derived changes below) and every non-counter field (association, progress, limits, owner, variant, first_unpaid and so on). The package bytes are carried inside `expected-observation.json`; no separate package file is stored.
+Compared exactly against the oracle value: the package bytes (`payload.package_bytes`, currently 9,191,621 bytes with no trailing newline; the R6 package of 9,189,759 bytes plus the authored temporal interval retention and source-derived changes below) and every non-counter field (association, progress, limits, owner, variant, first_unpaid and so on). The package bytes are carried inside `expected-observation.json`; no separate package file is stored.
 
 `expected-observation.json` is 10.8 MB because it carries the package inline. The largest previously tracked `fsl-conformance` file is about 94 KB, so there is no precedent for a fixture this size.
 
@@ -44,9 +44,9 @@ The current owner-observed budget pins are work `328,871` and read-storage `85,1
 Two facts about the R6 package that the paragraphs above do not state:
 
 1. The scripts that derived the R6 package (`apply-region-rule.jq`, `mkemu2.sh`, `gate4.sh` in `r6-correction/`) read data dumped from the owner run: the owner's doc-held nodes (`in-owner.json`), owner source_map starts (`kas-a.json`, gate only) and walks computed over those nodes (`walk-*.json`). The package bytes therefore cannot be rebuilt from spec, source and the packet alone, and R6-NOTE's "never as an input" is not strictly true for the doc-held nodes.
-2. The final R6 package was verified byte-identical to the owner's package (sha256 above). That is a comparison with the owner's output, not an independent derivation.
+2. The final R6 package was verified byte-identical to the owner's package. That is a comparison with the owner's output, not an independent derivation.
 
-Copies of the inputs, their SHA256 and the per-file detail are in `r15-provenance/` of the off-repo packet (`PROVENANCE.md`, `inputs/SHA256SUMS`).
+Copies of the inputs and the per-file detail are in `r15-provenance/` of the off-repo packet (`PROVENANCE.md`).
 
 The four budget counters are NOT independent. They are regression pins of the owner-observed values (the admitted owner run on these unchanged inputs), kept because the independent derivation has not closed on them (QSL-4221, spec gap: the budget charging rules are not fully specified). Residual means the owner-observed pin minus the final independent derivation.
 
@@ -63,7 +63,7 @@ Sources: r6 values and the R6 package from `r6-correction/` (R6-NOTE.md: remaini
 
 ## Progress request corrections
 
-`progress.request.json` is the R4 request (SHA256 `bd73b5ab7f75bb6db5c4c30f1347b6d9732256cb58215a508c541501b7b545c3`, 26660 bytes), byte-identical to `progress.request.corrected4.json` in the off-repo packet's `r4-correction/`. The original request (SHA256 `8740d52b3126910810fad1115ba6cc66c04a1c87f88a3091cbbd72977743756a`) had defects found by the pinned owners refusing it before any native work:
+`progress.request.json` is the R4 request (26660 bytes), byte-identical to `progress.request.corrected4.json` in the off-repo packet's `r4-correction/`. The original request had defects found by the pinned owners refusing it before any native work:
 
 1. Missing top-level `observation_source` (`PROGRESS-REQUEST-DEFECT-AND-JUSTIFICATION.md`, `progress-request-correction/`).
 2. Producer raw `configuration.digest` in folded form, not `{algorithm, domain, version, value}` (`PRODUCER-DIGEST-SHAPE-DEFECT-AND-AUDIT.md`, `progress-request-correction-2/`).
@@ -84,5 +84,3 @@ The narrow node's second path segment is the semantic_form `conversion`, not `co
 2. R4 to R5/R6: narrow-node `conversion` semantic_form; package rules through R6 (source_map region rule for all 905 multi-use nodes, literal-3 occurrence count); R6 package is byte-identical to the owner's package.
 3. R7 to R14: read-storage and work derivations (see the table).
 4. QSL-4536: source-derived clause population rows and package-owner timed-root identity above; updated owner-observed work and read-storage pins.
-
-Current `fixture.json` SHA256 29ac03acc06bab940de20ce1b10491a70dfcd6050ae1110cad8a8e1b9112ca96; `progress.request.json` SHA256 2a974f354f48f7895e00e5c29828c2c50dbe5a277ac39f9fa102cd245ac6f27b; package SHA256 bc58fdad4f7646c79a6a4c5c8f21cddf9c5f720c1f0458d6005ea631c7fbbd8f; `expected-observation.json` SHA256 f1d4dc02e96bf3bb7ef2608db3d0811e00752172a4acbdc8930b6aa148dcd21d.

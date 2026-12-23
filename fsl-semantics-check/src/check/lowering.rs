@@ -1309,6 +1309,10 @@ pub(crate) struct Lowering<'a> {
     draft_index: HashMap<NodeContent, PlaceholderId>,
     /// Occurrences of drafts, recorded once the drafts are keyed.
     draft_occurrences: Vec<(NodeRef, OccurrenceRole, Location, Option<usize>)>,
+    /// The least model-selection site of each retained external member type
+    /// node: the generated site of that node and of the nodes only it reaches
+    /// when no source region, body, measure, state clause or attempt does.
+    selected_model_type_sites: HashMap<NodeKey, Location>,
     /// Each binder's parameter node, by its [`BinderSite`].
     binders: BTreeMap<BinderSite, NodeKey>,
     /// Binders whose parameter node is a draft, recorded once it is keyed.
@@ -2522,6 +2526,7 @@ impl<'a> Lowering<'a> {
             settled_placeholders: BTreeMap::new(),
             draft_index: HashMap::new(),
             draft_occurrences: Vec::new(),
+            selected_model_type_sites: HashMap::new(),
             binders: BTreeMap::new(),
             draft_binders: Vec::new(),
             peeked_declarations: BTreeMap::new(),
@@ -2594,7 +2599,11 @@ impl<'a> Lowering<'a> {
         self.graph
             .rank(self.exec.bounds(), self.exec.storage())
             .map_err(|stop| super::stage_exec::stop_refusal(root, &stop))?;
-        let enclosing = enclosing_declarations(&self.graph, self.occurrences);
+        let enclosing = enclosing_declarations(
+            &self.graph,
+            self.occurrences,
+            &self.selected_model_type_sites,
+        );
         let exact = super::exact_ops::Exact::new(self.exec.bounds(), self.exec.storage());
         for key in self.graph.nodes.keys() {
             if !self.occurrences.has(key.clone()) {
@@ -10418,6 +10427,7 @@ fn enum_members(graph: &SemanticGraph) -> HashMap<NodeKey, Vec<NodeKey>> {
 fn enclosing_declarations(
     graph: &SemanticGraph,
     occurrences: &DeclarationOccurrences<Location>,
+    selected_model_type_sites: &HashMap<NodeKey, Location>,
 ) -> HashMap<NodeKey, Location> {
     let members = enum_members(graph);
     // Only a function body or measure, a state clause body (FR-104), or a
@@ -10449,6 +10459,17 @@ fn enclosing_declarations(
     .collect();
     let declared = relax(graph, &members, declared, &anchors);
     anchors.extend(declared);
+    // FR-093: a node that no body, measure, state clause, protocol attempt or
+    // declared type name reaches, and that only a selected model's member
+    // types reach, is placed at the least selection site (the model alias
+    // span) of the member types that reach it.
+    let selected: HashMap<NodeKey, Location> = selected_model_type_sites
+        .iter()
+        .filter(|(key, _)| !anchors.contains_key(*key))
+        .map(|(key, at)| (key.clone(), at.clone()))
+        .collect();
+    let reached = relax(graph, &members, selected, &anchors);
+    anchors.extend(reached);
     anchors
 }
 
