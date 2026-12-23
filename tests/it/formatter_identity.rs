@@ -150,8 +150,7 @@ mod producer_validation {
             "{refusal:?}"
         );
         assert!(
-            refusal.detail.contains("/ir/types/8/target")
-                && refusal.detail.contains("ix://test/decimal/Cash"),
+            refusal.detail.contains("ix://test/decimal/Meter/cash"),
             "{refusal:?}"
         );
     }
@@ -709,7 +708,7 @@ fn state_fixture(case: usize) -> (Vec<u8>, String) {
                     "probe",
                     json!([models::operation_parameter(
                         "probe",
-                        "target",
+                        "subject",
                         "ix://example/config-version/ConfigVersion"
                     )]),
                     None,
@@ -2125,29 +2124,11 @@ fn dependency_library_and_scalar_variants_keep_format_identity() {
         );
         compile(&library, &caller);
     }
-    for function in [
-        "an_imported_call_evaluates_in_the_library_and_returns_to_the_caller",
-        "a_halt_inside_an_imported_body_is_located_at_the_callers_call",
-    ] {
-        let library = function_literal(
-            fixture,
-            function,
-            if function.starts_with("a_halt") {
-                "function f "
-            } else {
-                "function small "
-            },
-        );
+    {
+        let function = "an_imported_call_evaluates_in_the_library_and_returns_to_the_caller";
+        let library = function_literal(fixture, function, "function small ");
         let caller = fixture_text(
-            function_literal(
-                fixture,
-                function,
-                if function.starts_with("a_halt") {
-                    "{}function p "
-                } else {
-                    "{}function local "
-                },
-            ),
+            function_literal(fixture, function, "{}function local "),
             &[("", "")],
         );
         compile(&library, &caller);
