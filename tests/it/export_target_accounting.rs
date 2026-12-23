@@ -89,9 +89,9 @@ fn counter_case(directory: &Path, unit: Option<&str>, member: Value, fixed: bool
 
 /// Runs the request at `path`: its exit code and its run document.
 fn run(path: &Path) -> (u8, Value) {
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (
             result.exit_code,
@@ -104,11 +104,11 @@ fn run(path: &Path) -> (u8, Value) {
 /// Runs the request at `path` as an `export --evidence` request.
 fn run_evidence(path: &Path) -> (u8, Value) {
     use fsl_command::command::{ExportSelection, RequestOverrides, RunLimits};
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         export: Some(ExportSelection::Evidence),
         limits: RunLimits::default(),
         overrides: RequestOverrides::default(),
-        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (
             result.exit_code,
@@ -890,9 +890,9 @@ fn observer_without_tool(target: Target, observer: &str, cause: &str, limited: b
     };
     member["output"] = json!({"file": file});
     let path = counter_case(directory.path(), None, member, true);
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("an observer refusal is a result");
     let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();

@@ -142,9 +142,9 @@ fn run_at(
         limits: Some(limits),
         ..fsl_command::command::RequestOverrides::default()
     };
-    match fsl_command::command::run(&fsl_command::command::RunRequest {
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest {
         overrides,
-        ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
     }) {
         Ok(result) => (
             result.exit_code,

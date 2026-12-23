@@ -95,9 +95,9 @@ fn extension_source_and_request(directory: &Path) -> (PathBuf, PathBuf) {
 fn run_applies_request_extension_definitions() {
     let directory = tempfile::tempdir().unwrap();
     let (_, request) = extension_source_and_request(directory.path());
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &request,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     assert_eq!(result.exit_code, 0, "{}", result.value);
@@ -319,9 +319,9 @@ fn current_clause_request() -> Value {
 fn run_refusal(directory: &Path, request: &Value) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(&path, serde_json::to_vec(request).unwrap()).unwrap();
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => panic!("the request runs: {}", result.value),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
@@ -587,9 +587,9 @@ fn the_run_command_writes_a_strictly_readable_markdown_extraction_record() {
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
 
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     assert_eq!(result.exit_code, 0, "{}", result.value);
@@ -629,9 +629,9 @@ fn the_run_command_maps_a_compile_refusal_to_original_markdown_regions() {
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
 
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     assert_eq!(result.exit_code, 20, "{}", result.value);
@@ -1094,9 +1094,9 @@ fn an_extension_document_is_charged_against_dependent_bytes() {
         dependent_bytes,
         ..fsl_command::command::RunLimits::default()
     };
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest {
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         limits: limits(total - 1),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect_err("one byte over the ceiling refuses");
     assert!(
@@ -1108,9 +1108,9 @@ fn an_extension_document_is_charged_against_dependent_bytes() {
         "{}",
         error.value().unwrap()
     );
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest {
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
         limits: limits(total),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .unwrap_or_else(|error| panic!("{}", error.value().unwrap()));
     assert_eq!(result.exit_code, 0, "{}", result.value);
@@ -1590,9 +1590,9 @@ fn snapshot_refusals_carry_a_document_locus() {
         serde_json::to_vec(&current_clause_request()).unwrap(),
     )
     .unwrap();
-    let text = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let text = match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => result.value.to_string(),
         Err(error) => error.value().unwrap().to_string(),
@@ -1628,9 +1628,9 @@ fn snapshot_refusals_carry_a_document_locus() {
         }
     }
     std::fs::write(&snapshot_path, snapshot.to_string()).unwrap();
-    let text = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let text = match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => result.value.to_string(),
         Err(error) => error.value().unwrap().to_string(),
@@ -1652,9 +1652,9 @@ fn snapshot_refusals_carry_a_document_locus() {
     );
     assert_ne!(locus["pointer"], "/child", "{result}");
 
-    let absent = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let absent = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &directory.path().join("absent.json"),
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("an absent request refuses");
     let document: Value = serde_json::from_slice(

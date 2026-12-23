@@ -34,9 +34,9 @@ fn source(file: &str) -> Value {
 /// Exports `unit` (over the spine model when `with_model`) with `member`.
 fn export(unit: &str, with_model: bool, member: Value) -> (u8, Value) {
     let (_directory, path) = export_request(unit, with_model, member);
-    match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (
             result.exit_code,
@@ -71,9 +71,9 @@ fn export_checked(
     member: Value,
 ) -> (tempfile::TempDir, fsl_command::command::RunResult, Value) {
     let (directory, path) = export_request(unit, false, member);
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the valid export runs");
     let mut compile: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -659,9 +659,9 @@ fn a_float_model_field_exports_its_exact_bits() {
         "export": tla(json!(["NotPayload"]))}});
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let (exit, value) = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let (exit, value) = match fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (
             result.exit_code,
@@ -702,9 +702,9 @@ fn a_float_model_field_exports_its_exact_bits() {
         "program": {"source": source("unit.native")},
         "export": lean(json!(["NotPayload"]))}});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("Lean Float64 model export is admitted");
     let value: Value = serde_json::from_str(&result.value.to_string()).expect("JSON document");
@@ -784,9 +784,9 @@ fn a_temporal_atom_under_a_float_negation_reads_the_quantified_key() {
             "program": {"source": source("unit.native")},
             "export": member}});
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-        let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .unwrap_or_else(|error| panic!("the export runs: {error}"));
         let value: Value = serde_json::from_str(&result.value.to_string()).expect("JSON document");
@@ -833,9 +833,9 @@ fn an_observer_the_build_cannot_run_is_unsupported() {
     member["output"] = json!({"file": "m.tla"});
     let directory = tempfile::tempdir().unwrap();
     let path = braking_request(directory.path(), member);
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("a result");
     assert_eq!(result.exit_code, 21);
@@ -896,9 +896,9 @@ fn an_incomplete_export_names_its_limit_reached() {
     member["output"] = json!({"file": "counter.tla"});
     let directory = tempfile::tempdir().unwrap();
     let path = counter_request(directory.path(), member.clone());
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the incomplete export returns its typed outcome");
     let value = serde_json::to_value(result.value).unwrap();
