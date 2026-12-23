@@ -886,7 +886,7 @@ fn edf_qpa_default_demand_point_cap_settles_incomplete_through_analyze() {
     assert_eq!(run.exit, 22, "{}", run.document());
     assert_eq!(label(&item), "incomplete", "{item}");
     let cause = &item["record"]["cause"];
-    assert_eq!(cause["kind"], "limit-reached", "{item}");
+    assert_eq!(cause["kind"], "stopped", "{item}");
     assert_eq!(cause["limit"], "max_demand_points", "{item}");
     assert_eq!(cause["value"], 1_048_576, "{item}");
     assert_eq!(cause["setting"], "schedule.max_demand_points", "{item}");
@@ -1613,13 +1613,30 @@ fn native_spill_parity(
         let path = prepare(&ws);
         native_with_search_controls(&ws, &path, fp, ceiling)
     };
+    // FR-621-AC-37: the item's accounting retains the spill ceiling it was run
+    // under, so the in-memory document has no such member; every other byte of
+    // an item is the same under both strategies (FR-126-AC-34).
+    let without_ceiling = |document: &Value| {
+        let mut items = document["items"].clone();
+        for item in items.as_array_mut().into_iter().flatten() {
+            if let Some(accounting) = item["accounting"].as_object_mut() {
+                accounting.remove("spill_memory_ceiling_bytes");
+            }
+        }
+        serde_json::to_vec(&items).unwrap()
+    };
     let run = |fp| {
         let memory = execute(fp, None);
         let disk = execute(fp, Some(1024));
-        assert_eq!(
-            serde_json::to_vec(&disk["items"]).unwrap(),
-            serde_json::to_vec(&memory["items"]).unwrap()
+        assert!(
+            memory["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .all(|item| item["accounting"].get("spill_memory_ceiling_bytes").is_none()),
+            "the in-memory run records no spill ceiling: {memory}"
         );
+        assert_eq!(without_ceiling(&disk), without_ceiling(&memory));
         disk
     };
     run(None);
