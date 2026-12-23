@@ -1313,7 +1313,7 @@ fn coverage_report_class_counts_distinguish_expected_limits_from_unexecuted_valu
     // and FR-286 retain its typed limit result;
     // this operation does not project that incomplete arm as a diagnostic.
     let limit = json!({"disposition":"value", "value":{"kind":"incomplete", "limit":{
-        "kind":"integer_bits", "bound":"0", "field":"integer_bits", "setting":"value.integer_bits"
+        "kind":"value-limit", "bound":"0", "counter":"1", "field":"value.integer_bits", "setting":"value.integer_bits"
     }}});
     let mut fixture = Fixture::new("runtime", "run", COUNTER, limit);
     fixture.run_call(
@@ -1650,10 +1650,7 @@ fn read_replay_fixture(fixture: &Fixture) -> fsl_replay::ReplayRequestWire {
         &bounds,
         exec.storage().budget(),
         |path, _| Ok::<_, fsl_command::replay_request::RequestDefect>(read(path)),
-        vec![
-            read("inputs/invocation.native"),
-            read("inputs/observation.native"),
-        ],
+        Vec::new(),
     )
     .expect("the replay fixture request decodes")
 }
@@ -2688,7 +2685,7 @@ fn replay_evaluated_limits_retain_the_named_setting_and_bound() {
     let fixture = replay_fixture();
     let path = fixture.corpus.join("inputs/request.json");
     let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    request["evaluation_bounds"] = json!({"value.value_occurrences": "0"});
+    request["evaluation_bounds"] = json!({"value.integer_bits": "0"});
     fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     let limited = report(&fixture.execute(&[]));
     assert_eq!(
@@ -2696,9 +2693,9 @@ fn replay_evaluated_limits_retain_the_named_setting_and_bound() {
         "{limited}"
     );
     let row = &limited["capabilities"][0]["vectors"][0]["actual"]["results"][0];
-    assert_eq!(row["limit"]["kind"], "value_occurrences", "{limited}");
+    assert_eq!(row["limit"]["kind"], "integer_bits", "{limited}");
     assert_eq!(row["limit"]["bound"], "0");
-    assert_eq!(row["limit"]["setting"], "value.value_occurrences");
+    assert_eq!(row["limit"]["setting"], "value.integer_bits");
     assert!(row.get("supplied").is_none());
     assert!(row["value"].is_null());
 }

@@ -163,10 +163,10 @@ fn independent_original_positive_corpus_matches_whole_expected_value() {
     let report = execute(&fixture);
     let row = positive_vector(&report);
     let expected: Value = serde_json::from_slice(POSITIVE_EXPECTED).unwrap();
-    assert_eq!(
-        &row["actual"], &expected,
-        "whole expected observation: {}",
-        row["actual"]
+    assert!(
+        row["actual"] == expected,
+        "whole expected observation differs at {:?}",
+        first_difference("", &row["actual"], &expected)
     );
     assert_eq!(row["outcome"], "passed");
 }
@@ -253,4 +253,28 @@ fn owner_fixtures_are_not_selected_beside_a_genuine_function_parity_call() {
     assert_eq!(report.backends[0].total_findings, 0);
     assert!(report.unbuildable.is_empty());
     assert_eq!(report.exit_code(), 0);
+}
+
+/// The first pointer where two JSON values differ, with both sides abbreviated.
+fn first_difference(pointer: &str, actual: &Value, expected: &Value) -> Option<String> {
+    match (actual, expected) {
+        (Value::Object(left), Value::Object(right)) => {
+            for key in left.keys().chain(right.keys()) {
+                let found = first_difference(
+                    &format!("{pointer}/{key}"),
+                    left.get(key).unwrap_or(&Value::Null),
+                    right.get(key).unwrap_or(&Value::Null),
+                );
+                if found.is_some() {
+                    return found;
+                }
+            }
+            None
+        }
+        (left, right) if left == right => None,
+        (left, right) => {
+            let abbreviate = |value: &Value| value.to_string().chars().take(300).collect::<String>();
+            Some(format!("{pointer}: actual {} expected {}", abbreviate(left), abbreviate(right)))
+        }
+    }
 }
