@@ -774,7 +774,9 @@ mod tests {
                 // Use the same literal oracle as the plugin request test,
                 // independent of the replay setting predicate.
                 let expected = (!crate::request_fixture::REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES
-                    .contains(&name))
+                    .contains(&name)
+                    && !crate::request_fixture::REPLAY_WIRE_REFUSED_STAGE_LIMIT_NAMES
+                        .contains(&name))
                 .then_some(&bound);
                 assert_eq!(wire.stage_limits.get(name), expected, "{name}");
             }
