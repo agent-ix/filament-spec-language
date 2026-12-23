@@ -49,7 +49,7 @@ fn inc_corpus_with_count(count: usize) -> tempfile::TempDir {
     .expect("source input");
     fs::write(
         directory.path().join("call.json"),
-        r#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#,
+        r#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"value_limits":{}}"#,
     )
     .expect("call input");
     let vector = |id: &str, operation: &str| {
@@ -92,7 +92,7 @@ fn let_corpus() -> tempfile::TempDir {
         fs::write(
             directory.path().join(format!("{name}.json")),
             format!(
-                r#"{{"function":"{name}","arguments":[{{"kind":"integer","decimal":"4"}}],"accounting":{{}}}}"#
+                r#"{{"function":"{name}","arguments":[{{"kind":"integer","decimal":"4"}}],"value_limits":{{}}}}"#
             ),
         )
         .expect("call input");
@@ -134,7 +134,7 @@ fn two_source_corpus() -> tempfile::TempDir {
     .expect("consumer source");
     fs::write(
         directory.path().join("call.json"),
-        r#"{"function":"twice","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#,
+        r#"{"function":"twice","arguments":[{"kind":"integer","decimal":"4"}],"value_limits":{}}"#,
     )
     .expect("call input");
     let corpus = serde_json::json!({"vectors":[{
@@ -160,7 +160,7 @@ fn invalid_argument_corpus() -> tempfile::TempDir {
     let directory = inc_corpus();
     fs::write(
         directory.path().join("call.json"),
-        r#"{"function":"inc","arguments":[{"kind":"boolean","value":true}],"accounting":{}}"#,
+        r#"{"function":"inc","arguments":[{"kind":"boolean","value":true}],"value_limits":{}}"#,
     )
     .expect("invalid argument input");
     directory
@@ -1490,7 +1490,7 @@ const SEEN_SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile 
 
 /// A call file naming `function` with the `arguments` list.
 fn call_file(function: &str, arguments: &str) -> String {
-    format!(r#"{{"function":"{function}","arguments":[{arguments}],"accounting":{{}}}}"#)
+    format!(r#"{{"function":"{function}","arguments":[{arguments}],"value_limits":{{}}}}"#)
 }
 
 /// The domain package `acme/orders` with a population `Fleet` of `extent`.
@@ -1541,7 +1541,7 @@ fn defective_corpus() -> DefectiveCorpus {
         ("bad-call.json", "not JSON".to_owned()),
         (
             "extra-member.json",
-            r#"{"function":"inc","arguments":[],"accounting":{},"extra":1}"#.to_owned(),
+            r#"{"function":"inc","arguments":[],"value_limits":{},"extra":1}"#.to_owned(),
         ),
         (
             "broken.native",

@@ -255,7 +255,7 @@ pub enum UnbuildableCause {
     DuplicateFile,
     /// The named call file is not a JSON document, is not an FR-336
     /// `CallInput` in a way no other cause names, or holds a refused
-    /// accounting value.
+    /// value limit.
     InvalidCall(String),
     /// An object context or population file is not an identified state
     /// snapshot.
@@ -2005,19 +2005,19 @@ fn build_call(
             .position(|argument| !schemas.admits_argument(argument))
             .map_or_else(invalid_call, UnbuildableCause::UndecodableArgument));
     }
-    // The schema bounds an accounting value's digits, not its size.
-    let accounting_refused = call
-        .get("accounting")
+    // The schema bounds a value limit's digits, not its size.
+    let value_limit_refused = call
+        .get("value_limits")
         .and_then(serde_json::Value::as_object)
-        .is_some_and(|counters| {
-            counters.values().any(|value| {
+        .is_some_and(|bounds| {
+            bounds.values().any(|value| {
                 value
                     .as_str()
                     .and_then(|spelling| spelling.parse::<u64>().ok())
                     .is_none()
             })
         });
-    if accounting_refused {
+    if value_limit_refused {
         return Err(invalid_call());
     }
     let compiled = compile_sources_with_models(&inputs.sources, models, cancel).map_err(
