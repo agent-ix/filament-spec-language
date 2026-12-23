@@ -120,7 +120,7 @@ fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> 
                 P::Stopped { stop, locus } => {
                     match fsl_foundation::stop_record::StopRecord::from_kernel(
                         stop,
-                        "native_protocol_prefix.storage_bytes",
+                        fsl_replay_spine::route::BUILDER_BYTES_SETTING,
                     ) {
                         Ok(record) => Err(R::Stopped(Box::new(record))),
                         Err(fsl_foundation::stop_record::NotAStop(stop)) => {

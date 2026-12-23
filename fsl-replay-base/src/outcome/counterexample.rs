@@ -72,7 +72,7 @@ pub enum CounterexampleWireError {
 fn wire_stop(stop: filament_exact::Stop) -> CounterexampleWireError {
     match fsl_foundation::stop_record::StopRecord::from_kernel(
         stop,
-        "counterexample_wire.storage_bytes",
+        fsl_foundation::eval_storage::BUILDER_BYTES_SETTING,
     ) {
         Ok(record) => CounterexampleWireError::Stopped(record),
         Err(failure) => CounterexampleWireError::KernelFailure(failure),

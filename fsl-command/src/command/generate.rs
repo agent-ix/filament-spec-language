@@ -968,8 +968,10 @@ impl GeneratePackageItemError {
 
 impl From<filament_exact::Stop> for GeneratePackageItemError {
     fn from(stop: filament_exact::Stop) -> Self {
-        match fsl_foundation::stop_record::StopRecord::from_kernel(stop, "native_generate.package")
-        {
+        match fsl_foundation::stop_record::StopRecord::from_kernel(
+            stop,
+            fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+        ) {
             Ok(record) => Self::Stopped(record),
             Err(fsl_foundation::stop_record::NotAStop(filament_exact::Stop::Physical(
                 filament_exact::PhysicalStop::Allocation { requested_bytes },

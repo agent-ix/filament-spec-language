@@ -256,7 +256,7 @@ pub fn run(
                 StageFailure::Stopped(stop) => {
                     fsl_foundation::stop_record::StopRecord::from_kernel(
                         stop.clone(),
-                        "provider.stage",
+                        fsl_replay_spine::route::BUILDER_BYTES_SETTING,
                     )
                     .ok()
                 }

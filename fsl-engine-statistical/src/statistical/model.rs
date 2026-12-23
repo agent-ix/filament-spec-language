@@ -238,7 +238,7 @@ pub fn check_statistical_with_references(
                 Err(stop) => {
                     let refusal = match filament_exact::StopRecord::from_kernel(
                         stop,
-                        "counterexample_wire.storage_bytes",
+                        STORAGE_SETTINGS.builder,
                     ) {
                         Ok(record) => {
                             fsl_replay_base::outcome::counterexample::CounterexampleWireError::Stopped(
