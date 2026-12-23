@@ -1338,7 +1338,8 @@ fn coverage_report_class_counts_distinguish_expected_limits_from_unexecuted_valu
     let counts = &actual["capabilities"][0]["vector_counts"];
     assert_eq!(
         counts["lower-boundary"],
-        selected_class_counts(1, 1, 0, [1, 0, 0, 0, 0])
+        selected_class_counts(1, 1, 0, [1, 0, 0, 0, 0]),
+        "{actual}"
     );
     assert_eq!(
         counts["positive"],
@@ -2695,7 +2696,7 @@ fn replay_evaluated_limits_retain_the_named_setting_and_bound() {
         "{limited}"
     );
     let row = &limited["capabilities"][0]["vectors"][0]["actual"]["results"][0];
-    assert_eq!(row["limit"]["kind"], "value_occurrences", "{row}");
+    assert_eq!(row["limit"]["kind"], "value_occurrences", "{limited}");
     assert_eq!(row["limit"]["bound"], "0");
     assert_eq!(row["limit"]["setting"], "value.value_occurrences");
     assert!(row.get("supplied").is_none());
