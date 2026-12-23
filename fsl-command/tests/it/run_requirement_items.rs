@@ -135,7 +135,7 @@ fn a_required_call_stopped_at_publication_uses_the_closed_cancelled_error_and_re
         request.cancel = Some(&cancel);
         request.limits.deadline_ms = Some(100);
         let result = command::run_with_test_clock(
-            &request,
+            &mut request,
             Arc::new(move |checkpoint| {
                 if checkpoint == DeadlineCheckpoint::RunPublication {
                     observed.store(true, Ordering::Relaxed);
@@ -1188,7 +1188,7 @@ fn run_with_providers(request: &Path, scenario: Scenario) -> Option<ProviderRun>
             &["depth"],
         )],
     };
-    let negotiate = Counting {
+    let mut negotiate = Counting {
         negotiations: AtomicUsize::new(0),
     };
     let document = match command::run(&mut fsl_command::command::RunRequest {
@@ -1501,7 +1501,7 @@ fn provider_run_applies_s1_node_limit_before_requirement_settlement() {
     .expect_err("the caller's S1 node limit prevents compilation");
 
     let seen = Arc::new(Mutex::new(Seen::default()));
-    let negotiate = Counting {
+    let mut negotiate = Counting {
         negotiations: AtomicUsize::new(0),
     };
     let options = fsl_analyze::provider::ProviderOptions::default();

@@ -21,11 +21,11 @@ impl Negotiate for Count {
         _cancel: &filament_exact::Cancel,
     ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
         self.0.set(self.0.get() + 1);
-        (RouteDisposition::Unsupported, None)
+        Ok((RouteDisposition::Unsupported, None))
     }
 }
 
-fn invoke(root: &Path, cancel: &Cancel, count: &Count) -> (u8, Value) {
+fn invoke(root: &Path, cancel: &Cancel, count: &mut Count) -> (u8, Value) {
     let path = root.join("preflight.json");
     std::fs::write(
         &path,
@@ -37,7 +37,7 @@ fn invoke(root: &Path, cancel: &Cancel, count: &Count) -> (u8, Value) {
         .unwrap(),
     )
     .unwrap();
-    let request = RunRequest {
+    let mut request = RunRequest {
         cancel: Some(cancel),
         ..RunRequest::new(&path, count)
     };
@@ -70,16 +70,16 @@ verify Release using v {{
 fn whole_plan_signature_cancellation_precedes_missing_bits_and_dispatch() {
     let directory = fixture();
     let root = directory.path();
-    let count = Count::default();
+    let mut count = Count::default();
     let live_fixture = FixtureContext::new();
     let live_cancel = live_fixture.bounds().cancel();
-    let live = invoke(root, live_cancel, &count);
+    let live = invoke(root, live_cancel, &mut count);
     assert_eq!(live.0, 20);
     assert_eq!(live.1["cause"], "missing-member");
     assert!(live.1.to_string().contains("max_value_bits"));
     let fixture = FixtureContext::new().with_deadline();
     let cancel = fixture.bounds().cancel();
-    let stopped = invoke(root, cancel, &count);
+    let stopped = invoke(root, cancel, &mut count);
     assert_eq!(stopped.0, 22, "{stopped:?}");
     assert_eq!(stopped.1["code"], "cancelled");
     assert_eq!(stopped.1["cause"], "deadline");

@@ -339,7 +339,7 @@ fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
         ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
         {
             self.0.set(self.0.get() + 1);
-            (RouteDisposition::Unsupported, None)
+            Ok((RouteDisposition::Unsupported, None))
         }
     }
     let directory = fixture();
@@ -378,13 +378,13 @@ fn package_plan_resolves_every_later_and_blocked_node_before_negotiation() {
             serde_json::to_vec(&document).unwrap(),
         )
         .unwrap();
-        let count = Count(std::cell::Cell::new(0));
+        let mut count = Count(std::cell::Cell::new(0));
         let actual = run_with_negotiation(
             root,
             true,
             package_plan(plan_request()),
             &BTreeMap::new(),
-            &count,
+            &mut count,
         );
         assert_eq!(actual.0, 20, "{actual:?}");
         assert_eq!(actual.1["code"], "invalid_runtime_input");

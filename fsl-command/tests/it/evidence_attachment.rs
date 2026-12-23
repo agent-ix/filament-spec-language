@@ -49,7 +49,7 @@ impl Negotiate for NativeOnly {
         let [candidate] = set.candidates() else {
             panic!("one native recording candidate");
         };
-        (RouteDisposition::Supported(candidate.clone()), None)
+        Ok((RouteDisposition::Supported(candidate.clone()), None))
     }
 }
 

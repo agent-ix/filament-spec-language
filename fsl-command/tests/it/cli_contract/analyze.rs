@@ -1099,10 +1099,10 @@ mod persisted_analyze {
                 .iter()
                 .find(|candidate| candidate.id().as_str() == self.0)
                 .expect("selection is actually admitted");
-            (
+            Ok((
                 fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                 None,
-            )
+            ))
         }
     }
 
@@ -1129,7 +1129,7 @@ mod persisted_analyze {
                 &path,
                 RunLimits::default(),
                 &CommandLimits::analyze(),
-                &SelectProvider(BACKEND),
+                &mut SelectProvider(BACKEND),
                 providers(fsl_route::ProviderOrigin::Linked, "first", 1000),
                 &ProviderOptions::default(),
                 &Cancel::new(),
@@ -1184,7 +1184,7 @@ mod persisted_analyze {
                     &changed_path,
                     RunLimits::default(),
                     &CommandLimits::analyze(),
-                    &SelectProvider(if variant == 0 {
+                    &mut SelectProvider(if variant == 0 {
                         "other-native-values"
                     } else {
                         BACKEND

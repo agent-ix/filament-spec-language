@@ -147,7 +147,7 @@ fn export_publication_samples_the_deadline_and_preserves_a_committed_target() {
                     )
                 });
                 let cancel = Cancel::new();
-                let mut request = RunRequest::new(&path, &mut crate::negotiation::Fr290);
+                let mut request = RunRequest::new(&path, crate::negotiation::fr290());
                 request.cancel = Some(&cancel);
                 request.limits.deadline_ms = Some(100);
                 request.export = explicit.then_some(ExportSelection::Ordinary);
@@ -259,7 +259,7 @@ fn an_export_deadline_after_staging_begins_stops_before_the_target_link() {
             Duration::from_millis(now.load(Ordering::Relaxed))
         });
         let cancel = Cancel::new();
-        let mut request = RunRequest::new(&path, &mut crate::negotiation::Fr290);
+        let mut request = RunRequest::new(&path, crate::negotiation::fr290());
         request.cancel = Some(&cancel);
         request.limits.deadline_ms = Some(100);
         request.export = Some(ExportSelection::Ordinary);

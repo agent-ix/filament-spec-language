@@ -231,10 +231,10 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
     guard(route, expected_exit, |phase| {
         let cancel = phase.cancel();
         phase.with_overrides(|overrides| {
-            let trigger = CancelAtNegotiation(&cancel);
+            let mut trigger = CancelAtNegotiation(&cancel);
             let negotiation: &mut dyn fsl_analyze::analyze::document::Negotiate =
                 if phase == Phase::During {
-                    &trigger
+                    &mut trigger
                 } else {
                     &mut Fr290
                 };
@@ -659,7 +659,7 @@ fn analyze_count_outside_exact_json_range() {
             &path,
             command::RunLimits::default(),
             caller,
-            &CancelAtNegotiation(&control_negotiated),
+            &mut CancelAtNegotiation(&control_negotiated),
             &Cancel::new(),
         ))
     };
@@ -692,7 +692,7 @@ fn analyze_count_outside_exact_json_range() {
             &path,
             command::RunLimits::default(),
             &caller,
-            &CancelAtNegotiation(&negotiated),
+            &mut CancelAtNegotiation(&negotiated),
             &Cancel::new(),
         )
         .expect_err("an out-of-domain count must refuse before execution");
@@ -813,7 +813,7 @@ fn analyze_out_of_range_seed_and_deadline() {
         let path = write(dir.path(), "analyze.json", body);
         Outcome::run(command::analyze(
             &path,
-            &CancelAtNegotiation(negotiated),
+            &mut CancelAtNegotiation(negotiated),
             &Cancel::new(),
         ))
     };

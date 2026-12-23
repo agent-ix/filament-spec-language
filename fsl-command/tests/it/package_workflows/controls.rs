@@ -398,7 +398,7 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
         ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
         {
             self.0.set(self.0.get() + 1);
-            (RouteDisposition::Unsupported, None)
+            Ok((RouteDisposition::Unsupported, None))
         }
     }
     let directory = fixture();
@@ -414,13 +414,13 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
             serde_json::to_vec(&document).unwrap(),
         )
         .unwrap();
-        let count = Count(std::cell::Cell::new(0));
+        let mut count = Count(std::cell::Cell::new(0));
         let excluded = run_with_negotiation(
             root,
             true,
             package_plan(plan_request()),
             &BTreeMap::new(),
-            &count,
+            &mut count,
         );
         assert_domain_absence(&excluded, 2, name);
         assert_eq!(count.0.get(), 0);
@@ -459,7 +459,7 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
                 true,
                 package_plan(plan_request()),
                 &BTreeMap::new(),
-                &count,
+                &mut count,
             );
             assert_eq!(refused.0, 20);
             assert_eq!(refused.1["code"], "invalid_runtime_input");
@@ -484,7 +484,7 @@ fn a_later_blocked_absent_local_domain_refuses_before_any_step_effect() {
             true,
             package_plan(plan_request()),
             &BTreeMap::new(),
-            &count,
+            &mut count,
         );
         assert_eq!(
             refused.0, 20,
@@ -616,7 +616,7 @@ fn negotiated_steps_keep_original_zero_and_nonzero_indices_once() {
                 if set.candidates().iter().any(|candidate| candidate.id().as_str() == fsl_route::tie::EN1)),
                 "the published digital-clocks option must admit the named backend"
             );
-            crate::negotiation::Fr290.negotiate(item, candidates, _owner)
+            crate::negotiation::Fr290.negotiate(item, candidates, _bounds, _storage, _cancel)
         }
     }
     let declarations = PROGRAM.split("verify Release").next().unwrap();

@@ -846,7 +846,7 @@ fn prove_outcome_reread_uses_the_caller_replay_input_bound() {
         .expect("the fixture settles without counterexample replay");
     let bytes = baseline.outcome.to_bytes().expect("the outcome writes");
     let exact = u64::try_from(bytes.len()).expect("the fixture length fits");
-    let run_at = |bound| {
+    let mut run_at = |bound| {
         let mut limits = CommandLimits::prove();
         limits
             .set(fsl_foundation::Setting::ReplayInputBytes, bound)

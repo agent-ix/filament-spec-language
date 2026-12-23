@@ -938,7 +938,7 @@ fn injected_deadline_stops_replay_after_admitting_real_source_and_event_inputs()
         request.cancel = Some(&cancel);
         request.limits.deadline_ms = Some(100);
         let result = run_with_test_clock(
-            &request,
+            &mut request,
             Arc::new(move |checkpoint| {
                 if checkpoint == DeadlineCheckpoint::ReplayInput(2) {
                     observed.store(true, Ordering::Relaxed);

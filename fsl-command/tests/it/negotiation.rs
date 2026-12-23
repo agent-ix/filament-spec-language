@@ -52,3 +52,9 @@ impl fsl_analyze::analyze::document::Negotiate for Fr290 {
         })
     }
 }
+
+/// An FR-290 negotiation that lives as long as the program, for requests that
+/// outlive the statement building them.
+pub(crate) fn fr290() -> &'static mut Fr290 {
+    Box::leak(Box::new(Fr290))
+}
