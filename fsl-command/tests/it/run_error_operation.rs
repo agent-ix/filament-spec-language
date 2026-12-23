@@ -23,7 +23,7 @@ fn refusal<T>(result: Result<T, Box<RunError>>, expected: Operation) {
 
 fn run(path: &Path, request: Value) -> Result<command::RunResult, Box<RunError>> {
     std::fs::write(path, serde_json::to_vec(&request).unwrap()).unwrap();
-    command::run(&RunRequest::new(path, &Fr290))
+    command::run(&mut RunRequest::new(path, &mut Fr290))
 }
 
 #[test]
@@ -33,14 +33,14 @@ fn only_explicit_export_selects_export_before_reading_the_request() {
     let path = dir.path().join("request.json");
     let check = || {
         refusal(
-            command::run(&RunRequest::new(&path, &Fr290)),
+            command::run(&mut RunRequest::new(&path, &mut Fr290)),
             Operation::Execute,
         );
         for selection in [ExportSelection::Ordinary, ExportSelection::Evidence] {
             refusal(
-                command::run(&RunRequest {
+                command::run(&mut RunRequest {
                     export: Some(selection),
-                    ..RunRequest::new(&path, &Fr290)
+                    ..RunRequest::new(&path, &mut Fr290)
                 }),
                 Operation::Export,
             );
@@ -123,8 +123,8 @@ fn direct_commands_bind_their_operation_before_intake() {
         command::compile(&command::CompileRequest::new(&path)),
         Operation::Package,
     );
-    refusal(command::analyze(&path, &Fr290, &cancel), Operation::Analyze);
-    refusal(command::prove(&path, &Fr290, &cancel), Operation::Prove);
+    refusal(command::analyze(&path, &mut Fr290, &cancel), Operation::Analyze);
+    refusal(command::prove(&path, &mut Fr290, &cancel), Operation::Prove);
     refusal(
         command::replay_with_limits(&path, RunLimits::default(), &CommandLimits::replay()),
         Operation::Replay,
@@ -136,7 +136,7 @@ fn direct_commands_bind_their_operation_before_intake() {
             std::iter::empty(),
             &mut |_| {},
             command::MonitorProviders {
-                negotiate: &Fr290,
+                negotiate: &mut Fr290,
                 providers: Vec::new(),
                 options: &fsl_analyze::provider::ProviderOptions::default(),
             },

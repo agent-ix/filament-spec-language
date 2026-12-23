@@ -36,20 +36,12 @@ fn with_protocol(
         fsl_package::V2ReadLimits::fixture(),
     )
     .expect("the original bytes strictly admit before input preparation");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("original identity rows");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture.bounds(),
-        fixture.storage(),
-    )
-    .expect("original equality witness");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture.bounds(), fixture.storage())
+            .expect("original identity rows");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture.bounds(), fixture.storage())
+            .expect("original equality witness");
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
@@ -85,15 +77,23 @@ fn assert_storage_stop(
     failure: &fsl_package::input_preparation::InputPreparationFailure,
     bound: u64,
 ) {
-    assert!(matches!(
-        failure.stop(),
-        Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
-            bound: actual,
-            ..
-        })) if *actual == bound
-    ), "{failure:?}");
-    let limit = failure.limit().expect("the typed live storage limit is retained");
-    assert_eq!(limit.setting(), fsl_foundation::Setting::I2NativeJoinStorage);
+    assert!(
+        matches!(
+            failure.stop(),
+            Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                bound: actual,
+                ..
+            })) if *actual == bound
+        ),
+        "{failure:?}"
+    );
+    let limit = failure
+        .limit()
+        .expect("the typed live storage limit is retained");
+    assert_eq!(
+        limit.setting(),
+        fsl_foundation::Setting::I2NativeJoinStorage
+    );
     assert_eq!(limit.configured_bound(), bound);
     assert!(limit.actual() > u128::from(bound));
 }
@@ -109,7 +109,8 @@ fn small_protocol_input_graph_respects_original_live_storage() {
         let graph = run(package, bounds, storage)
             .expect("the original graph is admitted within its storage bound");
 
-        let held = storage.reserve(bound - storage.live())
+        let held = storage
+            .reserve(bound - storage.live())
             .expect("reserve the owner's remaining live bytes");
         let failure = run(package, bounds, storage)
             .expect_err("the original graph cannot be constructed while storage is full");
@@ -137,10 +138,15 @@ fn small_protocol_input_graph_preserves_original_cancellation_before_work() {
         let result = run(package, fixture.bounds(), fixture.storage());
         let failure = result.expect_err("the original cancellation prevents graph preparation");
         let failure = fsl_package::input_preparation::InputPreparationFailure::Graph(failure);
-        assert!(matches!(
-            failure.stop(),
-            Some(Stop::Cancelled { cause: CancelCause::Deadline })
-        ), "{failure:?}");
+        assert!(
+            matches!(
+                failure.stop(),
+                Some(Stop::Cancelled {
+                    cause: CancelCause::Deadline
+                })
+            ),
+            "{failure:?}"
+        );
         assert_eq!(fixture.storage().live(), 0);
     });
 }
@@ -169,11 +175,15 @@ fn assert_input_storage_stop(
     storage: &StorageBudget,
 ) {
     let bound = storage.bound();
-    let held = storage.reserve(bound - storage.live())
+    let held = storage
+        .reserve(bound - storage.live())
         .expect("reserve the owner's remaining live bytes");
     let result = complete_input(bare, packages, bounds, storage);
     let Err(PendingPackageForm::Preparation(failure)) = result else {
-        panic!("the original preparation reports its live storage stop: {:?}", result.err());
+        panic!(
+            "the original preparation reports its live storage stop: {:?}",
+            result.err()
+        );
     };
     assert_storage_stop(&failure, bound);
     assert_eq!(storage.live(), bound);
@@ -237,10 +247,9 @@ impl<'a> ProtocolBytes<'a> {
         let identities =
             fsl_package::ReadIdentityRows::read(&self.identities, &admitted, &bounds, &storage)
                 .expect("the earlier original identity file is admitted");
-        let equality = fsl_package::ReadEqualityRows::read(
-            &self.equality, &admitted, &bounds, &storage,
-        )
-        .expect("the original equality file reads");
+        let equality =
+            fsl_package::ReadEqualityRows::read(&self.equality, &admitted, &bounds, &storage)
+                .expect("the original equality file reads");
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 fsl_package::BareSupply {
@@ -260,8 +269,12 @@ impl<'a> ProtocolBytes<'a> {
 fn small_protocol_admission_and_input_keep_the_same_original_storage_owner() {
     with_protocol(|package, supplied, packages, bytes| {
         let bytes = ProtocolBytes::of(package, supplied, bytes);
-        bytes.with_supply(packages, V2ReadLimits::fixture(), |bare, bounds, storage| {
-            assert_input_storage_stop(bare, packages, bounds, storage);
-        });
+        bytes.with_supply(
+            packages,
+            V2ReadLimits::fixture(),
+            |bare, bounds, storage| {
+                assert_input_storage_stop(bare, packages, bounds, storage);
+            },
+        );
     });
 }

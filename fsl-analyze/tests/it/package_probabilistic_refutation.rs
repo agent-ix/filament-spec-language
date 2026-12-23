@@ -30,9 +30,7 @@ const TOO_LIKELY: &str =
     "probabilistic TooLikely using inf on M over (m: M::Msg) under Even on origin \
      { probability >= rational(99, 100) [ eventually holds(m.delivered) ] }";
 
-fn copy_reference(
-    reference: &filament_exact::ObjectReference,
-) -> filament_exact::ObjectReference {
+fn copy_reference(reference: &filament_exact::ObjectReference) -> filament_exact::ObjectReference {
     let bounds = fixture_bounds();
     let storage = fixture_storage();
     let universe = filament_exact::UniverseId::construct(
@@ -82,14 +80,13 @@ fn enum_fixture() -> (String, Vec<u8>) {
         fsl_cst::SyntaxLimits::default(),
     )
     .expect("the enum model source parses");
-    let compiled =
-        fsl_model_intake::compile_model_unit(
-            &parsed,
-            ModelNormalizationLimits::default(),
-            fixture_bounds(),
-            fixture_storage(),
-        )
-            .expect("the enum model unit compiles");
+    let compiled = fsl_model_intake::compile_model_unit(
+        &parsed,
+        ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the enum model unit compiles");
     let enum_document: serde_json::Value =
         serde_json::from_slice(compiled.bytes()).expect("compiled enum model JSON");
     let enum_declaration = enum_document["types"]
@@ -316,7 +313,8 @@ fn enum_draws_preserve_workload_package_refutation_parity() {
 /// index to spell its actual non-random arguments and random draws.
 #[trace("FR-940-AC-6", "FR-741-AC-3", "FR-203-AC-8")]
 #[test]
-fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Result<(), filament_exact::Stop> {
+fn source_enum_scheduler_evidence_encodes_with_the_package_member_index(
+) -> Result<(), filament_exact::Stop> {
     use fsl_analyze::analyze::document::{
         resolve_items, settle_run, AnalyzeRun, ItemSelection, SubjectSelection,
     };
@@ -386,8 +384,8 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Res
         },
     };
     let root = crate::route::TestRoot::new();
-    let system = ModelSystem::new(simulation.clone(), &mut root.exec())
-        .expect("the source system admits");
+    let system =
+        ModelSystem::new(simulation.clone(), &mut root.exec()).expect("the source system admits");
     let claim = crate::claims::claim_ref(checked.checker_record(), "TooLikely");
     let engines = Engines::fsl().expect("linked engines");
     let mut registry = fsl_route::Registry::new();
@@ -443,7 +441,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Res
             certification: Default::default(),
             invocation: None,
         },
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         root.bounds().cancel(),
     )
     .expect("the actual source request settles");
@@ -524,30 +522,31 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Res
             &witness_storage,
         )
         .expect("the actual supply joins");
-    let world = bare.world(fixture_bounds(), fixture_storage())
+    let world = bare
+        .world(fixture_bounds(), fixture_storage())
         .expect("the authenticated enum world reads");
     assert!(matches!(claim.form(), ProbForm::Reach { .. }));
     let bound = fsl_replay::shared_wire::ProbabilisticBound::of_claim(
-        claim.form(), fixture_bounds(), fixture_storage(),
+        claim.form(),
+        fixture_bounds(),
+        fixture_storage(),
     )
-        .expect("bounded probability claim")
-        .expect("an eventuality has a claim bound");
+    .expect("bounded probability claim")
+    .expect("an eventuality has a claim bound");
     let state_key_stop = std::cell::RefCell::new(None);
-    let state_key = |state: &fsl_eval::simulation::model::ModelSimState| {
-        match system.state_key(
-            state,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &root.exec(),
-        ) {
-            Ok((_, key)) => Some(key),
-            Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => None,
-            Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
-                let mut saved = state_key_stop.borrow_mut();
-                if saved.is_none() {
-                    *saved = Some(stop);
-                }
-                None
+    let state_key = |state: &fsl_eval::simulation::model::ModelSimState| match system.state_key(
+        state,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &root.exec(),
+    ) {
+        Ok((_, key)) => Some(key),
+        Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => None,
+        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
+            let mut saved = state_key_stop.borrow_mut();
+            if saved.is_none() {
+                *saved = Some(stop);
             }
+            None
         }
     };
     let scope = checked.checked().scope();
@@ -759,7 +758,10 @@ fn refutation_parity(name: &str, unit: &str, model: &[u8], claim: &str) -> serde
         .evaluate_probability_predicate(ProbabilityPredicateInput {
             claim: package_form.occurrence().unwrap(),
             predicate: package_predicate,
-            types: bare.world(fixture_bounds(), fixture_storage()).expect("the package world").types(),
+            types: bare
+                .world(fixture_bounds(), fixture_storage())
+                .expect("the package world")
+                .types(),
             objects: &objects,
             over: Some(copy_reference(over)),
             further: Vec::new(),
@@ -857,20 +859,12 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     let admitted =
         fsl_package::admit_checked_package(emission.package().bytes(), simulation.packages, limits)
             .expect("the real bytes admit");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-        .expect("the actual identity rows join");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-        .expect("the actual equality rows join");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("the actual identity rows join");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("the actual equality rows join");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
@@ -882,9 +876,13 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
         )
         .expect("the real supply joins");
     let owner = PackageModelInput::of_bounded(
-        &bare, simulation.packages, simulation.limits.normalization, witness_bounds, &witness_storage,
+        &bare,
+        simulation.packages,
+        simulation.limits.normalization,
+        witness_bounds,
+        &witness_storage,
     )
-        .expect("the real owner reads all eventuality facts");
+    .expect("the real owner reads all eventuality facts");
     let subject = fsl_replay::ProbabilityCheckSubject::from_package(
         &owner,
         world.subject_input(),
@@ -892,8 +890,9 @@ fn package_replay_authenticates_owner_ordinal_model_and_slice(claim: &str) {
     )
     .expect("the package subject admits");
     let replay_limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    let replay =
-        |item, witness| subject.replay_witness(item, witness, &replay_limits, root.bounds().cancel());
+    let replay = |item, witness| {
+        subject.replay_witness(item, witness, &replay_limits, root.bounds().cancel())
+    };
     let ProbabilityWitnessReplay::Reproduced(reproduced) =
         replay(&witness.item, witness).expect("the actual bare owner replays")
     else {

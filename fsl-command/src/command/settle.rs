@@ -12,15 +12,16 @@ use fsl_package::AnalysisView;
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
+use std::cell::{RefCell, RefMut};
 
 use super::requirements::Requirements;
 use super::{Result, RunCause};
 
 /// What a run settles its call's requirement items with: the caller's
 /// negotiator, the run's registry and the settlement's cancel handle.
-pub(super) struct Settle<'a> {
+pub(super) struct Settle<'n, 'a> {
     /// The caller's negotiator (FSpec FR-711).
-    pub negotiate: &'a dyn Negotiate,
+    pub negotiator: RefCell<&'n mut dyn Negotiate>,
     /// The selected starting registry with the caller's providers added.
     pub engines: &'a Engines,
     /// The settlement's cancel handle.
@@ -29,7 +30,11 @@ pub(super) struct Settle<'a> {
     pub deadline: Option<&'a super::analyze::deadline::RouteDeadline<'a>>,
 }
 
-impl Settle<'_> {
+impl Settle<'_, '_> {
+    pub(super) fn negotiator(&self) -> RefMut<'_, dyn Negotiate> {
+        RefMut::map(self.negotiator.borrow_mut(), |negotiator| &mut **negotiator)
+    }
+
     pub(super) fn checkpoint(
         &self,
         index: fsl_foundation::RequestIndex,
@@ -208,7 +213,7 @@ pub(super) fn settle_call(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: AnalyzeLimits,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     certification: CertificationPolicy,
 ) -> Result<SettledRun> {
     let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
@@ -332,7 +337,7 @@ fn settle_admitted_call(
     call: AdmittedCall<'_>,
     selection: &Requirements,
     original: &Requirements,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun> {
     use fsl_analyze::analyze::document::PackageRun;
@@ -393,7 +398,7 @@ fn settle_admitted_call(
         },
         members.function(),
         &items,
-        settle.negotiate,
+        &mut *settle.negotiator(),
         settle.cancel,
         &|index| settle.checkpoint(index),
     )
@@ -497,7 +502,7 @@ fn settle_source_call(
     original: &Requirements,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: AnalyzeLimits,
-    settle: &Settle<'_>,
+    settle: &Settle<'_, '_>,
     certification: CertificationPolicy,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<SettledRun> {
@@ -533,7 +538,7 @@ fn settle_source_call(
     };
     settle_run_with_checkpoint(
         run,
-        settle.negotiate,
+        &mut *settle.negotiator(),
         &mut owner,
         fsl_replay::Operation::Analyze,
         &|index| settle.checkpoint(index),

@@ -123,7 +123,7 @@ fn an_expired_request_deadline_stops_open_upper_rover_analysis() {
             &request(&ws, selection),
             RunLimits::default(),
             &CommandLimits::analyze(),
-            &Fr290,
+            &mut Fr290,
             &cancel,
         ));
         let document = run.document();

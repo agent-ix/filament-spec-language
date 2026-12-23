@@ -31,15 +31,15 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
     let error = match entry {
         Entry::RunReader => command::prepare_run(&fsl_command::command::RunRequest {
             limits: RunLimits::default(),
-            ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
         })
         .err(),
         Entry::ClauseReader => command::read_clause_run_request(path).err(),
-        Entry::Run => command::run(&fsl_command::command::RunRequest {
+        Entry::Run => command::run(&mut fsl_command::command::RunRequest {
             providers: Vec::new(),
             options,
             cancel: Some(&cancel),
-            ..fsl_command::command::RunRequest::new(path, &Fr290)
+            ..fsl_command::command::RunRequest::new(path, &mut Fr290)
         })
         .err(),
         Entry::Monitor => command::monitor(
@@ -47,7 +47,7 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
             std::iter::empty(),
             &mut |_| {},
             MonitorProviders {
-                negotiate: &Fr290,
+                negotiate: &mut Fr290,
                 providers: Vec::new(),
                 options: &options,
             },
@@ -68,17 +68,17 @@ fn call(entry: Entry, path: &Path) -> Option<(Value, u8)> {
             path,
             RunLimits::default(),
             &command::CommandLimits::analyze(),
-            &Fr290,
+            &mut Fr290,
             Vec::new(),
             &options,
             &cancel,
         )
         .err(),
-        Entry::Export(selection) => command::run(&fsl_command::command::RunRequest {
+        Entry::Export(selection) => command::run(&mut fsl_command::command::RunRequest {
             export: Some(selection),
             limits: RunLimits::default(),
             overrides: RequestOverrides::default(),
-            ..fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(path, &mut crate::negotiation::Fr290)
         })
         .err(),
     }?;
@@ -698,11 +698,11 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                         .all(|name| std::env::var_os(name).is_none()),
                     "the evidence oracle assumes a host with neither FSL_TOOL_JAVA nor FSL_TOOL_TLA2TOOLS"
                 );
-                let result = command::run(&fsl_command::command::RunRequest {
+                let result = command::run(&mut fsl_command::command::RunRequest {
                     export: Some(ExportSelection::Evidence),
                     limits: RunLimits::default(),
                     overrides: RequestOverrides::default(),
-                    ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+                    ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
                 })
                 .expect("the evidence example is accepted");
                 // FR-1022 (QSL-4108): bound, then the absent tool settles the
@@ -884,11 +884,11 @@ fn refusal_diagnostic(document: &Value) -> Value {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("request.json");
     std::fs::write(&path, document.to_string()).unwrap();
-    let Err(error) = command::run(&fsl_command::command::RunRequest {
+    let Err(error) = command::run(&mut fsl_command::command::RunRequest {
         providers: Vec::new(),
         options: fsl_analyze::provider::ProviderOptions::default(),
         cancel: Some(&filament_exact::Cancel::new()),
-        ..fsl_command::command::RunRequest::new(&path, &Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut Fr290)
     }) else {
         panic!("the request is refused");
     };
@@ -1066,7 +1066,7 @@ fn size_and_decode_refusals_precede_the_no_run_member_refusal() {
         };
         let error = command::prepare_run(&fsl_command::command::RunRequest {
             limits,
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
         .err()
         .expect("the request is one byte over");
@@ -1098,7 +1098,7 @@ fn size_and_decode_refusals_precede_the_no_run_member_refusal() {
                 clocks: Some(&supplied),
                 ..RequestOverrides::default()
             },
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
         .err()
         .expect("clocks are given twice");

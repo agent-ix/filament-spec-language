@@ -4,7 +4,7 @@
 use super::*;
 use base64::Engine as _;
 use fsl_analyze::protocol_analysis::conformance::{
-    replay_counterexample, ConformanceReplaySelection, ConformanceCounterexample, ConformanceReplay,
+    replay_counterexample, ConformanceCounterexample, ConformanceReplay, ConformanceReplaySelection,
 };
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, AnalyzeReadLimits, CommandLimits, RunLimits};
@@ -115,7 +115,7 @@ fn closed_source_and_package_publish_the_actual_finish_absence_witness_and_repla
                 "closed-request.json",
                 &serde_json::to_vec(&request).unwrap(),
             );
-            command::with_analyze_execution(&path, RunLimits::default(), &caller_limits(), &crate::analyze_cli_support::Fr290,
+            command::with_analyze_execution(&path, RunLimits::default(), &caller_limits(), &mut crate::analyze_cli_support::Fr290,
                 Vec::new(), &ProviderOptions::default(), &Cancel::new(), |operation| {
                 let (reader, compute) = operation.into_parts();
                 let result = compute.execute()
@@ -272,37 +272,64 @@ fn genuine_source_and_package_complete_proof_withholding_keeps_global_and_prefix
                     "complete-request.json",
                     &serde_json::to_vec(&request).unwrap(),
                 );
-                command::with_analyze_execution(&path,RunLimits::default(),&caller_limits(),&crate::analyze_cli_support::Fr290,
-                Vec::new(),&ProviderOptions::default(),&Cancel::new(),|operation| {
-                let (reader,compute)=operation.into_parts();
-                let result=compute.execute()
-                    .unwrap_or_else(|error| panic!("{route}: {error:?}"));
-                let item=&result.value.as_value()["items"][0];
-                let label=if required{"inconclusive"}else{"proved"};
-                assert_eq!(item["record"]["result"],label,"{route}: {item}");
-                assert_eq!(item["global"]["label"],label,"{route}: {item}");
-                assert_eq!(item["global"]["complete"],!required);
-                let prefixes=item["prefixes"].as_array().expect("actual native incremental prefixes");
-                assert_eq!(prefixes.last().unwrap()["label"],label);
-                if required {
-                    assert!(prefixes.iter().all(|prefix|prefix["label"]!="proved"));
-                    let original: &Value=ordinary.as_ref().expect("actual preceding unwithheld result");
-                    assert_eq!(item["obligations"],original["obligations"]);
-                    assert_eq!(item["closure"],original["closure"]);
-                    assert_eq!(item["instance_recovery"],original["instance_recovery"]);
-                    for (a,b) in prefixes.iter().zip(original["prefixes"].as_array().unwrap()) {
-                        assert_eq!(a["obligations"],b["obligations"]);
-                        assert_eq!(a["instance_recovery"],b["instance_recovery"]);
-                    }
-                }else{
-                    assert_eq!(item["record"]["certification"],"uncertified");
-                    ordinary=Some(item.clone());
-                }
-                let bytes = result.value.to_bytes()
-                    .unwrap_or_else(|error| panic!("{route}: {error:?}"));
-                reader.read_recording_result(&bytes,AnalyzeReadLimits{bytes:16_777_216,items:1,replay_cases:0})
-                    .unwrap_or_else(|error| panic!("{route}: {error:?}"));
-            }).unwrap_or_else(|error| panic!("{route}: {error:?}"));
+                command::with_analyze_execution(
+                    &path,
+                    RunLimits::default(),
+                    &caller_limits(),
+                    &mut crate::analyze_cli_support::Fr290,
+                    Vec::new(),
+                    &ProviderOptions::default(),
+                    &Cancel::new(),
+                    |operation| {
+                        let (reader, compute) = operation.into_parts();
+                        let result = compute
+                            .execute()
+                            .unwrap_or_else(|error| panic!("{route}: {error:?}"));
+                        let item = &result.value.as_value()["items"][0];
+                        let label = if required { "inconclusive" } else { "proved" };
+                        assert_eq!(item["record"]["result"], label, "{route}: {item}");
+                        assert_eq!(item["global"]["label"], label, "{route}: {item}");
+                        assert_eq!(item["global"]["complete"], !required);
+                        let prefixes = item["prefixes"]
+                            .as_array()
+                            .expect("actual native incremental prefixes");
+                        assert_eq!(prefixes.last().unwrap()["label"], label);
+                        if required {
+                            assert!(prefixes.iter().all(|prefix| prefix["label"] != "proved"));
+                            let original: &Value = ordinary
+                                .as_ref()
+                                .expect("actual preceding unwithheld result");
+                            assert_eq!(item["obligations"], original["obligations"]);
+                            assert_eq!(item["closure"], original["closure"]);
+                            assert_eq!(item["instance_recovery"], original["instance_recovery"]);
+                            for (a, b) in prefixes
+                                .iter()
+                                .zip(original["prefixes"].as_array().unwrap())
+                            {
+                                assert_eq!(a["obligations"], b["obligations"]);
+                                assert_eq!(a["instance_recovery"], b["instance_recovery"]);
+                            }
+                        } else {
+                            assert_eq!(item["record"]["certification"], "uncertified");
+                            ordinary = Some(item.clone());
+                        }
+                        let bytes = result
+                            .value
+                            .to_bytes()
+                            .unwrap_or_else(|error| panic!("{route}: {error:?}"));
+                        reader
+                            .read_recording_result(
+                                &bytes,
+                                AnalyzeReadLimits {
+                                    bytes: 16_777_216,
+                                    items: 1,
+                                    replay_cases: 0,
+                                },
+                            )
+                            .unwrap_or_else(|error| panic!("{route}: {error:?}"));
+                    },
+                )
+                .unwrap_or_else(|error| panic!("{route}: {error:?}"));
             }
         },
     );

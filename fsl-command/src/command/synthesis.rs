@@ -1165,7 +1165,7 @@ pub(super) fn run_bytes(
     bytes: &[u8],
     run_limits: super::RunLimits,
     overrides: &super::RequestOverrides<'_>,
-    settle: &super::settle::Settle<'_>,
+    settle: &super::settle::Settle<'_, '_>,
     deadline: &super::analyze::deadline::RouteDeadline<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {

@@ -42,7 +42,7 @@ pub(super) fn compile(dir: &Path) -> (tempfile::TempDir, std::path::PathBuf) {
 
 pub(super) fn prepare(
     related: bool,
-    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
+    negotiate: &mut dyn fsl_analyze::analyze::document::Negotiate,
 ) -> (tempfile::TempDir, String, String) {
     let file = |name: &str| {
         filament_specification::published_file(&format!(

@@ -22,8 +22,9 @@ fn copied_occurrence(
         storage,
     )
     .expect("fixture occurrence role copies within bounds");
-    let origin = filament_exact::Origin::construct(role, occurrence.origin().ordinal(), bounds, storage)
-        .expect("fixture occurrence origin copies within bounds");
+    let origin =
+        filament_exact::Origin::construct(role, occurrence.origin().ordinal(), bounds, storage)
+            .expect("fixture occurrence origin copies within bounds");
     filament_semantic_value::provenance::OccurrenceKey::new(
         fsl_foundation::node_wire::node_key_from_view(occurrence.node().view(), bounds, storage)
             .expect("fixture occurrence node copies within bounds"),
@@ -63,20 +64,12 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
     let admitted =
         fsl_package::admit_checked_package(bytes, source.packages, V2ReadLimits::fixture())
             .expect("strict package admission");
-    let identities = fsl_package::identity_rows(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("identities");
-    let equality = fsl_package::equality_witness(
-        &emission,
-        &admitted,
-        fixture_bounds(),
-        fixture_storage(),
-    )
-    .expect("equality");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("identities");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("equality");
     let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
     let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let bare = BarePackage::new(&admitted)
@@ -100,8 +93,13 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         &witness_storage,
     )
     .expect("original dense package tables");
-    let prepared =
-        prepared.with_reference_budget(std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)), IdentityLimits::default());
+    let prepared = prepared.with_reference_budget(
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            witness_bounds,
+            &witness_storage,
+        )),
+        IdentityLimits::default(),
+    );
     let PreparedTimedSource::Available(package_clock) = prepared
         .prepared_timed_source(
             crate::timed_world::PACKAGE,
@@ -286,7 +284,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
             invocation: None,
             source_observation: None,
         },
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &cancel,
         |_| visits.set(visits.get() + 1),
     )
@@ -411,13 +409,9 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             V2ReadLimits::fixture(),
         )
         .expect("admit producer bytes");
-        let identities = fsl_package::identity_rows(
-            &emission,
-            &admitted,
-            fixture_bounds(),
-            fixture_storage(),
-        )
-        .expect("identities");
+        let identities =
+            fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+                .expect("identities");
         let equality = fsl_package::equality_witness(
             &emission,
             &admitted,
@@ -426,7 +420,8 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         )
         .expect("equality");
         let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
-        let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
+        let (_, witness_storage) =
+            V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
         let bare = BarePackage::new(&admitted)
             .with_supply(
                 BareSupply {
@@ -446,7 +441,10 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         )
         .expect("input")
         .with_reference_budget(
-            std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)),
+            std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                witness_bounds,
+                &witness_storage,
+            )),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         let selected = bare.claim_name("Claim").expect("clause");
@@ -467,12 +465,8 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             fixture_storage(),
         )
         .expect("the same genuine admitted payload");
-        let timed_form = unfunded.temporal_clause_with_source(
-            &claim,
-            1000,
-            fixture_bounds(),
-            fixture_storage(),
-        );
+        let timed_form =
+            unfunded.temporal_clause_with_source(&claim, 1000, fixture_bounds(), fixture_storage());
         assert!(
             matches!(
                 &timed_form,
@@ -816,7 +810,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
                     fixture_bounds(),
                     fixture_storage(),
                 )
-                    .expect("foreign occurrence node copies within fixture bounds"),
+                .expect("foreign occurrence node copies within fixture bounds"),
                 fixture_origin("claim", claim.origin().ordinal() + 1),
             );
             let mut forged = *certificate;

@@ -61,7 +61,7 @@ fn finite(ws: &Workspace, recording: &Value, root: Option<&Value>) -> (Value, u8
         &path,
         RunLimits::default(),
         &raised(CommandLimits::analyze()),
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &Cancel::new(),
     )
     .expect("the finite package request settles");
@@ -135,7 +135,7 @@ fn stream(
         std::io::Cursor::new(records(recording)).split(b'\n'),
         &mut |event| events.push(event.as_value().clone()),
         MonitorProviders {
-            negotiate: &crate::analyze_cli_support::Fr290,
+            negotiate: &mut crate::analyze_cli_support::Fr290,
             providers: Vec::new(),
             options: &ProviderOptions::default(),
         },

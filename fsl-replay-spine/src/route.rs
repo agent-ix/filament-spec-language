@@ -36,10 +36,8 @@ pub fn route_exec(bounds: &Bounds) -> Exec<'_> {
 }
 
 /// The `storage.*` settings a route's evaluator storage owners name.
-pub const STORAGE_SETTINGS: fsl_eval::context::StorageSettings = fsl_eval::context::StorageSettings {
-    builder: BUILDER_BYTES_SETTING,
-    pending: "storage.pending_bytes",
-};
+pub const STORAGE_SETTINGS: fsl_eval::context::StorageSettings =
+    fsl_eval::context::ROUTE_STORAGE_SETTINGS;
 
 /// The evaluator context of one route, over `bounds`, with builder and
 /// pending storage of the request's `storage` limits: a route root takes
@@ -50,6 +48,19 @@ pub fn route_ctx(
     storage: filament_eval::StorageLimits,
 ) -> fsl_eval::context::EvalContext<'_> {
     fsl_eval::context::EvalContext::route_root(bounds, storage, STORAGE_SETTINGS)
+}
+
+/// The evaluator context of one route over the caller's existing storage
+/// ledger. The builder and pending paths share `storage`; no new budget is
+/// created at this boundary. `cancel` must be the handle used to construct
+/// `bounds`; the context observes the handle held by `bounds`.
+#[must_use]
+pub fn route_ctx_with_owner<'b>(
+    bounds: &'b Bounds,
+    storage: StorageBudget,
+    _cancel: &Cancel,
+) -> fsl_eval::context::EvalContext<'b> {
+    fsl_eval::context::EvalContext::route_root_with_owner(bounds, storage)
 }
 
 /// Finite value limits that fit every fixture, for tests that build values.

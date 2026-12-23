@@ -62,14 +62,19 @@ struct Refuse;
 
 impl fsl_analyze::analyze::document::Negotiate for Refuse {
     fn negotiate(
-        &self,
+        &mut self,
         item: &fsl_analyze::analyze::ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         use filament_checked::model::capability::Capability;
         if let fsl_route::CandidateOutcome::Candidates(set) = candidates {
             if set.candidates().is_empty() {

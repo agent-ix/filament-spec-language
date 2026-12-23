@@ -351,16 +351,26 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
 
     impl fsl_analyze::analyze::document::Negotiate for CancelAfterNegotiation<'_> {
         fn negotiate(
-            &self,
+            &mut self,
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             let negotiated = fsl_analyze::analyze::document::Negotiate::negotiate(
-                &crate::analyze_cli_support::Fr290, item, candidates, _owner,
+                &mut crate::analyze_cli_support::Fr290,
+                item,
+                candidates,
+                _bounds,
+                _storage,
+                _cancel,
             );
             self.0.cancel(filament_exact::CancelCause::Requested);
             negotiated
@@ -389,9 +399,12 @@ fn a_constrained_store_buffer_run_settles_constraint_reached() {
         None,
         Some(1024),
         cancelled.bounds().cancel(),
-        &CancelAfterNegotiation(cancelled.bounds().cancel()),
+        &mut CancelAfterNegotiation(cancelled.bounds().cancel()),
     );
-    assert_eq!(cancelled.bounds().cancel().cause(), Some(filament_exact::CancelCause::Requested));
+    assert_eq!(
+        cancelled.bounds().cancel().cause(),
+        Some(filament_exact::CancelCause::Requested)
+    );
     let cancelled_item = &cancelled_document["items"][0];
     assert_eq!(
         cancelled_item["record"]["result"], "incomplete",

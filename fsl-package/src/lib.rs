@@ -122,6 +122,8 @@ pub use fsl_package_read::{
 #[cfg(feature = "std")]
 pub use fsl_package_base::{CheckedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
+pub use fsl_package_base::selected_source_collection_row_to_ir;
+#[cfg(feature = "std")]
 pub use fsl_package_base::{EmitLimits, EmittedPackage, V2ReadLimits};
 #[cfg(feature = "std")]
 pub use fsl_package_read::bare::{

@@ -71,15 +71,20 @@ pub(crate) struct Supported;
 
 impl Negotiate for Supported {
     fn negotiate(
-        &self,
+        &mut self,
         _item: &fsl_analyze::analyze::ClaimItem,
         candidates: &CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<DispositionDiagnostic>,
-    ) {
-        match candidates {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
+        Ok(match candidates {
             CandidateOutcome::Candidates(set) => match set.candidates() {
                 [candidate] => (
                     fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
@@ -90,7 +95,7 @@ impl Negotiate for Supported {
             CandidateOutcome::UnknownBackend(_) => {
                 (fsl_route::routing::RouteDisposition::Unsupported, None)
             }
-        }
+        })
     }
 }
 
@@ -188,11 +193,11 @@ pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Durat
     let start = Instant::now();
     let outcome = match case.command {
         CommandKind::Analyze => {
-            fsl_command::command::analyze(&case.request, &Supported, &Cancel::new())
+            fsl_command::command::analyze(&case.request, &mut Supported, &Cancel::new())
         }
-        CommandKind::Run => fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        CommandKind::Run => fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &case.request,
-            &Supported,
+            &mut Supported,
         )),
     }
     .map_err(|error| format!("{system}/{id} request failed: {error}"))?;

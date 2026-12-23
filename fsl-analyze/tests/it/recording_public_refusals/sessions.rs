@@ -85,7 +85,7 @@ fn source_and_package_same_session_read_supplied_recording_bytes_and_preserve_wr
             &path,
             RunLimits::default(),
             &caller_limits(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             Vec::new(),
             &ProviderOptions::default(),
             &Cancel::new(),
@@ -157,7 +157,7 @@ fn source_and_package_same_session_read_supplied_recording_bytes_and_preserve_wr
             &path,
             RunLimits::default(),
             &caller_limits(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             Vec::new(),
             &ProviderOptions::default(),
             &Cancel::new(),
@@ -204,7 +204,7 @@ fn source_and_package_recording_reads_require_execution_and_the_original_selecti
             &path,
             RunLimits::default(),
             &caller_limits(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             Vec::new(),
             &ProviderOptions::default(),
             &Cancel::new(),
@@ -226,7 +226,7 @@ fn source_and_package_recording_reads_require_execution_and_the_original_selecti
             &path,
             RunLimits::default(),
             &caller_limits(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             Vec::new(),
             &ProviderOptions::default(),
             &Cancel::new(),
@@ -262,7 +262,7 @@ fn source_and_package_recording_reads_require_execution_and_the_original_selecti
             &foreign_path,
             RunLimits::default(),
             &caller_limits(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             Vec::new(),
             &ProviderOptions::default(),
             &Cancel::new(),
@@ -329,7 +329,7 @@ fn source_and_package_mixed_session_retains_ordinary_numbers_and_protects_origin
             &path,
             RunLimits::default(),
             &caller_limits(),
-            &crate::analyze_cli_support::Fr290,
+            &mut crate::analyze_cli_support::Fr290,
             Vec::new(),
             &ProviderOptions::default(),
             &Cancel::new(),
@@ -424,7 +424,7 @@ fn source_and_package_postexecution_read_preserves_actual_requested_and_deadline
         );
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
-            command::with_analyze_execution(&path, RunLimits::default(), &caller_limits(), &crate::analyze_cli_support::Fr290,
+            command::with_analyze_execution(&path, RunLimits::default(), &caller_limits(), &mut crate::analyze_cli_support::Fr290,
                 Vec::new(), &ProviderOptions::default(), &cancel, |operation| {
                 let (reader, compute) = operation.into_parts();
                 let fresh = compute.execute().expect("one actual native completion before cancellation");

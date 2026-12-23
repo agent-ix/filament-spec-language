@@ -12,11 +12,14 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
     struct CancelAfterNegotiation(filament_exact::Cancel);
     impl Negotiate for CancelAfterNegotiation {
         fn negotiate(
-            &self,
+            &mut self,
             _: &ClaimItem,
             _: &CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
-        ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
+        {
             self.0.cancel(filament_exact::CancelCause::Requested);
             (RouteDisposition::Unsupported, None)
         }
@@ -27,7 +30,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
     emitted_plan(root);
     std::fs::remove_file(root.join("program.native")).unwrap();
     let run_cancelled =
-        |member: Value, cancel: &filament_exact::Cancel, negotiate: &dyn Negotiate| {
+        |member: Value, cancel: &filament_exact::Cancel, negotiate: &mut dyn Negotiate| {
             let mut member = member;
             member["models"] = models();
             member["package"] = json!({"directory":"handoff"});
@@ -41,7 +44,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
                 cancel: Some(cancel),
                 ..RunRequest::new(&path, negotiate)
             };
-            match command::run(&request) {
+            match command::run(&mut request) {
                 Ok(result) => (result.exit_code, result.value.as_value().clone()),
                 Err(error) => (error.category().exit_code(), error.value().unwrap()),
             }

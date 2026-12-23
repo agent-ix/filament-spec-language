@@ -70,10 +70,8 @@ mod native_row;
 #[cfg(feature = "std")]
 pub use native_row::{
     NativeLedger, NativeRowError, NativeRowErrorCode,
-    NativeRowFunding,
+    NativeRowFunding, selected_source_collection_row_to_ir,
 };
-#[cfg(all(feature = "std", any(test, feature = "test-support")))]
-pub use native_row::selected_source_collection_row_to_ir;
 
 #[cfg(feature = "std")]
 #[doc(hidden)]

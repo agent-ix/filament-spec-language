@@ -163,13 +163,13 @@ fn paired(
             &mut crate::route::TestRoot::with_limits(limits.value, &cancel).exec(),
         )
     };
-    let negotiate = SingleCandidate::default();
-    let execute = |inputs: &PlanInputs<'_>| {
+    let negotiate = std::cell::RefCell::new(SingleCandidate::default());
+    let mut execute = |inputs: &PlanInputs<'_>| {
         execute_resolved_plan(
             &plan,
             inputs,
             &Engines::default(),
-            &negotiate,
+            &mut *negotiate.borrow_mut(),
             &limits,
             &cancel,
         )
@@ -214,7 +214,7 @@ fn paired(
         );
         request.max_value_bits = None;
     }
-    assert!(negotiate.calls.borrow().is_empty());
+    assert!(negotiate.borrow().calls.borrow().is_empty());
     let plan = plan_record(
         execute(inputs)
             .expect("the plan runs on the admitted input")
@@ -622,13 +622,13 @@ fn assert_unsupported_quantity_root(amount_type: &str) {
         .expect_err("a rational interval has no indexed native generator");
         assert_root(&direct);
 
-        let negotiate = SingleCandidate::default();
+        let mut negotiate = SingleCandidate::default();
         let outcome = execute_plan(
             &package,
             &plans[0],
             &inputs,
             &Engines::default(),
-            &negotiate,
+            &mut negotiate,
             &limits,
             &cancel,
         )
@@ -758,13 +758,13 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
     let plan = ResolvedPlan::admit(PlanPackage::Source(&package), &plans[0], &limits, &cancel)
         .expect("the plan names the selected Widget model");
     let mut inputs = plan_inputs(&documents, vec![foreign], &package, &source);
-    let negotiate = SingleCandidate::default();
-    let execute = |inputs: &PlanInputs<'_>| {
+    let negotiate = std::cell::RefCell::new(SingleCandidate::default());
+    let mut execute = |inputs: &PlanInputs<'_>| {
         execute_resolved_plan(
             &plan,
             inputs,
             &Engines::default(),
-            &negotiate,
+            &mut *negotiate.borrow_mut(),
             &limits,
             &cancel,
         )
@@ -788,7 +788,7 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
             if (refused.code, refused.cause, refused.member)
                 == ("invalid_model_binding", "wrong-model-selection", "subject"))
     );
-    assert!(negotiate.calls.borrow().is_empty());
+    assert!(negotiate.borrow().calls.borrow().is_empty());
 
     // With no initial snapshot, only the selected universe is provisioned.
     // Both model packages are still available to the plan and the tester.

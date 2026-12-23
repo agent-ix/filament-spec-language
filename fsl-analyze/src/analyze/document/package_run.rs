@@ -62,9 +62,9 @@ mod operation_contract;
 mod recording_activation;
 use recording_activation::recording_activation;
 mod resolution_helpers;
+pub(crate) use operation_contract::PackageSimulationInput;
 #[cfg(feature = "test-support")]
 pub use operation_contract::{simulation_extents, SimulationExtentsError};
-pub(crate) use operation_contract::PackageSimulationInput;
 pub use resolution_helpers::PendingPackageItem;
 use resolution_helpers::{declaration_pending_family, pending_refinement, protocol_parallel_name};
 mod claim_resolution;
@@ -509,7 +509,7 @@ struct ClauseRoute<'a> {
 #[implements("FR-335-AC-2")]
 pub fn settle_package_run(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
     settle_package_run_inner(
@@ -527,7 +527,7 @@ pub fn settle_package_run(
 #[implements("FSpec-FR-833-AC-2")]
 pub fn settle_prove_package_run(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
     settle_package_run_inner(
@@ -546,7 +546,7 @@ pub fn settle_package_call(
     run: PackageRun<'_>,
     function: &str,
     call_items: &[super::CallItem],
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
     settle_package_call_with_checkpoint(run, function, call_items, negotiate, cancel, &|_| None)
@@ -557,7 +557,7 @@ pub fn settle_package_call_with_checkpoint(
     run: PackageRun<'_>,
     function: &str,
     call_items: &[super::CallItem],
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     checkpoint: super::super::ItemCheckpoint<'_>,
 ) -> Result<SettledRun, PackageRunError> {
@@ -585,7 +585,7 @@ pub fn settle_package_call_with_checkpoint(
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     operation: fsl_replay::Operation,
     checkpoint: super::super::ItemCheckpoint<'_>,
@@ -613,7 +613,7 @@ fn settle_package_run_inner(
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
 pub fn with_admitted_package_analyze<R>(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
 ) -> Result<R, PackageRunError> {
@@ -631,7 +631,7 @@ pub fn with_admitted_package_analyze<R>(
 /// frontend cancellation checkpoint.
 pub fn with_admitted_package_and_checkpoint<R>(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     operation: fsl_replay::Operation,
     checkpoint: super::super::ItemCheckpoint<'_>,
@@ -724,7 +724,7 @@ pub fn admitted_analysis_read<'p>(
 #[implements("FR-644-AC-28", "FR-644-AC-35")]
 pub fn with_admitted_package_protocol_monitor<R>(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     visit: impl FnOnce(AdmittedProtocolMonitor<'_>) -> R,
 ) -> Result<R, PackageRunError> {
@@ -754,7 +754,7 @@ pub fn with_admitted_package_protocol_monitor<R>(
 #[implements("FSpec-FR-833-AC-2")]
 pub fn with_admitted_package_prove<R>(
     run: PackageRun<'_>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
 ) -> Result<R, PackageRunError> {
@@ -784,7 +784,7 @@ pub fn with_admitted_package_prove<R>(
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
     operation: fsl_replay::Operation,
     streamed: Option<&std::cell::OnceCell<Vec<u8>>>,
@@ -931,9 +931,9 @@ fn with_package_settlement<R>(
     // Component packages below are the already joined views authenticated by
     // the request's own dependency closure; none is joined again.
     drop(selected_tasks);
-    let reference_budget = std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-        exec.bounds(), exec.builder(),
-    ));
+    let reference_budget = std::sync::Arc::new(
+        fsl_eval::simulation::model::ReferenceExecution::new(exec.bounds(), exec.builder()),
+    );
     let reference_identity = super::super::reference_output::identity_limits(&limits);
     input = input
         .map(|input| input.with_reference_budget(reference_budget.clone(), reference_identity));

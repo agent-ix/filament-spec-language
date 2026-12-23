@@ -1465,14 +1465,19 @@ mod backend_reports {
     struct NoWitnessNegotiation;
     impl fsl_analyze::analyze::document::Negotiate for NoWitnessNegotiation {
         fn negotiate(
-            &self,
+            &mut self,
             _item: &fsl_analyze::analyze::ClaimItem,
             _candidates: &fsl_route::CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             panic!("plain function calls do not negotiate witness items")
         }
     }
@@ -1497,9 +1502,9 @@ mod backend_reports {
             "models":[], "program":{"source":{"file":"unit.native", "authority":"backend-contract", "identity":"unit", "document":"Contract", "formal_revision":1}}, "call":call,
         }})).unwrap()).unwrap();
             let run = |backend| {
-                command::run(&RunRequest {
+                command::run(&mut RunRequest {
                     execution: Some(RunExecution::supplied(backend, &backends)),
-                    ..RunRequest::new(&path, &NoWitnessNegotiation)
+                    ..RunRequest::new(&path, &mut NoWitnessNegotiation)
                 })
                 .expect("the supplied backend runs")
             };

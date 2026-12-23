@@ -71,13 +71,10 @@ pub(crate) fn order_steps_for_protocol_with_roles_selecting(
         .collect();
     let root = crate::route::TestRoot::new();
     let mut exec = root.exec();
-    let model = ModelSystem::new(
-        subject.model.simulation.clone(),
-        &mut exec,
-    )
-    .expect("the subject admits");
-    let system = ProtocolSystem::new(model, &subject, Sc, &mut exec)
-        .expect("the protocol system builds");
+    let model =
+        ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("the subject admits");
+    let system =
+        ProtocolSystem::new(model, &subject, Sc, &mut exec).expect("the protocol system builds");
     let mut state = system
         .try_initial(&mut exec)
         .expect("initial states settle")
@@ -888,7 +885,7 @@ fn kernel_replay_items_without(
             certification: Default::default(),
             invocation: Some(invocation),
         },
-        &crate::analyze_cli_support::Fr290,
+        &mut crate::analyze_cli_support::Fr290,
         &filament_exact::Cancel::new(),
     )
     .expect("a settled run");

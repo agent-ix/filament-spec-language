@@ -28,7 +28,7 @@ pub struct PreparedTransfer {
     pub(super) limits: Box<CallerLimits>,
 }
 
-pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result<RunResult> {
+pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_, '_>) -> Result<RunResult> {
     let PreparedTransfer {
         directory,
         dependent_bytes,
@@ -129,18 +129,18 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
 }
 
 /// One transfer request over its compiled package.
-struct Transfer<'a> {
+struct Transfer<'a, 'n> {
     ctx: &'a fsl_eval::context::EvalContext<'a>,
     member: &'a wire::RefinementTransfer,
     checked: &'a CheckedUnit,
     packages: &'a ModelPackageInput,
-    settle: &'a Settle<'a>,
+    settle: &'a Settle<'n, 'a>,
     certification_override: Option<CertificationPolicy>,
     limits: CallerLimits,
     observation_bytes: &'a BTreeMap<String, Vec<u8>>,
 }
 
-impl Transfer<'_> {
+impl Transfer<'_, '_> {
     #[implements("FR-1030-AC-1", "FR-1030-AC-13", "FSpec-FR-820-AC-3")]
     #[ix_trace_rs::string_edge]
     fn run(&self) -> Result<RunResult> {
@@ -174,7 +174,7 @@ impl Transfer<'_> {
                         .checker_record()
                         .assurance_profile_selected(),
                 ),
-                self.settle.negotiate,
+                &mut *self.settle.negotiator(),
                 self.settle.cancel,
             ),
         )

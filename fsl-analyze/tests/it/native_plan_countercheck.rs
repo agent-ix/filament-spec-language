@@ -39,7 +39,7 @@ fn execute_plan(
     document: &VerificationPlan,
     inputs: &PlanInputs<'_>,
     engines: &Engines,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
 ) -> Result<fsl_foundation::diagnostic::Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
@@ -189,19 +189,21 @@ struct SingleCandidate {
 }
 impl Negotiate for SingleCandidate {
     fn negotiate(
-        &self,
+        &mut self,
         item: &ClaimItem,
         candidates: &CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
-    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
         self.calls.borrow_mut().push(item.request_index.get());
-        match candidates {
+        Ok(match candidates {
             CandidateOutcome::Candidates(set) => match set.candidates() {
                 [candidate] => (RouteDisposition::Supported(candidate.clone()), None),
                 _ => (RouteDisposition::Unsupported, None),
             },
             CandidateOutcome::UnknownBackend(_) => (RouteDisposition::Unsupported, None),
-        }
+        })
     }
 }
 
@@ -268,7 +270,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     inputs
         .provision
         .insert(package.checker_record().source(), source.into_bytes());
-    let negotiate = SingleCandidate::default();
+    let mut negotiate = SingleCandidate::default();
     inputs.max_trace_length = None;
     inputs.max_value_bits = None;
     let failure = execute_plan(
@@ -276,7 +278,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
         &plan,
         &inputs,
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -295,7 +297,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
         &plan,
         &inputs,
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -315,7 +317,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
         &plan,
         &inputs,
         &Engines::default(),
-        &negotiate,
+        &mut negotiate,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
         &Cancel::new(),
     )
@@ -381,13 +383,13 @@ fn native_read_then_execute_refuses_shallow_and_deep_unknown_claims_before_dispa
                     universes: Vec::new(),
                 };
                 let inputs = inputs(binding);
-                let negotiate = SingleCandidate::default();
+                let mut negotiate = SingleCandidate::default();
                 let failure = execute_plan(
                     &package,
                     &plan,
                     &inputs,
                     &engines,
-                    &negotiate,
+                    &mut negotiate,
                     &limits,
                     &Cancel::new(),
                 )
@@ -419,7 +421,7 @@ fn native_read_then_execute_refuses_shallow_and_deep_unknown_claims_before_dispa
                         &plan,
                         &inputs,
                         &engines,
-                        &negotiate,
+                        &mut negotiate,
                         &limits,
                         &Cancel::new(),
                     )
@@ -474,7 +476,7 @@ fn native_read_then_execute_refuses_shallow_and_deep_unknown_claims_before_dispa
                     &plan,
                     &inputs,
                     &engines,
-                    &negotiate,
+                    &mut negotiate,
                     &limits,
                     &Cancel::new(),
                 )

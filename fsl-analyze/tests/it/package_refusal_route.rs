@@ -98,16 +98,22 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
     struct ObservedNegotiation(std::cell::Cell<usize>);
     impl Negotiate for ObservedNegotiation {
         fn negotiate(
-            &self,
+            &mut self,
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &fsl_route::CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             self.0.set(self.0.get() + 1);
-            crate::analyze_cli_support::Fr290.negotiate(item, candidates, _owner)
+            crate::analyze_cli_support::Fr290
+                .negotiate(item, candidates, _bounds, _storage, _cancel)
         }
     }
 
@@ -165,7 +171,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
             );
         }
         let cancel = Cancel::new();
-        let negotiation = ObservedNegotiation(std::cell::Cell::new(0));
+        let mut negotiation = ObservedNegotiation(std::cell::Cell::new(0));
         let mut visited = false;
         let result = crate::analyze_cli_support::with_admitted_analyze_for_test(
             AnalyzeRun {
@@ -181,7 +187,7 @@ fn missing_import_precedes_normalization_and_the_document_admission_callback() {
                 invocation: None,
             },
             &registry,
-            &negotiation,
+            &mut negotiation,
             &cancel,
             |_| visited = true,
         );

@@ -554,9 +554,9 @@ fn counterexample_request(directory: &Path) -> PathBuf {
 fn a_reproduced_input_counterexample_is_a_successful_replay() {
     let directory = tempfile::tempdir().unwrap();
     let path = counterexample_request(directory.path());
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the command replays the predicate");
     let row = &result.value.as_value()["results"][0];
@@ -659,9 +659,9 @@ fn controlled_witness_requests_keep_agreement_and_disagreement_distinct() {
             serde_json::from_slice(&std::fs::read(&invocation_path).unwrap()).unwrap();
         invocation["result"] = json!(value);
         std::fs::write(invocation_path, serde_json::to_vec(&invocation).unwrap()).unwrap();
-        let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .expect("the controlled Witness request settles through native replay");
         let row = &result.value.as_value()["results"][0];
@@ -723,9 +723,9 @@ fn controlled_witness_requests_refuse_malformed_and_substituted_sources() {
     let mut substituted = request.clone();
     substituted["request"]["replay_target"]["members"]["function"] = json!("missing");
     std::fs::write(&path, serde_json::to_vec(&substituted).unwrap()).unwrap();
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .err()
     .expect("a substituted function cannot discharge the selected claim");
@@ -828,9 +828,9 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
         "frame.json",
         &json!({"format":"native-replay/1","request":request}),
     );
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .err()
     .expect("generic replay cannot invent the frame-family envelope");
@@ -900,9 +900,9 @@ fn a_replay_outcome_carries_and_renders_its_results() {
         &fixture.package,
         fsl_replay_base::limits::default_value_limits(),
     );
-    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let result = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("replays");
     let rows = result.value.as_value()["results"].clone();
@@ -934,7 +934,7 @@ fn injected_deadline_stops_replay_after_admitting_real_source_and_event_inputs()
         let reached = Arc::new(AtomicBool::new(false));
         let observed = reached.clone();
         let cancel = Cancel::new();
-        let mut request = RunRequest::new(&path, &crate::negotiation::Fr290);
+        let mut request = RunRequest::new(&path, &mut crate::negotiation::Fr290);
         request.cancel = Some(&cancel);
         request.limits.deadline_ms = Some(100);
         let result = run_with_test_clock(
@@ -1004,9 +1004,9 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
         .expect("the compiled package is an object")
         .remove("name");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("a request package without its name refuses");
     let outcome = error.outcome_document();
@@ -1022,9 +1022,9 @@ fn a_replay_package_member_refusal_uses_the_request_document_locus() {
     assert!(locus["object"].is_null(), "{document}");
 
     let absent = fixture.directory.path().join("absent-replay.json");
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &absent,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("an absent request refuses");
     let outcome = error.outcome_document();
@@ -1073,7 +1073,7 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
         std::iter::empty(),
         &mut |_| {},
         fsl_command::command::MonitorProviders {
-            negotiate: &crate::negotiation::Fr290,
+            negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
             options: &fsl_analyze::provider::ProviderOptions::default(),
         },
@@ -1226,7 +1226,7 @@ fn a_replay_run_applies_or_refuses_each_override() {
     ] {
         let error = run(&fsl_command::command::RunRequest {
             overrides,
-            ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
         })
         .expect_err("the override cannot be applied");
         let envelope = error.value().unwrap();
@@ -1258,7 +1258,7 @@ fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
 
     let error = run(&fsl_command::command::RunRequest {
         overrides: Default::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect_err("the request's one token cannot recompile the program");
     let envelope = error.value().unwrap();
@@ -1270,7 +1270,7 @@ fn a_replay_run_applies_a_caller_setting_equal_to_the_default() {
             limits: Some(&limits),
             ..Default::default()
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect("the caller's value replaces the request's");
     assert_eq!(replayed.exit_code, 0, "{}", replayed.value);
@@ -1291,7 +1291,7 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
     );
     let control = run(&fsl_command::command::RunRequest {
         overrides: Default::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect("the control replays");
     assert_eq!(control.exit_code, 0, "{}", control.value);
@@ -1302,7 +1302,7 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
             limits: Some(&limits),
             ..Default::default()
         },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect_err("the override cannot be applied");
     let envelope = error.value().unwrap();
@@ -1317,7 +1317,7 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     let error = run(&fsl_command::command::RunRequest {
         overrides: Default::default(),
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut crate::negotiation::Fr290)
     })
     .expect_err("the request entry cannot be applied");
     let envelope = error.value().unwrap();
@@ -1349,9 +1349,9 @@ fn a_noncanonical_replay_package_refusal_message_names_the_reason() {
         text.replacen("\"package\":{\"", "\"package\":{ \"", 1),
     )
     .unwrap();
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+    let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect_err("a noncanonical package refuses");
     let outcome = error.outcome_document();

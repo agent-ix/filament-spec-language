@@ -259,12 +259,12 @@ fn prove(
             .set(setting, bound)
             .map_err(|error| Failure::decode("/limits", error.to_string()))?;
     }
-    let negotiation = super::native_run::NoAnalysis(std::cell::Cell::new(false));
+    let mut negotiation = super::native_run::NoAnalysis(std::cell::Cell::new(false));
     let result = prove_with_limits(
         &directory.path().join(&request_path),
         RunLimits::default(),
         &limits,
-        &negotiation,
+        &mut negotiation,
         cancel,
     );
     if negotiation.0.get() {

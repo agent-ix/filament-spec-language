@@ -259,7 +259,7 @@ fn analyze_package_read_refuses_naming_the_callers_i2_input_bytes() {
             ..RunLimits::default()
         },
         &limits,
-        &FslNegotiate,
+        &mut FslNegotiate,
         Vec::new(),
         &ProviderOptions::default(),
         &Cancel::new(),

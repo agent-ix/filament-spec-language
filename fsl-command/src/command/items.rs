@@ -62,7 +62,7 @@ pub(super) fn run_bytes(
     bytes: &[u8],
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
-    settle: &super::settle::Settle<'_>,
+    settle: &super::settle::Settle<'_, '_>,
     execution_backend: Option<filament_eval::ExecutionBackendChoice>,
     admitted_sources: &mut crate::Sources,
 ) -> Result<Option<RunResult>> {

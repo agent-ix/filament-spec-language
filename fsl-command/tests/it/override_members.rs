@@ -124,9 +124,9 @@ fn write(directory: &Path, request: &Value) -> std::path::PathBuf {
 fn run_error(request: &Value, overrides: &RequestOverrides<'_>) -> Box<RunError> {
     let directory = tempfile::tempdir().unwrap();
     let path = write(directory.path(), request);
-    match command::run(&fsl_command::command::RunRequest {
+    match command::run(&mut fsl_command::command::RunRequest {
         overrides: *overrides,
-        ..fsl_command::command::RunRequest::new(&path, &Fr290)
+        ..fsl_command::command::RunRequest::new(&path, &mut Fr290)
     }) {
         Ok(result) => panic!("{request} ran: {}", result.value),
         Err(error) => error,
@@ -346,9 +346,9 @@ fn the_evidence_route_applies_each_evidence_setting() {
             directory.path(),
             &from_source("export_evidence", evidence()),
         );
-        if let Err(error) = command::run(&fsl_command::command::RunRequest {
+        if let Err(error) = command::run(&mut fsl_command::command::RunRequest {
             overrides,
-            ..fsl_command::command::RunRequest::new(&path, &Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut Fr290)
         }) {
             let envelope = error.value().expect("a refusal envelope").to_string();
             assert!(
@@ -399,9 +399,9 @@ fn the_evidence_route_applies_the_compile_family_settings() {
             directory.path(),
             &from_source("export_evidence", evidence()),
         );
-        if let Err(error) = command::run(&fsl_command::command::RunRequest {
+        if let Err(error) = command::run(&mut fsl_command::command::RunRequest {
             overrides,
-            ..fsl_command::command::RunRequest::new(&path, &Fr290)
+            ..fsl_command::command::RunRequest::new(&path, &mut Fr290)
         }) {
             let envelope = error.value().expect("a refusal envelope").to_string();
             assert!(

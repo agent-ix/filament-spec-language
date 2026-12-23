@@ -65,9 +65,9 @@ fn setup(directory: &Path) {
 }
 
 fn run(path: &Path) -> (u8, Value) {
-    match command::run(&fsl_command::command::RunRequest::new(
+    match command::run(&mut fsl_command::command::RunRequest::new(
         path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     )) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
@@ -82,9 +82,9 @@ fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
 
     let violation_request = base_request(json!({"lasso":{"prefix":[], "loop":["s0", "s1"]}}));
     let violation_path = write_request(directory.path(), "violation.json", &violation_request);
-    let violation_result = command::run(&fsl_command::command::RunRequest::new(
+    let violation_result = command::run(&mut fsl_command::command::RunRequest::new(
         &violation_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the violation request runs through the command");
     let exit = violation_result.exit_code;
@@ -152,9 +152,9 @@ fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
     .expect("the in-process clause request runs");
     let in_process = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
         .expect("the in-process report writes as native-run-result/2");
-    let command_bytes = command::run(&fsl_command::command::RunRequest::new(
+    let command_bytes = command::run(&mut fsl_command::command::RunRequest::new(
         &success_path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     ))
     .expect("the same request runs through the command")
     .value

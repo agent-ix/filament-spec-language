@@ -11,8 +11,8 @@ use std::num::NonZeroU64;
 use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
-use fsl_eval::context::EvalContext;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::RequestIndex;
 use fsl_package::verification_plan::{
@@ -26,9 +26,8 @@ use ix_trace_rs::implements;
 
 use crate::analyze::document::Negotiate;
 use crate::analyze::{
-    AnalyzeLimits, AnalyzeRequest, ClaimItem, Engines, HybridItem, ItemForm,
-    NegotiatedItem, ProbabilisticItem, ProbabilisticLimits, SourceProvision, SubjectBinding,
-    TemporalItem,
+    AnalyzeLimits, AnalyzeRequest, ClaimItem, Engines, HybridItem, ItemForm, NegotiatedItem,
+    ProbabilisticItem, ProbabilisticLimits, SourceProvision, SubjectBinding, TemporalItem,
 };
 
 mod input;
@@ -117,12 +116,19 @@ impl CatalogCoded for PlanRefusal {
     #[implements("FR-1039-AC-22", "FR-753-AC-11")]
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         match self {
-            Self::UnavailableDomainDeclaration { pointer, package, name } => Some(BTreeMap::from([
-                ("pointer", pointer.clone()), ("package", package.clone()), ("name", name.clone()),
+            Self::UnavailableDomainDeclaration {
+                pointer,
+                package,
+                name,
+            } => Some(BTreeMap::from([
+                ("pointer", pointer.clone()),
+                ("package", package.clone()),
+                ("name", name.clone()),
             ])),
             Self::PackageInput { failure, .. } => failure.catalog_fields(),
             Self::InvalidMember { pointer, reason } => Some(BTreeMap::from([
-                ("pointer", pointer.clone()), ("reason", reason.clone()),
+                ("pointer", pointer.clone()),
+                ("reason", reason.clone()),
             ])),
             Self::MissingMember { member, step } => Some(BTreeMap::from([
                 ("member", (*member).to_owned()),
@@ -156,9 +162,13 @@ impl CatalogCoded for PlanRefusal {
     #[implements("FR-1039-AC-22", "FR-753-AC-11")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
-            Self::UnavailableDomainDeclaration { .. } => CatalogCode::new("unknown_required_feature", "unsupported-feature"),
+            Self::UnavailableDomainDeclaration { .. } => {
+                CatalogCode::new("unknown_required_feature", "unsupported-feature")
+            }
             Self::PackageInput { failure, .. } => failure.catalog_code(),
-            Self::InvalidMember { .. } => CatalogCode::new("invalid_runtime_input", "invalid-value"),
+            Self::InvalidMember { .. } => {
+                CatalogCode::new("invalid_runtime_input", "invalid-value")
+            }
             Self::MissingMember { .. } => {
                 CatalogCode::new("invalid_runtime_input", "missing-member")
             }
@@ -184,9 +194,7 @@ impl CatalogCoded for PlanRefusal {
 
 fn stop_catalog(stop: &filament_exact::Stop) -> CatalogCode {
     match stop {
-        filament_exact::Stop::Cancelled { .. } => {
-            CatalogCode::new("cancelled", "caller-cancelled")
-        }
+        filament_exact::Stop::Cancelled { .. } => CatalogCode::new("cancelled", "caller-cancelled"),
         filament_exact::Stop::ValueLimit { .. }
         | filament_exact::Stop::Semantic(_)
         | filament_exact::Stop::Physical(_) => {
@@ -319,7 +327,7 @@ pub fn execute_plan(
     plan: &ResolvedPlan<'_>,
     inputs: &PlanInputs<'_>,
     engines: &Engines,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
 ) -> Result<Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
@@ -346,7 +354,7 @@ pub fn execute_plan(
             .register(descriptor.clone())
             .map_err(|_| plan_fault("engine-registration"))?;
     }
-    let execution = Execution {
+    let mut execution = Execution {
         plan,
         inputs,
         consumers: &consumers,
@@ -479,8 +487,12 @@ pub fn plan_consumers(
             consumers.max_trace_length.push(node.name.clone());
         }
         let value_bits = match &plan.owner {
-            PlanPackage::Source(package) => tester && node.bound.is_some() && !state_subject
-                && value_clause_consumes_bits(package, plan.selected(node).1, &exec)?,
+            PlanPackage::Source(package) => {
+                tester
+                    && node.bound.is_some()
+                    && !state_subject
+                    && value_clause_consumes_bits(package, plan.selected(node).1, &exec)?
+            }
             PlanPackage::Package(_) => tester && !state_subject && plan.consumes_bits(node),
         };
         if value_bits {
@@ -504,8 +516,9 @@ pub fn plan_consumers(
             Ok(system) => {
                 admitted_initial |= !binding.initial.is_empty();
                 if bounded_tester {
-                    let bound = system.model_based_test_value_bits(&exec).map_err(|failure| {
-                        match failure {
+                    let bound = system
+                        .model_based_test_value_bits(&exec)
+                        .map_err(|failure| match failure {
                             fsl_eval::simulation::model::ModelBasedTestError::Fault(fault) => {
                                 StageFailure::Fault(fault)
                             }
@@ -515,8 +528,7 @@ pub fn plan_consumers(
                             failure => StageFailure::Refused(PlanRefusal::ModelBasedTest(
                                 Box::new(failure),
                             )),
-                        }
-                    })?;
+                        })?;
                     match bound {
                         ModelBasedTestValueBits::Required => {
                             consumers.max_value_bits.push(node.name.clone());
@@ -623,8 +635,8 @@ fn claim(
     else {
         return Ok(None);
     };
-    for candidate in std::iter::once(package)
-        .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
+    for candidate in
+        std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref))
     {
         if let Some(found) = candidate
             .checker_record()
@@ -815,8 +827,13 @@ fn model_based_test(
             };
             return Ok(settled);
         }
-        Err(failure) => return Ok(package_disposition(node, request_index,
-            crate::analyze::document::PackageRunError::ModelTestPreparation(Box::new(failure)))),
+        Err(failure) => {
+            return Ok(package_disposition(
+                node,
+                request_index,
+                crate::analyze::document::PackageRunError::ModelTestPreparation(Box::new(failure)),
+            ))
+        }
     };
     let (status, evidence) = match record.result {
         ModelBasedTestEvidence::Tested => (PlanStatus::Tested, Some("tested")),
@@ -845,7 +862,7 @@ struct Execution<'a> {
     consumers: &'a PlanConsumers,
     engines: &'a Engines,
     registry: &'a Registry,
-    negotiate: &'a dyn Negotiate,
+    negotiate: &'a mut dyn Negotiate,
     limits: &'a AnalyzeLimits,
     cancel: &'a Cancel,
 }
@@ -855,7 +872,7 @@ impl Execution<'_> {
     #[implements("FR-753-AC-9", "FR-753-AC-10", "FR-753-AC-11")]
     #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
     fn run_step(
-        &self,
+        &mut self,
         node: &VerificationPlanNode,
         index: usize,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -864,12 +881,20 @@ impl Execution<'_> {
             self.inputs,
             self.engines,
             self.registry,
-            self.negotiate,
+            &mut *self.negotiate,
             self.limits,
             self.cancel,
         );
         if node.method.name == "model_based_test" {
-            return model_based_test(self.plan, node, RequestIndex::new(index), inputs, self.consumers, limits, cancel);
+            return model_based_test(
+                self.plan,
+                node,
+                RequestIndex::new(index),
+                inputs,
+                self.consumers,
+                limits,
+                cancel,
+            );
         }
         let binding = inputs
             .bindings
@@ -908,18 +933,34 @@ impl Execution<'_> {
             }),
         };
         if let PlanPackage::Package(package) = &self.plan.owner {
-            let (declaring, declaration, callable) = self.plan.package_selection(node)
+            let (declaring, declaration, callable) = self
+                .plan
+                .package_selection(node)
                 .ok_or_else(|| plan_fault("package-plan-selection"))?;
             let record = crate::analyze::document::settle_plan_step(
                 crate::analyze::document::PlanStep {
-                    input: package.model, bytes: package.bytes, supply: package.supply,
-                    binding, node, claim: self.plan.selected(node).0,
-                    declaring, declaration, callable,
-                    index: RequestIndex::new(index), backend: inputs.backend.clone(),
-                    backend_options: inputs.backend_options.clone(), certification: inputs.certification,
+                    input: package.model,
+                    bytes: package.bytes,
+                    supply: package.supply,
+                    binding,
+                    node,
+                    claim: self.plan.selected(node).0,
+                    declaring,
+                    declaration,
+                    callable,
+                    index: RequestIndex::new(index),
+                    backend: inputs.backend.clone(),
+                    backend_options: inputs.backend_options.clone(),
+                    certification: inputs.certification,
                     seed: inputs.seed,
                     bound,
-                }, engines, registry, negotiate, *limits, cancel, output_owner,
+                },
+                engines,
+                registry,
+                negotiate,
+                *limits,
+                cancel,
+                output_owner,
             );
             return Ok(match record {
                 Ok(Some(record)) => analysis_disposition(node, record),
@@ -932,7 +973,9 @@ impl Execution<'_> {
                 Err(failure) => package_disposition(node, RequestIndex::new(index), failure),
             });
         }
-        let PlanPackage::Source(package) = &self.plan.owner else { return Err(plan_fault("source-plan-owner")) };
+        let PlanPackage::Source(package) = &self.plan.owner else {
+            return Err(plan_fault("source-plan-owner"));
+        };
         let package = *package;
         let (kind, mut form, evidence) = match node.method.name.as_str() {
             "model_check" => (
@@ -1061,7 +1104,10 @@ impl Execution<'_> {
         if let CandidateOutcome::Candidates(set) = &candidates {
             item.candidates = set.candidates().to_vec();
         }
-        let (disposition, diagnostic) = negotiate.negotiate(&item, &candidates, &exec);
+        let bounds = exec.bounds();
+        let (disposition, diagnostic) = negotiate
+            .negotiate(&item, &candidates, bounds, exec.builder(), bounds.cancel())
+            .map_err(StageFailure::Stopped)?;
         let request = AnalyzeRequest {
             binding: binding.clone(),
             provision: inputs.provision.clone(),
@@ -1076,8 +1122,19 @@ impl Execution<'_> {
         let mut analysis = crate::analyze::RunInput::source(package);
         analysis.model = self.plan.model_input();
         let outcome = match crate::analyze::analyze_bound(
-            analysis, &request.binding, &request.provision, &request.items, &BTreeMap::new(),
-            crate::analyze::AnalyzeExecution { engines, limits, cancel, certification: inputs.certification, source_read: None, checkpoint: &|_| None },
+            analysis,
+            &request.binding,
+            &request.provision,
+            &request.items,
+            &BTreeMap::new(),
+            crate::analyze::AnalyzeExecution {
+                engines,
+                limits,
+                cancel,
+                certification: inputs.certification,
+                source_read: None,
+                checkpoint: &|_| None,
+            },
         ) {
             Ok(staged) => staged.into_value(),
             // The item's binding or provision did not admit: that step is
@@ -1150,72 +1207,103 @@ impl Execution<'_> {
 
 #[ix_trace_rs::string_edge]
 fn analysis_disposition(node: &VerificationPlanNode, record: TerminalRecord) -> PlanDisposition {
-        let status = status(&record);
-        let evidence = match status {
-            PlanStatus::Proved | PlanStatus::Refuted | PlanStatus::Measured(_)
-                if node.method.name == "probabilistic_exact" =>
-            {
-                Some("exact")
-            }
-            PlanStatus::Proved | PlanStatus::Refuted if node.method.name == "hybrid_solver" => {
-                Some("solver-result")
-            }
-            PlanStatus::Proved | PlanStatus::Refuted if node.method.name == "replay" => {
-                Some("replay-disposition")
-            }
-            PlanStatus::Proved => Some(if node.method.name == "replay" {
-                "replay-disposition"
-            } else {
-                "proof"
-            }),
-            PlanStatus::Refuted => Some("refutation"),
-            PlanStatus::Measured(_) => Some("statistical"),
-            _ => None,
+    let status = status(&record);
+    let evidence = match status {
+        PlanStatus::Proved | PlanStatus::Refuted | PlanStatus::Measured(_)
+            if node.method.name == "probabilistic_exact" =>
+        {
+            Some("exact")
         }
-        .map(str::to_owned);
-        PlanDisposition {
-            status,
-            method: node.method.name.clone(),
-            evidence,
-            blocked_by: None,
-            result: Some(PlanResult::Analysis(Box::new(record))),
+        PlanStatus::Proved | PlanStatus::Refuted if node.method.name == "hybrid_solver" => {
+            Some("solver-result")
         }
+        PlanStatus::Proved | PlanStatus::Refuted if node.method.name == "replay" => {
+            Some("replay-disposition")
+        }
+        PlanStatus::Proved => Some(if node.method.name == "replay" {
+            "replay-disposition"
+        } else {
+            "proof"
+        }),
+        PlanStatus::Refuted => Some("refutation"),
+        PlanStatus::Measured(_) => Some("statistical"),
+        _ => None,
+    }
+    .map(str::to_owned);
+    PlanDisposition {
+        status,
+        method: node.method.name.clone(),
+        evidence,
+        blocked_by: None,
+        result: Some(PlanResult::Analysis(Box::new(record))),
+    }
 }
 
 #[implements("FR-753-AC-11")]
-fn package_disposition(node: &VerificationPlanNode, request_index: RequestIndex, failure: crate::analyze::document::PackageRunError) -> PlanDisposition {
+fn package_disposition(
+    node: &VerificationPlanNode,
+    request_index: RequestIndex,
+    failure: crate::analyze::document::PackageRunError,
+) -> PlanDisposition {
     use crate::analyze::document::{AnalyzeDocumentError, PackageRunError};
     use fsl_eval::simulation::model::PendingPackageForm;
     let (category, result) = match failure {
         PackageRunError::Document(original) => match original {
-        AnalyzeDocumentError::Refused(refusal) =>
-            (refusal.document_for(fsl_replay::Operation::Analyze).category(), PlanResult::AnalyzeRefused(*refusal)),
-        AnalyzeDocumentError::ReferenceOutput(error) => (
-            fsl_foundation::Code::from_code(error.catalog_code().code())
-                .map_or(filament_semantic_value::catalog::Category::InternalFailure, |code| code.category()),
-            PlanResult::ReferenceOutput(error),
-        ),
-        original => (filament_semantic_value::catalog::Category::InternalFailure,
-            PlanResult::PackageRefused { request_index, failure: Some(Box::new(PackageRunError::from(original))) }),
+            AnalyzeDocumentError::Refused(refusal) => (
+                refusal
+                    .document_for(fsl_replay::Operation::Analyze)
+                    .category(),
+                PlanResult::AnalyzeRefused(*refusal),
+            ),
+            AnalyzeDocumentError::ReferenceOutput(error) => (
+                fsl_foundation::Code::from_code(error.catalog_code().code()).map_or(
+                    filament_semantic_value::catalog::Category::InternalFailure,
+                    |code| code.category(),
+                ),
+                PlanResult::ReferenceOutput(error),
+            ),
+            original => (
+                filament_semantic_value::catalog::Category::InternalFailure,
+                PlanResult::PackageRefused {
+                    request_index,
+                    failure: Some(Box::new(PackageRunError::from(original))),
+                },
+            ),
         },
         failure => {
             use filament_semantic_value::catalog::Category;
             let category = match &failure {
-                PackageRunError::ModelTestPreparation(original) => fsl_foundation::Code::from_code(original.catalog_code().code())
-                    .map_or(Category::InternalFailure, |code| code.category()),
-                PackageRunError::Input(PendingPackageForm::Preparation(original)) => original.catalog().0.category(),
+                PackageRunError::ModelTestPreparation(original) => {
+                    fsl_foundation::Code::from_code(original.catalog_code().code())
+                        .map_or(Category::InternalFailure, |code| code.category())
+                }
+                PackageRunError::Input(PendingPackageForm::Preparation(original)) => {
+                    original.catalog().0.category()
+                }
                 PackageRunError::ClauseBuild { refusal, .. } => match refusal.as_ref() {
-                    fsl_semantics::source::PackageClauseRefusal::Profile(_) => Category::Unsupported,
+                    fsl_semantics::source::PackageClauseRefusal::Profile(_) => {
+                        Category::Unsupported
+                    }
                     fsl_semantics::source::PackageClauseRefusal::Horizon(_)
-                    | fsl_semantics::source::PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(_)) => Category::Incomplete,
+                    | fsl_semantics::source::PackageClauseRefusal::Domains(
+                        fsl_semantics::family::ClassifyFailure::Limit(_),
+                    ) => Category::Incomplete,
                     _ => Category::InternalFailure,
                 },
-                PackageRunError::Pending(_) | PackageRunError::Input(PendingPackageForm::Form { .. }) => Category::Unsupported,
-                PackageRunError::Input(PendingPackageForm::World(original))
-                    if matches!(original.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(native) if native.limit().is_some()) => Category::Incomplete,
+                PackageRunError::Pending(_)
+                | PackageRunError::Input(PendingPackageForm::Form { .. }) => Category::Unsupported,
+                PackageRunError::Input(PendingPackageForm::World(original)) if matches!(original.as_ref(), fsl_package::BareSelectionFailure::NativeJoin(native) if native.limit().is_some()) => {
+                    Category::Incomplete
+                }
                 _ => Category::InternalFailure,
             };
-            (category, PlanResult::PackageRefused { request_index, failure: Some(Box::new(failure)) })
+            (
+                category,
+                PlanResult::PackageRefused {
+                    request_index,
+                    failure: Some(Box::new(failure)),
+                },
+            )
         }
     };
     use filament_semantic_value::catalog::Category;
@@ -1227,7 +1315,10 @@ fn package_disposition(node: &VerificationPlanNode, request_index: RequestIndex,
             Category::InternalFailure => PlanStatus::Failed,
             _ => PlanStatus::Inconclusive,
         },
-        method: node.method.name.clone(), evidence: None, blocked_by: None, result: Some(result),
+        method: node.method.name.clone(),
+        evidence: None,
+        blocked_by: None,
+        result: Some(result),
     }
 }
 
@@ -1581,7 +1672,10 @@ mod tests {
             let TerminalValue::ProofView(view) = capped.value() else {
                 panic!("the certification ceiling must retain the original proof view");
             };
-            assert!(std::ptr::eq(view.original_value(), source.as_ref().as_ref()));
+            assert!(std::ptr::eq(
+                view.original_value(),
+                source.as_ref().as_ref()
+            ));
             assert!(std::ptr::eq(
                 view.basis(),
                 source.proof_view().expect("the original is a proof").0,

@@ -50,7 +50,7 @@ fn invalid_report(reason: impl Into<String>) -> FlowAnalyzeError {
 #[ix_trace_rs::string_edge]
 pub fn analyze_flow_report(
     report_bytes: &[u8],
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<RunResult, FlowAnalyzeError> {
     let generated = fsl_model_intake::flow_report::lower(report_bytes)
@@ -60,7 +60,7 @@ pub fn analyze_flow_report(
 
 fn run_generated(
     generated: &fsl_model_intake::flow_report::FlowArtifacts,
-    negotiate: &dyn Negotiate,
+    negotiate: &mut dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<RunResult, FlowAnalyzeError> {
     let workspace = Workspace::new()?;
@@ -114,14 +114,19 @@ struct Supported;
 #[cfg(test)]
 impl Negotiate for Supported {
     fn negotiate(
-        &self,
+        &mut self,
         _item: &fsl_analyze::analyze::ClaimItem,
         candidates: &CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         match candidates {
             CandidateOutcome::Candidates(set) => match set.candidates() {
                 [candidate] => (
@@ -248,7 +253,7 @@ mod tests {
                 "edge and field-value extents both carry real links: {extent}"
             );
         }
-        let analyzed = analyze_flow_report(&report, &Supported, &Cancel::new())
+        let analyzed = analyze_flow_report(&report, &mut Supported, &Cancel::new())
             .expect("generated declarations and extents pass real native intake");
         assert_eq!(
             analyzed.value.as_value()["items"][0]["record"]["result"],
@@ -267,7 +272,7 @@ mod tests {
     fn native_claim_reads_report_facts_and_resolved_edges_not_denials() {
         let cancel = Cancel::new();
         let denied =
-            analyze_flow_report(&report(false), &Supported, &cancel).expect("native analysis");
+            analyze_flow_report(&report(false), &mut Supported, &cancel).expect("native analysis");
         let denied = denied.value.as_value();
         assert_eq!(denied["format"], "filament-outcome/1");
         assert_eq!(denied["items"][0]["record"]["result"], "refuted");
@@ -285,11 +290,11 @@ mod tests {
                 .contains("434f4e4e2d31")
         );
 
-        let rerun = analyze_flow_report(&report(false), &Supported, &Cancel::new())
+        let rerun = analyze_flow_report(&report(false), &mut Supported, &Cancel::new())
             .expect("repeat native analysis");
         assert_eq!(rerun.value.as_value()["items"], denied["items"]);
 
-        let protected = analyze_flow_report(&report(true), &Supported, &Cancel::new())
+        let protected = analyze_flow_report(&report(true), &mut Supported, &Cancel::new())
             .expect("native analysis");
         assert_eq!(
             protected.value.as_value()["items"][0]["record"]["result"],
@@ -305,7 +310,7 @@ mod tests {
         with_advisory_denial["denials"] = json!([{"rule":"fabricated","subject":{"id":"FAKE"}}]);
         let protected_with_denial = analyze_flow_report(
             with_advisory_denial.to_string().as_bytes(),
-            &Supported,
+            &mut Supported,
             &Cancel::new(),
         )
         .expect("denials are ignored as input evidence");
@@ -339,8 +344,9 @@ mod tests {
                 )
             })
             .collect::<BTreeSet<_>>();
-        let result = analyze_flow_report(raw.to_string().as_bytes(), &Supported, &Cancel::new())
-            .expect("supported report");
+        let result =
+            analyze_flow_report(raw.to_string().as_bytes(), &mut Supported, &Cancel::new())
+                .expect("supported report");
         let actual = result.value.as_value()["items"]
             .as_array()
             .unwrap()
@@ -364,7 +370,7 @@ mod tests {
             3,
         )
         .expect("bounded generated items");
-        let result = run_generated(&generated, &Supported, &Cancel::new())
+        let result = run_generated(&generated, &mut Supported, &Cancel::new())
             .expect("native analysis keeps independent items");
         let items = result.value.as_value()["items"].as_array().unwrap();
         assert_eq!(items.len(), 2);
@@ -381,14 +387,19 @@ mod tests {
 
     impl Negotiate for FirstUnsupported {
         fn negotiate(
-            &self,
+            &mut self,
             item: &fsl_analyze::analyze::ClaimItem,
             candidates: &CandidateOutcome,
-            _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
-        ) -> (
-            fsl_route::routing::RouteDisposition,
-            Option<fsl_analyze::analyze::DispositionDiagnostic>,
-        ) {
+            _bounds: &filament_exact::Bounds,
+            _storage: &filament_exact::StorageBudget,
+            _cancel: &filament_exact::Cancel,
+        ) -> Result<
+            (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ),
+            filament_exact::Stop,
+        > {
             if item.request_index.get() == 0 {
                 use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
                 use fsl_semantics::check::NegotiationOutcome;
@@ -400,7 +411,8 @@ mod tests {
                     }),
                 );
             }
-            Supported.negotiate(item, candidates, _owner)
+            let mut supported = Supported;
+            supported.negotiate(item, candidates, _bounds, _storage, _cancel)
         }
     }
 
@@ -409,7 +421,7 @@ mod tests {
     fn unsupported_item_is_retained_while_a_supported_group_settles() {
         let result = analyze_flow_report(
             report_with_two_connections().to_string().as_bytes(),
-            &FirstUnsupported,
+            &mut FirstUnsupported,
             &Cancel::new(),
         )
         .expect("native analysis with one unsupported item");
@@ -441,8 +453,12 @@ mod tests {
             ]},
             "denials":[],"remediations":[]
         });
-        let result = analyze_flow_report(report.to_string().as_bytes(), &Supported, &Cancel::new())
-            .expect("native implications");
+        let result = analyze_flow_report(
+            report.to_string().as_bytes(),
+            &mut Supported,
+            &Cancel::new(),
+        )
+        .expect("native implications");
         let items = &result.value.as_value()["items"];
         assert_eq!(items.as_array().expect("ordered items").len(), 6);
         assert!(items[0]["claim_name"]
@@ -462,9 +478,12 @@ mod tests {
     fn malformed_report_refuses_the_whole_request() {
         let mut malformed: Value = serde_json::from_slice(&report(false)).unwrap();
         malformed["rules"][0]["match"][0]["path"] = json!([]);
-        let refusal =
-            analyze_flow_report(malformed.to_string().as_bytes(), &Supported, &Cancel::new())
-                .expect_err("malformed report must refuse");
+        let refusal = analyze_flow_report(
+            malformed.to_string().as_bytes(),
+            &mut Supported,
+            &Cancel::new(),
+        )
+        .expect_err("malformed report must refuse");
         let FlowAnalyzeError::Native(error) = refusal else {
             panic!("refusal must use the native request error shape");
         };
@@ -530,9 +549,12 @@ mod tests {
     fn non_array_denials_refuse_the_whole_request() {
         let mut malformed: Value = serde_json::from_slice(&report(false)).unwrap();
         malformed["denials"] = json!({"fabricated":"denial"});
-        let refusal =
-            analyze_flow_report(malformed.to_string().as_bytes(), &Supported, &Cancel::new())
-                .expect_err("denials must be an array even though their contents are ignored");
+        let refusal = analyze_flow_report(
+            malformed.to_string().as_bytes(),
+            &mut Supported,
+            &Cancel::new(),
+        )
+        .expect_err("denials must be an array even though their contents are ignored");
         let FlowAnalyzeError::Native(error) = refusal else {
             panic!("refusal must use the native request error shape");
         };

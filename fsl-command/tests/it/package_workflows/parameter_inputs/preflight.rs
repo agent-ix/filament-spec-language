@@ -13,11 +13,13 @@ struct Count(std::cell::Cell<u64>);
 
 impl Negotiate for Count {
     fn negotiate(
-        &self,
+        &mut self,
         _: &ClaimItem,
         _: &CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
-    ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop> {
         self.0.set(self.0.get() + 1);
         (RouteDisposition::Unsupported, None)
     }
@@ -39,7 +41,7 @@ fn invoke(root: &Path, cancel: &Cancel, count: &Count) -> (u8, Value) {
         cancel: Some(cancel),
         ..RunRequest::new(&path, count)
     };
-    match command::run(&request) {
+    match command::run(&mut request) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     }

@@ -106,11 +106,14 @@ pub(super) fn execute(
         limits: (!stages.is_empty()).then_some(&stages),
         ..RequestOverrides::default()
     };
-    let negotiation = NoAnalysis(Cell::new(false));
-    let result = command::run(&fsl_command::command::RunRequest {
+    let mut negotiation = NoAnalysis(Cell::new(false));
+    let result = command::run(&mut fsl_command::command::RunRequest {
         cancel: Some(cancel),
         overrides,
-        ..fsl_command::command::RunRequest::new(&directory.path().join(&file.path), &negotiation)
+        ..fsl_command::command::RunRequest::new(
+            &directory.path().join(&file.path),
+            &mut negotiation,
+        )
     });
     if negotiation.0.get() {
         return Err(Failure::decode(
@@ -143,15 +146,20 @@ pub(super) struct NoAnalysis(pub(super) Cell<bool>);
 impl fsl_analyze::analyze::document::Negotiate for NoAnalysis {
     #[implements("FR-350-AC-26")]
     fn negotiate(
-        &self,
+        &mut self,
         _item: &fsl_analyze::analyze::ClaimItem,
         _candidates: &fsl_route::CandidateOutcome,
-        _owner: &fsl_analyze::analyze::document::EvalContext<'_>,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<fsl_analyze::analyze::DispositionDiagnostic>,
-    ) {
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
         self.0.set(true);
-        (fsl_route::routing::RouteDisposition::InvalidRequest, None)
+        Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None))
     }
 }
