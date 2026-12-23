@@ -3124,31 +3124,77 @@ synthesis Reach using p grammar Tank domain Lengths
         json!({"type": "rational", "numerator": "9", "denominator": "1"}),
         "the next admissible dwell-grid point after the guard threshold is feasible"
     );
+}
 
-    let cancel_seen = Arc::new(AtomicBool::new(false));
-    let cancelled_engine = plan_hybrid_engine(
-        Arc::new(Mutex::new(None)),
-        false,
-        Arc::clone(&cancel_seen),
-        true,
-    );
-    let fixture = FixtureContext::new();
-    let cancelled_result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
-        providers: vec![cancelled_engine],
-        options: fsl_analyze::provider::ProviderOptions::default(),
-        cancel: Some(fixture.bounds().cancel()),
-        ..fsl_command::command::RunRequest::new(&request, &mut crate::analyze_cli_support::Fr290)
-    })
-    .expect("caller cancellation becomes an incomplete plan outcome");
-    let cancelled_outcome: Value = serde_json::from_str(&cancelled_result.value.to_string())
-        .expect("the cancelled plan outcome is JSON");
-    assert!(cancel_seen.load(Ordering::SeqCst));
-    assert_eq!(cancelled_result.exit_code, 22, "{cancelled_outcome}");
-    assert_eq!(cancelled_outcome["synthesis"]["status"], "incomplete");
-    assert_eq!(
-        cancelled_outcome["synthesis"]["cause"],
-        json!({"type": "cancelled", "source": "requested"})
-    );
+/// FR-1021-AC-4: a cancellation of either cause that reaches the plan after
+/// input admission settles it incomplete with that same cause, exit 22, and
+/// accepts no schedule or certificate.
+#[test]
+#[trace("FR-1021-AC-4")]
+fn a_cancelled_hybrid_plan_settles_incomplete_with_its_own_cause() {
+    use filament_exact::CancelCause;
+    let unit = r#"language "ix:native" edition "1-draft";
+profile p = "filament.temporal.infinite-trace/v1";
+hybrid Tank using p {
+  initial { mode Fill when { h = 0 }; }
+  mode Fill invariant { h <= 10 } flow { h' = 1; }
+    transition to Drain when { h >= 8 } reset { h = h };
+  mode Drain invariant { h >= 0 } flow { h' = -2; }
+}
+type Lengths = Int[0, 1];
+synthesis Reach using p grammar Tank domain Lengths
+  satisfies { Reach.final.mode = Tank::Mode::Drain };
+"#;
+    for (cause, source) in [
+        (CancelCause::Requested, "requested"),
+        (CancelCause::Deadline, "deadline"),
+    ] {
+        let workspace = Workspace::new(&format!("fr-1021-ac-4-cancelled-plan-{source}"));
+        workspace.write("unit.native", unit.as_bytes());
+        let request = workspace.write(
+            "request.json",
+            json!({"format": "native-run/1", "request": {
+                "models": [],
+                "program": {"source": {"file": "unit.native", "authority": "test",
+                    "identity": "fr-1021-ac-4-hybrid-plan", "document": "HybridPlan",
+                    "formal_revision": 1}},
+                "synthesis": {"declaration": "Reach", "dwell_grid": {
+                    "type": "rational", "numerator": "1", "denominator": "1"}}
+            }})
+            .to_string()
+            .as_bytes(),
+        );
+        let cancel_seen = Arc::new(AtomicBool::new(false));
+        let engine = plan_hybrid_engine(
+            Arc::new(Mutex::new(None)),
+            false,
+            Arc::clone(&cancel_seen),
+            Some(cause),
+        );
+        let fixture = FixtureContext::new();
+        let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
+            providers: vec![engine],
+            options: fsl_analyze::provider::ProviderOptions::default(),
+            cancel: Some(fixture.bounds().cancel()),
+            ..fsl_command::command::RunRequest::new(
+                &request,
+                &mut crate::analyze_cli_support::Fr290,
+            )
+        })
+        .expect("caller cancellation becomes an incomplete plan outcome");
+        let outcome: Value = serde_json::from_str(&result.value.to_string())
+            .expect("the cancelled plan outcome is JSON");
+        assert!(cancel_seen.load(Ordering::SeqCst));
+        assert_eq!(result.exit_code, 22, "{outcome}");
+        assert_eq!(outcome["synthesis"]["status"], "incomplete", "{outcome}");
+        assert_eq!(
+            outcome["synthesis"]["cause"],
+            json!({"type": "cancelled", "source": source}),
+            "{outcome}"
+        );
+        assert!(outcome["synthesis"]["plan"].is_null(), "{outcome}");
+        assert!(outcome["synthesis"]["certificate"].is_null(), "{outcome}");
+    }
 }
 
 /// FR-1021-AC-1: the plan feasibility check uses the exact guard crossing
@@ -3322,22 +3368,26 @@ fn registered_reference_plan_answers_require_whole_dwell_and_initial_scope() {
     );
 }
 
+/// Far longer than the dwell-bounded cases need: a search that reaches it was
+/// not bounded by its dwell horizon.
+const DWELL_HORIZON_DEADLINE_MS: u64 = 120_000;
+
 #[test]
 #[trace("FR-1021-AC-5", "FR-1021-AC-6")]
 fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
     for (name, initial, rate, guard, feasible) in [
         ("state-dependent", "h = 1", "2 - h", "h >= 2", false),
-        ("interval-initial", "h >= 0 and h <= 1", "1", "h = 8", false),
+        ("interval-initial", "h >= 0 and h <= 1", "1", "h = 1", false),
         (
             "interval-enclosure",
             "h >= 0 and h <= 1",
             "1",
-            "h >= 8",
+            "h >= 1",
             true,
         ),
     ] {
         let workspace = Workspace::new(&format!("hybrid-plan-scope-{name}"));
-        let horizon = if name == "state-dependent" { 1 } else { 10 };
+        let horizon = if name == "interval-initial" { 0 } else { 1 };
         let source = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile p = \"filament.temporal.infinite-trace/v1\";\n\
@@ -3369,6 +3419,10 @@ fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
         let result = fsl_command::command::run(&mut fsl_command::command::RunRequest {
             providers: vec![Engine::hybrid_reference().expect("the reference provider registers")],
             cancel: Some(&filament_exact::Cancel::new()),
+            limits: fsl_command::command::RunLimits {
+                deadline_ms: Some(DWELL_HORIZON_DEADLINE_MS),
+                ..fsl_command::command::RunLimits::default()
+            },
             ..fsl_command::command::RunRequest::new(
                 &request,
                 &mut crate::analyze_cli_support::Fr290,
@@ -3388,6 +3442,13 @@ fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
             );
         } else {
             assert_eq!(result.exit_code, 22, "{name}: {outcome}");
+            // The dwell horizon `t <= horizon` bounds the candidates, so the
+            // search ends by exhausting them, never by the caller deadline.
+            assert_ne!(
+                outcome["synthesis"]["cause"],
+                json!({"type": "cancelled", "source": "deadline"}),
+                "{name}: {outcome}"
+            );
             assert_ne!(
                 outcome["synthesis"]["status"], "feasible",
                 "{name}: {outcome}"
@@ -3629,7 +3690,7 @@ struct RecordingHybridPlanProvider {
     cancel_seen: Arc<AtomicBool>,
     /// Request cancellation as the provider is first called, the way a caller
     /// cancels a run already past input admission.
-    cancel_on_solve: bool,
+    cancel_on_solve: Option<filament_exact::CancelCause>,
 }
 
 impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
@@ -3646,8 +3707,8 @@ impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
         request: &fsl_replay::HybridPlanSolveRequest<'_>,
         cancel: &filament_exact::Cancel,
     ) -> fsl_replay::HybridPlanAnswer {
-        if self.cancel_on_solve {
-            cancel.cancel(filament_exact::CancelCause::Requested);
+        if let Some(cause) = self.cancel_on_solve {
+            cancel.cancel(cause);
         }
         self.cancel_seen
             .store(cancel.cause().is_some(), Ordering::SeqCst);
@@ -3687,14 +3748,14 @@ fn recording_hybrid_engine(
     malformed_trace: bool,
     cancel_seen: Arc<AtomicBool>,
 ) -> Engine {
-    plan_hybrid_engine(observed, malformed_trace, cancel_seen, false)
+    plan_hybrid_engine(observed, malformed_trace, cancel_seen, None)
 }
 
 fn plan_hybrid_engine(
     observed: Arc<Mutex<Option<Value>>>,
     malformed_trace: bool,
     cancel_seen: Arc<AtomicBool>,
-    cancel_on_solve: bool,
+    cancel_on_solve: Option<filament_exact::CancelCause>,
 ) -> Engine {
     let descriptor = fsl_route::descriptor_from_manifest_with_dynamics(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new("tc-3035-provider")),

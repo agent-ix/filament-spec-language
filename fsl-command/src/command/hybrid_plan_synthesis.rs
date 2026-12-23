@@ -483,6 +483,9 @@ fn cancelled_or<T>(
             fsl_replay::spine::RunRefusal::Cancelled(cause) => Ok(Some(Err(cause))),
             other => Err(super::RunCause::SpineRun(Box::new(other))),
         },
+        super::RunCause::NativeStop(filament_exact::Stop::Cancelled { cause }) => {
+            Ok(Some(Err(cause)))
+        }
         other => Err(other),
     }
 }
@@ -1003,5 +1006,30 @@ mod tests {
             Some(0)
         );
         assert_eq!(remaining_deadline_ms(None, Duration::from_millis(40)), None);
+    }
+
+    /// FR-1021-AC-4: a cancellation seen by the candidate's package admission
+    /// (`NativeStop`) or by the replay spine settles the plan with its own
+    /// cause, as the provider-side checkpoint does; any other stop stays the
+    /// run's error.
+    #[trace("FR-1021-AC-4")]
+    #[test]
+    fn a_candidate_cancellation_keeps_its_cause_at_every_checkpoint() {
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let native = super::super::RunCause::NativeStop(filament_exact::Stop::Cancelled {
+                cause,
+            });
+            let spine = super::super::RunCause::SpineRun(Box::new(
+                fsl_replay::spine::RunRefusal::Cancelled(cause),
+            ));
+            for error in [native, spine] {
+                let settled = cancelled_or::<()>(error).expect("a cancellation settles");
+                assert_eq!(settled, Some(Err(cause)));
+            }
+        }
+        assert!(matches!(
+            cancelled_or::<()>(super::super::RunCause::AnalyzeFault),
+            Err(super::super::RunCause::AnalyzeFault)
+        ));
     }
 }
