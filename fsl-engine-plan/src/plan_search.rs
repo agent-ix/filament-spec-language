@@ -21,7 +21,7 @@ mod weighted_timed;
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, CancelCause, Rational, RationalArithmetic, Stop as KernelStop};
+use filament_exact::{Bounds, Cancel, CancelCause, Rational, RationalArithmetic, Stop as KernelStop};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, ModelFinding, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
@@ -740,8 +740,8 @@ fn incomplete<S, E: std::fmt::Debug, T>(cause: PlanStopCause<E, T>) -> PlanResul
     }
 }
 
-impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
-    Search<'_, '_, '_, R, O, C>
+impl<'s, 'a, R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
+    Search<'s, 'a, '_, R, O, C>
 {
     /// The stop of a policy or copy refusal, as the caller's own stop.
     fn policy_stop(&self, error: PolicyStateError) -> Stop<O::Stop, O::Retained> {
@@ -2686,14 +2686,57 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     }
 
     /// The best plan found so far, replayed, for an `incomplete` result.
+    ///
+    /// A cancelled or expired handle stops the search, not this report: the
+    /// plan is then ordered and replayed under the same value limits and
+    /// storage owner with a handle that is not cancelled.
     #[implements("FR-262-AC-14", "FR-1012-AC-19")]
+    #[implements("FSpec-FR-801-AC-3")]
     fn stopped(
-        mut self,
+        self,
         cause: PlanStopCause<O::Stop, O::Retained>,
     ) -> PlanSearchResult<O::Step, O::Stop, O::Retained> {
         if let PlanStopCause::NativeFailure(original) = cause {
             return Err(*original);
         }
+        if self.ctx.bounds().cancel().cause().is_some() {
+            let bounds = Bounds::new(*self.ctx.bounds().limits(), Cancel::new());
+            let mut ctx = EvalContext::route_root_with_owner(&bounds, self.ctx.builder().clone());
+            return self.on_context(&mut ctx).report_stopped(cause);
+        }
+        self.report_stopped(cause)
+    }
+
+    /// This search's state over `ctx`.
+    fn on_context<'t, 'f>(self, ctx: &'t mut EvalContext<'f>) -> Search<'t, 'a, 'f, R, O, C>
+    where
+        's: 't,
+    {
+        Search {
+            system: self.system,
+            ctx,
+            rules: self.rules,
+            ops: self.ops,
+            checker: self.checker,
+            request: self.request,
+            kind: self.kind,
+            dominance: self.dominance,
+            nodes: self.nodes,
+            index: self.index,
+            explored: self.explored,
+            budget: self.budget,
+            position: self.position,
+            negative_step: self.negative_step,
+            undecided: self.undecided,
+            undefined: self.undefined,
+            weighted_timing: self.weighted_timing,
+        }
+    }
+
+    fn report_stopped(
+        mut self,
+        cause: PlanStopCause<O::Stop, O::Retained>,
+    ) -> PlanSearchResult<O::Step, O::Stop, O::Retained> {
         // A stop while ordering the candidates leaves the stop already in
         // hand as the cause; no best plan is then reported.
         let best = self.best().unwrap_or(None);
@@ -2951,6 +2994,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             Ok(replayed) => replayed,
             // FSpec FR-801: a stop is `incomplete`, never a method failure.
             Err(PlanSearchError::RuleStopped(stop)) => {
+                if self.ctx.bounds().cancel().cause().is_some() {
+                    let cause = self.ops.stop_cause(*stop, self.ctx);
+                    return self.stopped(cause);
+                }
                 return Ok(PlanResult {
                     status: PlanStatus::Incomplete,
                     plan: None,
