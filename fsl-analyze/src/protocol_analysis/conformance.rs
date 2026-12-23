@@ -2637,6 +2637,35 @@ fn clone_protocol_subjects<'a>(
     ))
 }
 
+/// An instance runs on what is left of the item's shared budget, but a stop
+/// reports the limit as the item configured it (FR-126 `ReachedLimit`).
+#[implements("FR-126-AC-33")]
+fn report_configured_limit(
+    mut outcome: fsl_replay::ModelCheckOutcome<ProtocolTransition>,
+    configured: fsl_replay::ModelCheckLimits,
+) -> fsl_replay::ModelCheckOutcome<ProtocolTransition> {
+    use fsl_replay::ModelCheckLimit as Limit;
+    use fsl_replay::ModelCheckOutcome::{Stopped, StoppedShared};
+    let widen = |count: usize| u64::try_from(count).unwrap_or(u64::MAX);
+    if let Stopped {
+        limit: Some(reached),
+        ..
+    }
+    | StoppedShared {
+        limit: Some(reached),
+        ..
+    } = &mut outcome
+    {
+        match reached.limit {
+            Limit::MaxStates => reached.value = widen(configured.limits.max_states),
+            Limit::MaxTransitions => reached.value = widen(configured.limits.max_transitions),
+            Limit::MaxAutomatonStates => reached.value = configured.max_automaton_states,
+            _ => {}
+        }
+    }
+    outcome
+}
+
 fn consume_run_stats(
     limits: &mut fsl_replay::ModelCheckLimits,
     stats: Option<fsl_replay::RunStats>,
@@ -3031,7 +3060,7 @@ fn every_behavior_result(
         Ok(PendingFinish::Absent)
     };
     let outcome = match with_pending_finish(outcome, pending_delivery, exec) {
-        Ok(outcome) => outcome,
+        Ok(outcome) => report_configured_limit(outcome, configured_limits),
         Err(refusal) => return Ok(crate::analyze::EngineReport::Refused(*refusal)),
     };
     let record = match fsl_replay::settle_global_conformance(
