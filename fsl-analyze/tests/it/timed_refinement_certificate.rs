@@ -20,8 +20,8 @@ use fsl_replay::{
     RefinementFailure, Taken, TerminalValue, ZoneCertificate, ZoneCertificateRefusal,
     ZoneCertificateRequest, ZoneCertificateVerdict,
 };
-use fsl_replay_base::test_support::fixture_integer_value;
 use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::trace;
 
@@ -1129,4 +1129,54 @@ fn a_certificate_valid_only_at_position_zero_is_rejected() {
         verdict(&world, &forged),
         ZoneCertificateVerdict::Rejected(_)
     ));
+}
+
+/// FR-245: a storage bound reached at any step of a refinement check,
+/// opening the two subjects included, is `Stopped`, never a refusal.
+#[trace("TC-700", "FR-245-AC-8")]
+#[test]
+fn a_storage_stop_at_any_step_of_a_refinement_check_is_a_stopped_verdict() {
+    let world = timed_abstract_world();
+    let certificate = certified(&world);
+    let stored = fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error));
+    let (provision, abstract_package) = refinement_provisions(&world);
+    let under = |bytes: u64| -> Checked {
+        let mut exec = fsl_foundation::exec::Exec::route_root(
+            fixture_bounds(),
+            fsl_foundation::exec::StorageOwner::new(
+                filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, bytes),
+                "storage.bytes",
+            ),
+        );
+        check_zone_certificate(
+            certificate_request(&world, &provision, abstract_package.clone()),
+            &obligation(&world),
+            &stored,
+            CertificateCheckLimits::default(),
+            &mut exec,
+        )
+    };
+    // The least budget the check completes under.
+    let (mut stops, mut completes) = (0_u64, 1_u64 << 32);
+    while completes - stops > 1 {
+        let middle = stops + (completes - stops) / 2;
+        if matches!(under(middle), Ok(ZoneCertificateVerdict::Accepted)) {
+            completes = middle;
+        } else {
+            stops = middle;
+        }
+    }
+    const SAMPLES: u64 = 2048;
+    for sample in 0..SAMPLES {
+        let bytes = completes * sample / SAMPLES;
+        let outcome = under(bytes);
+        assert!(
+            matches!(
+                &outcome,
+                Ok(ZoneCertificateVerdict::Stopped(_) | ZoneCertificateVerdict::Accepted)
+            ),
+            "{bytes} of {completes} bytes: {outcome:?}"
+        );
+    }
 }
