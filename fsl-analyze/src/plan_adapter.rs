@@ -889,7 +889,16 @@ pub fn execute_package_plan_with<'a, T, E>(
             .map_err(|original| PlanRenderFailure::analysis(PlanModelError::Admission(original)))?;
     let time = owner
         .plan_time_source(projected, exec.bounds(), exec.builder())
-        .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?;
+        .map_err(|stop| match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                PlanRenderFailure::analysis(PlanAdapterError::Search(PlanSearchError::RuleStopped(
+                    Box::new(RuleStop::Stopped(Box::new(record))),
+                )))
+            }
+            failure => PlanRenderFailure::analysis(PlanAdapterError::Search(
+                PlanSearchError::Expansion(Box::new(failure)),
+            )),
+        })?;
     let plan = owner
         .admit_plan_shape(
             projected,

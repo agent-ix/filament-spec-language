@@ -862,7 +862,7 @@ impl Flow {
     fn into_refusal(self) -> StatisticalRefusal {
         match self {
             Self::Refused(refusal) => refusal,
-            Self::Stopped(stop) => setup_stop(stop),
+            Self::Stopped(stop) => setup_kernel_stop(stop),
         }
     }
 }
@@ -904,8 +904,15 @@ fn named_stop(setting: &'static str, bound: u64, needed: Option<u64>) -> Statist
 
 /// The refusal for a kernel `stop` met before any test began: no value
 /// existed yet, so no partial basis is reported.
-fn setup_stop(stop: Stop) -> StatisticalRefusal {
-    StatisticalRefusal::NativeConstruction(ExpansionFailure::from_stop(stop))
+fn setup_stop(stop: StopRecord) -> StatisticalRefusal {
+    StatisticalRefusal::NativeConstruction(ExpansionFailure::Stopped(stop))
+}
+
+fn setup_kernel_stop(stop: Stop) -> StatisticalRefusal {
+    setup_stop(
+        StopRecord::from_kernel(stop, StatisticalLimit::MaxSamples.setting())
+            .expect("a setup stop is representable as a StopRecord"),
+    )
 }
 
 #[derive(Clone, Debug)]
@@ -1955,12 +1962,12 @@ pub fn check_sampled<S: BehaviourSampler>(
         match end {
             TestEnd::Decided(decided) => results.push(
                 n.reporting(|r| test_result(index, subject, decided, &tally, q.as_deref(), r))
-                    .map_err(setup_stop)?,
+                    .map_err(setup_kernel_stop)?,
             ),
             TestEnd::Undefined(decided) => {
                 results.push(
                     n.reporting(|r| test_result(index, subject, decided, &tally, q.as_deref(), r))
-                        .map_err(setup_stop)?,
+                        .map_err(setup_kernel_stop)?,
                 );
                 break;
             }
@@ -2005,7 +2012,7 @@ pub fn check_sampled<S: BehaviourSampler>(
             };
             Ok((bound, values))
         })
-        .map_err(setup_stop)?;
+        .map_err(setup_kernel_stop)?;
     let (estimate, interval, quantile) = chosen_values;
     let witnesses_found = witnesses.found();
     Ok(StatisticalOutcome::Completed(Box::new(

@@ -132,9 +132,8 @@ pub(crate) fn assert_dense_elimination_cancelled(request: ProductRequest<'_>) {
     assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
     assert!(matches!(
         terminal.value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 

@@ -148,7 +148,9 @@ pub fn check_state_graph(
         Ok(system) => system,
         Err(ClosureRefusal::Admission(failure)) => match *failure {
             AdmissionFailure::Stopped(stop) => {
-                return finish(Err(stop_halt(stop)), &*exec);
+                return finish(Err(Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
+                    crate::certificate::exact_ops::stopped_cause(Box::new(stop)),
+                )))), &*exec);
             }
             failure => return Err(ClosureRefusal::Admission(Box::new(failure))),
         },
@@ -189,11 +191,13 @@ fn stop_halt(stop: Stop) -> Halt {
     match stop {
         Stop::Cancelled { cause } => Halt::Check(Box::new(TemporalCertificateCheck::Stopped(
             IncompleteCause::Stopped {
-                stop: Box::new(fsl_foundation::stop_record::StopRecord::from_kernel(
-                    Stop::Cancelled { cause },
-                    "storage.workspace_bytes",
-                )
-                .expect("cancellation is a common stop record")),
+                stop: Box::new(
+                    fsl_foundation::stop_record::StopRecord::from_kernel(
+                        Stop::Cancelled { cause },
+                        "storage.workspace_bytes",
+                    )
+                    .expect("cancellation is a common stop record"),
+                ),
             },
         ))),
         stop => Halt::Kernel(stop),

@@ -172,7 +172,7 @@ mod tests {
                 short
                     .expand()
                     .expect_err("one missing charge must stop")
-                    .limit,
+                    .limit(),
                 Some(ExpansionLimit::MaxCandidates)
             );
             let successors: Vec<_> = expansion

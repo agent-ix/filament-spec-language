@@ -1146,7 +1146,7 @@ fn a_protocol_product_limit_stops_assumption_decision_incomplete() {
             SafetyOutcome::Stopped { stop,
                 ..
             }
-        ) if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1),
+        if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1)),
         "a product limit is incomplete, never proved: {:?}",
         outcome.safety
     );
@@ -4544,7 +4544,7 @@ fn a_loop_of_failed_compensation_attempts_leaves_the_operation_unfair() {
             SafetyOutcome::Stopped { stop,
                 ..
             }
-        ) if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1),
+        if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1)),
         "the tight closure budget stops as incomplete: {:?}",
         outcome.safety
     );

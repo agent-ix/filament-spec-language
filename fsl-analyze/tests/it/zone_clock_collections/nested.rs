@@ -84,7 +84,7 @@ fn nested_initial_budget_stops_before_the_first_live_excess() {
         )
         .unwrap();
         assert!(
-            matches!(outcome, ZoneCheckOutcome::Stopped { cause: ZoneStop::LimitReached(limit), .. } if limit == expected),
+            matches!(&outcome, ZoneCheckOutcome::Stopped { cause: ZoneStop::LimitReached(limit), .. } if *limit == expected),
             "{outcome:?}"
         );
     }

@@ -93,8 +93,8 @@ use crate::model_check::replay::{
     unfair_constraint, LoopState, ModelTraceObservation, ModelTraceRefusal, ModelTraceSettlement,
     ModelTraceValue, Position,
 };
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_foundation::stop_record::StopRecord;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 pub(crate) mod letters;
 
@@ -911,7 +911,7 @@ fn universal_reading(
 ) -> Result<Option<MatchReading>, ReplayRefusal> {
     match replay.matcher.universal(replay.instance, labels, ctx) {
         Ok(reading) => Ok(Some(reading)),
-        Err(stop) => Err(stop_refusal(ctx, stop.stop)),
+        Err(stop) => Err(ReplayRefusal::Stopped(Box::new(stop.stop))),
     }
 }
 
@@ -930,7 +930,7 @@ fn matched_existentially(
         .collect();
     match replay.matcher.existential(replay.instance, &labels, ctx) {
         Ok(reading) => Ok(Some(reading)),
-        Err(stop) => Err(stop_refusal(ctx, stop.stop)),
+        Err(stop) => Err(ReplayRefusal::Stopped(Box::new(stop.stop))),
     }
 }
 
@@ -1283,14 +1283,14 @@ fn witness_halt_result(
     ctx: &EvalContext<'_>,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     match halt {
-        Some(HyperProductHalt::Stopped(stop)) => Err(stop_refusal(ctx, stop)),
+        Some(HyperProductHalt::Stopped(stop)) => Err(ReplayRefusal::Stopped(Box::new(stop))),
         Some(HyperProductHalt::Cancelled(cause)) => {
             Err(stop_refusal(ctx, filament_exact::Stop::Cancelled { cause }))
         }
         Some(HyperProductHalt::Expansion {
             stop: fsl_eval::simulation::ExpansionFailure::Stopped(record),
             ..
-        }) => Err(ReplayRefusal::Stopped(record)),
+        }) => Err(ReplayRefusal::Stopped(Box::new(record))),
         Some(HyperProductHalt::Expansion {
             stop: stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. },
             ..
@@ -1850,7 +1850,12 @@ fn closed_found_key(
         Err(fsl_eval::simulation::StateKeyError::Encoding(error)) => {
             Err(refused(ModelTraceRefusal::Identity(error)))
         }
-        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => Err(stop_refusal(ctx, stop)),
+        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
+            Err(ReplayRefusal::Stopped(Box::new(stop)))
+        }
+        Err(fsl_eval::simulation::StateKeyError::NotAStop(failure)) => Err(
+            ReplayRefusal::NativeExpansion(crate::state_key_failure(failure)),
+        ),
     }
 }
 

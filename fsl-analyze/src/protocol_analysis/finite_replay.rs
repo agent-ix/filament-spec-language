@@ -45,10 +45,7 @@ pub(crate) fn admit_trace(
 /// A kernel stop of the route as a replay fault: a cancellation keeps its own
 /// cause, every other stop is carried unchanged.
 fn stopped<S>(stop: Stop) -> ReplayFault<S> {
-    match stop {
-        Stop::Cancelled { cause } => ReplayFault::Cancelled(cause),
-        stop => ReplayFault::Kernel(stop),
-    }
+    ReplayFault::Stopped(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
 }
 
 /// The one-segment qualified name of a clause. A spelling that is not an
@@ -342,7 +339,7 @@ impl Run<'_, '_> {
         let on_each = self.protocol_activates_on_each();
         let over = match record.counterexample() {
             Some(_) => over_reference(self.subject.simulation(), self.protocol.name(), &over, exec)
-                .map_err(ReplayFault::Stopped)?,
+                .map_err(|refusal| ReplayFault::Stopped(refusal.into()))?,
             None => None,
         };
         let wire = over.map(|over| ProtocolWire {
@@ -611,7 +608,7 @@ fn refute_package<'a>(
     let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
     let over = match record.counterexample() {
         Some(_) => over_reference(run.simulation(), &trace.protocol, &trace.over, exec)
-            .map_err(ReplayFault::Stopped)?,
+            .map_err(|refusal| ReplayFault::Stopped(refusal.into()))?,
         None => None,
     };
     let wire = over.map(|over| ProtocolWire {

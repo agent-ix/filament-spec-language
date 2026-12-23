@@ -1937,7 +1937,7 @@ fn altered_rank_certificates_never_settle_proved() {
     crate::state_graph::assert_terminal_fields(
         stopped.value(),
         &(TerminalValue::Incomplete(IncompleteCause::Stopped {
-            stop: ModelCheckLimit::MaxStates.stop_record(2, None),
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(2, None)),
         })),
         &mut graph_output_owner,
     );
@@ -1959,7 +1959,7 @@ fn altered_rank_certificates_never_settle_proved() {
     let reached = stopped.stop().expect("the record names its stop");
     assert_eq!(
         (reached.setting, reached.bound),
-        ("model_check.max_states", 2)
+        (Some("model_check.max_states"), Some(2))
     );
 }
 
@@ -2215,14 +2215,11 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
             Truth::Pending
         )
     );
-    assert_eq!(record.stop().map(|stop| stop.setting), reached.setting);
+    assert_eq!(record.stop().and_then(|stop| stop.setting), reached.setting);
     match record.end() {
         Some(actual) => crate::state_graph::assert_end_fields(
             actual,
-            &RunEnd::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(reached),
-            },
+            &RunEnd::Stopped(reached.clone()),
             &mut graph_output_owner,
         ),
         None => panic!("the sampled witnesses retain their stopped end"),
@@ -2249,7 +2246,9 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
     );
     crate::state_graph::assert_terminal_fields(
         record.value(),
-        &(TerminalValue::Incomplete(IncompleteCause::Stopped { stop: reached.clone() })),
+        &(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(reached.clone()),
+        })),
         &mut graph_output_owner,
     );
     assert_eq!(
@@ -2496,7 +2495,7 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
     crate::state_graph::assert_terminal_fields(
         stopped.value(),
         &(TerminalValue::Incomplete(IncompleteCause::Stopped {
-            stop: ModelCheckLimit::MaxStates.stop_record(2, None),
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(2, None)),
         })),
         &mut graph_output_owner,
     );
@@ -3396,8 +3395,10 @@ fn a_cancelled_request_settles_incomplete_before_any_replay() {
     );
     crate::state_graph::assert_terminal_fields(
         record.value(),
-        &(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
+        &(TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                CancelCause::Requested,
+            )),
         })),
         &mut graph_output_owner,
     );
@@ -3626,7 +3627,7 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
     crate::state_graph::assert_terminal_fields(
         record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::Stopped {
-            stop: ModelCheckLimit::I2InputBytes.stop_record((size - 1) as u64, None),
+            stop: Box::new(ModelCheckLimit::I2InputBytes.stop_record((size - 1) as u64, None)),
         })),
         &mut graph_output_owner,
     );

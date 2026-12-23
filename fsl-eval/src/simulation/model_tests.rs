@@ -19,7 +19,8 @@ mod tests {
         ));
         assert!(matches!(
             failure,
-            AdmissionFailure::Stopped(stop) if stop == kernel
+            AdmissionFailure::Stopped(stop)
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 

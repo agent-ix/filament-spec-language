@@ -1413,9 +1413,8 @@ pub fn protocol_transition_wire_with_budget(
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
-    let native = fsl_eval::simulation::protocol::transition_bytes_with_budget(
-        transition, identity, ctx,
-    )?;
+    let native =
+        fsl_eval::simulation::protocol::transition_bytes_with_budget(transition, identity, ctx)?;
     protocol_wire_from_native(&native, identity, ctx)
 }
 
@@ -1426,9 +1425,8 @@ pub fn protocol_send_record_wire_with_budget(
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<u8>, fsl_eval::simulation::model::ModelKeyError> {
-    let native = fsl_eval::simulation::protocol::send_record_bytes_with_budget(
-        record, identity, ctx,
-    )?;
+    let native =
+        fsl_eval::simulation::protocol::send_record_bytes_with_budget(record, identity, ctx)?;
     protocol_wire_from_native(&native, identity, ctx)
 }
 
@@ -1478,7 +1476,7 @@ impl ProtocolWireScope<'_> {
         }
         self.bounds
             .poll()
-            .map_err(fsl_eval::simulation::model::ModelKeyError::Stopped)
+            .map_err(fsl_eval::simulation::model::ModelKeyError::from)
     }
     fn work(&self, units: usize) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
         self.poll()?;

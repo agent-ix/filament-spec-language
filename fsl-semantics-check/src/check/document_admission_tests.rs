@@ -110,7 +110,8 @@ fn ordinary_references_clock_preserves_storage_denial_and_retry() {
         .expect_err("no Clock value is returned after the storage denial");
     assert!(matches!(
         failed,
-        RecordFailure::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
+        RecordFailure::Stopped(record)
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     assert_eq!(tiny.live(), 0, "a denied reservation is not taken");
     references.storage = ample;

@@ -196,8 +196,8 @@ mod tests {
         let physical = stopped(19, ExpansionFailure::allocation(123_457), &ctx);
         assert!(
             matches!(physical, Err(ReplayRefusal::NativeExpansion(native))
-            if native.allocation_requested == Some(123_457) && native.limit.is_none()
-                && native.cause == fsl_foundation::diagnostic::ALLOCATION_FAILED)
+            if native.allocation_requested() == Some(123_457) && native.limit().is_none()
+                && native.catalog_code().cause() == fsl_foundation::diagnostic::ALLOCATION_FAILED.cause())
         );
         let cause = CatalogCode::new("runtime_invariant", "established-invariant-broken");
         let refused = stopped(19, ExpansionFailure::Fault(cause), &ctx);

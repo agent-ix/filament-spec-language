@@ -791,7 +791,24 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 StateKeyError::Encoding(original) => {
                     Stop::Error(PlanSearchError::Encoding(original))
                 }
-                StateKeyError::Stopped(stop) => kernel_stop(self.ctx, stop),
+                StateKeyError::Stopped(stop) => Stop::Cause(record_stop_cause(stop)),
+                StateKeyError::NotAStop(failure) => {
+                    match distribution::route_failure(failure.0, self.ctx) {
+                        distribution::DistributionKeyError::Failure(failure) => {
+                            Stop::Error(PlanSearchError::expansion(failure))
+                        }
+                        distribution::DistributionKeyError::Capacity { requested } => Stop::Error(
+                            PlanSearchError::Kernel(Box::new(route::capacity(requested))),
+                        ),
+                        distribution::DistributionKeyError::Encoding(_)
+                        | distribution::DistributionKeyError::Limit => {
+                            unreachable!("NotAStop has no encoding or bound")
+                        }
+                        distribution::DistributionKeyError::Stopped(stop) => {
+                            Stop::Cause(record_stop_cause(stop))
+                        }
+                    }
+                }
             })?;
         let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
         if u64::try_from(key.len()).map_or(true, |length| length > bound) {
@@ -823,7 +840,12 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 distribution::DistributionKeyError::Limit => {
                     Stop::Cause(limit_reached(PlanLimit::MaxStateKeyBytes, bound))
                 }
-                distribution::DistributionKeyError::Stopped(stop) => kernel_stop(self.ctx, stop),
+                distribution::DistributionKeyError::Stopped(stop) => {
+                    Stop::Cause(record_stop_cause(stop))
+                }
+                distribution::DistributionKeyError::Failure(failure) => {
+                    Stop::Error(PlanSearchError::expansion(failure))
+                }
             },
         )
     }
@@ -3060,6 +3082,21 @@ fn kernel_stop<E: std::fmt::Debug, T>(ctx: &EvalContext<'_>, stop: KernelStop) -
     match kernel_stop_cause(ctx, stop) {
         Ok(cause) => Stop::Cause(cause),
         Err(error) => Stop::Error(error),
+    }
+}
+
+fn record_stop_cause<E: std::fmt::Debug, T>(
+    record: fsl_foundation::stop_record::StopRecord,
+) -> PlanStopCause<E, T> {
+    use fsl_foundation::stop_record::StopCause;
+    match record.cause {
+        StopCause::Cancelled => PlanStopCause::Cancelled(filament_exact::CancelCause::Requested),
+        StopCause::Deadline => PlanStopCause::Cancelled(filament_exact::CancelCause::Deadline),
+        _ => PlanStopCause::LimitReached {
+            limit: record.setting.unwrap_or(record.cause.as_str()),
+            value: record.bound.unwrap_or_default(),
+            setting: record.setting.unwrap_or_default().to_owned(),
+        },
     }
 }
 

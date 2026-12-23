@@ -477,11 +477,15 @@ fn statistical_refusals_follow_the_table() {
 
     let exhausted = settled(&|| {
         StatisticalRefusal::PredicateRefused(ClauseOutcome::KernelStopped(
-            filament_exact::Stop::ValueLimit {
-                limit: filament_exact::LimitKind::IntegerBits,
-                bound: 9,
-                needed: filament_exact::Needed::Exact(10),
-            },
+            fsl_foundation::stop_record::StopRecord::from_kernel(
+                filament_exact::Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::IntegerBits,
+                    bound: 9,
+                    needed: filament_exact::Needed::Exact(10),
+                },
+                "identity.input_bytes",
+            )
+            .expect("value limit is a canonical stop"),
         ))
     });
     let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = exhausted.value() else {

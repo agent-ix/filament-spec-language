@@ -209,6 +209,16 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
             };
             if let Err(halt) = self.step(task) {
                 let site = self.imported.first().copied().unwrap_or(site);
+                if let Halt::Recorded(stop) = &halt {
+                    let location = site.location().cloned();
+                    return Ok(Evaluation {
+                        outcome: FamilyOutcome::Stopped(stop.clone()),
+                        location,
+                        losses: Vec::new(),
+                        stop: Some(Box::new(stop.clone())),
+                        peak_live_occurrences: self.live.peak(),
+                    });
+                }
                 let (outcome, location) = match halt {
                     Halt::Fault(fault) => return Err(fault),
                     Halt::Family(result) => (
@@ -229,6 +239,7 @@ impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
                         FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
                         site.location().cloned(),
                     ),
+                    Halt::Recorded(_) => unreachable!("recorded stop returned above"),
                     Halt::Located { stop, location } => {
                         let stop = match *stop {
                             Stop::Semantic(SemanticStop::Refused(

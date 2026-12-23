@@ -111,7 +111,8 @@ fn matching_update<'a>(
     operation: &str,
 ) -> Result<Option<Update<'a>>, CatalogCode> {
     for update in updates {
-        let text = operation_identity_text(update.operation()).map_err(|stop| stop.cause)?;
+        let text =
+            operation_identity_text(update.operation()).map_err(|stop| stop.catalog_code())?;
         if text == operation {
             return Ok(Some(update));
         }

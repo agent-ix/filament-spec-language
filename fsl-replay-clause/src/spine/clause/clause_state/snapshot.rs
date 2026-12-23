@@ -69,7 +69,7 @@ fn carried_over(
 ) -> Result<Result<filament_exact::ObjectReference, OverMiss>, ClauseRefusal> {
     match resolved {
         Err(OverMiss::Universe(AdmissionFailure::Stopped(stop))) => {
-            Err(refusal::stopped(ctx, stop))
+            Err(ClauseRefusal::Stopped(Box::new(stop)))
         }
         other => Ok(other),
     }
@@ -82,7 +82,7 @@ fn carried_failure(
     failure: Option<AdmissionFailure>,
 ) -> Result<Option<AdmissionFailure>, ClauseRefusal> {
     match failure {
-        Some(AdmissionFailure::Stopped(stop)) => Err(refusal::stopped(ctx, stop)),
+        Some(AdmissionFailure::Stopped(stop)) => Err(ClauseRefusal::Stopped(Box::new(stop))),
         other => Ok(other),
     }
 }
@@ -147,7 +147,7 @@ impl<'a> ClauseState<'a> {
             ctx.builder(),
         ) {
             Ok((environment, _)) => Ok(Ok(environment)),
-            Err(AdmissionFailure::Stopped(stop)) => Err(refusal::stopped(ctx, stop)),
+            Err(AdmissionFailure::Stopped(stop)) => Err(ClauseRefusal::Stopped(Box::new(stop))),
             Err(failure) => Ok(Err(failure)),
         }
     }

@@ -117,7 +117,7 @@ fn stopped(stop: Stop) -> SubjectRefusal {
 /// A system admission failure as the subject's refusal; a stop stays a stop.
 fn admit(failure: AdmissionFailure) -> SubjectRefusal {
     match failure {
-        AdmissionFailure::Stopped(stop) => stopped(stop),
+        AdmissionFailure::Stopped(stop) => SubjectRefusal::Stopped(ExpansionFailure::Stopped(stop)),
         other => SubjectRefusal::Admission(Box::new(other)),
     }
 }
@@ -777,7 +777,12 @@ fn mapped_initial(
                 )
                 .map_err(|error| match error {
                     StateKeyError::Encoding(_) => SubjectRefusal::InitialEncoding,
-                    StateKeyError::Stopped(stop) => stopped(stop),
+                    StateKeyError::Stopped(stop) => {
+                        SubjectRefusal::Stopped(ExpansionFailure::Stopped(stop))
+                    }
+                    StateKeyError::NotAStop(failure) => {
+                        SubjectRefusal::Stopped(crate::state_key_failure(failure))
+                    }
                 })?;
             if !admitted_roots.insert(key) {
                 continue;

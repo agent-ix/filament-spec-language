@@ -45,7 +45,8 @@ pub(super) enum PendingFinishError {
     Initial(Box<ProtocolRefusal>),
     Key(EncodingRefusal),
     Storage(SpillStorageError),
-    Stopped(Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
+    KernelFailure(filament_exact::NotAStop),
 }
 
 impl From<SpillStorageError> for PendingFinishError {
@@ -59,6 +60,7 @@ impl From<StateKeyError> for PendingFinishError {
         match error {
             StateKeyError::Encoding(refusal) => Self::Key(refusal),
             StateKeyError::Stopped(stop) => Self::Stopped(stop),
+            StateKeyError::NotAStop(stop) => Self::KernelFailure(stop),
         }
     }
 }
@@ -84,7 +86,10 @@ impl PendingFinishError {
             Self::Storage(error) => {
                 crate::analyze::items::model_refusal(ModelCheckRefusal::SpillStorage(error), exec)
             }
-            Self::Stopped(stop) => crate::analyze::items::kernel_stop_refusal(stop),
+            Self::Stopped(stop) => crate::analyze::Refusal::Incomplete(crate::analyze::stop_cause(&stop)),
+            Self::KernelFailure(stop) => crate::analyze::items::native_construction(
+                fsl_eval::simulation::ExpansionFailure::from_stop(stop.0),
+            ),
         }
     }
 }
@@ -146,7 +151,7 @@ pub(super) fn pending_finish_counterexample(
 fn scan_system<S>(built: Result<S, ProtocolRefusal>) -> Result<Option<S>, PendingFinishError> {
     match built {
         Ok(system) => Ok(Some(system)),
-        Err(ProtocolRefusal::InitialStop(stop)) => Err(PendingFinishError::Expansion(stop)),
+        Err(ProtocolRefusal::Stopped(stop)) => Err(PendingFinishError::Stopped(stop)),
         Err(_) => Ok(None),
     }
 }
@@ -310,7 +315,7 @@ impl<S> Store<S> {
 /// The cut a route stop leaves on the search: the stop's cause, no limit.
 fn stopped(exec: &EvalContext<'_>) -> Result<PendingFinish, PendingFinishError> {
     let record = exec.poll().err().ok_or(PendingFinishError::Invariant)?;
-    Ok(PendingFinish::Cut(record))
+    Ok(PendingFinish::Cut(*record))
 }
 
 #[implements("FR-896-AC-13", "FR-896-AC-14", "FR-896-AC-15", "FR-126-AC-34")]
@@ -338,7 +343,9 @@ fn scan<M: fsl_eval::simulation::protocol::MemoryModel>(
     drop(initial);
     let max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
     let max_transitions = u64::try_from(limits.limits.max_transitions).unwrap_or(u64::MAX);
-    let reached = |limit, value| PendingFinish::Cut(limit.stop_record(value, None));
+    let reached = |limit: fsl_replay::ModelCheckLimit, value: u64| {
+        PendingFinish::Cut(limit.stop_record(value, None))
+    };
     let mut expanded = 0_u64;
     let mut transitions = 0_u64;
     while !search.is_empty() {
@@ -479,6 +486,7 @@ pub(super) fn with_pending_finish(
         | Outcome::Violated { .. }
         | Outcome::RefutedIgnoringConstraints { .. }
         | Outcome::Undecided { .. }
+        | Outcome::Incomplete { .. }
         | Outcome::Stopped { .. }
         | Outcome::StoppedShared { .. } => false,
     };
@@ -802,8 +810,9 @@ mod tests {
             Ok(fsl_replay::ModelCheckOutcome::Violated { .. })
         ));
         let stopped = fsl_replay::ModelCheckOutcome::Stopped {
-            cause: fsl_replay::IncompleteCause::ResourceExhausted,
-            limit: None,
+            stop: fsl_foundation::stop_record::StopRecord::interruption(
+                filament_exact::CancelCause::Requested,
+            ),
             stats,
         };
         assert!(matches!(
@@ -842,11 +851,13 @@ mod tests {
         assert!(
             matches!(
                 &cut,
-                Ok(PendingFinish::Cut {
-                    cause: fsl_replay::IncompleteCause::Stopped { stop }
-                        if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled,
-                    limit: None,
-                }) | Err(PendingFinishError::Stopped(Stop::Cancelled { .. }))
+                Ok(PendingFinish::Cut(fsl_foundation::stop_record::StopRecord {
+                    cause: fsl_foundation::stop_record::StopCause::Cancelled | fsl_foundation::stop_record::StopCause::Deadline,
+                    ..
+                })) | Err(PendingFinishError::Stopped(fsl_foundation::stop_record::StopRecord {
+                    cause: fsl_foundation::stop_record::StopCause::Cancelled | fsl_foundation::stop_record::StopCause::Deadline,
+                    ..
+                }))
             ),
             "{cut:?}"
         );

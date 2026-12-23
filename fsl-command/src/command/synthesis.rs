@@ -163,7 +163,9 @@ fn cancellation_failure(
 fn key_halt(ctx: &EvalContext<'_>, error: ModelKeyExpansionError) -> Halt {
     use fsl_eval::simulation::model::ModelKeyError;
     match error {
-        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => halt(ctx, stop, None),
+        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
+            Halt::from(super::ctx_stop_record(stop))
+        }
         ModelKeyExpansionError::Expansion(stop) => match stop {
             fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
                 Halt::from(super::ctx_stop_record(record))

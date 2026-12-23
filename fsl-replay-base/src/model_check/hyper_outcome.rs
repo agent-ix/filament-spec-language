@@ -13,10 +13,10 @@ use filament_checked::model::hyper::HyperForm;
 use crate::model_check::hyper_counterexample::HyperCounterexample;
 use crate::model_check::outcome::AppliedReduction;
 use crate::model_check::outcome::{RunStats, UndecidedCause};
-use crate::result::terminal_data::IncompleteCause;
 use crate::proof_result::SymmetryBrokenCause;
-use fsl_foundation::stop_record::StopRecord;
+use crate::result::terminal_data::IncompleteCause;
 use filament_checked::key::DeclarationKey;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::ReductionKind;
 
 /// Why a request's reduction settled the item (FR-174 "Preservation rows",

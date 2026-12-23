@@ -195,7 +195,7 @@ fn package_model_failure(
         ) => route_stop(ctx, stop),
         PendingPackageForm::Model(
             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-        ) => route_stop(ctx, stop),
+        ) => super::ctx_stop_record(stop),
         PendingPackageForm::World(failure) => match *failure {
             fsl_package_read::BareSelectionFailure::Slot(
                 fsl_package_read::SlotSelectionFailure::Stopped(stop),
@@ -1057,7 +1057,7 @@ fn selection_not_read(
 ) -> RunCause {
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {
-        PackageSelectionNotRead::Stopped(stop) => route_stop(ctx, stop),
+        PackageSelectionNotRead::Stopped(stop) => super::ctx_stop_record(stop),
         PackageSelectionNotRead::Selection(located) => invalid(&located.at, located.reason),
         PackageSelectionNotRead::UnsupportedOperation { operation, reason } => {
             RunCause::AnalyzePackage {
@@ -2143,7 +2143,7 @@ fn execute_inner(
                     AdmissionFailure::Fault(fault) => {
                         RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(fault)))
                     }
-                    AdmissionFailure::Stopped(stop) => route_stop(&route_ctx, stop),
+                    AdmissionFailure::Stopped(stop) => super::ctx_stop_record(stop),
                 }
             })?
     } else {

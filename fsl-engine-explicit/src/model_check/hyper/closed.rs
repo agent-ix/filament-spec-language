@@ -496,7 +496,6 @@ impl Run<'_, '_> {
             },
             PartnerSearch::TooMany { limit } => Reading::Ended(stopped(
                 ModelCheckLimit::MaxWitnessSet.stop_record(limit, None),
-                None,
                 totals,
             )),
             PartnerSearch::Stopped(verdict) => self.stopped_reading(verdict, totals, ctx)?,
@@ -528,12 +527,12 @@ impl Run<'_, '_> {
             ClosedVerdict::Stopped { stop, .. } => Ok(Reading::Ended(
                 stop_ending(stop, ctx)?.stopped_outcome(totals, ctx, "a-kernel-stop-stops")?,
             )),
-            ClosedVerdict::FamilyIncomplete(cause) => Ok(Reading::Ended(stopped(
-                IncompleteCause::FamilySemanticIncomplete(cause),
-                None,
-                None,
-                totals,
-            ))),
+            ClosedVerdict::FamilyIncomplete(cause) => {
+                Ok(Reading::Ended(HyperOutcome::Incomplete {
+                    cause: IncompleteCause::FamilySemanticIncomplete(cause),
+                    stats: totals.stats(),
+                }))
+            }
             ClosedVerdict::NativeConstruction(outcome) => match outcome.allocation_stop() {
                 Some(stop) => Err(crate::model_check::check::not_simulated(
                     fsl_eval::simulation::NotSimulated::native_construction(stop),
@@ -555,7 +554,7 @@ impl Run<'_, '_> {
     /// The outcome of a stop record: an interruption, a named bound, or any
     /// other bound kept as its own record.
     pub(super) fn record_stop(record: Box<StopRecord>, totals: &Totals) -> HyperOutcome {
-        stopped(*record, None, totals)
+        stopped(*record, totals)
     }
 
     /// The outcome a stopped enumeration of subject `index`'s executions

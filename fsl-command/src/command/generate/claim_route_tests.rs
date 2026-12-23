@@ -323,11 +323,9 @@ fn function_claim_join_preserves_its_storage_stop() {
         assert!(
             matches!(
                 &failure,
-                GeneratePackageItemError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                    bound,
-                    ..
-                }))
-                    if *bound == owner.bound()
+                GeneratePackageItemError::Stopped(record)
+                    if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                        && record.bound == Some(owner.bound())
             ),
             "{failure:?}"
         );

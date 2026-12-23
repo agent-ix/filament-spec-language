@@ -400,7 +400,7 @@ pub(super) fn run(
                 },
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-                ) => RunCause::NativeStop(stop),
+                ) => super::ctx_stop_record(stop),
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Fault(_),
                 ) => method_failure("initial snapshot admission violated its invariant"),
@@ -991,7 +991,7 @@ fn source_failure(
                     }
                 }
                 fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                    super::ctx_stop(ctx, stop)
+                    super::ctx_stop_record(stop)
                 }
                 _ => method_failure("a conflicting identity was not an admission refusal"),
             };

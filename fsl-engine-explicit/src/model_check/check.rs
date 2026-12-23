@@ -137,7 +137,6 @@ use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::smt::SmtEncodingLimits;
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_package_base::TemporalClockSelection;
 use fsl_replay_base::certificate::closure::vocabulary::CertificateRequest;
@@ -766,7 +765,12 @@ impl From<StateKeyError> for Halt {
 pub(super) fn key_refusal(error: StateKeyError) -> ModelCheckRefusal {
     match error {
         StateKeyError::Encoding(refusal) => ModelCheckRefusal::Encoding(refusal),
-        StateKeyError::Stopped(stop) => stopped_refusal(stop),
+        StateKeyError::Stopped(stop) => {
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop))
+        }
+        StateKeyError::NotAStop(stop) => {
+            ModelCheckRefusal::StateUnobservable(super::liveness::non_stop_expansion(stop))
+        }
     }
 }
 
@@ -775,14 +779,11 @@ pub(super) fn key_refusal(error: StateKeyError) -> ModelCheckRefusal {
 /// instead, is returned as the `Err`.
 pub(super) fn atom_refusal(
     stop: AtomStop,
-    ctx: &EvalContext<'_>,
+    _ctx: &EvalContext<'_>,
 ) -> Result<ModelCheckRefusal, Box<StopRecord>> {
     match stop {
         AtomStop::Encoding(error) => Ok(ModelCheckRefusal::Encoding(error)),
-        AtomStop::Stopped(stop) => match exec::record(ctx, stop) {
-            Ok(record) => Err(record),
-            Err(other) => Ok(stopped_refusal(other)),
-        },
+        AtomStop::Stopped(stop) => Err(Box::new(stop)),
         AtomStop::FamilyIncomplete(cause) => Ok(ModelCheckRefusal::FamilyIncomplete(cause)),
         AtomStop::Refused(outcome) => Ok(ModelCheckRefusal::AtomRefused(*outcome)),
         AtomStop::Unobservable(stop) => Ok(ModelCheckRefusal::StateUnobservable(stop)),
@@ -794,7 +795,9 @@ pub(super) fn atom_refusal(
 /// kernel stop rides in the refusal unchanged and the entry settles it.
 pub(super) fn carried_atom_refusal(stop: AtomStop) -> ModelCheckRefusal {
     match stop {
-        AtomStop::Stopped(stop) => stopped_refusal(stop),
+        AtomStop::Stopped(stop) => {
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop))
+        }
         AtomStop::Encoding(error) => ModelCheckRefusal::Encoding(error),
         AtomStop::FamilyIncomplete(cause) => ModelCheckRefusal::FamilyIncomplete(cause),
         AtomStop::Refused(outcome) => ModelCheckRefusal::AtomRefused(*outcome),
@@ -1125,6 +1128,7 @@ fn first_refuted_instance<'a>(
             | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
             | ModelCheckOutcome::BoundReached { .. }
             | ModelCheckOutcome::Undecided { .. }
+            | ModelCheckOutcome::Incomplete { .. }
             | ModelCheckOutcome::Stopped { .. }
             | ModelCheckOutcome::StoppedShared { .. } => None,
         };
@@ -1193,15 +1197,16 @@ fn combine_runs_with_earlier<'a>(
         ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
             InstanceVerdict::Proved(earlier)
         }
-        ModelCheckOutcome::Stopped {
-            cause: IncompleteCause::Cancelled { .. },
-            ..
-        } => InstanceVerdict::RunStop {
-            outcome: earlier,
-            cancel: true,
-        },
-        ModelCheckOutcome::StoppedShared { cause, .. }
-            if matches!(cause.as_ref().as_ref(), IncompleteCause::Cancelled { .. }) =>
+        ModelCheckOutcome::Stopped { stop, .. }
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+        {
+            InstanceVerdict::RunStop {
+                outcome: earlier,
+                cancel: true,
+            }
+        }
+        ModelCheckOutcome::StoppedShared { stop, .. }
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
         {
             InstanceVerdict::RunStop {
                 outcome: earlier,
@@ -1217,6 +1222,7 @@ fn combine_runs_with_earlier<'a>(
         | ModelCheckOutcome::RefutedIgnoringConstraints { .. }
         | ModelCheckOutcome::BoundReached { .. }
         | ModelCheckOutcome::Undecided { .. }
+        | ModelCheckOutcome::Incomplete { .. }
         | ModelCheckOutcome::Stopped { .. }
         | ModelCheckOutcome::StoppedShared { .. } => InstanceVerdict::NotProved(earlier),
     };
@@ -1300,22 +1306,16 @@ fn restat(
             cause,
             stats: change(stats),
         },
-        ModelCheckOutcome::Stopped {
-            cause,
-            limit,
-            stats,
-        } => ModelCheckOutcome::Stopped {
-            cause,
-            limit,
+        ModelCheckOutcome::Stopped { stop, stats } => ModelCheckOutcome::Stopped {
+            stop,
             stats: change(stats),
         },
-        ModelCheckOutcome::StoppedShared {
+        ModelCheckOutcome::StoppedShared { stop, stats } => ModelCheckOutcome::StoppedShared {
+            stop,
+            stats: change(stats),
+        },
+        ModelCheckOutcome::Incomplete { cause, stats } => ModelCheckOutcome::Incomplete {
             cause,
-            limit,
-            stats,
-        } => ModelCheckOutcome::StoppedShared {
-            cause,
-            limit,
             stats: change(stats),
         },
     }
@@ -1476,8 +1476,7 @@ fn check_safety<'a>(
         };
         if let Some(source) = root_cancelled {
             return Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::Cancelled { source },
-                limit: None,
+                stop: StopRecord::interruption(source),
                 stats: run.stats(),
             });
         }
@@ -2533,28 +2532,22 @@ fn check_protocol_liveness<F: ProtocolFinalizer>(
 
 /// What a refusal of `ProtocolSystem::new` settles, before any state is
 /// explored. FR-220 "Access shape" and ADR-027 ST-12 settle V-8; a stop on
-/// a budget, while EN-1's classification expands the attempts at the
-/// initial state or while an initial state settles, is an FR-126 expansion
-/// stop and settles `Stopped` naming the limit and its configured value
-/// ([`expansion_stopped`]); every other refusal refuses.
+/// a stop from protocol construction settles directly as the common stopped
+/// outcome; every other refusal refuses.
 fn construction_refusal(
     refusal: ProtocolRefusal,
-    ctx: &EvalContext<'_>,
-    max_candidates: u64,
+    _ctx: &EvalContext<'_>,
+    _max_candidates: u64,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
     match refusal {
         ProtocolRefusal::WeakAccessShape(shape) => Ok(ModelCheckOutcome::Memory {
             cause: MemoryCause::WeakAccessShape(shape),
             stats: RunStats::default(),
         }),
-        ProtocolRefusal::InitialStop(stop) => expansion_stopped(stop.clone(), ctx, max_candidates)?
-            .map(|stop| ModelCheckOutcome::Stopped {
-                stop,
-                stats: RunStats::default(),
-            })
-            .ok_or(ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(
-                stop,
-            ))),
+        ProtocolRefusal::Stopped(stop) => Ok(ModelCheckOutcome::Stopped {
+            stop,
+            stats: RunStats::default(),
+        }),
         refusal => Err(ModelCheckRefusal::Protocol(refusal)),
     }
 }
@@ -2699,8 +2692,7 @@ impl ProtocolRun<'_> {
         };
         if let Some(source) = self.root_cancelled {
             return Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::Cancelled { source },
-                limit: None,
+                stop: StopRecord::interruption(source),
                 stats: run.stats(),
             });
         }
@@ -2745,7 +2737,7 @@ pub(super) fn expansion_stopped(
         return Err(EncodingRefusal::Allocation { requested }.into());
     }
     if let Some(record) = stop.stop_record() {
-        return Ok(Some(Box::new(record.clone())));
+        return Ok(Some(record.clone()));
     }
     let _ = (ctx, max_candidates);
     Ok(None)
@@ -2765,16 +2757,15 @@ fn carried_stop(
 ) -> Option<fsl_foundation::stop_record::StopRecord> {
     match refusal {
         ModelCheckRefusal::StateUnobservable(stop) => stop.stop_record().cloned(),
-        ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => Some(stop.clone()),
+        ModelCheckRefusal::Protocol(ProtocolRefusal::Stopped(stop)) => Some(stop.clone()),
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Stopped(stop))
         | ModelCheckRefusal::Footprint(FootprintError::Stopped(stop))
-        | ModelCheckRefusal::Item(
-            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
-        ) => exec::record(ctx, stop.clone()).ok().map(|record| *record),
+        | ModelCheckRefusal::Item(ItemRefusal::Stopped(stop)) => Some(stop.clone()),
+        ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop))) => {
+            exec::record(ctx, stop.clone()).ok().map(|record| *record)
+        }
         ModelCheckRefusal::Admission(failure) => match failure.as_ref() {
-            AdmissionFailure::Stopped(stop) => {
-                exec::record(ctx, stop.clone()).ok().map(|record| *record)
-            }
+            AdmissionFailure::Stopped(stop) => Some(stop.clone()),
             _ => None,
         },
         _ => None,
@@ -3501,7 +3492,7 @@ where
                 self.system
                     .model()
                     .atom_locations(&self.atom_reads, binding, state.model(), ctx)
-                    .map_err(ExpansionFailure::from_stop)?,
+                    .map_err(ExpansionFailure::Stopped)?,
             );
         }
         // ModelLetters' checked holds footprints are model locations. Protocol
@@ -3869,7 +3860,10 @@ pub(super) fn not_simulated(refusal: NotSimulated) -> ModelCheckRefusal {
         NotSimulated::UnboundCapacity(names) => ModelCheckRefusal::UnboundCapacity(names),
         NotSimulated::Extent(failure) => ModelCheckRefusal::Extent(Box::new(failure)),
         NotSimulated::KeyEncoding(error) => ModelCheckRefusal::Encoding(error),
-        NotSimulated::Stopped(stop) => stopped_refusal(stop),
+        NotSimulated::Stopped(stop) => {
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop))
+        }
+        NotSimulated::KernelFailure(stop) => ModelCheckRefusal::StateUnobservable(stop),
         NotSimulated::GeneratorMismatch { .. }
         | NotSimulated::EmptyInitial
         | NotSimulated::ProtocolInitial(_) => {
@@ -3888,8 +3882,7 @@ fn prepare_stop<T: SubjectTransition>(
         ModelCheckRefusal::Translation(AutomatonError::Cancelled(source))
         | ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Cancelled(source))) => {
             Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::Cancelled { source },
-                limit: None,
+                stop: StopRecord::interruption(source),
                 stats: RunStats::default(),
             })
         }

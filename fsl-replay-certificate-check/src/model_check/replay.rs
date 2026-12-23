@@ -318,9 +318,9 @@ fn admit_handoff_package_with_reader(
         )
         .map_err(|refusal| match refusal {
             fsl_package_read::bare::IdentityFileRefusal::Stopped(stop) => {
-                handoff_identities_refusal(
-                    fsl_package_read::bare::IdentityFileRefusal::Stopped(stop),
-                )
+                handoff_identities_refusal(fsl_package_read::bare::IdentityFileRefusal::Stopped(
+                    stop,
+                ))
             }
             fsl_package_read::bare::IdentityFileRefusal::Native(error) if error.stop.is_some() => {
                 handoff_identities_refusal(fsl_package_read::bare::IdentityFileRefusal::Native(
@@ -478,7 +478,7 @@ pub(crate) fn package_model_input<'p>(
     let storage = reference_budget.map_or_else(|| ctx.builder(), |(shared, _)| shared.storage());
     PackageModelInput::of_bounded(bare, packages, normalization, ctx.bounds(), storage).map_err(
         |failure| match failure.into_stop() {
-            Ok(stop) => stop_refusal(ctx, stop),
+            Ok(stop) => ReplayRefusal::Stopped(Box::new(stop)),
             Err(failure) => match failure {
                 PendingPackageForm::ImportedUse(failure) => ReplayRefusal::ConsumingUse { failure },
                 PendingPackageForm::Model(original) => ReplayRefusal::Admission(original),
@@ -3074,7 +3074,9 @@ fn own_clause_letters<'s, 'p>(
         ),
     };
     letters.map_err(|refusal| match refusal {
-        fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => stop_refusal(ctx, stop),
+        fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => {
+            ReplayRefusal::Stopped(Box::new(stop))
+        }
         _ => fault("the-replayed-checked-clause-has-letters"),
     })
 }
@@ -4618,7 +4620,12 @@ pub(crate) fn state_key_refusal(
         fsl_eval::simulation::StateKeyError::Encoding(original) => {
             refused(ModelTraceRefusal::Encoding(original))
         }
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => stop_refusal(ctx, stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+            ReplayRefusal::Stopped(Box::new(stop))
+        }
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+            ReplayRefusal::NativeExpansion(crate::state_key_failure(failure))
+        }
     }
 }
 

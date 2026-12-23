@@ -122,11 +122,17 @@ enum Fail {
 impl From<Stop> for Fail {
     fn from(stop: Stop) -> Self {
         match ExpansionFailure::from_stop(stop) {
-            ExpansionFailure::Stopped(record) => Self::Stop(*record),
+            ExpansionFailure::Stopped(record) => Self::Stop(record),
             ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
                 Self::Fault(InternalFault::new("S6a", "relation-stop-is-a-stop"))
             }
         }
+    }
+}
+
+impl From<StopRecord> for Fail {
+    fn from(stop: StopRecord) -> Self {
+        Self::Stop(stop)
     }
 }
 
@@ -140,7 +146,7 @@ impl Fail {
 
     fn expansion(stop: ExpansionFailure, invariant: &'static str) -> Self {
         match stop {
-            ExpansionFailure::Stopped(record) => Self::Stop(*record),
+            ExpansionFailure::Stopped(record) => Self::Stop(record),
             ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
                 Self::Fault(InternalFault::new("S6a", invariant))
             }
@@ -149,12 +155,10 @@ impl Fail {
 
     fn key(error: StateKeyError, invariant: &'static str) -> Self {
         match error {
-            StateKeyError::Stopped(stop) => match ExpansionFailure::from_stop(stop) {
-                ExpansionFailure::Stopped(record) => Self::Stop(*record),
-                ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_) => {
-                    Self::Fault(InternalFault::new("S6a", invariant))
-                }
-            },
+            StateKeyError::Stopped(stop) => Self::Stop(stop),
+            StateKeyError::NotAStop(stop) => {
+                Self::expansion(super::liveness::non_stop_expansion(stop), invariant)
+            }
             StateKeyError::Encoding(_) => Self::Fault(InternalFault::new("S6a", invariant)),
         }
     }
@@ -168,17 +172,17 @@ impl Fail {
     ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
         match self {
             Self::Fault(fault) => Err(ModelRelationRefusal::Fault(fault)),
-            Self::Stop(record) => Ok(stopped(Box::new(record), stats)),
+            Self::Stop(record) => Ok(stopped(record, stats)),
         }
     }
 }
 
 /// The stopped outcome of a route stop record, naming the search limit it
 /// reached when it reached one.
-fn stopped(record: Box<StopRecord>, stats: ModelRelationStats) -> ModelRelationOutcome {
+fn stopped(record: StopRecord, stats: ModelRelationStats) -> ModelRelationOutcome {
     ModelRelationOutcome::Stopped {
         count: None,
-        stop: *record,
+        stop: record,
         stats,
     }
 }
@@ -416,21 +420,11 @@ fn settle_relation_stop(
         Err(ModelRelationRefusal::Model(refusal)) => {
             match super::check::settle_stop::<ModelTransition>(Err(refusal), ctx) {
                 Ok(fsl_replay_base::model_check::outcome::ModelCheckOutcome::Stopped {
-                    cause,
-                    limit,
+                    stop,
                     ..
                 }) => Ok(ModelRelationOutcome::Stopped {
-                    limit,
                     count: None,
-                    stop: match cause {
-                        fsl_replay_base::result::terminal_data::IncompleteCause::Stopped {
-                            stop,
-                        } => Some(stop),
-                        fsl_replay_base::result::terminal_data::IncompleteCause::Cancelled {
-                            source,
-                        } => exec::record(ctx, Stop::Cancelled { cause: source }).ok(),
-                        _ => None,
-                    },
+                    stop,
                     stats: ModelRelationStats::default(),
                 }),
                 Ok(_) => Err(ModelRelationRefusal::Fault(InternalFault::new(
@@ -546,24 +540,31 @@ fn relation_run(
                     stats,
                 });
             }
-            ref stopped @ (Outcome::Cancelled { .. } | Outcome::Stopped { .. }) => {
-                // An interruption is the route's own stop. An expansion
-                // that exhausted a bound is a stop too, never undecided;
-                // the retained graph keeps only its catalog cause.
+            Outcome::Cancelled { .. } => {
+                let Some(cause) = ctx.bounds().cancel().cause() else {
+                    return Err(ModelRelationRefusal::Fault(InternalFault::new(
+                        "EN-1",
+                        "a-cancelled-run-has-a-cause",
+                    )));
+                };
+                let stop = StopRecord::from_kernel(
+                    Stop::Cancelled { cause },
+                    "model.relation",
+                )
+                .expect("cancellation is a common stop record");
+                return Ok(stopped(stop, stats));
+            }
+            stopped @ Outcome::Stopped { .. } => {
                 if let Some(source) = cancel.cause() {
                     return Fail::from(Stop::Cancelled { cause: source }).settle(stats, ctx);
                 }
-                if matches!(stopped, Outcome::Cancelled { .. })
-                    || stopped.category() == Category::Incomplete
-                {
-                    return Ok(ModelRelationOutcome::Stopped {
-                        limit: None,
-                        count: None,
-                        stop: None,
-                        stats,
-                    });
+                if stopped.category() == Category::Incomplete {
+                    return Ok(ModelRelationOutcome::Undecided { stats });
                 }
-                return Ok(ModelRelationOutcome::Undecided { stats });
+                return Err(ModelRelationRefusal::Fault(InternalFault::new(
+                    "S6a",
+                    "relation-kernel-failure",
+                )));
             }
         }
         systems.push(system);

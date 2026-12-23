@@ -1135,7 +1135,7 @@ pub(crate) mod tests {
                 RequestIndex::new(0),
                 backend(),
                 IncompleteCause::Stopped {
-                    stop: StopRecord {
+                    stop: Box::new(StopRecord {
                         cause: StopCause::Deadline,
                         setting: Some("deadline"),
                         bound: None,
@@ -1144,7 +1144,7 @@ pub(crate) mod tests {
                         call_stack: Vec::new(),
                         position: None,
                         steps: None,
-                    },
+                    }),
                 },
             ))]),
             OutcomeDocument::new(

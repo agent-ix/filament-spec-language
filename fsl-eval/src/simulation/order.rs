@@ -133,6 +133,11 @@ pub(crate) fn expand<S: TransitionSystem>(
                 crate::simulation::ExpansionFailure::Stopped(stop),
             ));
         }
+        Err(StateKeyError::NotAStop(stop)) => {
+            return Ok(Expanded::Stopped(
+                crate::simulation::ExpansionFailure::from_stop(stop.0),
+            ));
+        }
     };
     items.sort_by(|(a_bytes, a_item), (b_bytes, b_item)| {
         a_bytes

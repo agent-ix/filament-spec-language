@@ -179,7 +179,10 @@ fn explore<E>(
 fn keyed(error: StateKeyError) -> StepViewRefusal {
     match error {
         StateKeyError::Encoding(refusal) => StepViewRefusal::Encoding(refusal),
-        StateKeyError::Stopped(stop) => StepViewRefusal::Stopped(ExpansionFailure::from_stop(stop)),
+        StateKeyError::Stopped(stop) => {
+            StepViewRefusal::Stopped(ExpansionFailure::Stopped(stop))
+        }
+        StateKeyError::NotAStop(_) => StepViewRefusal::Fault,
     }
 }
 

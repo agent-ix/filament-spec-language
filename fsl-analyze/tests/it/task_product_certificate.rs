@@ -679,9 +679,13 @@ fn assert_task_verdict(
                     assert_eq!(a.needed, b.needed, "{context}");
                 }
                 (
-                    IncompleteCause::Cancelled { source: a },
-                    IncompleteCause::Cancelled { source: b },
-                ) => assert_eq!(a, b, "{context}"),
+                    IncompleteCause::Stopped { stop: a },
+                    IncompleteCause::Stopped { stop: b },
+                ) if a.cause == fsl_foundation::stop_record::StopCause::Cancelled
+                    && b.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+                {
+                    assert_eq!(a.cause, b.cause, "{context}")
+                }
                 (IncompleteCause::CertificateUnchecked, IncompleteCause::CertificateUnchecked) => {}
                 (a, b) => panic!("{context}: unexpected original stop causes {a:?} / {b:?}"),
             }
@@ -1957,7 +1961,7 @@ fn the_certificate_budgets_and_cancellation_stop_the_task_product_check() {
         verdict(&world, "SFp", &built.certificate, edges),
         Ok(ZoneCertificateVerdict::Stopped(
             fsl_replay::IncompleteCause::Stopped {
-                stop: fsl_replay::ModelCheckLimit::CertificateMaxEdges.stop_record(1, None),
+                stop: Box::new(fsl_replay::ModelCheckLimit::CertificateMaxEdges.stop_record(1, None)),
             },
         )),
         format_args!("task-product certificate"),
@@ -1970,7 +1974,7 @@ fn the_certificate_budgets_and_cancellation_stop_the_task_product_check() {
         verdict(&world, "SFp", &built.certificate, bytes),
         Ok(ZoneCertificateVerdict::Stopped(
             fsl_replay::IncompleteCause::Stopped {
-                stop: fsl_replay::ModelCheckLimit::CertificateMaxBytes.stop_record(1, None),
+                stop: Box::new(fsl_replay::ModelCheckLimit::CertificateMaxBytes.stop_record(1, None)),
             },
         )),
         format_args!("task-product certificate"),

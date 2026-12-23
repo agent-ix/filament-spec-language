@@ -1774,14 +1774,16 @@ mod tests {
                     cause, setting, 0, 1, unit,
                 ))
             };
-            let refusal = classification_stop(stop());
+            let stop = stop();
+            let record = stop.stop_record().expect("candidate bound is a stop").clone();
+            let refusal = classification_stop(stop);
             assert!(
-                matches!(&refusal, ProtocolRefusal::Stopped(stopped) if *stopped == stop()),
+                matches!(&refusal, ProtocolRefusal::Stopped(stopped) if *stopped == record),
                 "{refusal:?}"
             );
             assert_eq!(
                 (refusal.code().as_str(), refusal.cause()),
-                ("resource_exhausted", "insufficient-next-charge")
+                ("resource_exhausted", "search-limit")
             );
         }
         let refusal = classification_stop(ExpansionFailure::fault(BROKEN));

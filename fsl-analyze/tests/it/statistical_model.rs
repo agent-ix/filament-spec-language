@@ -556,7 +556,7 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
     assert_incomplete_terminal_fields(
         local_record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::Stopped {
-            stop: ModelCheckLimit::MaxCandidates.stop_record(local_candidate_bound, None),
+            stop: Box::new(ModelCheckLimit::MaxCandidates.stop_record(local_candidate_bound, None)),
         })),
     );
     let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = local_record.value() else {
@@ -597,7 +597,7 @@ fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
     assert_incomplete_terminal_fields(
         cancelled_record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::Stopped {
-            stop: cancellation_record(),
+            stop: Box::new(cancellation_record()),
         })),
     );
     assert_eq!(cancelled_record.measured(), None);
@@ -3615,7 +3615,7 @@ fn delay_fractions_clip_crossing_steps_and_idle_tails() {
         .expect("the delay fraction honors the step budget");
         assert!(
             matches!(
-                stopped,
+                &stopped,
                 StatisticalOutcome::Stopped {
                     stop: StatisticalStop::Stopped(stop),
                     ..
@@ -3984,7 +3984,7 @@ fn only_a_return_with_every_clock_at_its_initial_value_cuts_a_cycle() {
     .expect("the run ends with a stop");
     assert!(
         matches!(
-            stopped,
+            &stopped,
             StatisticalOutcome::Stopped {
                 stop: StatisticalStop::Stopped(stop),
                 ..
@@ -6672,7 +6672,7 @@ mod time_window_exact {
             (record.terminal().map(|terminal| terminal.value()))
                 .expect("the item settles a terminal value"),
             &(TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped {
-                stop: fsl_replay::ModelCheckLimit::ExactProbMaxStates.stop_record(64, None),
+                stop: Box::new(fsl_replay::ModelCheckLimit::ExactProbMaxStates.stop_record(64, None)),
             })),
         );
     }
@@ -6800,7 +6800,11 @@ mod time_window_exact {
         assert_eq!(wire["cause"]["kind"], "stopped", "{wire:#?}");
         assert_eq!(
             wire["cause"]["stop"],
-            serde_json::to_value(ModelCheckLimit::ExactProbMaxStates.stop_record(64, None))
+            serde_json::to_value(
+                ModelCheckLimit::ExactProbMaxStates
+                    .stop_record(64, None)
+                    .wire(|_| "location".to_owned()),
+            )
                 .expect("StopRecord serializes"),
             "{wire:#?}"
         );

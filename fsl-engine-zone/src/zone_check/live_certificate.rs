@@ -25,11 +25,11 @@ use fsl_replay_base::certificate::zone_certificate::vocabulary::{
 };
 
 use super::certificate::{core_zone, integers, Proof};
-use crate::numbers::not_positive;
 use super::divergence::component_numbers;
 use super::liveness::{InstanceProof, Product, Via};
 use super::search::{Halt, Run};
 use super::ZoneCheckRefusal;
+use crate::numbers::not_positive;
 
 impl Run<'_, '_, '_, '_> {
     /// The certificate of a liveness `Holds` over `proofs`, each
@@ -309,8 +309,7 @@ impl Run<'_, '_, '_, '_> {
                             .ok_or(ZoneCheckRefusal::Fault("edge-step"))?
                             .operation()
                             .to_owned();
-                        self
-                            .timed
+                        self.timed
                             .tick_of(&operation)
                             .is_some_and(|period| !not_positive(period))
                     }

@@ -93,7 +93,7 @@ pub fn settle_exact_prob_build_issue(
     subject: SubjectLimits<'_>,
     exec: &Exec<'_>,
 ) -> Result<ExactProbBuildRecord, ExactProbBuildIssue> {
-    let incomplete = |limit, value| ExactProbBuildRecord {
+    let incomplete = |limit: ModelCheckLimit, value: u64| ExactProbBuildRecord {
         value: TerminalValue::Incomplete(IncompleteCause::Stopped {
             stop: Box::new(limit.stop_record(value, None)),
         }),
@@ -219,6 +219,17 @@ fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<ExactProbBuildRecord, S
     })
 }
 
+fn stopped_record(stop: fsl_foundation::stop_record::StopRecord) -> ExactProbBuildRecord {
+    ExactProbBuildRecord {
+        value: TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(stop),
+        }),
+        diagnostic: None,
+        region: None,
+        backend_transition: None,
+    }
+}
+
 #[implements("FR-203-AC-2", "FR-090-AC-27")]
 #[allow(clippy::result_large_err)]
 fn predicate_shared(
@@ -235,8 +246,7 @@ fn predicate_shared(
             _ => failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(*code),
-        ClauseOutcome::KernelStopped(stop) => kernel_stopped(exec, stop.clone())
-            .map_err(|_| ExactProbBuildIssue::PredicateShared(outcome))?,
+        ClauseOutcome::KernelStopped(stop) => stopped_record(stop.clone()),
         ClauseOutcome::FamilyIncomplete(_) => {
             let cause =
                 fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(
@@ -272,9 +282,7 @@ fn predicate(
             _ => failed(BROKEN),
         },
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => failed(code),
-        ClauseOutcome::KernelStopped(stop) => {
-            kernel_stopped(exec, stop).map_err(ClauseOutcome::KernelStopped)?
-        }
+        ClauseOutcome::KernelStopped(stop) => stopped_record(stop),
         ClauseOutcome::FamilyIncomplete(cause) => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
             diagnostic: None,

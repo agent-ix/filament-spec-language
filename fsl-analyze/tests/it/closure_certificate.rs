@@ -575,12 +575,10 @@ fn assert_fixed_check_stop(actual: &IncompleteCause, expected: &IncompleteCause)
             assert_eq!(stop.needed, expected_stop.needed);
         }
         (
-            IncompleteCause::Cancelled { source },
-            IncompleteCause::Cancelled {
-                source: expected_source,
-            },
+            IncompleteCause::Stopped { stop },
+            IncompleteCause::Stopped { stop: expected_stop },
         ) => {
-            assert_eq!(source, expected_source);
+            assert_eq!(stop, expected_stop);
         }
         _ => panic!("the fixture requires its exact fixed native stop: {actual:?}, {expected:?}"),
     }
@@ -1609,9 +1607,8 @@ fn a_proof_settles_certified_only_when_its_certificate_is_accepted() {
     );
     assert!(matches!(
         stopped.record().value().incomplete_cause(),
-        Some(IncompleteCause::Cancelled {
-            source: CancelCause::Deadline
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(stopped.record().execution(), Execution::ResourceIncomplete);
 }
@@ -1706,10 +1703,6 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
             if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(2)
     ));
     assert_eq!(
-        max_states.record().stop().map(|stop| (stop.setting, stop.bound)),
-        Some((Some(ModelCheckLimit::MaxStates.setting()), Some(2)))
-    );
-    assert_eq!(
         max_states.record().execution(),
         Execution::ResourceIncomplete
     );
@@ -1727,9 +1720,13 @@ fn a_certificate_check_settles_accepted_rejected_or_stopped_with_the_named_setti
             settle_without_replay(source, &defaults, &request, &mut output_owner, fixture.bounds().cancel());
         assert!(matches!(
             stopped.record().value().incomplete_cause(),
-            Some(IncompleteCause::Cancelled { source }) if *source == source_cause
+            Some(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::from(source_cause)
         ));
-        assert_eq!(stopped.record().stop(), None);
+        assert!(matches!(
+            stopped.record().value().incomplete_cause(),
+            Some(IncompleteCause::Stopped { stop }) if stop.setting.is_none() && stop.bound.is_none()
+        ));
         assert_eq!(stopped.record().execution(), Execution::ResourceIncomplete);
         assert!(!matches!(
             stopped.record().value().native_value(),
@@ -1767,9 +1764,12 @@ fn a_cancellation_during_the_certificate_check_settles_cancelled() {
         );
         assert_eq!(cancel.cause(), Some(source));
         assert!(
-            matches!(settled.record().value().incomplete_cause(), Some(IncompleteCause::Cancelled { source: actual_source }) if *actual_source == source)
+            matches!(settled.record().value().incomplete_cause(), Some(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::from(source))
         );
-        assert_eq!(settled.record().stop(), None);
+        assert!(matches!(
+            settled.record().value().incomplete_cause(),
+            Some(IncompleteCause::Stopped { stop }) if stop.setting.is_none() && stop.bound.is_none()
+        ));
         holding_source = settled.into_source();
     }
 }
@@ -1788,7 +1788,7 @@ fn a_stopped_check_names_what_stopped_it() {
     let certificate = certificate(&outcome);
     let request = invariant.request(&world);
     let defaults = ModelCheckLimits::default();
-    let stop = |limit, value| {
+    let stop = |limit: ModelCheckLimit, value: u64| {
         TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
             stop: limit.stop_record(value, None),
         })
@@ -1818,7 +1818,9 @@ fn a_stopped_check_names_what_stopped_it() {
         assert_temporal_check!(
             check_closure(&request, &certificate, &defaults, &mut cancelled.exec())
                 .expect("checked"),
-            TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source })
+            TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(source)),
+            })
         );
     }
 
@@ -1845,10 +1847,6 @@ fn a_stopped_check_names_what_stopped_it() {
         Some(IncompleteCause::Stopped { stop })
             if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(2)
     ));
-    assert_eq!(
-        record.stop().map(|stop| (stop.setting, stop.bound)),
-        Some((Some(ModelCheckLimit::MaxStates.setting()), Some(2)))
-    );
     assert_eq!(record.execution(), Execution::ResourceIncomplete);
 }
 
@@ -2001,7 +1999,7 @@ fn key_admission_is_bounded_and_cancellable() {
     assert_temporal_check!(
         check_closure(&request, &certificate, &limits, &mut root.exec()).expect("checked"),
         TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
-            stop: ModelCheckLimit::MaxStates.stop_record(4, None),
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(4, None)),
         })
     );
     certificate.states.reverse();
@@ -2015,8 +2013,10 @@ fn key_admission_is_bounded_and_cancellable() {
             &mut cancelled.exec()
         )
         .expect("checked"),
-        TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
+        TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                CancelCause::Requested,
+            )),
         })
     );
 }

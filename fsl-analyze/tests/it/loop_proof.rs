@@ -483,7 +483,7 @@ fn a_state_limit_leaves_both_loop_items_incomplete_naming_it() {
     for (kind, value, replayed) in analyze_loop(&body, 2, &limits) {
         assert!(
             matches!(
-                value,
+                &value,
                 TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
                     if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
                         && stop.bound == Some(1)

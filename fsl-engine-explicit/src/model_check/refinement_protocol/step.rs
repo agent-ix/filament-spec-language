@@ -1063,7 +1063,10 @@ pub(super) fn key_verdict(
 ) -> StepVerdict {
     match error {
         StateKeyError::Encoding(_) => fault(invariant),
-        StateKeyError::Stopped(stop) => stop_verdict(system, ExpansionFailure::from_stop(stop)),
+        StateKeyError::Stopped(stop) => stop_verdict(system, ExpansionFailure::Stopped(stop)),
+        StateKeyError::NotAStop(stop) => {
+            stop_verdict(system, super::super::liveness::non_stop_expansion(stop))
+        }
     }
 }
 

@@ -10,8 +10,8 @@ use filament_checked::model::task::Workload;
 #[cfg(test)]
 use filament_exact::CancelCause;
 use filament_exact::{Cancel, Integer, Rational};
-use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 pub(crate) use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits;
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1416,9 +1416,7 @@ pub(crate) fn timed_subject<'s, 'a>(
                 Err(ProbabilityDocumentError::Stopped(Box::new(record)))
             }
             fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-            | fsl_eval::simulation::ExpansionFailure::Fault(_) => {
-                Ok(Err(SubjectClock::Refused))
-            }
+            | fsl_eval::simulation::ExpansionFailure::Fault(_) => Ok(Err(SubjectClock::Refused)),
         },
         Err(TimedSubjectRefusal::Cancelled(cause)) => {
             Err(ProbabilityDocumentError::Cancelled(cause))
@@ -3275,6 +3273,9 @@ pub(crate) fn state_key_error(
         }
         fsl_eval::simulation::StateKeyError::Encoding(_) => {
             ExactProbabilityGraphError::ExpansionRefused
+        }
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+            ExactProbabilityGraphError::NativeConstruction(crate::state_key_failure(failure))
         }
     }
 }

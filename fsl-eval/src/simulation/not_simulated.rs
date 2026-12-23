@@ -116,6 +116,9 @@ pub enum NotSimulated {
     /// before it was decided: a stop, never a verdict about the request.
     #[error("the request stopped: {0:?}")]
     Stopped(StopRecord),
+    /// A physical or semantic kernel failure occurred while building a key.
+    #[error("the request key operation failed outside a stop: {0:?}")]
+    KernelFailure(crate::simulation::ExpansionFailure),
 }
 
 impl From<filament_exact::Stop> for NotSimulated {
@@ -123,7 +126,7 @@ impl From<filament_exact::Stop> for NotSimulated {
         match crate::simulation::ExpansionFailure::from_stop(stop) {
             crate::simulation::ExpansionFailure::Stopped(stop) => Self::Stopped(stop),
             crate::simulation::ExpansionFailure::Allocation { requested_bytes } => Self::KeyEncoding(EncodingRefusal::Allocation { requested: requested_bytes }),
-            crate::simulation::ExpansionFailure::Fault(_) => Self::Extent(ClassifyFailure::Fault(filament_semantic_value::catalog::InternalFault::new("simulation", "kernel-stop-fault"))),
+            failure @ crate::simulation::ExpansionFailure::Fault(_) => Self::KernelFailure(failure),
         }
     }
 }
@@ -209,6 +212,7 @@ impl NotSimulated {
                 StopCause::Deadline => CatalogCode::new("cancelled", "deadline"),
                 StopCause::Cancelled => CatalogCode::new("cancelled", "cancelled"),
             }),
+            Self::KernelFailure(failure) => Some(failure.catalog_code()),
             Self::Extent(ClassifyFailure::Stopped(_)) => Some(CatalogCode::new("resource_exhausted", "insufficient-next-charge")),
         }
     }
@@ -223,6 +227,12 @@ impl NotSimulated {
     /// request.rs:179`).
     pub fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         match self {
+            Self::KernelFailure(crate::simulation::ExpansionFailure::Allocation {
+                requested_bytes,
+            }) => Some(std::collections::BTreeMap::from([(
+                "requested",
+                requested_bytes.to_string(),
+            )])),
             Self::KeyEncoding(EncodingRefusal::Allocation { requested }) => Some(
                 std::collections::BTreeMap::from([("requested", requested.to_string())]),
             ),
@@ -237,6 +247,8 @@ impl NotSimulated {
             | Self::Extent(ClassifyFailure::Fault(_))
             | Self::GeneratorMismatch { .. }
             | Self::Stopped(_)
+            | Self::KernelFailure(crate::simulation::ExpansionFailure::Fault(_)
+                | crate::simulation::ExpansionFailure::Stopped(_))
             | Self::Extent(ClassifyFailure::Stopped(_)) => None,
         }
     }

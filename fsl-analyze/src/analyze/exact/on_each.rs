@@ -264,14 +264,7 @@ fn references(
         .map(|instance| {
             let reference = system
                 .written_reference(object.clone(), instance, exec.bounds(), exec.storage())
-                .map_err(|stop| match exec.fail(stop) {
-                    crate::exact_probabilistic::Fail::Stopped(record) => {
-                        ProbabilityDocumentError::Stopped(record)
-                    }
-                    crate::exact_probabilistic::Fail::Kernel(_) => {
-                        ProbabilityDocumentError::Malformed
-                    }
-                })?
+                .map_err(|record| ProbabilityDocumentError::Stopped(Box::new(record)))?
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
             Ok(reference)
         })

@@ -104,11 +104,8 @@ fn nested_stages_admit_the_snapshot_and_presence_bits_before_pulling() {
         if cause == CancelCause::Deadline {
             assert!(matches!(
                 timed.initial_with_budget(IdentityLimits::default(), &cancelled),
-                Err(ModelKeyExpansionError::Key(ModelKeyError::Stopped(
-                    Stop::Cancelled {
-                        cause: CancelCause::Deadline
-                    }
-                )))
+                Err(ModelKeyExpansionError::Key(ModelKeyError::Stopped(record)))
+                    if record.cause == fsl_foundation::stop_record::StopCause::Deadline
             ));
         } else {
             let result = timed.visit_initials(|_| Ok::<_, ()>(()), &cancelled);
@@ -507,7 +504,10 @@ fn cancelled_by<E>(result: &Result<Result<(), E>, TimedStop>, cause: CancelCause
     matches!(
         result,
         Err(TimedStop::Expansion(stop))
-            if matches!(stop.kernel_stop(), Some(Stop::Cancelled { cause: actual }) if *actual == cause)
+            if stop.stop_record().is_some_and(|record| match cause {
+                CancelCause::Requested => record.cause == fsl_foundation::stop_record::StopCause::Cancelled,
+                CancelCause::Deadline => record.cause == fsl_foundation::stop_record::StopCause::Deadline,
+            })
     )
 }
 

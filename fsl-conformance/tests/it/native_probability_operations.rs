@@ -94,9 +94,10 @@ fn key_refusal(item: &ItemExec<'_>, error: ModelKeyError) -> ProbabilityDocument
     };
 
     match error {
-        ModelKeyError::Stopped(stop) | ModelKeyError::Origins(OriginError::Stopped(stop)) => {
-            stop_error(item, stop)
+        ModelKeyError::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(Box::new(record))
         }
+        ModelKeyError::Origins(OriginError::Stopped(stop)) => stop_error(item, stop),
         ModelKeyError::Encoding(error) => ProbabilityDocumentError::KeyEncoding(error),
         ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Unsupported,
         ModelKeyError::Fault(_) => ProbabilityDocumentError::Build(Box::new(
@@ -268,9 +269,11 @@ impl<'a> ProbabilityFunding<'a> for NativeProbabilityAdmission<'a> {
         }
         match error {
             ModelKeyExpansionError::Key(error) => self.refusal(error),
-            ModelKeyExpansionError::Expansion(stop) => match stop.kernel {
-                Some(kernel) => stop_error(self.item, *kernel),
-                None => ProbabilityDocumentError::Build(Box::new(
+            ModelKeyExpansionError::Expansion(stop) => match stop {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    ProbabilityDocumentError::Stopped(Box::new(record))
+                }
+                stop => ProbabilityDocumentError::Build(Box::new(
                     fsl_replay_base::exact_probabilistic::ExactProbBuildIssue::Expansion(stop),
                 )),
             },

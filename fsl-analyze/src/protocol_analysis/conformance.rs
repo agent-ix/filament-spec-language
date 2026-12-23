@@ -1594,29 +1594,30 @@ fn recording_native_stop_terminal<A: std::fmt::Debug>(
                 backend,
                 I::Stopped { stop: stop.clone() },
             ),
-            P::Stopped { stop, .. }
-            | P::Key(K::Stopped(stop))
-            | P::Expansion(X::Key(K::Stopped(stop))) => match stop {
-                filament_exact::Stop::Cancelled { cause } => {
-                    assert!(header.set_static(
-                        "source",
-                        match cause {
-                            filament_exact::CancelCause::Requested => "requested",
-                            filament_exact::CancelCause::Deadline => "deadline",
-                        }
-                    ));
-                    fsl_replay_base::proof_result::TerminalStorage::incomplete(
-                        index,
-                        backend,
-                        I::Cancelled { source: *cause },
-                    )
-                }
-                _ => fsl_replay_base::proof_result::TerminalStorage::incomplete(
+            P::Stopped { stop, .. } => match fsl_foundation::stop_record::StopRecord::from_kernel(
+                stop.clone(),
+                "protocol_analysis.stop",
+            ) {
+                Ok(record) => fsl_replay_base::proof_result::TerminalStorage::incomplete(
+                    index,
+                    backend,
+                    I::Stopped { stop: Box::new(record) },
+                ),
+                Err(_) => fsl_replay_base::proof_result::TerminalStorage::incomplete(
                     index,
                     backend,
                     I::ResourceExhausted,
                 ),
             },
+            P::Key(K::Stopped(stop)) | P::Expansion(X::Key(K::Stopped(stop))) => {
+                fsl_replay_base::proof_result::TerminalStorage::incomplete(
+                    index,
+                    backend,
+                    I::Stopped {
+                        stop: Box::new(stop.clone()),
+                    },
+                )
+            }
             P::Key(K::Encoding(E::Limit(limit)))
             | P::Expansion(X::Key(K::Encoding(E::Limit(limit)))) => {
                 assert!(header.set_static("kind", limit.kind().catalog_cause()));
@@ -1626,11 +1627,7 @@ fn recording_native_stop_terminal<A: std::fmt::Debug>(
                 fsl_replay_base::proof_result::TerminalStorage::incomplete(
                     index,
                     backend,
-                    I::LimitReached {
-                        limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
-                        value: limit.configured_bound(),
-                        required: None,
-                    },
+                    I::ResourceExhausted,
                 )
             }
             P::Key(K::Encoding(E::Allocation { requested }))
@@ -2758,9 +2755,11 @@ fn behavior_report(
         .or_else(|| {
             (!protocol.channels.is_empty()).then_some(fsl_replay::ConformanceMessageBoundOutput {
                 value: max_messages.unwrap_or(fsl_eval::simulation::protocol::DEFAULT_MEMORY_BOUND),
-                reached: record.stop().is_some_and(|stop| {
-                    stop.setting == Some(fsl_replay::ModelCheckLimit::ProtocolMaxMessages.setting())
-                }) || record
+                reached: matches!(
+                    record.value(),
+                    fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                        if stop.setting == Some(fsl_replay::ModelCheckLimit::ProtocolMaxMessages.setting())
+                ) || record
                     .exploration()
                     .is_some_and(|stats| stats.message_bound_limited > 0),
             })
@@ -3075,9 +3074,14 @@ fn every_behavior_result(
             &wire_over,
             exec,
         ) {
+            Err(fsl_eval::simulation::protocol::ProtocolRefusal::Stopped(record)) => {
+                return Ok(crate::analyze::EngineReport::Refused(
+                    crate::analyze::Refusal::Incomplete(crate::analyze::stop_cause(&record)),
+                ))
+            }
             Err(stop) => {
                 return Ok(crate::analyze::EngineReport::Refused(
-                    crate::analyze::items::native_construction(stop),
+                    crate::analyze::items::native_construction(stop.into()),
                 ))
             }
             Ok(None) => None,
@@ -3220,7 +3224,11 @@ impl ConformanceReplayRefusal {
                     super::recording::RecordingRefusal::native_prefix_code(original)
                 }
                 ReplayRefusal::NativeExpansion(stop) => match stop {
-                    fsl_eval::simulation::ExpansionFailure::Stopped(record) => record.catalog,
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                        let (code, cause) =
+                            fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
+                        CatalogCode::new(code.as_str(), cause)
+                    }
                     fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
                         fsl_foundation::diagnostic::ALLOCATION_FAILED
                     }
@@ -3399,7 +3407,7 @@ impl CatalogCoded for ConformanceReplayRefusal {
                 }
                 fsl_replay::ReplayRefusal::ValueMaterialization(stop) => {
                     let (code, cause) =
-                        fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                        fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
                     return Some(std::collections::BTreeMap::from([
                         ("code", code.as_str().to_owned()),
                         ("cause", cause.to_owned()),

@@ -204,8 +204,7 @@ pub fn settle_global_conformance(
             Err(ReplayRefusal::Stopped(stop)) => {
                 outcome = ModelCheckOutcome::Stopped {
                     stats: outcome.stats(),
-                    cause: IncompleteCause::Stopped { stop },
-                    limit: None,
+                    stop: *stop,
                 };
                 Certification::Certified
             }
@@ -1318,7 +1317,7 @@ pub fn settle_smt_proof_with_evidence(
         Ok(validated) => validated,
         Err(stop) => {
             return Ok(SmtProofSettlement {
-                value: smt_stop_row(ctx, stop)?.value,
+                value: row_stopped_run(IncompleteCause::Stopped { stop: Box::new(stop) }, None).value,
                 checker: None,
                 query_digests: None,
                 cross_check,
@@ -1748,7 +1747,7 @@ fn settle_protocol_check_product(
                     }
                     fsl_eval::simulation::ExpansionFailure::Fault(code)
                         if fsl_foundation::diagnostic::category_of(&code)
-                            == Some(fsl_foundation::diagnostic::Category::InternalFailure) =>
+                            == Some(filament_semantic_value::catalog::Category::InternalFailure) =>
                     {
                         row_failed()
                     }
@@ -1903,7 +1902,7 @@ fn settle_with_source<T: SubjectTransition>(
                 record: stopped_record(
                     row_stopped_run(
                         IncompleteCause::ResourceExhausted,
-                        Some(stop.as_ref().clone()),
+                Some(stop.as_ref().as_ref().clone()),
                     ),
                     limits,
                     has_exploration.then_some(stats),
@@ -1919,6 +1918,9 @@ fn settle_with_source<T: SubjectTransition>(
     let row_result = (|| -> Result<Row, ModelCheckSettlementError> {
         Ok(match &outcome {
             ModelCheckOutcome::Holds { certificate, .. } => check(certificate, output_owner, ctx)?,
+            ModelCheckOutcome::Incomplete { cause, .. } => {
+                row_incomplete(copy_incomplete_cause(cause))
+            }
             // ADR-021 RV-1: a reduced proof is its own technique, and a
             // constraint-only proof explored the subject without a certificate.
             ModelCheckOutcome::HoldsReduced { reductions, .. } => row_proof(
@@ -2070,6 +2072,7 @@ fn settle_with_source<T: SubjectTransition>(
         EXPLICIT_STATE.to_owned(),
         depth,
         limits.used(),
+        None,
         hints,
         Vec::new().into(),
         None,
@@ -2119,6 +2122,7 @@ fn stopped_record<T: SubjectTransition>(
         EXPLICIT_STATE.to_owned(),
         None,
         limits.used(),
+        None,
         Vec::new(),
         Vec::new().into(),
         None,
@@ -2169,14 +2173,14 @@ mod replay_observation_rows {
             assert!(
                 matches!(row.value.native_value(), TerminalValue::Incomplete(IncompleteCause::Stopped {
                 stop,
-            }) if stop.setting == Some(limit.setting().name()) && stop.bound == Some(2))
+            }) if stop.setting == Some(limit.setting()) && stop.bound == Some(2))
             );
             assert_eq!(row.execution, Execution::ResourceIncomplete);
             assert_eq!(row.truth, Truth::Unavailable);
             assert!(matches!(
                 &row.value,
                 TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-                    if stop.setting == Some(limit.setting().name()) && stop.bound == Some(2)
+                    if stop.setting == Some(limit.setting()) && stop.bound == Some(2)
             ));
         }
     }
@@ -2304,6 +2308,17 @@ pub(super) fn row_incomplete(cause: IncompleteCause) -> Row {
     }
 }
 
+pub(super) fn copy_incomplete_cause(cause: &IncompleteCause) -> IncompleteCause {
+    match cause {
+        IncompleteCause::Stopped { stop } => IncompleteCause::Stopped {
+            stop: Box::new((**stop).clone()),
+        },
+        IncompleteCause::KernelStopped(stop) => IncompleteCause::KernelStopped(stop.clone()),
+        IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
+        _ => IncompleteCause::ResourceExhausted,
+    }
+}
+
 /// `failed`: the tool itself failed.
 #[implements("FR-127-AC-3")]
 pub(super) fn row_failed() -> Row {
@@ -2335,10 +2350,17 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
     use fsl_semantics::model::observation::AdmissionFailure;
 
     let refusal = match refusal {
-        ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => return row_replay_stop(stop),
+        ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => {
+            return Ok(row_stopped_run(IncompleteCause::Stopped { stop: Box::new(stop) }, None))
+        }
         ReplayRefusal::ModelTrace(trace) => match *trace {
             ModelTraceRefusal::NotSimulated(refusal) => match *refusal {
-                NotSimulated::Stopped(stop) => return row_replay_stop(stop),
+                NotSimulated::Stopped(stop) => {
+                    return Ok(row_stopped_run(
+                        IncompleteCause::Stopped { stop: Box::new(stop) },
+                        None,
+                    ))
+                }
                 _ => ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::NotSimulated(refusal))),
             },
             _ => ReplayRefusal::ModelTrace(trace),
@@ -2459,9 +2481,8 @@ pub(super) fn row_of_check(
 
     Ok(match check {
         Err(ClosureRefusal::Admission(failure)) => match *failure {
-            AdmissionFailure::Stopped(stop) => {
-                return Err(settlement_stop(ctx, stop));
-            }
+            AdmissionFailure::Stopped(stop) => return Ok(row_stopped_run(
+                IncompleteCause::Stopped { stop: Box::new(stop) }, None)),
             failure => {
                 if let Some(requested) = failure.allocation_requested() {
                     return Err(ModelCheckSettlementError::NativeConstruction(
@@ -2472,9 +2493,8 @@ pub(super) fn row_of_check(
             }
         },
         Err(ClosureRefusal::NotSimulated(refusal)) => match *refusal {
-            NotSimulated::Stopped(stop) => {
-                return Err(settlement_stop(ctx, stop));
-            }
+            NotSimulated::Stopped(stop) => return Ok(row_stopped_run(
+                IncompleteCause::Stopped { stop: Box::new(stop) }, None)),
             refusal => {
                 if let Some(requested) = refusal.allocation_requested() {
                     return Err(ModelCheckSettlementError::NativeConstruction(
@@ -2484,14 +2504,11 @@ pub(super) fn row_of_check(
                 row_failed()
             }
         },
-        Err(ClosureRefusal::KeyConstruction(ModelKeyError::Stopped(stop))) => {
-            return Err(settlement_stop(ctx, stop));
-        }
+        Err(ClosureRefusal::KeyConstruction(ModelKeyError::Stopped(stop))) => return Ok(row_stopped_run(
+            IncompleteCause::Stopped { stop: Box::new(stop) }, None)),
         Err(ClosureRefusal::Item(fsl_replay_base::model_check::item::ItemRefusal::Stopped(
             stop,
-        ))) => {
-            return Err(settlement_stop(ctx, stop));
-        }
+        ))) => return Ok(row_stopped_run(IncompleteCause::Stopped { stop: Box::new(stop) }, None)),
         Err(ClosureRefusal::NativeClause(original)) => {
             return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
                 ReplayRefusal::NativeClause(original),
@@ -2501,7 +2518,7 @@ pub(super) fn row_of_check(
             use fsl_eval::simulation::model::PendingPackageForm;
             use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
             return match PendingPackageForm::Preparation(original).into_stop() {
-                Ok(stop) => Err(settlement_stop(ctx, stop)),
+                Ok(stop) => Ok(row_stopped_run(IncompleteCause::Stopped { stop: Box::new(stop) }, None)),
                 Err(refusal) => row_refused(ReplayRefusal::RefinementSubject(Box::new(
                     ProtocolSystemsRefusal::Package(Box::new(refusal)),
                 ))),
@@ -2701,19 +2718,17 @@ mod family_incomplete_settlement_tests {
         use super::ReplayRefusal;
         use filament_exact::CancelCause;
         use fsl_eval::simulation::{model::ModelKeyError, NotSimulated};
-        use fsl_foundation::stop_record::StopCause;
+        use fsl_foundation::stop_record::{StopCause, StopRecord};
         use fsl_semantics::model::observation::AdmissionFailure;
 
         let context = context(0);
-        let wrap: [fn(Stop) -> ClosureRefusal; 3] = [
+        let wrap: [fn(StopRecord) -> ClosureRefusal; 3] = [
             |stop| ClosureRefusal::Admission(Box::new(AdmissionFailure::Stopped(stop))),
             |stop| ClosureRefusal::NotSimulated(Box::new(NotSimulated::Stopped(stop))),
             |stop| ClosureRefusal::KeyConstruction(ModelKeyError::Stopped(stop)),
         ];
         for wrap in wrap {
-            let deadline = Stop::Cancelled {
-                cause: CancelCause::Deadline,
-            };
+            let deadline = crate::settling::cancellation_stop(CancelCause::Deadline);
             let stopped = row_of_check(
                 Err(wrap(deadline)),
                 || panic!("a stopped check cannot accept a certificate"),
@@ -2726,18 +2741,19 @@ mod family_incomplete_settlement_tests {
                         if record.cause == StopCause::Deadline)
             ));
 
-            let allocation = Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: 64,
-            });
             let stopped = row_of_check(
-                Err(wrap(allocation.clone())),
+                Err(ClosureRefusal::Canonical(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                        requested: 64,
+                    },
+                )),
                 || panic!("a stopped check cannot accept a certificate"),
                 &context,
             );
             let Err(ModelCheckSettlementError::NativeConstruction(native)) = stopped else {
                 panic!("the original allocation stop must remain typed");
             };
-            assert_eq!(native.kernel_stop(), Some(&allocation));
+            assert_eq!(native, fsl_eval::simulation::ExpansionFailure::allocation(64));
         }
     }
 
@@ -2746,18 +2762,16 @@ mod family_incomplete_settlement_tests {
     fn smt_check_preserves_the_original_native_stop() {
         use super::{row_of_smt_check, ProofBasis, SmtProofCheck};
 
-        let stop = Stop::Physical(PhysicalStop::Allocation {
-            requested_bytes: 64,
-        });
+        let stop = fsl_eval::simulation::ExpansionFailure::allocation(64);
         let result = row_of_smt_check(
-            Ok(SmtProofCheck::Kernel(stop.clone())),
+            Ok(SmtProofCheck::NativeConstruction(stop.clone())),
             ProofBasis::BoundedComplete { depth: 3 },
             &context(0),
         );
         let Err(ModelCheckSettlementError::NativeConstruction(original)) = result else {
             panic!("the SMT check must return the original native construction failure");
         };
-        assert_eq!(original.kernel_stop(), Some(&stop));
+        assert_eq!(original, stop);
     }
 
     #[test]
@@ -2894,7 +2908,7 @@ mod family_incomplete_settlement_tests {
                     let Err(ModelCheckSettlementError::NativeConstruction(stop)) = settled else {
                         panic!("a physical allocator failure publishes no record");
                     };
-                    assert_eq!(stop, &fsl_eval::simulation::ExpansionFailure::allocation(*requested));
+                    assert_eq!(stop, fsl_eval::simulation::ExpansionFailure::allocation(*requested));
                     continue;
                 }
                 let row = settled.expect("canonical byte limits retain their structured cause");
@@ -2919,10 +2933,8 @@ mod shared_stop_outcome_tests {
     #[test]
     fn shared_stop_outcome_updates_stats_and_forwards_original_cause_handle() {
         let fixture = fsl_replay_base::test_support::FixtureContext::new();
-        let cause = fsl_replay_base::proof_result::RetainedOutput::admit(
-            IncompleteCause::Stopped {
-                stop: Box::new(crate::settling::cancellation_stop(CancelCause::Requested)),
-            },
+        let stop = fsl_replay_base::proof_result::RetainedOutput::admit(
+            crate::settling::cancellation_stop(CancelCause::Requested),
             fixture.bounds(),
             fixture.storage(),
         )
@@ -2932,8 +2944,7 @@ mod shared_stop_outcome_tests {
             ..RunStats::default()
         };
         let outcome = ModelCheckOutcome::<ModelTransition>::StoppedShared {
-            cause: std::sync::Arc::clone(&cause),
-            limit: None,
+            stop,
             stats: RunStats::default(),
         }
         .with_stats(stats);
@@ -2958,10 +2969,10 @@ mod shared_stop_outcome_tests {
         )
         .expect("sharing an already admitted stop cannot fail settlement");
         assert_eq!(record.exploration, Some(stats));
-        let TerminalValue::IncompleteShared(retained) = record.value else {
-            panic!("a non-limit shared cause remains shared in the terminal row");
-        };
-        assert!(std::sync::Arc::ptr_eq(&cause, &retained));
+        assert!(matches!(
+            record.value,
+            TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
+        ));
     }
 }
 

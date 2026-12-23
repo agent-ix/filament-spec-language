@@ -469,7 +469,7 @@ fn instance_tuples(
         conflicting = system
             .identity_conflict(object, exec.bounds(), exec.builder())
             .map_err(|stop| {
-                NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(stop))
+                NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::from(stop))
             })?;
         if conflicting.is_some() {
             break;
@@ -495,13 +495,11 @@ fn instance_tuples(
         let mut next = Vec::with_capacity(tuples.len() * instances.len());
         for tuple in &tuples {
             exec.bounds().poll().map_err(|stop| {
-                NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(stop))
+                NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::from(stop))
             })?;
             for instance in &instances {
                 exec.bounds().poll().map_err(|stop| {
-                    NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(
-                        stop,
-                    ))
+                    NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::from(stop))
                 })?;
                 let mut extended = tuple.clone();
                 extended.push(ParameterBinding {
@@ -540,7 +538,9 @@ fn complete_hyper_scope(
     let tuples = instance_tuples(&subjects, &requests, exec).map_err(|refusal| match refusal {
         fsl_eval::simulation::model::NoClaimInstances::NotSimulated(
             fsl_eval::simulation::NotSimulated::Stopped(stop),
-        ) => kernel_refusal(exec, stop),
+        ) => ProductClosureRefusal::Stopped(crate::certificate::exact_ops::stopped_cause(
+            Box::new(stop),
+        )),
         _ => ProductClosureRefusal::Input("parameter-universe"),
     })?;
     if tuples.len() != certificates.len() {
@@ -689,7 +689,9 @@ fn check(
     let tuples = instance_tuples(&subjects, &requests, exec).map_err(|refusal| match refusal {
         fsl_eval::simulation::model::NoClaimInstances::NotSimulated(
             fsl_eval::simulation::NotSimulated::Stopped(stop),
-        ) => kernel_refusal(exec, stop),
+        ) => ProductClosureRefusal::Stopped(crate::certificate::exact_ops::stopped_cause(
+            Box::new(stop),
+        )),
         fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
             ProductClosureRefusal::Input("no-initial-state")
         }
@@ -719,11 +721,15 @@ fn check(
         exec,
     )
     .map_err(|refusal| match refusal {
-        fsl_eval::simulation::model::LettersRefusal::Stopped(stop)
-        | fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(
+        fsl_eval::simulation::model::LettersRefusal::Stopped(record) => {
+            ProductClosureRefusal::Stopped(crate::certificate::exact_ops::stopped_cause(Box::new(record)))
+        }
+        fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(
             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-        )
-        | fsl_eval::simulation::model::LettersRefusal::PackageHyperReferenceProjection(
+        ) => ProductClosureRefusal::Stopped(crate::certificate::exact_ops::stopped_cause(
+            Box::new(stop),
+        )),
+        fsl_eval::simulation::model::LettersRefusal::PackageHyperReferenceProjection(
             fsl_package_read::BareClauseRefusal::Stopped(stop),
         ) => kernel_refusal(exec, stop),
         _ => ProductClosureRefusal::Input("letters"),
@@ -1056,7 +1062,7 @@ fn product_stop(
 ) -> Result<ProductClosureRefusal, ProductClosureRefusal> {
     use fsl_eval::hyper::HyperProductHalt;
     let clause = request.hyper_clause()?;
-    let stopped = |limit, value| {
+    let stopped = |limit: ModelCheckLimit, value: u64| {
         ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
             stop: Box::new(limit.stop_record(value, None)),
         })
@@ -1066,9 +1072,10 @@ fn product_stop(
             .take_halt()
             .ok_or(ProductClosureRefusal::Recompute("product-halt"))?
         {
-            HyperProductHalt::Expansion { stop: stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. }, .. } => {
-                ProductClosureRefusal::NativeConstruction(stop)
-            }
+            HyperProductHalt::Expansion {
+                stop: stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. },
+                ..
+            } => ProductClosureRefusal::NativeConstruction(stop),
             halt @ HyperProductHalt::Encoding(_) => encoding_product_stop(halt),
             HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Refused(outcome)) => {
                 match *outcome {
@@ -1091,19 +1098,20 @@ fn product_stop(
             HyperProductHalt::WitnessSet(_) => {
                 stopped(ModelCheckLimit::MaxWitnessSet, limits.max_witness_set)
             }
-            HyperProductHalt::Stopped(stop) => kernel_refusal(probe, stop),
+            HyperProductHalt::Stopped(stop) => ProductClosureRefusal::Stopped(
+                crate::certificate::exact_ops::stopped_cause(Box::new(stop)),
+            ),
             HyperProductHalt::Cancelled(source) => {
                 ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
-                    stop: Box::new(fsl_foundation::stop_record::StopRecord::from_kernel(
-                        filament_exact::Stop::Cancelled { cause: source },
-                        "storage.workspace_bytes",
-                    )
-                    .expect("cancellation is a common stop record")),
+                    stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                        source,
+                    )),
                 })
             }
             HyperProductHalt::Expansion { component, stop } => match stop {
                 fsl_eval::simulation::ExpansionFailure::Stopped(record)
-                    if record.setting == Some("expansion.max_candidates") => {
+                    if record.setting == Some("expansion.max_candidates") =>
+                {
                     let quantifier = clause
                         .quantifiers()
                         .get(component)

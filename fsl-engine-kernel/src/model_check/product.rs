@@ -511,7 +511,7 @@ fn hyper_capture_error(error: HyperReconstructionError) -> ReconstructionError {
         HyperReconstructionError::Encoding(error) => ReconstructionError::Encoding(error),
         HyperReconstructionError::Stopped(stop) => ReconstructionError::Stopped(stop),
         HyperReconstructionError::Restore(ModelRestoreError::Key(ModelKeyError::Stopped(stop))) => {
-            ReconstructionError::Stopped(ExpansionFailure::from_stop(stop))
+            ReconstructionError::Stopped(stop.into())
         }
         HyperReconstructionError::Restore(_) => {
             ReconstructionError::Encoding(filament_canonical::Error::Internal {

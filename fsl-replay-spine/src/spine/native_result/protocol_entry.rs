@@ -185,15 +185,153 @@ impl UnsupportedDiagnostic {
 
 /// The `limit-reached` cause of a run a limit stopped: the limit, the value
 /// in force and the request member that raises it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ProtocolIncompleteCause {
     /// The common bound, deadline or cancellation stop.
     Stopped {
         /// FR-286's sole typed stop record.
-        #[serde(serialize_with = "serialize_stop_record")]
+        #[serde(
+            serialize_with = "serialize_stop_record",
+            deserialize_with = "deserialize_stop_record"
+        )]
         stop: StopRecord,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopRecordInput {
+    cause: String,
+    setting: Option<String>,
+    bound: Option<String>,
+    needed: Option<StopNeededInput>,
+    location: serde_json::Value,
+    call_stack: serde_json::Value,
+    position: Option<StopPositionInput>,
+    steps: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopNeededInput {
+    kind: String,
+    amount: Option<String>,
+    unit: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StopPositionInput {
+    kind: String,
+    index: String,
+}
+
+fn deserialize_stop_record<'de, D>(deserializer: D) -> Result<StopRecord, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use filament_exact::Needed;
+    use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
+    use serde::de::Error as _;
+
+    let input = StopRecordInput::deserialize(deserializer)?;
+    let cause = match input.cause.as_str() {
+        "value-limit" => StopCause::ValueLimit,
+        "storage-limit" => StopCause::StorageLimit,
+        "search-limit" => StopCause::SearchLimit,
+        "live-frames" => StopCause::LiveFrames,
+        "input-limit" => StopCause::InputLimit,
+        "deadline" => StopCause::Deadline,
+        "cancelled" => StopCause::Cancelled,
+        _ => return Err(D::Error::custom("unknown FR-286 stop cause")),
+    };
+    let setting = match input.setting {
+        Some(name) => Some(
+            fsl_foundation::Setting::from_name(&name)
+                .ok_or_else(|| D::Error::custom("unknown FR-286 setting"))?
+                .name(),
+        ),
+        None => None,
+    };
+    if !input.location.is_null() || !input.call_stack.is_null() {
+        return Err(D::Error::custom(
+            "protocol stop location projection must be null",
+        ));
+    }
+    let needed = input
+        .needed
+        .map(|needed| {
+            let amount = match (needed.kind.as_str(), needed.amount) {
+                ("exact", Some(value)) => Needed::Exact(
+                    value
+                        .parse()
+                        .map_err(|_| D::Error::custom("invalid FR-286 needed amount"))?,
+                ),
+                ("at-least", Some(value)) => Needed::AtLeast(
+                    value
+                        .parse()
+                        .map_err(|_| D::Error::custom("invalid FR-286 needed amount"))?,
+                ),
+                ("unrepresentable", None) => Needed::Unrepresentable,
+                _ => return Err(D::Error::custom("invalid FR-286 needed shape")),
+            };
+            let unit = match needed.unit.as_str() {
+                "bits" => StopUnit::Bits,
+                "digits" => StopUnit::Digits,
+                "places" => StopUnit::Places,
+                "bytes" => StopUnit::Bytes,
+                "scalars" => StopUnit::Scalars,
+                "edges" => StopUnit::Edges,
+                "occurrences" => StopUnit::Occurrences,
+                "frames" => StopUnit::Frames,
+                "count" => StopUnit::Count,
+                _ => return Err(D::Error::custom("unknown FR-286 needed unit")),
+            };
+            Ok(StopNeeded { amount, unit })
+        })
+        .transpose()?;
+    let position = input
+        .position
+        .map(|position| {
+            let kind = match position.kind.as_str() {
+                "state" => "state",
+                "edge" => "edge",
+                _ => return Err(D::Error::custom("unknown FR-286 position kind")),
+            };
+            Ok(fsl_foundation::stop_record::RoutePosition {
+                kind,
+                index: position
+                    .index
+                    .parse()
+                    .map_err(|_| D::Error::custom("invalid FR-286 position"))?,
+            })
+        })
+        .transpose()?;
+    Ok(StopRecord {
+        cause,
+        setting,
+        bound: input
+            .bound
+            .map(|value| {
+                value
+                    .parse()
+                    .map_err(|_| D::Error::custom("invalid FR-286 bound"))
+            })
+            .transpose()?,
+        needed,
+        location: None,
+        call_stack: Vec::new(),
+        position,
+        steps: input
+            .steps
+            .map(|value| {
+                value
+                    .parse()
+                    .map_err(|_| D::Error::custom("invalid FR-286 steps"))
+            })
+            .transpose()?,
+    })
 }
 
 fn serialize_stop_record<S>(stop: &StopRecord, serializer: S) -> Result<S::Ok, S::Error>
@@ -207,7 +345,7 @@ where
 /// The item's FSpec FR-331 result entry without its `request_index`,
 /// `backend`, `kind` and `counterexample` members (FSpec FR-352
 /// `settlement`).
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "result", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum ProtocolSettlementEntry {
     /// `proved`, with its basis and certification.
@@ -280,9 +418,7 @@ impl ProtocolSettlementEntry {
                 }
             }
             TerminalValue::Incomplete(_) | TerminalValue::IncompleteShared(_) => {
-                let Some(IncompleteCause::Stopped { stop }) =
-                    value.incomplete_cause()
-                else {
+                let Some(IncompleteCause::Stopped { stop }) = value.incomplete_cause() else {
                     return Err(ProtocolRecordError::NotProtocolSettlement);
                 };
                 Self::Incomplete {

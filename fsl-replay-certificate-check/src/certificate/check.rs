@@ -96,7 +96,13 @@ fn bounded<'a>(
         .map_err(|failure| ClosureRefusal::Admission(Box::new(failure)))?
         .with_proof_bounds(proof_bounds, ctx.bounds(), ctx.builder())
         .map_err(|stop| {
-            ClosureRefusal::from_not_simulated(fsl_eval::simulation::NotSimulated::Stopped(stop))
+            let refusal = match ctx.portable_stop(stop, None) {
+                Ok(record) => fsl_eval::simulation::NotSimulated::Stopped(*record),
+                Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                    fsl_eval::simulation::NotSimulated::KernelFailure(ExpansionFailure::from(stop))
+                }
+            };
+            ClosureRefusal::from_not_simulated(refusal)
         })?;
     check_model_bounds(&system, BOUND_POSITIONS, ctx)
         .map_err(ClosureRefusal::from_not_simulated)?;
@@ -150,7 +156,7 @@ pub(super) fn finish(
             )),
             Err(fsl_foundation::stop_record::NotAStop(stop)) => {
                 Err(ClosureRefusal::from_not_simulated(
-                    fsl_eval::simulation::NotSimulated::Stopped(stop),
+                    fsl_eval::simulation::NotSimulated::KernelFailure(ExpansionFailure::from(stop)),
                 ))
             }
         },

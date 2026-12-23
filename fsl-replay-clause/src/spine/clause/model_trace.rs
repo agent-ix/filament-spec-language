@@ -326,7 +326,10 @@ pub(super) fn run_model(
             return stopped(ClauseDisposition::Admit(failure), admitted);
         }
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return stopped(super::temporal::carried_stop(ctx, stop), admitted);
+            return stopped(
+                ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop))),
+                admitted,
+            );
         }
         Err(_) => return faulted_run("model-clause-has-letters"),
     };
@@ -522,7 +525,7 @@ pub(super) fn run_behaviours(
     let letters = match system.clause_letters(node, ctx) {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return super::temporal::carried_stop(ctx, stop);
+            return ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop)));
         }
         Err(_) => return faulted_run("model-clause-has-letters").disposition,
     };
@@ -557,9 +560,9 @@ fn listed_instances(
     system
         .instances(over, ctx.bounds(), ctx.builder())
         .map_err(|refusal| match refusal {
-            fsl_eval::simulation::NotSimulated::Stopped(stop) => {
-                Box::new(super::temporal::carried_stop(ctx, stop))
-            }
+            fsl_eval::simulation::NotSimulated::Stopped(stop) => Box::new(
+                ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop))),
+            ),
             _ => Box::new(faulted_run("model-instances-are-listed").disposition),
         })
 }
@@ -659,7 +662,9 @@ pub fn run_package_behaviours(
     let letters = match system.package_clause_letters(clause, key, ctx) {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
-            return Err(Box::new(super::temporal::carried_stop(ctx, stop)));
+            return Err(Box::new(ClauseDisposition::Temporal(
+                TemporalVerdict::Incomplete(Box::new(stop)),
+            )));
         }
         Err(_) => {
             return Err(Box::new(
@@ -706,7 +711,7 @@ pub(super) fn expansion_stop(
     }
     match stop {
         ExpansionFailure::Stopped(record) => {
-            ClauseDisposition::Temporal(TemporalVerdict::Incomplete(record))
+            ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(record)))
         }
         ExpansionFailure::Allocation { requested_bytes } => ClauseDisposition::TemporalRefusal(
             super::TemporalTraceRefusal::NativeConstruction(NativeConstructionFailure::Allocation {
@@ -802,7 +807,9 @@ pub(super) fn claim_instances(
             let refusal = match refusal {
                 NoClaimInstances::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(
                     stop,
-                )) => return Box::new(super::temporal::carried_stop(ctx, stop)),
+                )) => {
+                    return Box::new(ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop))))
+                }
                 NoClaimInstances::NotSimulated(refusal) => {
                     ModelTraceRefusal::NotSimulated(Box::new(refusal))
                 }
@@ -891,8 +898,9 @@ mod tests {
             fixture.bounds(),
             filament_eval::StorageLimits::default(),
         );
+        let disposition = expansion_stop(stop, 7, &ctx);
         let ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(reached)) =
-            expansion_stop(stop, 7, &ctx)
+            &disposition
         else {
             panic!("a stop at the candidate bound is a limit");
         };

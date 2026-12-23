@@ -16,10 +16,12 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{
     ExpansionFailure, InitialStateRefusal, InitialStream, StateKeyError, SubjectSystem,
 };
-use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_replay_base::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
-use fsl_replay_base::refinement::vocabulary::{AbstractInitial, RefinementSystemsData, SubjectRefusal};
+use fsl_replay_base::refinement::vocabulary::{
+    AbstractInitial, RefinementSystemsData, SubjectRefusal,
+};
 use fsl_semantics::check::AbstractSide;
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::{observation::SelectedAnchor, state::ModelState};
 use ix_trace_rs::implements;
 
@@ -58,7 +60,7 @@ pub fn open_systems<'a>(
 /// A system admission failure as the subject's refusal; a stop stays a stop.
 fn admit(failure: AdmissionFailure) -> SubjectRefusal {
     match failure {
-        AdmissionFailure::Stopped(stop) => SubjectRefusal::Stopped(ExpansionFailure::from_stop(stop)),
+        AdmissionFailure::Stopped(stop) => SubjectRefusal::Stopped(stop.into()),
         other => SubjectRefusal::Admission(Box::new(other)),
     }
 }
@@ -66,8 +68,8 @@ fn admit(failure: AdmissionFailure) -> SubjectRefusal {
 /// The initial states of a concrete system as a stream of refusable states.
 struct Refusable<S>(S);
 
-impl<S: InitialStream<ModelSimState, ExpansionFailure>> InitialStream<ModelSimState, InitialStateRefusal>
-    for Refusable<S>
+impl<S: InitialStream<ModelSimState, ExpansionFailure>>
+    InitialStream<ModelSimState, InitialStateRefusal> for Refusable<S>
 {
     fn next_with(
         &mut self,
@@ -236,8 +238,9 @@ fn mapped_initial(
                 )
                 .map_err(|error| match error {
                     StateKeyError::Encoding(_) => SubjectRefusal::InitialEncoding,
-                    StateKeyError::Stopped(stop) => {
-                        SubjectRefusal::Stopped(ExpansionFailure::from_stop(stop))
+                    StateKeyError::Stopped(stop) => SubjectRefusal::Stopped(stop.into()),
+                    StateKeyError::NotAStop(failure) => {
+                        SubjectRefusal::Stopped(super::super::state_key_failure(failure))
                     }
                 })?;
             if !admitted_roots.insert(key) {

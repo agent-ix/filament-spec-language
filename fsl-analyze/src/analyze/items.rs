@@ -210,7 +210,7 @@ fn bound_over(
     clause: &CheckedTemporalClause,
     instance: &ModelInstance,
     exec: &EvalContext<'_>,
-) -> Result<Option<ObjectReference>, Stop> {
+) -> Result<Option<ObjectReference>, fsl_eval::simulation::ExpansionFailure> {
     let ValueType::Reference(object_type) = &clause.over().1 else {
         return Ok(None);
     };
@@ -223,15 +223,51 @@ fn bound_over(
 /// bound or an interruption is `incomplete` with its cause; a physical
 /// allocation failure keeps its request; any other semantic or physical
 /// refusal is the item's broken invariant. None is a verdict.
-pub(crate) fn kernel_stop_refusal(stop: Stop) -> Refusal {
-    use filament_exact::PhysicalStop;
-    match stop {
-        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => Refusal::Allocation {
-            requested: requested_bytes,
-            location: None,
-        },
-        stop => Refusal::Incomplete(crate::analyze::kernel_incomplete(stop)),
+trait KernelStopRefusal {
+    fn into_refusal(self) -> Refusal;
+}
+
+impl KernelStopRefusal for Stop {
+    fn into_refusal(self) -> Refusal {
+        use filament_exact::PhysicalStop;
+        match self {
+            Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => Refusal::Allocation {
+                requested: requested_bytes,
+                location: None,
+            },
+            stop => Refusal::Incomplete(crate::analyze::kernel_incomplete(stop)),
+        }
     }
+}
+
+impl KernelStopRefusal for fsl_foundation::stop_record::StopRecord {
+    fn into_refusal(self) -> Refusal {
+        Refusal::Incomplete(crate::analyze::stop_cause(&self))
+    }
+}
+
+impl KernelStopRefusal for &fsl_foundation::stop_record::StopRecord {
+    fn into_refusal(self) -> Refusal {
+        Refusal::Incomplete(crate::analyze::stop_cause(self))
+    }
+}
+
+impl KernelStopRefusal for fsl_eval::simulation::ExpansionFailure {
+    fn into_refusal(self) -> Refusal {
+        match self {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                Refusal::Incomplete(crate::analyze::stop_cause(&record))
+            }
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Refusal::Allocation { requested: requested_bytes, location: None }
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(code) => Refusal::Failed(code),
+        }
+    }
+}
+
+pub(crate) fn kernel_stop_refusal(stop: impl KernelStopRefusal) -> Refusal {
+    stop.into_refusal()
 }
 
 /// The EN-1 run of `item` and its layer-6 settlement (FR-127).
@@ -1277,6 +1313,9 @@ pub fn statistical_item<'a>(
 fn counterexample_wire_refusal(error: fsl_replay::CounterexampleWireError) -> Refusal {
     let detail = match error {
         fsl_replay::CounterexampleWireError::Stopped(stop) => return kernel_stop_refusal(stop),
+        fsl_replay::CounterexampleWireError::KernelFailure(stop) => {
+            return kernel_stop_refusal(fsl_eval::simulation::ExpansionFailure::from_stop(stop.0))
+        }
         fsl_replay::CounterexampleWireError::Unspelled(member) => {
             serde_json::Map::from_iter([("member".to_owned(), member.into())])
         }
@@ -1473,6 +1512,13 @@ pub(super) fn settle_zone_item_with_claim(
                                     Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
                                         return Ok(EngineReport::Refused(kernel_stop_refusal(stop)))
                                     }
+                                    Err(fsl_eval::simulation::StateKeyError::NotAStop(stop)) => {
+                                        return Ok(EngineReport::Refused(kernel_stop_refusal(
+                                            fsl_eval::simulation::ExpansionFailure::from_stop(
+                                                stop.0,
+                                            ),
+                                        )))
+                                    }
                                     Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => {
                                         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
                                     }
@@ -1557,7 +1603,7 @@ pub enum DerivedItemMismatch {
         /// The request item's index.
         index: RequestIndex,
         /// The original bounded execution stop.
-        stop: Stop,
+        stop: Box<fsl_foundation::stop_record::StopRecord>,
     },
     /// The timed subject, or its certificate check, bounds the live clocks
     /// by another value than the request item's `max_clocks`: the caller's
@@ -1808,18 +1854,21 @@ pub fn derived_model_item<'a>(
     let over = |subject: &fsl_eval::model_subject::ModelSubject<'_>| {
         SubjectIdentity::of(subject, exec.bounds(), exec.builder())
             .map(|identity| identity == obligation.subject)
-            .map_err(|stop| DerivedItemMismatch::Stopped { index, stop })
+            .map_err(|stop| match exec.portable_stop(stop, None) {
+                Ok(stop) => DerivedItemMismatch::Stopped { index, stop },
+                Err(_) => DerivedItemMismatch::OtherItem {
+                    index,
+                    kind: ItemKind::DeadlockFreedom,
+                },
+            })
     };
     let checked =
         match crate::model_check::smt::certificate_model_subject(&item.certificate.subject, exec) {
             Ok(checked) => checked,
             Err(fsl_eval::automaton::PolicyStateError::Stopped(stop)) => {
-                return Err(DerivedItemMismatch::Stopped { index, stop })
-            }
-            Err(fsl_eval::automaton::PolicyStateError::Cancelled(cause)) => {
                 return Err(DerivedItemMismatch::Stopped {
                     index,
-                    stop: Stop::Cancelled { cause },
+                    stop: Box::new(stop),
                 })
             }
             Err(_) => {
@@ -2207,18 +2256,14 @@ pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, Analyze
         ZoneCheckRefusal::SourceKey { original, code } => {
             return Err(AnalyzeRefusal::ZoneSourceKey { original, code })
         }
-        ZoneCheckRefusal::NativeConstruction(stop) => match stop.allocation_requested() {
-            Some(requested) => Refusal::Allocation {
-                requested,
-                location: None,
-            },
-            None => Refusal::Failed(match stop {
-                fsl_eval::simulation::ExpansionFailure::Stopped(record) => record.catalog,
-                fsl_eval::simulation::ExpansionFailure::Fault(code) => *code,
-                fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
-                    fsl_foundation::diagnostic::ALLOCATION_FAILED
-                }
-            }),
+        ZoneCheckRefusal::NativeConstruction(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                Refusal::Incomplete(crate::analyze::stop_cause(&record))
+            }
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Refusal::Allocation { requested: requested_bytes, location: None }
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(code) => Refusal::Failed(code),
         },
         ZoneCheckRefusal::RequiresBound(_) => Refusal::RequiresBound,
         ZoneCheckRefusal::Symmetry(_) => symmetry(),
@@ -2342,7 +2387,7 @@ pub(crate) fn admission(failure: &AdmissionFailure) -> Refusal {
         AdmissionFailure::Incomplete(record) => {
             declined(ProofRefusalCause::IncompleteInput, record)
         }
-        AdmissionFailure::Stopped(stop) => preparation_stop_refusal(stop),
+        AdmissionFailure::Stopped(stop) => kernel_stop_refusal(stop),
         AdmissionFailure::Fault(fault) => Refusal::Failed(fault.catalog_code()),
     }
 }
@@ -2496,8 +2541,8 @@ fn model_refusal_borrowed(
             Refusal::GraphStopRetention { original, failure }
         }
         ModelCheckRefusal::RefinementSubject(ref refusal) => refinement_owner_refusal(refusal),
-        ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(ref stop)) => {
-            native_construction(stop.clone())
+        ModelCheckRefusal::Protocol(ProtocolRefusal::Stopped(record)) => {
+            Refusal::Incomplete(crate::analyze::stop_cause(&record))
         }
         ModelCheckRefusal::StateUnobservable(
             fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes },
@@ -2521,6 +2566,9 @@ fn model_refusal_borrowed(
         )) => Refusal::Identity(error.clone()),
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Stopped(ref stop)) => {
             kernel_stop_refusal(stop.clone())
+        }
+        ModelCheckRefusal::KeyConstruction(ModelKeyError::KernelFailure(failure)) => {
+            native_construction(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0))
         }
         ModelCheckRefusal::KeyConstruction(ModelKeyError::SizeOverflow) => {
             Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
@@ -2817,6 +2865,14 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
                     .map(|error| error.cause.catalog_code())
                     .unwrap_or(BROKEN),
             ),
+            PendingPackageForm::Stopped(record) => {
+                Refusal::Incomplete(crate::analyze::stop_cause(record))
+            }
+            PendingPackageForm::Allocation { requested_bytes } => Refusal::Allocation {
+                requested: *requested_bytes,
+                location: None,
+            },
+            PendingPackageForm::Fault(code) => Refusal::Failed(*code),
             PendingPackageForm::Form { .. }
             | PendingPackageForm::MultipleTimedPreconditions { .. }
             | PendingPackageForm::MultipleTimedPostconditions { .. }
@@ -2924,15 +2980,15 @@ fn unsettled_statistical_refusal(original: fsl_replay::settle::UnsettledRefusal)
         return Refusal::NativeStatistical(original);
     }
     match original {
-        fsl_replay::settle::UnsettledRefusal::NativeConstruction(stop) => {
-            Refusal::Failed(match stop {
-                fsl_eval::simulation::ExpansionFailure::Stopped(record) => record.catalog,
-                fsl_eval::simulation::ExpansionFailure::Fault(code) => *code,
-                fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
-                    fsl_foundation::diagnostic::ALLOCATION_FAILED
-                }
-            })
-        }
+        fsl_replay::settle::UnsettledRefusal::NativeConstruction(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                Refusal::Incomplete(crate::analyze::stop_cause(&record))
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(code) => Refusal::Failed(code),
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                Refusal::Allocation { requested: requested_bytes, location: None }
+            }
+        },
         _ => Refusal::Failed(BROKEN),
     }
 }

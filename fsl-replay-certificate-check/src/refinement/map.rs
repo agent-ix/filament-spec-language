@@ -113,11 +113,16 @@ impl From<MappingFailure> for MapError {
 impl From<ExpansionFailure> for MapError {
     #[implements("FR-140-AC-14")]
     fn from(stop: ExpansionFailure) -> Self {
-        if stop.is_internal_failure() {
-            MappingFailure::Fault(stop.cause).into()
-        } else {
-            Self::Stopped(stop)
+        match stop {
+            ExpansionFailure::Fault(code) => MappingFailure::Fault(code).into(),
+            other => Self::Stopped(other),
         }
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for MapError {
+    fn from(stop: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Stopped(ExpansionFailure::Stopped(stop))
     }
 }
 
@@ -129,7 +134,9 @@ impl From<Stop> for MapError {
 
 impl MapError {
     /// `result` with its failure inside and its stop outside.
-    pub fn split<T>(result: Result<T, Self>) -> Result<Result<T, MappingFailure>, ExpansionFailure> {
+    pub fn split<T>(
+        result: Result<T, Self>,
+    ) -> Result<Result<T, MappingFailure>, ExpansionFailure> {
         match result {
             Ok(value) => Ok(Ok(value)),
             Err(Self::Failed(failure)) => Ok(Err(*failure)),
@@ -141,7 +148,7 @@ impl MapError {
     /// other failure is the broken invariant `fault`.
     pub fn admission(failure: AdmissionFailure, fault: CatalogCode) -> Self {
         match failure {
-            AdmissionFailure::Stopped(stop) => stop.into(),
+            AdmissionFailure::Stopped(stop) => ExpansionFailure::Stopped(stop).into(),
             _ => MappingFailure::Fault(fault).into(),
         }
     }
@@ -175,15 +182,21 @@ impl From<ExpansionFailure> for LiftError {
     }
 }
 
+impl From<fsl_foundation::stop_record::StopRecord> for LiftError {
+    fn from(stop: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Stopped(ExpansionFailure::Stopped(stop))
+    }
+}
+
 /// Room for `additional` more items in `items`, reserved before they grow.
 ///
 /// # Errors
 ///
 /// The allocation failure, as the original physical stop.
 pub(super) fn reserve<T>(items: &mut Vec<T>, additional: usize) -> Result<(), ExpansionFailure> {
-    items
-        .try_reserve(additional)
-        .map_err(|_| ExpansionFailure::allocation(additional.saturating_mul(std::mem::size_of::<T>())))
+    items.try_reserve(additional).map_err(|_| {
+        ExpansionFailure::allocation(additional.saturating_mul(std::mem::size_of::<T>()))
+    })
 }
 
 /// FR-140: `map(state)`, the abstract state that the concrete `state` of
@@ -1017,7 +1030,7 @@ fn lift_reference(
     abstract_system
         .object_reference(row.abstract_type(), reference.object().as_str(), ctx)
         .map_err(|failure| match failure {
-            AdmissionFailure::Stopped(stop) => stop.into(),
+            AdmissionFailure::Stopped(stop) => ExpansionFailure::Stopped(stop).into(),
             _ => Lifting::Fault.into(),
         })
 }

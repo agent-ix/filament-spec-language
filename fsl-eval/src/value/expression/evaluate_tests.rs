@@ -1665,10 +1665,14 @@ mod tests {
         // the call stack and step (FR-286-AC-5), not a checked occurrence.
         assert!(stopped.location.is_some(), "the stop is located");
         assert!(!recorded.call_stack.is_empty(), "the stop has a call stack");
-        assert!(recorded.steps >= 1, "the stop is numbered");
+        assert!(
+            recorded.steps.is_some_and(|steps| steps >= 1),
+            "the stop is numbered"
+        );
 
         let fresh = test_bounds();
-        let step = NonZeroU64::new(recorded.steps).expect("dispatches are numbered from 1");
+        let step = NonZeroU64::new(recorded.steps.expect("a diagnostic step is present"))
+            .expect("dispatches are numbered from 1");
         let mut replay =
             EvalContext::route_root(&fresh, test_limits(), TEST_SETTINGS).stopping_at(StopAtStep {
                 step,

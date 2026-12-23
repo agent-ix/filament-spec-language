@@ -1255,11 +1255,10 @@ fn a_rerun_reproduces_every_sample_from_its_seed() {
     assert!(matches!(
         run(stopped, &mut short),
         StatisticalOutcome::Stopped {
-            stop: StatisticalStop::Stopped(record)
-                if record.setting == Some(StatisticalLimit::MaxSamples.setting())
-                    && record.bound == Some(100),
+            stop: StatisticalStop::Stopped(record),
             ..
-        }
+        } if record.setting == Some(StatisticalLimit::MaxSamples.setting())
+            && record.bound == Some(100)
     ));
     let mut full = Service::new(5);
     let _ = run(sprt, &mut full);
@@ -1806,10 +1805,9 @@ fn max_samples_stops_before_the_next_draw_and_stops_carry_provenance() {
     assert!(matches!(
         outcome,
         StatisticalOutcome::Stopped {
-            stop: StatisticalStop::Stopped(record)
-                if record.cause == fsl_foundation::stop_record::StopCause::Cancelled,
+            stop: StatisticalStop::Stopped(record),
             ..
-        }
+        } if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 

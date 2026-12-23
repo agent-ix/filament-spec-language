@@ -3,10 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Needed};
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, RequestOverrides, RunLimits};
 use fsl_foundation::Setting;
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -19,6 +20,19 @@ use analyze_support::{
 };
 
 const NESTED: usize = 1_000;
+
+fn assert_limit_record(record: &StopRecord, setting: Setting, bound: u64, needed: u64) {
+    assert_eq!(record.cause, StopCause::SearchLimit);
+    assert_eq!(record.setting, Some(setting.name()));
+    assert_eq!(record.bound, Some(bound));
+    assert_eq!(
+        record.needed,
+        Some(StopNeeded {
+            amount: Needed::Exact(needed),
+            unit: StopUnit::Count,
+        })
+    );
+}
 
 #[derive(Default)]
 struct ProbeStats {
@@ -735,9 +749,7 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
     let fsl_semantics::model::intake::UnitIntakeCause::Limit(limit) = &refusal.cause else {
         panic!("expected the normalization limit, got {:?}", refusal.cause);
     };
-    assert_eq!(limit.limit_kind.setting(), Setting::ModelDeclarationRecords);
-    assert_eq!(limit.limit, 999);
-    assert_eq!(limit.actual, 1_000);
+    assert_limit_record(limit, Setting::ModelDeclarationRecords, 999, 1_000);
     assert_eq!(refusal.cause.cause(), Some("node-count-exceeded"));
 }
 
@@ -774,9 +786,7 @@ fn compile_admits_the_one_thousand_link_inheritance_and_redefinition_variants() 
     let fsl_semantics::model::intake::UnitIntakeCause::Limit(limit) = &refusal.cause else {
         panic!("expected an ancestor-step limit, got {:?}", refusal.cause);
     };
-    assert_eq!(limit.limit_kind.setting(), Setting::ModelAncestorSteps);
-    assert_eq!(limit.limit, 999);
-    assert_eq!(limit.actual, 1_000);
+    assert_limit_record(limit, Setting::ModelAncestorSteps, 999, 1_000);
 
     let redefinition = chain_model("Redefine", true);
     let redefinition_directory = tempfile::tempdir().expect("redefinition workspace");
@@ -816,9 +826,7 @@ fn compile_admits_the_one_thousand_link_inheritance_and_redefinition_variants() 
     let fsl_semantics::model::intake::UnitIntakeCause::Limit(limit) = &refusal.cause else {
         panic!("expected a derivation-facts limit, got {:?}", refusal.cause);
     };
-    assert_eq!(limit.limit_kind.setting(), Setting::ModelDerivationFacts);
-    assert_eq!(limit.limit, 1_504_501);
-    assert_eq!(limit.actual, 1_504_502);
+    assert_limit_record(limit, Setting::ModelDerivationFacts, 1_504_501, 1_504_502);
 }
 
 /// The 100,000-value sequence keeps model intake and source/S3/emission

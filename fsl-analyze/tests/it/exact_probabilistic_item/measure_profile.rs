@@ -3728,11 +3728,12 @@ fn a_restored_named_state_is_not_expanded_from_an_anchored_state_with_equal_byte
         panic!("expected an expansion refusal: {issue:?}");
     };
     assert_eq!(
-        stop.cause,
-        filament_semantic_value::catalog::CatalogCode::new(
-            "invalid_runtime_input",
-            "missing-required-artifact"
-        )
+        stop,
+        fsl_eval::simulation::ExpansionFailure::Fault(cause)
+            if *cause == filament_semantic_value::catalog::CatalogCode::new(
+                "invalid_runtime_input",
+                "missing-required-artifact"
+            )
     );
 }
 

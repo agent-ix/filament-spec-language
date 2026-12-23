@@ -291,7 +291,7 @@ fn settle(
         Ok(converted) => converted,
         Err(Stopped::Refusal(refusal)) => return Err(*refusal),
         Err(Stopped::Supplied(failure)) => return pre_call(failure),
-        Err(Stopped::Kernel(stop)) => return Err(super::stop_refusal(ctx, stop)),
+        Err(Stopped::Kernel(stop)) => return Err(ReplayRefusal::Stopped(Box::new(stop))),
     };
     let evaluation = match package.call_supplied(
         &call.name,
@@ -312,6 +312,9 @@ fn settle(
     let at = evaluation.stop;
     let outcome = match evaluation.outcome {
         FamilyOutcome::Evaluated(outcome) => outcome,
+        FamilyOutcome::Stopped(record) => {
+            return Ok(ValueParityResult::Incomplete(Box::new(record)))
+        }
         // A function's call is a kernel evaluation; a family-owned result
         // is not one.
         FamilyOutcome::FamilyEvaluated(_) => {

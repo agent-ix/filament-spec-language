@@ -2,6 +2,7 @@
 //! The text of check refusals and the source spelling of value types.
 
 use super::{check_message, signature_source, value_type_source};
+use crate::test_support::{fixture_bounds, fixture_storage};
 use filament_exact::{Integer, IntegerInterval, ValueType};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -13,7 +14,6 @@ use fsl_semantics::check::{
     CheckCause, HybridCause, ProtocolAnchorCause, RefinementCause, RefinementRefusal,
     RefusedProtocolDependency, RowClass, SemanticCheckRefusal,
 };
-use crate::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 #[trace("FR-135-AC-2", "FR-136-AC-2")]

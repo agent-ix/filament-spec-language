@@ -475,7 +475,8 @@ fn witness_limits_and_cancellation_never_yield_tokens() {
         .remove(0);
         assert!(matches!(
             &(record.terminal().unwrap().value()),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::from(cause)
         ));
         assert!(record.probabilistic_counterexample.is_none());
     }
@@ -828,7 +829,8 @@ fn cancelled_en5_replay_has_no_evidence() {
         let record = run(fixture.bounds().cancel());
         assert!(matches!(
             &(record.terminal().unwrap().value()),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::from(cause)
         ));
         assert!(record.probabilistic_counterexample.is_none());
         assert!(record.exact_probabilistic.is_none());

@@ -45,13 +45,7 @@ mod tests {
     use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
 
     fn reached(setting: &'static str) -> StopRecord {
-        StopRecord::named_limit(
-            StopCause::SearchLimit,
-            setting,
-            1,
-            2,
-            StopUnit::Count,
-        )
+        StopRecord::named_limit(StopCause::SearchLimit, setting, 1, 2, StopUnit::Count)
     }
 
     fn end(setting: &'static str) -> End {
@@ -71,10 +65,7 @@ mod tests {
         ] {
             assert_eq!(end(run), End::Run { cancel: false }, "{run:?}");
         }
-        for binding in [
-            "model.max_candidates",
-            "model.max_automaton_states",
-        ] {
+        for binding in ["model.max_candidates", "model.max_automaton_states"] {
             assert_eq!(end(binding), End::Instance, "{binding:?}");
         }
     }
@@ -95,9 +86,6 @@ mod tests {
     /// Arch Q3: an expansion stop with no named limit ends its instance.
     #[test]
     fn a_stop_with_no_named_limit_ends_the_instance_only() {
-        assert_eq!(
-            instance_end(&reached("model.other")),
-            End::Instance
-        );
+        assert_eq!(instance_end(&reached("model.other")), End::Instance);
     }
 }

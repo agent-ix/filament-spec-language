@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Structural model-arm members of FR-267's temporal result reader.
 
-use fsl_replay_base::result::wire::fairness::EffectiveIdReadExt as _;
 #[cfg(test)]
 use crate::shared_wire::model_step::ModelTransitionRead;
 use filament_exact::{ObjectId, ObjectReference, UniverseId};
+use fsl_replay_base::result::wire::fairness::EffectiveIdReadExt as _;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer};
 
@@ -66,8 +66,9 @@ fn object_identity<'de, D: Deserializer<'de>>(decoder: D) -> Result<ObjectId, D:
         .ok_or_else(|| serde::de::Error::custom("expected lowercase hex identity bytes"))?;
     // A serde impl has no reader context: the fixed serde wire limits apply.
     let (bounds, storage) = crate::shared_wire::serde_context();
-    ObjectId::construct(identity, bounds, storage)
-        .map_err(|_| serde::de::Error::custom("expected an object identity within the serde limits"))
+    ObjectId::construct(identity, bounds, storage).map_err(|_| {
+        serde::de::Error::custom("expected an object identity within the serde limits")
+    })
 }
 
 fn universe<'de, D: Deserializer<'de>>(decoder: D) -> Result<UniverseId, D::Error> {
@@ -81,7 +82,9 @@ fn universe<'de, D: Deserializer<'de>>(decoder: D) -> Result<UniverseId, D::Erro
         storage,
     ) {
         Ok(Ok(universe)) => Ok(universe),
-        Ok(Err(_)) => Err(serde::de::Error::custom("expected a closed universe node identity")),
+        Ok(Err(_)) => Err(serde::de::Error::custom(
+            "expected a closed universe node identity",
+        )),
         Err(_) => Err(serde::de::Error::custom(
             "a universe node identity exceeds the fixed serde limits",
         )),

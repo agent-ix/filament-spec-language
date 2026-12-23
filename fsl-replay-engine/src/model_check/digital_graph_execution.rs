@@ -140,10 +140,16 @@ pub enum DigitalGraphExecutionRefusal {
 impl From<Stop> for DigitalGraphExecutionRefusal {
     fn from(stop: Stop) -> Self {
         match fsl_eval::simulation::ExpansionFailure::from_stop(stop) {
-            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(*record),
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
             stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
             | fsl_eval::simulation::ExpansionFailure::Fault(_)) => Self::Construction(stop),
         }
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for DigitalGraphExecutionRefusal {
+    fn from(stop: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Stopped(stop)
     }
 }
 
@@ -187,7 +193,7 @@ pub fn execute_digital_graph<'r, 'p>(
     }
     let mut owns_claim = false;
     for own in package.checked().state_graph_claims() {
-        ctx.bounds().poll().map_err(R::Stopped)?;
+        ctx.bounds().poll().map_err(R::from)?;
         if std::ptr::eq(own, claim) {
             owns_claim = true;
             break;
@@ -300,7 +306,7 @@ pub fn execute_digital_graph<'r, 'p>(
                         ctx.bounds(),
                         ctx.builder(),
                     )
-                    .map_err(R::Stopped)?
+                    .map_err(R::from)?
                     .map_err(|_| R::Invariant)?,
             ),
             _ => return Err(R::Invariant),
@@ -351,7 +357,7 @@ pub fn execute_digital_graph<'r, 'p>(
             )?,
         };
         for found in &explored.undefined {
-            ctx.bounds().poll().map_err(R::Stopped)?;
+            ctx.bounds().poll().map_err(R::from)?;
             let state_key = model_state_key(&system, explored.nodes[found.node].discrete(), ctx)?;
             undefined.push((
                 found.node,
@@ -403,7 +409,7 @@ pub fn execute_digital_graph<'r, 'p>(
         }
         let subject = request
             .replay_subject(ctx.bounds(), ctx.builder())
-            .map_err(R::Stopped)?;
+            .map_err(R::from)?;
         let occurrence = claim.occurrence().ok_or(R::Invariant)?;
         let replayed = data
             .check(
@@ -490,7 +496,7 @@ fn digital_evidence(
             paths: paths
                 .iter()
                 .map(|(initial, edges)| {
-                    ctx.bounds().poll().map_err(R::Stopped)?;
+                    ctx.bounds().poll().map_err(R::from)?;
                     digital_model_path(timed, explored, *initial, edges, ctx).map(|path| {
                         (
                             graph::WitnessPath::Path(path),
@@ -556,7 +562,7 @@ fn timed_state_key(
 ) -> Result<fsl_eval::simulation::StateKey, DigitalGraphExecutionRefusal> {
     timed.state_key(state, ctx).map_err(|error| match error {
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-            DigitalGraphExecutionRefusal::from(stop)
+            DigitalGraphExecutionRefusal::Stopped(stop)
         }
         _ => DigitalGraphExecutionRefusal::Invariant,
     })
@@ -577,7 +583,10 @@ fn model_state_key(
         .map(|(_, key)| key)
         .map_err(|error| match error {
             fsl_eval::simulation::StateKeyError::Stopped(stop) => {
-                DigitalGraphExecutionRefusal::from(stop)
+                DigitalGraphExecutionRefusal::Stopped(stop)
+            }
+            fsl_eval::simulation::StateKeyError::NotAStop(_) => {
+                DigitalGraphExecutionRefusal::Invariant
             }
             fsl_eval::simulation::StateKeyError::Encoding(_) => {
                 DigitalGraphExecutionRefusal::Invariant
@@ -590,7 +599,7 @@ fn model_state_key(
 fn expansion_refusal(stop: fsl_eval::simulation::ExpansionFailure) -> DigitalGraphExecutionRefusal {
     match stop {
         fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
-            DigitalGraphExecutionRefusal::Stopped(*record)
+            DigitalGraphExecutionRefusal::Stopped(record)
         }
         stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
         | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
@@ -633,7 +642,7 @@ fn digital_predicate_values(
     if predicate.is_constant_true() {
         let mut values = Vec::with_capacity(nodes.len());
         for _ in nodes {
-            ctx.bounds().poll().map_err(R::Stopped)?;
+            ctx.bounds().poll().map_err(R::from)?;
             values.push(true);
         }
         return Ok((values, Vec::new()));
@@ -781,7 +790,7 @@ fn prefer_digital_undefined(
     let mut candidates = candidates;
     let mut earliest = None;
     for candidate in candidates.drain(..) {
-        ctx.bounds().poll().map_err(R::Stopped)?;
+        ctx.bounds().poll().map_err(R::from)?;
         if earliest
             .as_ref()
             .is_none_or(|(prior, _): &(usize, graph::GraphUndefined)| candidate.0 < *prior)
@@ -809,7 +818,7 @@ fn prefer_digital_undefined(
     if prior {
         return Ok(decision);
     }
-    let Some((initial, stem)) = digital_stem_to(graph, undefined_node, ctx).map_err(R::Stopped)?
+    let Some((initial, stem)) = digital_stem_to(graph, undefined_node, ctx).map_err(R::from)?
     else {
         return Ok(decision);
     };
@@ -829,8 +838,8 @@ fn digital_possible_paths(
     use DigitalGraphExecutionRefusal as R;
     let mut paths = Vec::new();
     for (initial, &node) in graph.initials.iter().enumerate() {
-        ctx.bounds().poll().map_err(R::Stopped)?;
-        let Some(path) = digital_path_to(graph, node, target, ctx).map_err(R::Stopped)? else {
+        ctx.bounds().poll().map_err(R::from)?;
+        let Some(path) = digital_path_to(graph, node, target, ctx).map_err(R::from)? else {
             return Ok(DigitalDecision::Trap {
                 initial,
                 stem: Vec::new(),
@@ -848,12 +857,12 @@ fn digital_always_possible_failure(
     ctx: &EvalContext<'_>,
 ) -> Result<DigitalDecision, DigitalGraphExecutionRefusal> {
     use DigitalGraphExecutionRefusal as R;
-    let reaches_target = digital_predecessors_of(graph, target, ctx).map_err(R::Stopped)?;
+    let reaches_target = digital_predecessors_of(graph, target, ctx).map_err(R::from)?;
     for (node, (&is_source, &can_reach)) in source.iter().zip(&reaches_target).enumerate() {
-        ctx.bounds().poll().map_err(R::Stopped)?;
+        ctx.bounds().poll().map_err(R::from)?;
         if is_source && !can_reach {
             return Ok(digital_stem_to(graph, node, ctx)
-                .map_err(R::Stopped)?
+                .map_err(R::from)?
                 .map_or(DigitalDecision::Holds(Vec::new()), |(initial, stem)| {
                     DigitalDecision::Trap { initial, stem }
                 }));
@@ -870,21 +879,21 @@ fn digital_unique_path_failure(
 ) -> Result<DigitalDecision, DigitalGraphExecutionRefusal> {
     use DigitalGraphExecutionRefusal as R;
     for (node, is_source) in source.iter().copied().enumerate() {
-        ctx.bounds().poll().map_err(R::Stopped)?;
+        ctx.bounds().poll().map_err(R::from)?;
         if !is_source {
             continue;
         }
-        let dfa = digital_determinize(graph, node, target, ctx).map_err(R::Stopped)?;
-        let words = digital_first_accepted_words(&dfa, ctx).map_err(R::Stopped)?;
+        let dfa = digital_determinize(graph, node, target, ctx).map_err(R::from)?;
+        let words = digital_first_accepted_words(&dfa, ctx).map_err(R::from)?;
         if words.len() != 1 {
-            let Some((initial, stem)) = digital_stem_to(graph, node, ctx).map_err(R::Stopped)?
+            let Some((initial, stem)) = digital_stem_to(graph, node, ctx).map_err(R::from)?
             else {
                 return Ok(DigitalDecision::Holds(Vec::new()));
             };
             return match words.as_slice() {
                 [first, second, ..] => match (
-                    digital_path_for_word(graph, node, first, target, ctx).map_err(R::Stopped)?,
-                    digital_path_for_word(graph, node, second, target, ctx).map_err(R::Stopped)?,
+                    digital_path_for_word(graph, node, first, target, ctx).map_err(R::from)?,
+                    digital_path_for_word(graph, node, second, target, ctx).map_err(R::from)?,
                 ) {
                     (Some(first), Some(second)) => Ok(DigitalDecision::PathPair {
                         initial,
@@ -1246,12 +1255,12 @@ fn digital_model_steps(
     use DigitalGraphExecutionRefusal as R;
     let numbers = Numbers::under(ctx.bounds(), ctx.builder());
     let zero = || numbers.whole(&filament_exact::Integer::zero());
-    let mut delay = zero().map_err(R::Stopped)?;
+    let mut delay = zero().map_err(R::from)?;
     let mut steps = Vec::new();
     for &index in edges {
         let edge = graph.edges.get(index).ok_or(R::Invariant)?;
         let Some(transition) = edge.transition.as_ref() else {
-            delay = numbers.add(&delay, &graph.unit).map_err(R::Stopped)?;
+            delay = numbers.add(&delay, &graph.unit).map_err(R::from)?;
             continue;
         };
         let post_state =
@@ -1259,7 +1268,7 @@ fn digital_model_steps(
         steps.push(fsl_replay_base::model_check::counterexample::ModelStep {
             transition: transition.clone(),
             post_state,
-            delay: Some(std::mem::replace(&mut delay, zero().map_err(R::Stopped)?)),
+            delay: Some(std::mem::replace(&mut delay, zero().map_err(R::from)?)),
         });
     }
     Ok(steps)

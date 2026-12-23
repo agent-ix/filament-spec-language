@@ -343,7 +343,9 @@ impl<'a> ProjectionFunding<'a> {
             ordinary_item,
         )
         .map_err(|error| match error {
-            RecordingJsonBuildError::Key(ModelKeyError::Stopped(stop)) => self.stopped(stop),
+            RecordingJsonBuildError::Key(ModelKeyError::Stopped(stop)) => {
+                Prefix::RecordedStop(Box::new(stop))
+            }
             RecordingJsonBuildError::Key(error) => Prefix::Key(error),
             RecordingJsonBuildError::NumberHintMismatch { pointer } => {
                 Prefix::NumberHintMismatch { pointer }

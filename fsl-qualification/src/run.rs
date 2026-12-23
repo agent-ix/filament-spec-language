@@ -992,12 +992,12 @@ fn plugin_record(settlement: PluginSettlement) -> TerminalRecord {
         fsl_foundation::setting::Setting::StorageBuilderBytes.name(),
     )
     .expect("a deadline or cancellation is an FR-286 stop");
-    TerminalRecord::with_backend(
+    TerminalRecord::incomplete(
         index,
         backend,
-        TerminalValue::Incomplete(IncompleteCause::Stopped {
+        IncompleteCause::Stopped {
             stop: Box::new(stop),
-        }),
+        },
     )
 }
 

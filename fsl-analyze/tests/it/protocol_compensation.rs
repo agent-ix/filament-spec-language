@@ -1561,10 +1561,7 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
             ModelCheckOutcome::Holds { .. }
                 | ModelCheckOutcome::HoldsReduced { .. }
                 | ModelCheckOutcome::Violated { .. }
-                | ModelCheckOutcome::Stopped {
-                    cause: IncompleteCause::ResourceExhausted,
-                    ..
-                }
+                | ModelCheckOutcome::Stopped { .. }
         ),
         "the recovery view completes or stops at an FR-109 limit, not as unsupported: {recovery_outcome:?}"
     );

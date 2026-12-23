@@ -2,17 +2,19 @@
 pub(crate) fn with_carrier_codec(
     check: impl FnOnce(&crate::reference_codec::ReferenceCodec<'_, '_, '_>),
 ) {
+    use filament_exact::{StorageBudget, StorageClass};
     use fsl_semantics::model::observation::{
         admit_current_snapshot, DocumentRef, ObservationLimits,
     };
-    use filament_exact::{StorageBudget, StorageClass};
     use serde_json::json;
 
     let bounds = crate::route::test_bounds();
     let storage = StorageBudget::new(StorageClass::Builder, 1_000_000);
-    let packages = fsl_model_intake::package_input([
-        crate::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
-    ], &bounds, &storage)
+    let packages = fsl_model_intake::package_input(
+        [crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()],
+        &bounds,
+        &storage,
+    )
     .expect("fixture model package");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = {:?};\nfunction keep using v(x: Config::ConfigVersion): Config::ConfigVersion pure {{ x }}\n",

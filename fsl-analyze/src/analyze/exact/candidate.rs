@@ -125,13 +125,29 @@ impl<'item, 'exec> NativeProbabilityAdmission<'item, 'exec> {
 /// semantic or physical refusal keeps its own kernel cause.
 pub(super) fn stop_error(
     exec: &EvalContext<'_>,
-    stop: filament_exact::Stop,
+    stop: impl IntoProbabilityStopError,
 ) -> ProbabilityDocumentError {
-    match exec.route().stop_record(stop) {
-        Ok(record) => ProbabilityDocumentError::Stopped(record),
-        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-            ProbabilityDocumentError::Kernel(Box::new(stop))
+    stop.into_probability_error(exec)
+}
+
+pub(super) trait IntoProbabilityStopError {
+    fn into_probability_error(self, exec: &EvalContext<'_>) -> ProbabilityDocumentError;
+}
+
+impl IntoProbabilityStopError for filament_exact::Stop {
+    fn into_probability_error(self, exec: &EvalContext<'_>) -> ProbabilityDocumentError {
+        match exec.route().stop_record(self) {
+            Ok(record) => ProbabilityDocumentError::Stopped(record),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                ProbabilityDocumentError::Kernel(Box::new(stop))
+            }
         }
+    }
+}
+
+impl IntoProbabilityStopError for fsl_foundation::stop_record::StopRecord {
+    fn into_probability_error(self, _: &EvalContext<'_>) -> ProbabilityDocumentError {
+        ProbabilityDocumentError::Stopped(Box::new(self))
     }
 }
 
@@ -155,9 +171,11 @@ pub(super) fn key_refusal(
         )))
     };
     match error {
-        ModelKeyError::Stopped(stop) | ModelKeyError::Origins(OriginError::Stopped(stop)) => {
-            stop_error(exec, stop)
+        ModelKeyError::Stopped(record) => stop_error(exec, record),
+        ModelKeyError::KernelFailure(stop) => {
+            ProbabilityDocumentError::Kernel(Box::new(stop.0))
         }
+        ModelKeyError::Origins(OriginError::Stopped(stop)) => stop_error(exec, stop),
         ModelKeyError::Encoding(error) => ProbabilityDocumentError::KeyEncoding(error),
         ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Unsupported,
         ModelKeyError::Fault(_) => {

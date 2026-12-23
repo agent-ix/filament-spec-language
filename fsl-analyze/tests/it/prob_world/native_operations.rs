@@ -52,13 +52,8 @@ impl<'a> NativeProbabilityAdmission<'a> {
         FundingDenied
     }
 
-    fn stop_error(&self, stop: Stop) -> ProbabilityDocumentError {
-        match self.item.stop_record(stop) {
-            Ok(record) => ProbabilityDocumentError::Stopped(record),
-            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-                ProbabilityDocumentError::Kernel(Box::new(stop))
-            }
-        }
+    fn stop_error(&self, stop: fsl_foundation::stop_record::StopRecord) -> ProbabilityDocumentError {
+        ProbabilityDocumentError::Stopped(stop)
     }
 
     fn key_error(&self, error: ModelKeyError) -> ProbabilityDocumentError {

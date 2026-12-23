@@ -106,6 +106,7 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
     let [diagnostic] = projected.diagnostics() else {
         panic!("one population admission diagnostic");
     };
+    let refusal_code = refusal.code();
     let RunRefusal::PopulationIncomplete {
         position: 0,
         incomplete,
@@ -113,15 +114,19 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
     else {
         panic!("population admission must preserve its typed incomplete result");
     };
-    let denial = incomplete.denial();
-    assert_eq!(refusal.code(), denial.code());
-    assert_eq!(denial.catalog_code().cause(), "node-count-exceeded");
+    assert_eq!(refusal_code, Code::ResourceExhausted);
     assert_eq!(
-        diagnostic.details(),
-        serde_json::to_value(denial.catalog_fields())
-            .unwrap()
-            .as_object()
+        incomplete.cause,
+        fsl_foundation::stop_record::StopCause::LiveFrames
     );
+    assert_eq!(incomplete.setting, Some("admission.population_members"));
+    assert_eq!(incomplete.bound, Some(0));
+    let needed = incomplete.needed.expect("one member exceeds a zero bound");
+    assert_eq!(needed.unit, fsl_foundation::stop_record::StopUnit::Count);
+    assert_eq!(needed.amount, filament_exact::Needed::AtLeast(1));
+    assert!(diagnostic
+        .details()
+        .is_some_and(|details| details.contains_key("setting")));
 
     let empty = invoke(&[], PopulationAdmissionLimits::default())
         .expect("an empty complete population is admissible");

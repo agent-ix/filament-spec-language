@@ -110,6 +110,20 @@ fn package_input_refusal_inner(
         refusal.to_string()
     };
     match refusal {
+        PendingPackageForm::Stopped(record) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(Box::new(record))))
+        }
+        PendingPackageForm::Allocation { requested_bytes } => RunCause::NativeConstruction {
+            requested: requested_bytes,
+            location: None,
+        },
+        PendingPackageForm::Fault(code) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::from_code(code.code())
+                .unwrap_or(fsl_foundation::Code::RuntimeInvariant),
+            cause: Some(code.cause().to_owned()),
+            pointer: None,
+            message,
+        },
         PendingPackageForm::PlanProjection(original) => {
             use fsl_package::{
                 BareProtocolPreparationError as Projection, PlanSynthesisReadFailure as Plan,
@@ -203,7 +217,7 @@ fn package_input_refusal_inner(
         },
         PendingPackageForm::Model(
             fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-        ) => stop_cause(stop),
+        ) => super::super::ctx_stop_record(stop),
         PendingPackageForm::Model(failure) => RunCause::AnalyzeRefused(Box::new(
             fsl_analyze::analyze::AnalyzeRefusal::Binding(failure),
         )),

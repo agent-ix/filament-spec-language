@@ -5249,11 +5249,46 @@ pub enum AnalyzeDocumentError {
 /// The document error of a kernel `stop` the run's own admission work met
 /// under `exec`: the portable stop record, or the kernel refusal itself when
 /// it is not a bound stop.
-pub(super) fn stopped(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> AnalyzeDocumentError {
-    match exec.route().stop_record(stop) {
-        Ok(record) => AnalyzeDocumentError::Stopped(record),
-        Err(fsl_foundation::stop_record::NotAStop(stop)) => AnalyzeDocumentError::Kernel(stop),
+pub(super) trait DocumentStop {
+    fn into_document_error(self, exec: &EvalContext<'_>) -> AnalyzeDocumentError;
+}
+
+impl DocumentStop for filament_exact::Stop {
+    fn into_document_error(self, exec: &EvalContext<'_>) -> AnalyzeDocumentError {
+        match exec.route().stop_record(self) {
+            Ok(record) => AnalyzeDocumentError::Stopped(record),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => AnalyzeDocumentError::Kernel(stop),
+        }
     }
+}
+
+impl DocumentStop for fsl_foundation::stop_record::StopRecord {
+    fn into_document_error(self, _: &EvalContext<'_>) -> AnalyzeDocumentError {
+        AnalyzeDocumentError::Stopped(Box::new(self))
+    }
+}
+
+impl DocumentStop for fsl_eval::simulation::ExpansionFailure {
+    fn into_document_error(self, _: &EvalContext<'_>) -> AnalyzeDocumentError {
+        match self {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                AnalyzeDocumentError::Stopped(Box::new(record))
+            }
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                AnalyzeDocumentError::NativeConstruction(Box::new(
+                    fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                        requested: requested_bytes,
+                        location: None,
+                    },
+                ))
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(_) => AnalyzeDocumentError::Fault,
+        }
+    }
+}
+
+pub(super) fn stopped(exec: &EvalContext<'_>, stop: impl DocumentStop) -> AnalyzeDocumentError {
+    stop.into_document_error(exec)
 }
 
 /// The run's error for a temporal SMT query encoding refusal: its stop when

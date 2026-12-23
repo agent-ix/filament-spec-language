@@ -8,7 +8,7 @@ use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
 use fsl_replay_base::proof_result::transfer_context::TransferContextInput;
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::proof_result::{InconclusiveCause, SettlementBasis, TerminalValue};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 

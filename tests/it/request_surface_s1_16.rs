@@ -5881,12 +5881,10 @@ fn a_clause_run_over_a_model_propagates_the_callers_storage_stop() {
     .expect("the native writer cannot keep its result in one byte");
     assert!(
         matches!(
-            refusal,
-            NativeRunResultError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
-                class: StorageClass::Builder,
-                bound: 1,
-                ..
-            })),
+            &refusal,
+            NativeRunResultError::Stopped(record)
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.bound == Some(1),
         ),
         "{refusal:?}",
     );

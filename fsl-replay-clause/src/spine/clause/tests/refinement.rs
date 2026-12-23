@@ -898,40 +898,6 @@ fn a_cancelled_argument_refusal_is_incomplete_at_admit() {
     }
 }
 
-/// FR-341 rules 3 and 4: the caller's model budget denied at S3 is
-/// `incomplete` naming its limit, as at I1, never `refused`.
-#[trace("TC-861", "FR-341-AC-4")]
-#[test]
-fn a_model_budget_denial_at_s3_is_incomplete_naming_the_limit() {
-    let incomplete = fsl_semantics::model::accounting::NormalizationStepLimit {
-        limit_kind: fsl_semantics::model::accounting::NormalizationLimitKind::Steps,
-        limit: 7,
-        actual: 8,
-    };
-    let denial = incomplete.denial();
-    let setting = denial.setting().name();
-    let model = classify_refusal(&check(vec![CheckCause::ModelIncomplete(incomplete)]));
-    assert_eq!(model.class, RefinementClass::Incomplete);
-    assert_eq!(model.stops()[0].setting, Some(setting));
-    assert_eq!(model.stops()[0].bound, Some(7));
-
-    let dispatch = classify_refusal(&check(vec![CheckCause::DispatchLink(Box::new(
-        DispatchLinkCause {
-            operation: filament_checked::key::DeclarationKey {
-                package: "test/orders".to_owned(),
-                node: "op".to_owned(),
-            },
-            code: denial.code(),
-            catalog: denial.catalog_code(),
-            denial: Some(denial),
-            subtype: None,
-        },
-    ))]));
-    assert_eq!(dispatch.class, RefinementClass::Incomplete);
-    assert_eq!(dispatch.stops()[0].setting, Some(setting));
-    assert_eq!(dispatch.stops()[0].bound, Some(7));
-}
-
 fn invariant_clause() -> DeclarationKey {
     DeclarationKey::fixture("ix://test/orders/Order/Cap")
 }

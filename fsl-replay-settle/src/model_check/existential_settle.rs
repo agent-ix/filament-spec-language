@@ -21,7 +21,7 @@ use fsl_replay_base::model_check::state_graph::{
 use fsl_replay_base::result::replay_values::GraphReplaySettlement;
 use fsl_replay_base::proof_result::SharedCertificateLocus;
 use fsl_replay_base::proof_result::{Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 use fsl_replay_base::model_check::counterexample::UndefinedLocus;
 use fsl_replay_certificate_check::certificate::product::{ProductClosureCheck, ProductClosureRefusal, ProductClosureRequest};
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -254,7 +254,9 @@ fn settle_existential_from(
             let system =
                 ModelSystem::for_hyper_alias(subject.simulation.clone(), &clause, alias.as_str(), ctx)
                     .map_err(|failure| match failure {
-                        AdmissionFailure::Stopped(stop) => product_stop(ctx, stop),
+                        AdmissionFailure::Stopped(stop) => ProductClosureRefusal::Stopped(
+                            IncompleteCause::Stopped { stop: Box::new(stop) },
+                        ),
                         _ => ProductClosureRefusal::Input("HP-5-subject"),
                     })?;
             let (instance, over) =
@@ -550,11 +552,11 @@ fn settle_existential_read(
         ExistentialOutcome::NoDecision {
             end: RunEnd::StoppedShared { stop },
             ..
-        } => row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop.as_ref().clone())),
+        } => row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop.as_ref().as_ref().clone())),
         ExistentialOutcome::NoDecision {
             end: RunEnd::Incomplete(cause),
             ..
-        } => row_incomplete(cause),
+        } => row_stopped_run(super::settle::copy_incomplete_cause(&cause), None),
         ExistentialOutcome::NoDecision {
             end: RunEnd::IncompleteShared { cause },
             ..
@@ -637,7 +639,9 @@ fn settle_closed(
         ctx,
     )
     .map_err(|failure| match failure {
-        LettersRefusal::Stopped(stop) => product_stop(ctx, stop),
+        LettersRefusal::Stopped(stop) => ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(stop),
+        }),
         _ => ProductClosureRefusal::Input("HP-5-letters"),
     })?;
     let matcher = CheckedStepMatch::for_evaluator(system.input().evaluator, evaluator_clause);
@@ -675,10 +679,10 @@ fn settle_closed(
         },
         Err(ClosedStop::Executions { limit }) => row_stopped_run(
             IncompleteCause::ResourceExhausted,
-            Some(fsl_foundation::stop_record::StopRecord {
-                limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
-                value: u64::try_from(limit).unwrap_or(u64::MAX),
-            }),
+            Some(ModelCheckLimit::MaxStates.stop_record(
+                u64::try_from(limit).unwrap_or(u64::MAX),
+                None,
+            )),
         ),
         Err(ClosedStop::Cancelled(stop)) => closed_stop_row(ctx, stop)?,
         Ok(executions) => {

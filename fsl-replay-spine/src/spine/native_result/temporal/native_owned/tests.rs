@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native identity ingress and the retained shallow Serde contracts.
 
-use fsl_replay_base::result::wire::fairness::EffectiveIdReadExt as _;
 use core::fmt::{self, Write};
+use fsl_replay_base::result::wire::fairness::EffectiveIdReadExt as _;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -100,9 +100,7 @@ struct Prior<'a> {
 
 fn prior(value: &EffectiveIdRead) -> Prior<'_> {
     Prior {
-        owner_effective_type: value
-            .fixture_owner()
-            .map(|owner| Box::new(prior(owner))),
+        owner_effective_type: value.fixture_owner().map(|owner| Box::new(prior(owner))),
         original: value.fixture_original(),
     }
 }
@@ -152,7 +150,8 @@ fn binding(identity: Value) -> Value {
         filament_exact::StorageClass::Builder,
         crate::route::DEFAULT_BUILDER_BYTES,
     );
-    let node = fsl_semantics::model::key::object_type_node_key(&declaration, &bounds, &storage).unwrap();
+    let node =
+        fsl_semantics::model::key::object_type_node_key(&declaration, &bounds, &storage).unwrap();
     let reference = crate::spine::fixture_ids::object_reference(
         crate::spine::fixture_ids::universe_of(node),
         crate::spine::fixture_ids::effective_of(&declaration.package, &declaration.node),
@@ -386,7 +385,11 @@ fn check_owner(record: &crate::spine::ClauseRunRecord, case: Ancestors, depth: u
         TemporalRecord::Violated { counterexample, .. }
         | TemporalRecord::Undefined { counterexample, .. } => {
             if case.binding {
-                let typed = counterexample.model_over_binding().unwrap().typed(&bounds, &storage).unwrap();
+                let typed = counterexample
+                    .model_over_binding()
+                    .unwrap()
+                    .typed(&bounds, &storage)
+                    .unwrap();
                 assert_eq!(typed.object_type().owner_chain().len(), depth + 1);
                 counterexample
                     .model_over_binding()
@@ -592,7 +595,11 @@ fn native_result_actual_temporal_identity_owners_read_format_restore_and_drop_on
                                 filament_exact::StorageClass::Builder,
                                 crate::route::DEFAULT_BUILDER_BYTES,
                             );
-                            let typed = counterexample.model_over_binding().unwrap().typed(&bounds, &storage).unwrap();
+                            let typed = counterexample
+                                .model_over_binding()
+                                .unwrap()
+                                .typed(&bounds, &storage)
+                                .unwrap();
                             assert_eq!(typed.object_type().owner_chain().len(), DEPTH + 1);
                             // The binding owns the exact same EffectiveIdRead type.
                             counterexample

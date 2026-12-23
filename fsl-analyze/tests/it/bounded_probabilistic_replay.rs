@@ -626,7 +626,7 @@ fn cancellation_and_configured_native_limits_never_return_a_token() {
                 Err(ProbabilityWitnessError::Build(issue))
                     if matches!(issue.as_ref(), ExactProbBuildIssue::Expansion(stop)
                         if matches!(
-                            stop.limit,
+                            stop.limit(),
                             Some(fsl_eval::simulation::ExpansionLimit::Storage(StorageClass::Builder))
                         ))
             ),

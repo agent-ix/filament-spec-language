@@ -1453,8 +1453,8 @@ fn assert_protocol_terminal(actual: &TerminalValue, expected: &TerminalValue) {
                 assert_eq!(a.needed, b.needed);
             }
             (
-                IncompleteCause::Cancelled { source: a },
-                IncompleteCause::Cancelled { source: b },
+                IncompleteCause::Stopped { stop: a },
+                IncompleteCause::Stopped { stop: b },
             ) => assert_eq!(a, b),
             _ => panic!("unexpected protocol incomplete shapes: {actual:?} / {expected:?}"),
         }
@@ -1694,7 +1694,7 @@ fn a_driver_run_settles_each_kind_under_each_label() {
     };
     let limit = || {
         TerminalValue::Incomplete(IncompleteCause::Stopped {
-            stop: ModelCheckLimit::MaxStates.stop_record(1, None),
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(1, None)),
         })
     };
     for (at, (value, label, basis, execution, truth)) in records.iter().map(axes).enumerate() {
@@ -1719,7 +1719,7 @@ fn a_driver_run_settles_each_kind_under_each_label() {
             4 | 10 => (Some(limit()), stopped),
             11 => (
                 Some(TerminalValue::Incomplete(IncompleteCause::Stopped {
-                    stop: ModelCheckLimit::MaxTransitions.stop_record(1, None),
+                    stop: Box::new(ModelCheckLimit::MaxTransitions.stop_record(1, None)),
                 })),
                 stopped,
             ),
@@ -2714,8 +2714,7 @@ fn pre_cancelled_realizability_returns_cancelled_before_analysis() {
             .expect("a terminal cancellation")
             .value()
             .incomplete_cause(),
-        Some(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        Some(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }

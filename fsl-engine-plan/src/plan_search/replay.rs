@@ -16,6 +16,7 @@ use ix_trace_rs::implements;
 use crate::plan_source::{PlanOperations, PlanPrefix};
 use crate::{copy, route};
 
+use super::distribution::{self, DistributionKeyError};
 use super::{
     zero, MonitorStep, NativeReplayResult, ObjectiveKind, PlanLengths, PlanSearchError,
     ReportedPlan,
@@ -497,7 +498,8 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
             DistributionKeyError::Encoding(original) => PlanSearchError::Encoding(original),
             DistributionKeyError::Capacity { .. } => PlanSearchError::StateKey,
             DistributionKeyError::Limit => unreachable!("replay has no support-key envelope"),
-            DistributionKeyError::Stopped(stop) => kernel_failure::<R, O>(ops, stop, ctx),
+            DistributionKeyError::Stopped(stop) => record_failure::<R, O>(ops, stop),
+            DistributionKeyError::Failure(failure) => PlanSearchError::expansion(failure),
         })
     };
     let actual_key = support_key(&scenarios)?;
@@ -564,7 +566,15 @@ fn state_key<R, O: PlanOperations<R>>(
         .map(|(key, _)| key)
         .map_err(|error| match error {
             StateKeyError::Encoding(refusal) => PlanSearchError::Encoding(refusal),
-            StateKeyError::Stopped(stop) => kernel_failure::<R, O>(ops, stop, ctx),
+            StateKeyError::Stopped(stop) => record_failure::<R, O>(ops, stop),
+            StateKeyError::NotAStop(failure) => match distribution::route_failure(failure.0, ctx) {
+                DistributionKeyError::Failure(failure) => PlanSearchError::expansion(failure),
+                DistributionKeyError::Stopped(stop) => record_failure::<R, O>(ops, stop),
+                DistributionKeyError::Capacity { .. } => PlanSearchError::StateKey,
+                DistributionKeyError::Encoding(_) | DistributionKeyError::Limit => {
+                    unreachable!("NotAStop has no encoding or bound")
+                }
+            },
         })
 }
 
@@ -874,6 +884,13 @@ fn kernel_failure<R, O: PlanOperations<R>>(
             }
         },
     }
+}
+
+fn record_failure<R, O: PlanOperations<R>>(
+    ops: &O,
+    record: fsl_foundation::stop_record::StopRecord,
+) -> PlanSearchError<O::Stop> {
+    PlanSearchError::rule_stopped(ops.accounting_stop(record))
 }
 
 fn rejected<E: std::fmt::Debug>() -> PlanSearchError<E> {

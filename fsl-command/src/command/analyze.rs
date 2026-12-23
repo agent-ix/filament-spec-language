@@ -77,7 +77,9 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
 #[implements("FR-940-AC-61")]
 pub(super) fn reference_output_cause(error: Box<fsl_replay::ReferenceOutputError>) -> RunCause {
     if let Some(stop) = error.stop() {
-        return RunCause::NativeStop(stop.clone());
+        return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(
+            Box::new(stop.clone()),
+        )));
     }
     let catalog = error.catalog_code();
     RunCause::AnalyzePackage {

@@ -389,6 +389,12 @@ fn run_item<'a>(
                                 Err(fsl_replay::CounterexampleWireError::Stopped(stop)) => {
                                     return Ok(stop_refusal(&exec, stop));
                                 }
+                                Err(fsl_replay::CounterexampleWireError::KernelFailure(stop)) => {
+                                    return Ok(stop_refusal(
+                                        &exec,
+                                        fsl_eval::simulation::ExpansionFailure::from_stop(stop.0),
+                                    ));
+                                }
                                 Err(
                                     fsl_replay::CounterexampleWireError::Unspelled(_)
                                     | fsl_replay::CounterexampleWireError::CrossModelState { .. },
@@ -497,12 +503,14 @@ fn fault_of(
 }
 
 pub(super) fn stop_refusal(
-    exec: &fsl_eval::context::EvalContext<'_>,
-    stop: filament_exact::Stop,
+    _exec: &fsl_eval::context::EvalContext<'_>,
+    stop: impl Into<fsl_eval::simulation::ExpansionFailure>,
 ) -> EngineReport {
-    match exec.portable_stop(stop, None) {
-        Ok(record) => EngineReport::Refused(Refusal::Incomplete(super::stop_cause(&record))),
-        Err(_) => EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+    match stop.into() {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            EngineReport::Refused(Refusal::Incomplete(super::stop_cause(&record)))
+        }
+        failure => EngineReport::Refused(super::items::native_construction(failure)),
     }
 }
 
@@ -622,7 +630,7 @@ fn counterexample_wire(
                 &|_| Value::Null,
                 &fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder()),
             )
-            .map_err(fsl_replay::CounterexampleWireError::Stopped),
+            .map_err(|stop| counterexample_wire_stop(exec, stop)),
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
             let mut locus = locate(&at.locus).ok_or_else(unspelled)?;
             let fields = locus.as_object_mut().ok_or_else(unspelled)?;
@@ -644,8 +652,18 @@ fn counterexample_wire(
                     &|_| locus.clone(),
                     &fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder()),
                 )
-                .map_err(fsl_replay::CounterexampleWireError::Stopped)
+                .map_err(|stop| counterexample_wire_stop(exec, stop))
         }
+    }
+}
+
+fn counterexample_wire_stop(
+    exec: &fsl_eval::context::EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> fsl_replay::CounterexampleWireError {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => fsl_replay::CounterexampleWireError::Stopped(*record),
+        Err(failure) => fsl_replay::CounterexampleWireError::KernelFailure(failure),
     }
 }
 

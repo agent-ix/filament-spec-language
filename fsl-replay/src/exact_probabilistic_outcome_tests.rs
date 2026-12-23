@@ -396,7 +396,11 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
             Some(CatalogCode::new("invalid_runtime_input", "invalid-value")),
         ),
         (
-            ExactProbBuildIssue::Predicate(ClauseOutcome::KernelStopped(integer_bits.clone())),
+            ExactProbBuildIssue::Predicate(ClauseOutcome::KernelStopped(
+                fsl_replay_spine::route::route_exec(fixture_bounds())
+                    .stop_record(integer_bits.clone())
+                    .expect("a value limit is a stop"),
+            )),
             TerminalValue::Incomplete(IncompleteCause::Stopped {
                 stop: fsl_replay_spine::route::route_exec(fixture_bounds())
                     .stop_record(integer_bits.clone())

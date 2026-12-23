@@ -83,7 +83,7 @@ pub enum ReplayRefusal {
     #[error("native Initial mapping stopped")]
     InitialMapping(Box<fsl_replay_base::proof_result::refinement_values::MappingUndetermined>),
     /// Original native expansion refusal, before any replay observation exists.
-    #[error("native replay expansion stopped: {cause}", cause = .0.cause)]
+    #[error("native replay expansion stopped: {0:?}")]
     NativeExpansion(fsl_eval::simulation::ExpansionFailure),
     /// The original source-package provision failure, before replay admission.
     #[error("source replay provision refused: {0}")]
@@ -832,7 +832,7 @@ mod diagnostic_text_tests {
             expansion.starts_with("native replay expansion stopped: "),
             "{expansion}"
         );
-        assert!(expansion.contains(stop.cause.cause()), "{expansion}");
+        assert!(expansion.contains(stop.catalog_code().cause()), "{expansion}");
         assert!(!expansion.contains('{'), "{expansion}");
         assert!(!expansion.contains("ExpansionFailure"), "{expansion}");
     }

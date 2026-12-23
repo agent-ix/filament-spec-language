@@ -15,6 +15,7 @@ use fsl_replay_settle::statistical::settle::{
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
 
 use filament_exact::{CancelCause, Integer, Rational, ValueLimits};
+use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -204,6 +205,27 @@ fn assert_limit(actual: &TerminalValue, limit: ModelCheckLimit, value: u64) {
     assert_eq!(stop.bound, Some(value));
 }
 
+fn search_stop(setting: &'static str, bound: u64, needed: Option<u64>) -> StopRecord {
+    StopRecord {
+        cause: StopCause::SearchLimit,
+        setting: Some(setting),
+        bound: Some(bound),
+        needed: needed.map(|amount| fsl_foundation::stop_record::StopNeeded {
+            amount: filament_exact::Needed::Exact(amount),
+            unit: StopUnit::Count,
+        }),
+        location: None,
+        call_stack: Vec::new(),
+        position: None,
+        steps: None,
+    }
+}
+
+fn kernel_stop(stop: filament_exact::Stop) -> StopRecord {
+    StopRecord::from_kernel(stop, StatisticalLimit::MaxSamples.setting())
+        .expect("the kernel stop maps to the canonical stop record")
+}
+
 /// EN-4 preserves terminal validation's diagnostic when its raw payload
 /// claims one successor or omits the required actual post-state evidence.
 #[trace("TC-622", "FR-187-AC-3", "TC-1166", "FR-192-AC-1")]
@@ -296,10 +318,11 @@ fn each_outcome_row_settles_as_the_map_states() {
         assert!(json.get("basis").is_none() && json.get("certification").is_none());
     }
 
-    let budget = settle(stopped(StatisticalStop::Limit {
-        limit: StatisticalLimit::MaxSamples,
-        value: 5,
-    }));
+    let budget = settle(stopped(StatisticalStop::Stopped(search_stop(
+        StatisticalLimit::MaxSamples.setting(),
+        5,
+        None,
+    ))));
     let max_samples = ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples);
     assert_limit(budget.value(), max_samples, 5);
     assert_eq!(max_samples.setting(), "statistical.max_samples");
@@ -400,12 +423,20 @@ fn each_outcome_row_settles_as_the_map_states() {
     assert_eq!(own.diagnostic(), Some(refused));
 
     assert_limit(
-        settle(stopped(StatisticalStop::AutomatonStates { value: 1 << 20 })).value(),
+        settle(stopped(StatisticalStop::Stopped(search_stop(
+            ModelCheckLimit::MaxAutomatonStates.setting(),
+            1 << 20,
+            None,
+        ))))
+        .value(),
         ModelCheckLimit::MaxAutomatonStates,
         1 << 20,
     );
     assert!(matches!(
-        settle(stopped(StatisticalStop::Cancelled(CancelCause::Requested))).value(),
+        settle(stopped(StatisticalStop::Stopped(StopRecord::interruption(
+            CancelCause::Requested,
+        ))))
+        .value(),
         TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 
@@ -771,12 +802,12 @@ fn shared_predicate_scalar_outcomes_use_the_owned_classification() {
 }
 
 /// A predicate's kernel stop at the text-input-bytes bound 9.
-fn text_bytes_stop() -> filament_exact::Stop {
-    filament_exact::Stop::ValueLimit {
+fn text_bytes_stop() -> StopRecord {
+    kernel_stop(filament_exact::Stop::ValueLimit {
         limit: filament_exact::LimitKind::TextInputBytes,
         bound: 9,
         needed: filament_exact::Needed::Exact(10),
-    }
+    })
 }
 
 /// Settle a statistical refusal under a never-cancelled route context.
@@ -844,13 +875,13 @@ fn a_refused_predicate_read_settles_as_en5_does() {
     );
 
     let exhausted = |limit| {
-        predicate(ClauseOutcome::KernelStopped(
+        predicate(ClauseOutcome::KernelStopped(kernel_stop(
             filament_exact::Stop::ValueLimit {
                 limit,
                 bound: 9,
                 needed: filament_exact::Needed::Exact(10),
             },
-        ))
+        )))
     };
     let exhausted_text = exhausted(LimitKind::TextInputBytes);
     assert_stopped(exhausted_text.value(), "value.text_input_bytes", 9);

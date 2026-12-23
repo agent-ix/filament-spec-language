@@ -3727,6 +3727,9 @@ impl<'a> ModelSystem<'a> {
                 crate::simulation::StateKeyError::Encoding(refusal) => {
                     ModelKeyError::Encoding(refusal).into()
                 }
+                crate::simulation::StateKeyError::NotAStop(stop) => {
+                    ModelKeyError::KernelFailure(stop).into()
+                }
             })
     }
 
@@ -4372,6 +4375,7 @@ impl<'a> ModelSystem<'a> {
                 .map_err(|error| match error {
                     crate::simulation::StateKeyError::Stopped(stop) => Declined::Stopped(stop),
                     crate::simulation::StateKeyError::Encoding(_) => Declined::Refused,
+                    crate::simulation::StateKeyError::NotAStop(_) => Declined::Refused,
                 })?;
             let units = u64::try_from(key.as_bytes().len())
                 .map_err(|_| Declined::Refused)?
@@ -6336,6 +6340,7 @@ pub(crate) fn state_key_stop(error: crate::simulation::StateKeyError) -> Expansi
     match error {
         crate::simulation::StateKeyError::Stopped(stop) => ExpansionFailure::Stopped(stop),
         crate::simulation::StateKeyError::Encoding(_) => walk::stop(BROKEN),
+        crate::simulation::StateKeyError::NotAStop(stop) => ExpansionFailure::from_stop(stop.0),
     }
 }
 
@@ -6566,6 +6571,9 @@ impl TransitionSystem for ModelSystem<'_> {
             Err(crate::simulation::StateKeyError::Encoding(_)) => return Ok(None),
             Err(crate::simulation::StateKeyError::Stopped(stop)) => {
                 return Err(ExpansionFailure::Stopped(stop));
+            }
+            Err(crate::simulation::StateKeyError::NotAStop(stop)) => {
+                return Err(ExpansionFailure::from_stop(stop.0));
             }
         };
         Ok(Some(crate::simulation::PackedPayload::new(
@@ -7794,6 +7802,9 @@ impl WalkMemo {
             }
             Err(crate::simulation::StateKeyError::Stopped(stop)) => {
                 return Err(ExpansionFailure::Stopped(stop));
+            }
+            Err(crate::simulation::StateKeyError::NotAStop(stop)) => {
+                return Err(ExpansionFailure::from_stop(stop.0));
             }
         };
         if let Some(anchors) = self.expansions.borrow().get(key) {

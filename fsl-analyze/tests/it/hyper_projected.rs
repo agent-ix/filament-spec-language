@@ -483,11 +483,9 @@ fn an_incomplete_or_refused_match_is_undetermined_and_never_holds() {
     assert!(matches!(
         stopped,
         HyperOutcome::Stopped {
-            cause: fsl_replay::IncompleteCause::Cancelled {
-                source: filament_exact::CancelCause::Requested
-            },
+            stop,
             ..
-        }
+        } if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ), "the match Stop remains explicit: {stopped:?}");
 }
 

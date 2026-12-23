@@ -1589,9 +1589,9 @@ fn pre_cancelled_external_requests_do_not_invoke_the_provider() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(
         served.stopped,
-        Some(filament_exact::Stop::Cancelled {
-            cause: CancelCause::Requested,
-        })
+        Some(fsl_foundation::stop_record::StopRecord::interruption(
+            CancelCause::Requested,
+        ))
     );
     assert!(served.counterexamples.is_empty());
 }
@@ -1620,9 +1620,8 @@ fn cancellation_from_each_external_callback_keeps_no_candidate_counterexample() 
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert!(matches!(
         analyzed.records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Deadline
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(
         analyzed.records[0].backend().map(BackendId::as_str),
@@ -1955,7 +1954,8 @@ fn a_timed_out_verdict_settles_incomplete_timed_out_through_both_entries() {
     let (analyzed, mut served) = process_failure_result(ProviderVerdict::TimedOut);
     assert!(matches!(
         analyzed.records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::TimedOut)
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     let document = served
         .document()

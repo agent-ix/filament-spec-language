@@ -744,7 +744,7 @@ pub(crate) fn carried_stop(ctx: &EvalContext<'_>, stop: Stop) -> ClauseDispositi
                         requested: fsl_eval::simulation::ExpansionFailure::from_stop(Stop::Physical(
                             physical,
                         ))
-                        .allocation_requested
+                        .allocation_requested()
                         .unwrap_or(usize::MAX),
                         location: None,
                     },
@@ -1222,7 +1222,7 @@ fn package_samples_from<'a>(
             ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(record))),
         ),
         fsl_semantics::model::observation::RecordFailure::Stopped(stop) => {
-            early(carried_stop(ctx, stop))
+            early(ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop))))
         }
     })?;
     Ok((clause, key, samples, shape))
@@ -1635,7 +1635,9 @@ fn evaluate_finite_sampled(
                 }
                 Refusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
                 Refusal::Selection(error) => return Err(error),
-                Refusal::Stopped(stop) => carried_stop(ctx, stop),
+                Refusal::Stopped(stop) => {
+                    ClauseDisposition::Temporal(TemporalVerdict::Incomplete(Box::new(stop)))
+                }
             };
             return Ok(disposition_report(disposition, ClauseRunUsage::default()));
         }
@@ -2239,7 +2241,9 @@ pub(super) fn run_temporal(
             ) {
                 Ok(sample) => samples.push(sample),
                 Err(fsl_semantics::model::observation::RecordFailure::Stopped(stop)) => {
-                    return early(carried_stop(ctx, stop));
+                    return early(ClauseDisposition::Temporal(TemporalVerdict::Incomplete(
+                        Box::new(stop),
+                    )));
                 }
                 Err(fsl_semantics::model::observation::RecordFailure::Record(record)) => {
                     let mut record = record;
@@ -3714,6 +3718,11 @@ pub(super) fn decisive_over(
                     }
                 }
             }));
+        }
+        FamilyOutcome::Stopped(stop) => {
+            return Err(Box::new(ClauseDisposition::Temporal(TemporalVerdict::Incomplete(
+                Box::new(stop.clone()),
+            ))));
         }
         FamilyOutcome::Evaluated(_) | FamilyOutcome::FamilyEvaluated(_) => {
             return Err(fault("decisive-atom-reads-false-again"));

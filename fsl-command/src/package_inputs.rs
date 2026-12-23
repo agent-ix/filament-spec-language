@@ -140,7 +140,14 @@ impl Error {
             | Self::UnknownClause { .. }
             | Self::AmbiguousClause { .. }
             | Self::DuplicateClause { .. } => None,
-            Self::Stopped(stop) => Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0),
+            Self::Stopped(stop) => {
+                fsl_foundation::stop_record::StopRecord::from_kernel(
+                    stop.clone(),
+                    "package.input",
+                )
+                .ok()
+                .map(|record| fsl_replay_base::shared_wire::diagnostic::stop_catalog(&record).0)
+            }
         };
         code.map_or(Category::Refusal.exit_code(), |code| {
             code.category().exit_code()

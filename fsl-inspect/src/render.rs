@@ -1602,22 +1602,29 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
             cause: None,
             limit: None,
         },
-        fsl_replay::RunEnd::Stopped { cause, limit } => RunEndJson {
+        fsl_replay::RunEnd::Stopped(stop) => RunEndJson {
             kind: "stopped",
-            cause: Some(cause.as_str()),
-            limit: limit.as_ref().map(|reached| ModelCheckLimitJson {
-                limit: reached.limit.as_str(),
-                value: reached.value,
+            cause: Some(stop.cause.as_str()),
+            limit: stop.setting.zip(stop.bound).map(|(limit, value)| ModelCheckLimitJson {
+                limit,
+                value,
             }),
         },
-        fsl_replay::RunEnd::StoppedShared { cause, limit } => RunEndJson {
+        fsl_replay::RunEnd::StoppedShared { stop } => RunEndJson {
             kind: "stopped",
-            cause: Some(cause.as_str()),
-            limit: limit.as_ref().map(|reached| ModelCheckLimitJson {
-                limit: reached.limit.as_str(),
-                value: reached.value,
+            cause: Some(stop.cause.as_str()),
+            limit: stop.setting.zip(stop.bound).map(|(limit, value)| ModelCheckLimitJson {
+                limit,
+                value,
             }),
         },
+        fsl_replay::RunEnd::Incomplete(_) | fsl_replay::RunEnd::IncompleteShared { .. } => {
+            RunEndJson {
+                kind: "incomplete",
+                cause: None,
+                limit: None,
+            }
+        }
     };
     ModelCheckGraphJson {
         nodes: view

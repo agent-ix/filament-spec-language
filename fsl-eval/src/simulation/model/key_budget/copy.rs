@@ -759,19 +759,17 @@ mod ownership_tests {
         let short = test_route::context(&bounds, owned - 1);
         assert!(matches!(
             own_value(&value, &OwnershipScope::new(&short)),
-            Err(ModelKeyError::Stopped(Stop::Physical(
-                PhysicalStop::WorkspaceLimit { .. }
-            )))
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
         ));
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
         let bounds = test_route::bounds(cancel);
         let ctx = test_route::context(&bounds, 1 << 20);
-        assert_eq!(
+        assert!(matches!(
             own_value(&value, &OwnershipScope::new(&ctx)),
-            Err(ModelKeyError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Requested
-            }))
-        );
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+        ));
     }
 }

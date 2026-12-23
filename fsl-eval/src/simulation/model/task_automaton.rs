@@ -731,6 +731,9 @@ pub enum TaskAutomatonRefusal {
     /// caller's bounds.
     #[error("the task automaton lowering stopped")]
     Stopped(Stop),
+    /// A physical or semantic kernel failure occurred while building a key.
+    #[error("the task automaton key operation failed outside a stop: {0:?}")]
+    KernelFailure(crate::simulation::ExpansionFailure),
 }
 
 impl From<Stop> for TaskAutomatonRefusal {

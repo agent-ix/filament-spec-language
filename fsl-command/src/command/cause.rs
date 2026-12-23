@@ -54,6 +54,45 @@ pub(super) fn i2_read_stop_details(
     Some(fields)
 }
 
+pub(super) fn native_stop_catalog(stop: &filament_exact::Stop) -> (Code, &'static str) {
+    match fsl_eval::simulation::ExpansionFailure::from_stop(stop.clone()) {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            fsl_replay_base::shared_wire::diagnostic::stop_catalog(&record)
+        }
+        fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+            (Code::ResourceExhausted, "allocation-failed")
+        }
+        fsl_eval::simulation::ExpansionFailure::Fault(code) => (
+            Code::from_code(code.code()).unwrap_or(Code::RuntimeInvariant),
+            code.cause(),
+        ),
+    }
+}
+
+fn stop_record_details(
+    stop: &fsl_foundation::stop_record::StopRecord,
+) -> serde_json::Map<String, serde_json::Value> {
+    use filament_exact::Needed;
+    use serde_json::json;
+
+    let mut details = serde_json::Map::new();
+    if let Some(setting) = stop.setting {
+        details.insert("setting".to_owned(), json!(setting));
+    }
+    if let Some(bound) = stop.bound {
+        details.insert("bound".to_owned(), json!(bound.to_string()));
+    }
+    if let Some(needed) = stop.needed {
+        let value = match needed.amount {
+            Needed::Exact(amount) => json!({"kind": "exact", "amount": amount.to_string()}),
+            Needed::AtLeast(amount) => json!({"kind": "at-least", "amount": amount.to_string()}),
+            Needed::Unrepresentable => json!({"kind": "unrepresentable"}),
+        };
+        details.insert("needed".to_owned(), value);
+    }
+    details
+}
+
 #[implements("FR-1012-AC-19")]
 pub(super) fn plan_predicate_catalog(
     original: &fsl_eval::simulation::model::SharedClauseOutcome,
@@ -96,7 +135,7 @@ impl RunCause {
         let refusal = match &**original {
             ClauseOutcome::KernelRefused(refusal) => refusal,
             ClauseOutcome::KernelStopped(stop) => {
-                return Some(super::kernel_stop_details(stop));
+                return Some(stop_record_details(stop));
             }
             _ => return None,
         };
@@ -200,9 +239,7 @@ impl RunCause {
     #[implements("FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
-            Self::NativeStop(stop) => {
-                fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
-            }
+            Self::NativeStop(stop) => native_stop_catalog(stop).0,
             Self::ModelBasedPlan(error) => {
                 use filament_semantic_value::catalog::CatalogCoded;
                 Code::from_code(CatalogCoded::catalog_code(error.as_ref()).code())
@@ -384,9 +421,7 @@ impl RunCause {
     #[implements("FR-255-AC-68")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
-            Self::NativeStop(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop)
-                .0
-                .category(),
+            Self::NativeStop(stop) => native_stop_catalog(stop).0.category(),
             Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
                 original.catalog().0.category()
             }

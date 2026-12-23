@@ -456,7 +456,7 @@ impl MonitorRefusal {
                 {
                     return OutcomeDocument::native_allocation(Operation::Monitor, requested, None);
                 }
-                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
                 OutcomeDocument::new(Operation::Monitor, None, code.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
                         Some(cause),

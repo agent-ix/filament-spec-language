@@ -19,7 +19,7 @@ use fsl_eval::simulation::{
     Coverage, EnumerationBounds, EnumerationEnd, ExpansionLimit, NotSimulated, StateKey,
     StopReason, BOUND_POSITIONS,
 };
-use fsl_foundation::stop_record::{NotAStop, StopCause, StopRecord};
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_foundation::{RequestIndex, Setting};
 use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
@@ -386,16 +386,43 @@ fn not_simulated(refused: &NotSimulated) -> (Category, Value) {
 /// The FR-634 cause of a kernel `stop`, through its portable record. A stop
 /// that is no bound stop (an allocation, capacity or semantic refusal) is the
 /// run's native construction failure.
-fn stop_value(
-    stop: &filament_exact::Stop,
-    exec: &EvalContext<'_>,
-) -> Result<Value, SimulationFault> {
-    match exec.portable_stop(stop.clone(), None) {
-        Ok(record) => Ok(stop_cause_value(&record)),
-        Err(NotAStop(stop)) => Err(SimulationFault::NativeConstruction(
-            ClauseOutcome::KernelStopped(stop),
-        )),
+trait SimulationStopValue {
+    fn value(self, exec: &EvalContext<'_>) -> Result<Value, SimulationFault>;
+}
+
+impl SimulationStopValue for &StopRecord {
+    fn value(self, _: &EvalContext<'_>) -> Result<Value, SimulationFault> {
+        Ok(stop_cause_value(self))
     }
+}
+
+impl SimulationStopValue for &filament_exact::Stop {
+    fn value(self, exec: &EvalContext<'_>) -> Result<Value, SimulationFault> {
+        match exec.portable_stop(self.clone(), None) {
+            Ok(record) => Ok(stop_cause_value(&record)),
+            Err(failure) => {
+                let outcome = match fsl_eval::simulation::ExpansionFailure::from_stop(failure.0) {
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                        ClauseOutcome::KernelStopped(record)
+                    }
+                    fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                        ClauseOutcome::Allocation {
+                            requested: requested_bytes,
+                            location: None,
+                        }
+                    }
+                    fsl_eval::simulation::ExpansionFailure::Fault(code) => {
+                        ClauseOutcome::Stopped(code)
+                    }
+                };
+                Err(SimulationFault::NativeConstruction(outcome))
+            }
+        }
+    }
+}
+
+fn stop_value(stop: impl SimulationStopValue, exec: &EvalContext<'_>) -> Result<Value, SimulationFault> {
+    stop.value(exec)
 }
 
 /// The FR-634 cause of a run stopped by its execution context: a cancel or
@@ -680,7 +707,7 @@ fn clause_cause(
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
             json!({"code": code.code(), "kind": code.cause()})
         }
-        ClauseOutcome::KernelStopped(stop) => stop_value(stop, exec)?,
+        ClauseOutcome::KernelStopped(record) => stop_value(record, exec)?,
         ClauseOutcome::FamilyIncomplete(cause) => {
             let fields = fsl_replay::incomplete_fields_json(
                 &cause,

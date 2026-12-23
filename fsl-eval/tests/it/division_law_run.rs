@@ -67,9 +67,13 @@ fn call(package: &CheckedPackage, name: &str, arguments: &[i64]) -> (Outcome<Val
         )
         .expect("the call runs");
     let located = evaluation.location.is_some();
-    let frame_depth = evaluation.stop.as_ref().map_or(0, |stop| stop.call_stack.len());
+    let frame_depth = evaluation
+        .stop
+        .as_ref()
+        .map_or(0, |stop| u32::try_from(stop.call_stack.len()).expect("frame count fits u32"));
     match evaluation.outcome {
         FamilyOutcome::Evaluated(outcome) => (outcome, located, frame_depth),
+        FamilyOutcome::Stopped(stop) => panic!("a kernel outcome, not {stop:?}"),
         other => panic!("a kernel outcome, not {other:?}"),
     }
 }

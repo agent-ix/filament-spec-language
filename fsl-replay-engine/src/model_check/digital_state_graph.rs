@@ -40,10 +40,16 @@ pub enum DigitalGraphLimit {
 impl From<Stop> for DigitalGraphLimit {
     fn from(stop: Stop) -> Self {
         match fsl_eval::simulation::ExpansionFailure::from_stop(stop) {
-            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(*record),
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => Self::Stopped(record),
             stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
             | fsl_eval::simulation::ExpansionFailure::Fault(_)) => Self::NativeConstruction(stop),
         }
+    }
+}
+
+impl From<fsl_foundation::stop_record::StopRecord> for DigitalGraphLimit {
+    fn from(stop: fsl_foundation::stop_record::StopRecord) -> Self {
+        Self::Stopped(stop)
     }
 }
 
@@ -220,7 +226,7 @@ fn terminal_undefined(
     let system = timed.system();
     let carried = |stop: fsl_eval::simulation::ExpansionFailure| match stop {
         fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
-            Err(DigitalGraphLimit::Stopped(*record))
+            Err(DigitalGraphLimit::Stopped(record))
         }
         stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
         | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
@@ -256,7 +262,7 @@ fn state_key(
     ctx: &EvalContext<'_>,
 ) -> Result<StateKey, DigitalGraphLimit> {
     timed.state_key(state, ctx).map_err(|error| match error {
-        ModelKeyError::Stopped(stop) => DigitalGraphLimit::from(stop),
+        ModelKeyError::Stopped(stop) => DigitalGraphLimit::Stopped(stop),
         other => DigitalGraphLimit::StateKey(other),
     })
 }
@@ -389,7 +395,7 @@ fn limit_from_stop(stop: TimedStop, max_states: u64) -> DigitalGraphLimit {
             DigitalGraphLimit::NativeConstruction(stop)
         }
         TimedStop::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(stop)) => {
-            DigitalGraphLimit::Stopped(*stop)
+            DigitalGraphLimit::Stopped(stop)
         }
         TimedStop::Expansion(stop @ fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
             DigitalGraphLimit::NativeConstruction(stop)

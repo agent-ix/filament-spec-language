@@ -836,8 +836,10 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
             &ModelCheckLimits::default(),
             fixture.bounds().cancel(),
         )),
-        &(TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
+        &(TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                CancelCause::Requested,
+            )),
         })),
         &mut graph_output_owner,
     );

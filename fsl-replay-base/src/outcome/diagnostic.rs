@@ -442,7 +442,9 @@ impl OutcomeDiagnostic {
         details: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> Self {
         self.use_shared_recording_details = false;
-        self.details = details.filter(|members| !members.is_empty()).map(DiagnosticDetails::Owned);
+        self.details = details
+            .filter(|members| !members.is_empty())
+            .map(DiagnosticDetails::Owned);
         self
     }
 
@@ -473,10 +475,15 @@ impl OutcomeDiagnostic {
             .is_some_and(|limit| limit.setting().is_emission_limit())
         {
             if let Some(stop) = refusal.stop_record() {
-                let value = serde_json::to_value(
-                    stop.wire(crate::result::expression_location_json),
-                )
-                .expect("a StopRecord has a JSON wire representation");
+                let value =
+                    serde_json::to_value(stop.wire(|location| {
+                        serde_json::json!({
+                            "node": format!("{:?}", location.node()),
+                            "role": location.occurrence().role().as_str(),
+                            "ordinal": location.occurrence().ordinal().to_string(),
+                        })
+                    }))
+                        .expect("a StopRecord has a JSON wire representation");
                 diagnostic = diagnostic.with_details(value.as_object().cloned());
             }
         }

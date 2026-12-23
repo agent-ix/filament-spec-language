@@ -217,6 +217,9 @@ fn key_departs(error: crate::simulation::StateKeyError) -> Departs {
             crate::simulation::expansion::ExpansionFailure::Stopped(stop).into()
         }
         crate::simulation::StateKeyError::Encoding(_) => broken(),
+        crate::simulation::StateKeyError::NotAStop(stop) => {
+            crate::simulation::ExpansionFailure::from_stop(stop.0).into()
+        }
     }
 }
 
@@ -594,6 +597,11 @@ pub fn replay_record(
                 crate::simulation::StateKeyError::Encoding(_) => {
                     SampledReplayRefusal::from(super::broken())
                 }
+                crate::simulation::StateKeyError::NotAStop(stop) => SampledReplayRefusal::from(
+                    SampleStop::Expansion(crate::simulation::ExpansionFailure::from_stop(
+                        stop.0,
+                    )),
+                ),
             })?;
         Ok(SampledPosition { state, key })
     };

@@ -545,6 +545,7 @@ fn expression_reading(
         _ => {}
     }
     match evaluation.outcome {
+        FamilyOutcome::Stopped(record) => return Err(LetterStop::Incomplete(Box::new(record))),
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => {
             Ok(Read::Reading(ExpressionReading::Defined(value)))
         }

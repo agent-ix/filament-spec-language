@@ -202,7 +202,9 @@ impl ModelCheckLimit {
     #[implements("FR-630-AC-14")]
     pub fn stop_record(self, bound: u64, needed: Option<StopNeeded>) -> StopRecord {
         let cause = match self {
-            Self::SpillMemoryBytes | Self::CertificateMaxBytes | Self::CertificateMaxWorkingBytes => StopCause::StorageLimit,
+            Self::SpillMemoryBytes
+            | Self::CertificateMaxBytes
+            | Self::CertificateMaxWorkingBytes => StopCause::StorageLimit,
             Self::IdentityInputBytes | Self::I2InputBytes => StopCause::InputLimit,
             _ => StopCause::SearchLimit,
         };
@@ -219,10 +221,7 @@ impl ModelCheckLimit {
     }
 
     /// Resolve a wire limit/setting pair against the closed engine table.
-    pub fn from_wire(
-        name: &str,
-        setting: &str,
-    ) -> Option<Self> {
+    pub fn from_wire(name: &str, setting: &str) -> Option<Self> {
         [
             ModelCheckLimit::MaxStates,
             ModelCheckLimit::MaxTransitions,
@@ -293,7 +292,7 @@ impl ModelCheckLimit {
                 crate::limits::statistical_limits::StatisticalLimit::MaxCycleSteps,
             ),
             ModelCheckLimit::Statistical(
-                crate::limits::statistical_limits::StatisticalLimit::MaxSampleSteps { value },
+                crate::limits::statistical_limits::StatisticalLimit::MaxSampleSteps { value: 0 },
             ),
         ]
         .into_iter()

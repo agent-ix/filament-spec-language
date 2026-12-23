@@ -482,7 +482,10 @@ fn key_verdict(
 ) -> StepVerdict {
     match error {
         StateKeyError::Encoding(_) => fault(invariant),
-        StateKeyError::Stopped(stop) => kernel_verdict(system, stop),
+        StateKeyError::Stopped(stop) => stop_verdict(system, stop.into()),
+        StateKeyError::NotAStop(failure) => {
+            stop_verdict(system, super::super::state_key_failure(failure))
+        }
     }
 }
 
@@ -818,7 +821,10 @@ fn decide_any_step(
                 mapped_keys.push(fsl_eval::simulation::StateKey::from_canonical_bytes(bytes));
             }
             Err(StateKeyError::Encoding(_)) => {}
-            Err(StateKeyError::Stopped(stop)) => return kernel_verdict(abstract_system, stop),
+            Err(StateKeyError::Stopped(stop)) => return stop_verdict(abstract_system, stop.into()),
+            Err(StateKeyError::NotAStop(failure)) => {
+                return stop_verdict(abstract_system, super::super::state_key_failure(failure))
+            }
         }
     }
     for (pre_candidate, candidate) in pre.abstract_states.iter().enumerate() {
@@ -1250,7 +1256,7 @@ fn completions(
                 reserve(&mut objects, 1).map_err(|stop| stop_verdict(system, stop))?;
                 objects.push(reference);
             }
-            Err(AdmissionFailure::Stopped(stop)) => return Err(kernel_verdict(system, stop)),
+            Err(AdmissionFailure::Stopped(stop)) => return Err(stop_verdict(system, stop.into())),
             Err(_) => {}
         }
     }

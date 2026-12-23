@@ -2129,7 +2129,7 @@ impl RecordingHeaderStorage {
                 None => (Some("limit-reached"), None, None),
             },
             TerminalValue::Incomplete(IncompleteCause::KernelStopped(stop)) => {
-                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
                 (Some(cause), Some(code.as_str()), None)
             }
             TerminalValue::Incomplete(cause @ IncompleteCause::ResourceExhausted) => {
@@ -3965,7 +3965,7 @@ impl OutcomeItem {
                         None,
                         ItemLabel::Incomplete,
                         Some(ItemCause::kind(
-                            fsl_replay_base::shared_wire::diagnostic::stop_catalog(&stop).1,
+                            fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&stop).1,
                         )),
                         Category::Incomplete,
                     ),
@@ -4804,11 +4804,17 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
             TemporalVerdict::ProgressLimitReached(reached) => {
                 Some(limit(reached.limit, reached.value, reached.setting))
             }
-            TemporalVerdict::ExpansionLimitReached(reached) => Some(limit(
-                reached.limit.as_str(),
-                reached.value,
-                reached.limit.setting(),
-            )),
+            TemporalVerdict::ExpansionLimitReached(reached) => {
+                let needed = reached.needed.map_or(reached.bound.unwrap_or(0), |needed| {
+                    match needed.amount {
+                        filament_exact::Needed::Exact(value)
+                        | filament_exact::Needed::AtLeast(value) => value,
+                        filament_exact::Needed::Unrepresentable => u64::MAX,
+                    }
+                });
+                let setting = reached.setting.unwrap_or("max_candidates");
+                Some(limit(setting, needed, setting))
+            }
         },
         ClauseDisposition::TemporalRefusal(refusal) => {
             let code = refusal.catalog_code();
@@ -4920,7 +4926,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
                 Some("resource_exhausted"),
             )),
             RunRefusal::KernelStop(stop) => {
-                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
                 Some(ItemCause {
                     code: Some(code.as_str().to_owned()),
                     ..ItemCause::kind(cause)
@@ -5124,7 +5130,7 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
             item.search_reason = Some("region-mdp");
         }
         IncompleteCause::KernelStopped(stop) => {
-            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
             item.code = Some(code.as_str().to_owned());
             item.kind = Some(cause);
         }
@@ -6719,7 +6725,7 @@ impl OutcomeDocument {
             Stopped::Cancelled(cause) => Self::cancelled(operation, cause),
             Stopped::Kernel(stop) => {
                 let (code, cause) =
-                    fsl_replay_base::shared_wire::diagnostic::stop_catalog(&stop);
+                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(&stop);
                 Self::new(operation, None, Category::Incomplete).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(cause),
@@ -7169,7 +7175,7 @@ impl OutcomeDocument {
                 {
                     return Self::native_allocation(operation, requested, None);
                 }
-                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
                 Self::new(operation, None, code.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(cause),
@@ -7253,7 +7259,7 @@ impl OutcomeDocument {
                 let mut document =
                     Self::new(operation, Some(OutcomeStage::S6a), refusal.category());
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::IncompleteLimit {
-                    limit: incomplete.limit_kind.setting().name(),
+                    limit: incomplete.setting.unwrap_or("population-admission"),
                 }));
                 document.with_diagnostics(vec![OutcomeDiagnostic::new(
                     Some("insufficient-next-charge"),

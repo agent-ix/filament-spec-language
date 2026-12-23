@@ -11,6 +11,7 @@ use fsl_eval::simulation::model::{
     TaskProductMoveRefusal, TaskProductState, TaskProductStateKeyRefusal, TaskProductSystem,
     TaskProductTrace, TaskProductTraceStep, TimedStop,
 };
+use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::task_transition::TaskProductTransition;
 
 use crate::numbers::Numbers;
@@ -214,7 +215,7 @@ pub fn check_task_product(
                 }
                 Err(TaskProductMoveRefusal::TimedSource(
                     fsl_eval::simulation::model::TimedStop::Expansion(expansion),
-                )) if expansion.kernel.is_some() => {
+                )) if matches!(&expansion, ExpansionFailure::Stopped(_)) => {
                     return Err(TaskProductSearchRefusal::TimedSource(
                         fsl_eval::simulation::model::TimedStop::Expansion(expansion),
                     ));
@@ -493,7 +494,7 @@ pub fn check_task_product(
                 }
                 Err(fsl_eval::simulation::model::TaskProductReplayRefusal::TimedSource(
                     TimedStop::Expansion(expansion),
-                )) if expansion.kernel.is_some() => {
+                )) if matches!(&expansion, ExpansionFailure::Stopped(_)) => {
                     return Err(TaskProductSearchRefusal::TimedSource(TimedStop::Expansion(
                         expansion,
                     )));

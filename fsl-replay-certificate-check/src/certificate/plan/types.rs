@@ -487,11 +487,17 @@ impl From<Box<StopRecord>> for RuleStop {
     /// A cancel or deadline stop keeps its observed cause; every other record
     /// is a bound stop.
     fn from(record: Box<StopRecord>) -> Self {
-        match record.cause {
+        match &record.cause {
             StopCause::Deadline => Self::Cancelled(CancelCause::Deadline),
             StopCause::Cancelled => Self::Cancelled(CancelCause::Requested),
             _ => Self::Stopped(record),
         }
+    }
+}
+
+impl From<StopRecord> for RuleStop {
+    fn from(record: StopRecord) -> Self {
+        Self::from(Box::new(record))
     }
 }
 
@@ -544,8 +550,10 @@ impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
 impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
     fn from(original: fsl_eval::automaton::PolicyStateError) -> Self {
         match original {
-            fsl_eval::automaton::PolicyStateError::Stopped(stop) => Self::Kernel(stop),
-            fsl_eval::automaton::PolicyStateError::Cancelled(cause) => Self::Cancelled(cause),
+            fsl_eval::automaton::PolicyStateError::Stopped(stop) => Self::from(Box::new(stop)),
+            fsl_eval::automaton::PolicyStateError::NativeKey(
+                fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+            ) => Self::from(Box::new(stop)),
             other => Self::NativePolicy(other),
         }
     }

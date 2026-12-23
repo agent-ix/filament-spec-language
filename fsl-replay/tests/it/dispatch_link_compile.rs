@@ -678,16 +678,10 @@ fn unit_compile_refuses_a_family_past_the_callers_family_steps() {
         cause.operation.node,
         operation_name("ConfigVersion", "size")
     );
-    // The common named limit reaches the report through the refusal's fields.
-    assert_eq!(
-        refusal.fields().expect("the retained named limit"),
-        BTreeMap::from([
-            ("setting", "model.family_steps".to_owned()),
-            ("bound", "2".to_owned()),
-            ("actual", "3".to_owned()),
-            ("kind", "node-count-exceeded".to_owned()),
-        ])
-    );
+    let stop = cause.stop.as_ref().expect("the retained named limit");
+    assert_eq!(stop.setting, Some("model.family_steps"));
+    assert_eq!(stop.bound, Some(2));
+    assert_eq!(stop.needed.map(|needed| needed.amount), Some(filament_exact::Needed::Exact(3)));
 }
 
 /// A model with `A.add(amount: Integer): Integer` and the probe the call is

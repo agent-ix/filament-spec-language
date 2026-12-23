@@ -489,7 +489,7 @@ impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
             AtomStop::Encoding(original) => {
                 Self::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original))
             }
-            AtomStop::Stopped(record) => record.into(),
+            AtomStop::Stopped(record) => Self::from(Box::new(record)),
             AtomStop::FamilyIncomplete(original) => Self::FamilyIncomplete(original),
             AtomStop::Refused(original) => Self::NativeEvaluation(original),
             AtomStop::Unobservable(original) => Self::NativeConstruction(Box::new(original)),
@@ -501,8 +501,7 @@ impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
 impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
     fn from(original: fsl_eval::automaton::PolicyStateError) -> Self {
         match original {
-            fsl_eval::automaton::PolicyStateError::Stopped(stop) => stop.into(),
-            fsl_eval::automaton::PolicyStateError::Cancelled(cause) => Self::Cancelled(cause),
+            fsl_eval::automaton::PolicyStateError::Stopped(stop) => Self::from(Box::new(stop)),
             other => Self::NativePolicy(other),
         }
     }

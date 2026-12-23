@@ -32,6 +32,7 @@ use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, RowReading, StateObservation};
 use fsl_eval::simulation::ExpansionFailure;
 use fsl_eval::value::stop::into_stop;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::refinement::read::vocabulary::{
     FieldMapping, ObjectMapping, PopulationMapping, RefinementRead,
 };
@@ -42,8 +43,12 @@ use super::expression::read_expression;
 use super::history::history_environment;
 use fsl_replay_base::refinement::history::vocabulary::HistoryValues;
 
-pub(super) use fsl_replay_base::model_check::counterexample::{MappingRowRef, ObjectKey, StepArgument};
-pub(super) use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined};
+pub(super) use fsl_replay_base::model_check::counterexample::{
+    MappingRowRef, ObjectKey, StepArgument,
+};
+pub(super) use fsl_replay_base::proof_result::refinement_values::{
+    EvalFailure, MappingUndetermined,
+};
 pub(super) use fsl_replay_base::refinement::map::vocabulary::Lifting;
 pub(super) use fsl_replay_base::refinement::map::vocabulary::{
     HiddenSlot, MappedState, MappingFailure,
@@ -107,11 +112,16 @@ impl From<MappingFailure> for MapError {
 
 impl From<ExpansionFailure> for MapError {
     fn from(stop: ExpansionFailure) -> Self {
-        if stop.is_internal_failure() {
-            MappingFailure::Fault(stop.cause).into()
-        } else {
-            Self::Stopped(stop)
+        match stop {
+            ExpansionFailure::Fault(cause) => MappingFailure::Fault(cause).into(),
+            stop => Self::Stopped(stop),
         }
+    }
+}
+
+impl From<StopRecord> for MapError {
+    fn from(stop: StopRecord) -> Self {
+        Self::Stopped(ExpansionFailure::Stopped(stop))
     }
 }
 
@@ -168,6 +178,12 @@ impl From<Stop> for LiftError {
 impl From<ExpansionFailure> for LiftError {
     fn from(stop: ExpansionFailure) -> Self {
         Self::Stopped(stop)
+    }
+}
+
+impl From<StopRecord> for LiftError {
+    fn from(stop: StopRecord) -> Self {
+        Self::Stopped(ExpansionFailure::Stopped(stop))
     }
 }
 
@@ -293,7 +309,11 @@ fn map_checked(
                 Some(observation) => observation,
                 None => {
                     let environment = history_environment(history, concrete_system, state, ctx)?;
-                    observed.insert(concrete_system.observe_with_history(state, environment, ctx)?)
+                    observed.insert(concrete_system.observe_with_history(
+                        state,
+                        environment,
+                        ctx,
+                    )?)
                 }
             };
             if let Some(mapped) = map_object(
@@ -1042,7 +1062,9 @@ fn choose_row<T: Copy>(
     for (row, identity) in candidates {
         if let Some(identity) = identity {
             if conforms(identity, declared)? {
-                conforming.try_reserve(1).map_err(|_| allocation_stop::<(T, &EffectiveId)>())?;
+                conforming
+                    .try_reserve(1)
+                    .map_err(|_| allocation_stop::<(T, &EffectiveId)>())?;
                 conforming.push((*row, identity));
             }
         }
@@ -1090,7 +1112,14 @@ pub fn lift_value(
     ctx: &EvalContext<'_>,
 ) -> Result<Result<Value, Lifting>, ExpansionFailure> {
     let mut reference = |found: &ObjectReference, target: Option<&EffectiveId>| {
-        lift_reference(refinement, concrete_system, abstract_system, found, target, ctx)
+        lift_reference(
+            refinement,
+            concrete_system,
+            abstract_system,
+            found,
+            target,
+            ctx,
+        )
     };
     let lifted = match declared {
         Some(declared) => lift_nested(&mut reference, declared, value, ctx),
@@ -1155,9 +1184,11 @@ fn type_of(value: &Value, ctx: &EvalContext<'_>) -> Result<Option<ValueType>, St
             bounds,
             storage,
         )?,
-        Value::Map(map) => {
-            ValueType::map(map.map_type().checked_copy(bounds, storage)?, bounds, storage)?
-        }
+        Value::Map(map) => ValueType::map(
+            map.map_type().checked_copy(bounds, storage)?,
+            bounds,
+            storage,
+        )?,
         _ => return Ok(None),
     }))
 }

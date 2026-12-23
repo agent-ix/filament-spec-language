@@ -2780,6 +2780,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
         )
         .map_err(|refusal| match refusal {
             ClauseItemRefusal::Stopped(stop) => self.stopped(stop),
+            ClauseItemRefusal::Native(failure) => self.expansion_stopped(failure),
             ClauseItemRefusal::Use(refusal) => {
                 PackageRunError::from(AnalyzeDocumentError::ReferenceOutput(Box::new(
                     fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal)),
@@ -5212,6 +5213,9 @@ fn input_refusal(refusal: PendingPackageForm) -> PackageRunError {
         PendingPackageForm::SourceModel(fault) if fault.operation_effect_cause().is_some() => {
             PackageRunError::SourceOperationEffect(fault)
         }
+        PendingPackageForm::Stopped(_)
+        | PendingPackageForm::Allocation { .. }
+        | PendingPackageForm::Fault(_) => PackageRunError::Input(refusal),
         refusal @ (PendingPackageForm::InvalidBinding
         | PendingPackageForm::World(_)
         | PendingPackageForm::ImportedUse(_)
@@ -5620,7 +5624,7 @@ fn append_protocol_defaults(
         ) {
             Ok(input) => input,
             Err(error) => match error.into_stop() {
-                Ok(stop) => return Err(stop),
+                Ok(stop) => return Err(stop.into()),
                 Err(_) => return Ok(None),
             },
         };

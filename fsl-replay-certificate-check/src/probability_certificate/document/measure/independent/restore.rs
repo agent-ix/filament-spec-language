@@ -292,7 +292,7 @@ pub(in crate::probability_certificate) const ADMISSION_DENIED: &str = "probabili
 pub(in crate::probability_certificate) fn kernel_stop(stop: filament_exact::Stop) -> Stop {
     match stop {
         filament_exact::Stop::Semantic(_) => Stop::Malformed("accumulator"),
-        other => Stop::Key(ModelKeyError::Stopped(other)),
+        other => Stop::Key(ModelKeyError::from(other)),
     }
 }
 
@@ -300,7 +300,7 @@ fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
     match outcome {
         Outcome::Completed(value) => Ok(value),
         Outcome::Stopped(filament_exact::Stop::Semantic(_)) => Err(Stop::Malformed("accumulator")),
-        Outcome::Stopped(stop) => Err(Stop::Key(ModelKeyError::Stopped(stop))),
+        Outcome::Stopped(stop) => Err(Stop::Key(ModelKeyError::from(stop))),
     }
 }
 

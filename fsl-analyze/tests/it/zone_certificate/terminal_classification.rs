@@ -502,10 +502,6 @@ fn an_unknown_terminal_never_supplies_a_timed_certificate_pass() {
                     record.value(),
                     TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor)
                 ));
-                assert!(
-                    record.limit_reached().is_none(),
-                    "unknown has no resource-limit record"
-                );
                 let control = terminal_world(
                     "terminal Done using v on M when { true };\n",
                     &[0, 0],

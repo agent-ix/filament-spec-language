@@ -1503,6 +1503,20 @@ fn work<'a>(
             },
         )
     };
+    let stopped_record = |stop: fsl_foundation::stop_record::StopRecord, backend: &str| {
+        AnalyzeItem::new_with_output_admission(
+            item.request_index,
+            item.kind,
+            family,
+            Mode::Bounded,
+            backend,
+            move |_, _, _, _, _| {
+                Ok(super::EngineReport::Refused(
+                    super::items::kernel_stop_refusal(stop),
+                ))
+            },
+        )
+    };
     // FR-243: an item naming `options.method` `digital-clocks` negotiated to
     // EN-1's digital-clock route; every other timed item is EN-6's.
     let digital = item
@@ -1876,7 +1890,7 @@ fn work<'a>(
                                 break;
                             }
                             Err(fsl_replay::value_check::ValueCheckSelection::Stopped(stop)) => {
-                                return stopped(stop, crate::value_check::manifest::BACKEND_ID);
+                                return stopped_record(stop, crate::value_check::manifest::BACKEND_ID);
                             }
                             Err(_) => {}
                         }

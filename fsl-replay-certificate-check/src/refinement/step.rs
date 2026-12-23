@@ -30,7 +30,7 @@ use fsl_eval::simulation::model::{
     ModelSystem, Rejection, ResolvedStep, RowReading,
 };
 use fsl_eval::simulation::protocol::{ProtocolRefusal, StepKind};
-use fsl_eval::simulation::{ExpansionLimit, ExpansionFailure, StateKeyError};
+use fsl_eval::simulation::{ExpansionFailure, ExpansionLimit, StateKeyError};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition;
@@ -61,11 +61,11 @@ use crate::refinement::protocol_system::{
     protocol_successors_and_terminal, protocol_transition_key,
 };
 use crate::refinement::ProtocolCandidate;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::counterexample::{
     MappingSite, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_foundation::stop_record::StopRecord;
 
 /// Builds a refinement-step fault.
 fn refinement_step(invariant: &'static str) -> StepVerdict {
@@ -912,7 +912,13 @@ fn check_protocol_any_step(
         Some(Ok((key, _))) => key == visible_key,
         Some(Err(StateKeyError::Stopped(stop))) => {
             return StepResult {
-                verdict: kernel_verdict(abstract_system, stop),
+                verdict: stop_verdict(abstract_system, ExpansionFailure::Stopped(stop)),
+                abstract_successors: count,
+            };
+        }
+        Some(Err(StateKeyError::NotAStop(failure))) => {
+            return StepResult {
+                verdict: stop_verdict(abstract_system, crate::state_key_failure(failure)),
                 abstract_successors: count,
             };
         }
@@ -1752,7 +1758,8 @@ fn key_verdict(
 ) -> StepVerdict {
     match error {
         StateKeyError::Encoding(_) => refinement_step(invariant),
-        StateKeyError::Stopped(stop) => kernel_verdict(system, stop),
+        StateKeyError::Stopped(stop) => stop_verdict(system, ExpansionFailure::Stopped(stop)),
+        StateKeyError::NotAStop(failure) => stop_verdict(system, crate::state_key_failure(failure)),
     }
 }
 
@@ -2033,7 +2040,10 @@ fn decide_step(
                         .push(fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)),
                     Err(StateKeyError::Encoding(_)) => {}
                     Err(StateKeyError::Stopped(stop)) => {
-                        return kernel_verdict(abstract_system, stop);
+                        return stop_verdict(abstract_system, ExpansionFailure::Stopped(stop));
+                    }
+                    Err(StateKeyError::NotAStop(failure)) => {
+                        return stop_verdict(abstract_system, crate::state_key_failure(failure));
                     }
                 }
             }
@@ -3045,7 +3055,7 @@ pub fn abstract_step_arguments(
                 reserve(&mut abstract_objects, 1)?;
                 abstract_objects.push(reference);
             }
-            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionFailure::from_stop(stop)),
+            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionFailure::Stopped(stop)),
             Err(_) => {}
         }
     }
@@ -3103,7 +3113,7 @@ fn lifted_objects(
     {
         let concrete = match concrete_system.object_reference(&object.type_identity, key, ctx) {
             Ok(concrete) => concrete,
-            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionFailure::from_stop(stop)),
+            Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionFailure::Stopped(stop)),
             Err(_) => continue,
         };
         if let Ok(Value::Reference(abstracted)) = lift_value(
@@ -3261,7 +3271,9 @@ fn completions(
                 reserve(&mut objects, 1).map_err(|stop| stop_verdict(system, stop))?;
                 objects.push(reference);
             }
-            Err(AdmissionFailure::Stopped(stop)) => return Err(kernel_verdict(system, stop)),
+            Err(AdmissionFailure::Stopped(stop)) => {
+                return Err(stop_verdict(system, ExpansionFailure::Stopped(stop)));
+            }
             Err(_) => {}
         }
     }

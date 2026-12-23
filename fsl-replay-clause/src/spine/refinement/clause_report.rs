@@ -63,7 +63,9 @@ fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
                 Some(record.catalog.cause()),
             ),
             AdmissionFailure::Fault(_) => one(ToolFailure, Code::RuntimeInvariant, None),
-            AdmissionFailure::Stopped(filament_exact::Stop::Cancelled { .. }) => {
+            AdmissionFailure::Stopped(record)
+                if matches!(record.cause, fsl_foundation::stop_record::StopCause::Cancelled | fsl_foundation::stop_record::StopCause::Deadline) =>
+            {
                 one(Incomplete, Code::Cancelled, None)
             }
             AdmissionFailure::Stopped(_) => one(Incomplete, Code::ResourceExhausted, None),
@@ -80,7 +82,9 @@ fn classify_disposition(disposition: &ClauseDisposition) -> Classification {
                 Some(record.catalog.cause()),
             ),
             AdmissionFailure::Fault(_) => one(ToolFailure, Code::RuntimeInvariant, None),
-            AdmissionFailure::Stopped(filament_exact::Stop::Cancelled { .. }) => {
+            AdmissionFailure::Stopped(record)
+                if matches!(record.cause, fsl_foundation::stop_record::StopCause::Cancelled | fsl_foundation::stop_record::StopCause::Deadline) =>
+            {
                 one(Incomplete, Code::Cancelled, None)
             }
             AdmissionFailure::Stopped(_) => one(Incomplete, Code::ResourceExhausted, None),

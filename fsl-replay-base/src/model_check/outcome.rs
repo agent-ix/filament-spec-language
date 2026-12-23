@@ -6,7 +6,7 @@ use crate::model_check::counterexample::TemporalCounterexample;
 use crate::proof_result::proof_certificate::Component;
 use crate::proof_result::proof_certificate::ProofCertificate;
 use crate::proof_result::{InconclusiveCause, InstanceBound, MemoryBound, SymmetryBrokenCause};
-use fsl_foundation::stop_record::StopRecord;
+use crate::result::terminal_data::IncompleteCause;
 use crate::shared_wire::{state_key_text, StateLocus, TransitionIdentity};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::{CopyGroup, HyperForm};
@@ -15,6 +15,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::TimedVacuity;
 use fsl_eval::simulation::protocol::WeakAccessShape;
 use fsl_eval::simulation::{StateKey, SubjectTransition, SymmetryClass};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::ReductionKind;
 use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
@@ -373,6 +374,7 @@ impl<T: SubjectTransition> ModelCheckOutcome<T> {
             | Self::RefutedIgnoringConstraints { stats: slot }
             | Self::BoundReached { stats: slot, .. }
             | Self::Undecided { stats: slot, .. }
+            | Self::Incomplete { stats: slot, .. }
             | Self::Stopped { stats: slot, .. }
             | Self::StoppedShared { stats: slot, .. } => *slot = stats,
         }

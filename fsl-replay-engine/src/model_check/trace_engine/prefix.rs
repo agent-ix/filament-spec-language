@@ -64,7 +64,8 @@ pub(super) const MODEL_STEPS: StepRules<ModelTransition> = StepRules {
 /// findings, and reserves its retained positions.
 pub(super) enum ProtocolStop {
     Expansion(ExpansionFailure),
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
+    Kernel(filament_exact::Stop),
 }
 
 impl From<ExpansionFailure> for ProtocolStop {
@@ -95,7 +96,7 @@ pub(super) fn protocol_initial<M: MemoryModel>(
     ctx: &mut EvalContext<'_>,
 ) -> Result<Result<ProtocolState<M>, ProtocolStop>, ReplayRefusal> {
     match system.finite_replay_initial(index, ctx) {
-        Err(ProtocolRefusal::InitialStop(stop)) => Ok(Err(ProtocolStop::Expansion(stop))),
+        Err(ProtocolRefusal::Stopped(stop)) => Ok(Err(ProtocolStop::Stopped(stop))),
         Err(refusal) => Err(refused(ModelTraceRefusal::Protocol(refusal))),
         Ok(Err(count)) => Err(refused(ModelTraceRefusal::InitialState { index, count })),
         Ok(Ok(state)) => Ok(Ok(state)),
@@ -135,7 +136,7 @@ pub(super) fn protocol_storage<'s, M: MemoryModel>(
     storage: &StorageBudget,
 ) -> Result<Reconstruction<ProtocolSystem<'s, M>, ProtocolStop>, ProtocolStop> {
     Ok(Reconstruction {
-        lease: storage.reserve(0).map_err(ProtocolStop::Stopped)?,
+        lease: storage.reserve(0).map_err(ProtocolStop::Kernel)?,
         // The position slot already includes the state itself. Its newly
         // owned instance records and memory component survive expansion.
         dynamic: |system, state, ctx| {
@@ -148,7 +149,7 @@ pub(super) fn protocol_storage<'s, M: MemoryModel>(
                         .checked_retained_bytes(ctx.bounds(), ctx.builder())?,
                 ))
         },
-        denied: ProtocolStop::Stopped,
+        denied: ProtocolStop::Kernel,
     })
 }
 

@@ -204,7 +204,10 @@ fn stop_code(stop: &SampleStop) -> CatalogCode {
 
 fn expansion_code(stop: &fsl_eval::simulation::ExpansionFailure) -> CatalogCode {
     match stop {
-        fsl_eval::simulation::ExpansionFailure::Stopped(record) => record.catalog,
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record);
+            CatalogCode::new(code.as_str(), cause)
+        }
         fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
             fsl_foundation::diagnostic::ALLOCATION_FAILED
         }

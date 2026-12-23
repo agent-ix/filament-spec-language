@@ -163,11 +163,9 @@ fn a_partial_fair_lower_cannot_credit_an_omitted_target() -> Result<(), Stop> {
     assert!(
         matches!(
             record.value().incomplete_cause(),
-            Some(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::ExactProbMaxStates,
-                value: 2,
-                required: None,
-            })
+            Some(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.setting == Some(fsl_replay::ModelCheckLimit::ExactProbMaxStates.setting())
+                    && stop.bound == Some(2) && stop.needed.is_none()
         ),
         "the complete original max-states cause is retained: {record:?}"
     );

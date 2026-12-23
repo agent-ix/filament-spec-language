@@ -625,9 +625,8 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
     };
     assert!(matches!(
         value(&records[0]),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 
@@ -1209,9 +1208,8 @@ fn provider_entry_settles_a_zero_millisecond_deadline_as_incomplete() {
     assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
     assert!(matches!(
         records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Deadline,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
 }
 
@@ -1251,9 +1249,8 @@ fn finite_deadline_preserves_settled_records_and_cancels_each_open_item() {
     for record in &records[1..] {
         assert!(matches!(
             record.value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Deadline
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
     }
 }
@@ -1292,9 +1289,8 @@ fn caller_cancellation_preserves_settled_records_and_cause_for_open_items() {
     for record in &records[1..] {
         assert!(matches!(
             record.value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 }
@@ -1355,9 +1351,8 @@ fn engine_limit_before_deadline_keeps_its_typed_result() {
     for record in &records[1..] {
         assert!(matches!(
             record.value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Deadline
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
     }
 }

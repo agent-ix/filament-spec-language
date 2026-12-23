@@ -28,8 +28,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::mem::size_of;
 use std::rc::Rc;
 
-use crate::task_admission::key::TaskProductKey;
 use crate::numbers::Numbers;
+use crate::task_admission::key::TaskProductKey;
 use filament_exact::{Bounds, Rational, Stop, StorageBudget, StorageClass, StorageLease};
 use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
@@ -1037,15 +1037,11 @@ impl<'t, 's, 'a, 'c, 'l, 'b> Explorer<'t, 's, 'a, 'c, 'l, 'b> {
         if let Some(found) = self.data.get(&key) {
             return Ok((key, std::rc::Rc::clone(found)));
         }
-        let info = self
-            .automaton
-            .location_info(location, self.ledger.ctx())?;
+        let info = self.automaton.location_info(location, self.ledger.ctx())?;
         let (edges, overflows) = if location.control().missed {
             (None, Vec::new())
         } else {
-            let successors = self
-                .automaton
-                .successors(location, self.ledger.ctx())?;
+            let successors = self.automaton.successors(location, self.ledger.ctx())?;
             (Some(successors.edges), successors.overflows)
         };
         let count = edges.as_ref().map_or(0, Vec::len);

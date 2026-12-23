@@ -30,7 +30,7 @@ use super::declaration::{
     DerivedSlot, EnvSupplies, EnvironmentMember, ItemRole, PlannerDeclaration, SlotBacking,
     SlotRole,
 };
-use super::entry::{read_result_entry, LimitFacts, ProviderParty, ResultEntry, ResultEntryRefusal};
+use super::entry::{read_result_entry, ProviderParty, ResultEntry, ResultEntryRefusal};
 use super::item::{read_premise_item, PremiseItem};
 use super::json::{
     array, check_members, count, object, parse_strict, require, string, Cause, Fault, Parsed,
@@ -84,8 +84,6 @@ pub struct PremiseResult {
     pub(crate) assumptions_used: Vec<u64>,
     /// The entry's FR-272 diagnostic, kept as written.
     pub(crate) diagnostic: Option<Value>,
-    /// The limit an `incomplete` entry's `limit-reached` cause names.
-    pub(crate) limit_reached: Option<LimitFacts>,
     /// Exact request/result pair when read from a settlement request.
     pub(crate) wire: Option<Value>,
 }
@@ -133,7 +131,6 @@ impl PremiseResult {
             model_claim_assumptions: BTreeSet::new(),
             assumptions_used: Vec::new(),
             diagnostic: None,
-            limit_reached: None,
             wire: None,
         }
     }
@@ -149,7 +146,6 @@ impl PremiseResult {
             model_claim_assumptions: BTreeSet::new(),
             assumptions_used: Vec::new(),
             diagnostic: entry.diagnostic,
-            limit_reached: entry.limit_reached,
             record: PremiseRecord::Supplied(entry.record),
             wire: Some(wire),
         }

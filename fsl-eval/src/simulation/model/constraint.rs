@@ -307,8 +307,9 @@ mod identity_tests {
                         if maximum == 0 {
                             let refusal =
                                 result.expect_err("one object exceeds the authored maximum");
-                            assert_eq!(refusal.cause.code(), "cardinality_out_of_bound");
-                            assert_eq!(refusal.cause.cause(), "above-maximum");
+                            let code = refusal.catalog_code();
+                            assert_eq!(code.code(), "cardinality_out_of_bound");
+                            assert_eq!(code.cause(), "above-maximum");
                         } else {
                             assert!(matches!(result, Ok(ConstraintValue::Holds)), "{result:?}");
                         }

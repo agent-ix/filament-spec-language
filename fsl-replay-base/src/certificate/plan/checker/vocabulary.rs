@@ -9,6 +9,7 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome};
 use fsl_eval::simulation::ExpansionFailure;
 use fsl_foundation::budget::Budget;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::BarePackage;
 use fsl_semantics::check::CheckedSynthesis;
@@ -96,7 +97,7 @@ pub enum PlanCertificateCheckStop {
     Cancelled(CancelCause),
     /// The kernel stopped the check on a value or storage bound, or a
     /// physical failure, under the route's bounds.
-    Stopped(filament_exact::Stop),
+    Stopped(StopRecord),
     /// A contract clause was undefined at this state.
     ContractUndefined {
         /// The clause name.

@@ -611,10 +611,9 @@ mod shared_run_end_tests {
         let cause = family_cause();
         let original = std::ptr::from_ref(cause.as_ref());
         let end = RunEnd::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause))
-        .try_into_shared(fixture_bounds(), &storage)
-        .unwrap();
-        let RunEnd::IncompleteShared { cause: held } = &end
-        else {
+            .try_into_shared(fixture_bounds(), &storage)
+            .unwrap();
+        let RunEnd::IncompleteShared { cause: held } = &end else {
             panic!("the native stop must be admitted once")
         };
         let held = Arc::clone(held);
@@ -633,11 +632,11 @@ mod shared_run_end_tests {
 
         let original = family_cause();
         let original_pointer = std::ptr::from_ref(original.as_ref());
-        let (returned, failure) = RunEnd::Incomplete(IncompleteCause::FamilySemanticIncomplete(original))
-        .try_into_shared(fixture_bounds(), &storage)
-        .unwrap_err();
-        let RunEnd::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)) = returned
-        else {
+        let (returned, failure) =
+            RunEnd::Incomplete(IncompleteCause::FamilySemanticIncomplete(original))
+                .try_into_shared(fixture_bounds(), &storage)
+                .unwrap_err();
+        let RunEnd::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)) = returned else {
             panic!("denial returns the original unshared native end")
         };
         assert!(std::ptr::eq(cause.as_ref(), original_pointer));
@@ -675,7 +674,9 @@ mod shared_run_end_tests {
             walks_stopped: 7,
             boundary_states: 9,
         };
-        let (instance, failure) = instance.try_into_shared_end(fixture_bounds(), &storage).unwrap_err();
+        let (instance, failure) = instance
+            .try_into_shared_end(fixture_bounds(), &storage)
+            .unwrap_err();
         assert!(
             matches!(failure, Stop::Physical(PhysicalStop::WorkspaceLimit {
                 class: StorageClass::Builder,
@@ -690,8 +691,7 @@ mod shared_run_end_tests {
         assert_eq!(instance.boundary_states, 9);
         let StateGraphOutcome::WitnessedUnchecked {
             paths,
-            end:
-                RunEnd::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
+            end: RunEnd::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause)),
             open,
         } = instance.outcome
         else {
@@ -716,17 +716,16 @@ mod shared_run_end_tests {
             StorageClass::Builder,
             u64::try_from(RunEnd::shared_stop_bytes()).unwrap(),
         );
-        let end = RunEnd::Stopped(limit)
-        .try_into_shared(fixture_bounds(), &storage)
-        .unwrap();
-        let RunEnd::StoppedShared { stop: held } = end
-        else {
+        let end = RunEnd::Stopped(limit.clone())
+            .try_into_shared(fixture_bounds(), &storage)
+            .unwrap();
+        let RunEnd::StoppedShared { stop: held } = end else {
             panic!("an admitted limit stop must stay named")
         };
-        assert_eq!(held.as_ref(), &limit);
-        let (end, _) = RunEnd::Stopped(limit)
-        .try_into_shared(fixture_bounds(), &storage)
-        .unwrap_err();
+        assert_eq!(held.as_ref().as_ref(), &limit);
+        let (end, _) = RunEnd::Stopped(limit.clone())
+            .try_into_shared(fixture_bounds(), &storage)
+            .unwrap_err();
         assert!(matches!(end, RunEnd::Stopped(held) if held == limit));
     }
 }

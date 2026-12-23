@@ -105,7 +105,8 @@ fn timed_stop(exec: &EvalContext<'_>, error: TimedStop) -> ExploreStop {
 
 fn key_stop(exec: &EvalContext<'_>, error: StateKeyError) -> ExploreStop {
     match error {
-        StateKeyError::Stopped(stop) => kernel(exec, stop, ExploreStop::StateKey),
+        StateKeyError::Stopped(stop) => ExploreStop::Stopped(Box::new(stop)),
+        StateKeyError::NotAStop(failure) => ExploreStop::Physical(failure.0),
         StateKeyError::Encoding(_) => ExploreStop::StateKey,
     }
 }
@@ -116,7 +117,7 @@ fn model_key_stop(
 ) -> ExploreStop {
     match error {
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-            kernel(exec, stop, ExploreStop::StateKey)
+            ExploreStop::Stopped(Box::new(stop))
         }
         _ => ExploreStop::StateKey,
     }

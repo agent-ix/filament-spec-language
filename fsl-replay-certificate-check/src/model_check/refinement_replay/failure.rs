@@ -305,11 +305,9 @@ mod tests {
             replay(Found::Undetermined),
             Inconclusive(DisagreementCause::NoValue { .. })
         ));
-        let stop = StopRecord {
-            limit: ModelCheckLimit::MaxStates,
-            value: 1,
-        };
-        assert!(matches!(replay(Found::Stopped(stop)), Stopped(actual) if actual == stop));
+        let stop =
+            fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates.stop_record(1, None);
+        assert!(matches!(replay(Found::Stopped(stop.clone())), Stopped(actual) if actual == stop));
         let result = settle_failure(
             &recorded,
             &CounterexampleKind::Deadlock,

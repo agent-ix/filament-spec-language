@@ -192,14 +192,19 @@ fn native_key_projection_keeps_spent_allowances_and_typed_cancellation() {
     let short = route::root_with_storage(&bounds, 0);
     assert!(matches!(
         system.concrete_key_with_budget(&state, system.identity_limits(), &short),
-        Err(ModelKeyError::Stopped(Stop::Physical(_)))
+        Err(ModelKeyError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
     ));
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancelled = route::cancelled(cause);
         let ctx = route::root(&cancelled);
-        assert_eq!(
+        assert!(matches!(
             system.concrete_key_with_budget(&state, system.identity_limits(), &ctx),
-            Err(ModelKeyError::Stopped(Stop::Cancelled { cause }))
-        );
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == match cause {
+                    CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled,
+                    CancelCause::Deadline => fsl_foundation::stop_record::StopCause::Deadline,
+                }
+        ));
     }
 }

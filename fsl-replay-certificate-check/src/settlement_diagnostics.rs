@@ -95,7 +95,7 @@ pub fn load_buffering_warnings(
         }
     }
     .map_err(|refusal| match refusal {
-        ProtocolRefusal::InitialStop(stop) if !stop.is_internal_failure() => Some(stop),
+        ProtocolRefusal::Stopped(stop) => Some(ExpansionFailure::Stopped(stop)),
         _ => None,
     })?;
     Ok(shapes

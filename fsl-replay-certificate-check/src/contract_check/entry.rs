@@ -43,7 +43,8 @@ pub(super) fn selection(error: ContractSelection) -> ContractRefusal {
 pub(super) fn selected(error: Selected) -> ContractRefusal {
     match error {
         Selected::Refused(selection) => self::selection(selection),
-        Selected::Stopped(stop) => stopped(stop),
+        Selected::Stopped(stop) => ContractRefusal::Expansion(ExpansionFailure::Stopped(stop)),
+        Selected::Failure(failure) => ContractRefusal::Expansion(failure),
     }
 }
 
@@ -97,7 +98,9 @@ fn contract_system<'a>(
         ctx,
     )
     .map_err(|failure| match failure {
-        AdmissionFailure::Stopped(stop) => stopped(stop),
+        AdmissionFailure::Stopped(stop) => {
+            ContractRefusal::Expansion(ExpansionFailure::Stopped(stop))
+        }
         _ => ContractRefusal::Admission,
     })
 }
@@ -134,7 +137,7 @@ fn with_target<R>(
     match request.subject.package {
         SubjectPackage::Source { package, .. } => {
             let claim = select_contract(package, &request.claim, ctx.route())
-                .map_err(stopped)?
+                .map_err(ContractRefusal::Expansion)?
                 .map_err(selection)?;
             if let Some(reason) = contract_claim_refusal(&claim) {
                 return Err(ContractRefusal::Unsupported(claim.form, reason));
@@ -329,7 +332,9 @@ fn with_simulation<R>(
     )
     .map_err(|refusal| match refusal {
         crate::SubjectRefusal::Admission(failure) => match *failure {
-            AdmissionFailure::Stopped(stop) => stopped(stop),
+            AdmissionFailure::Stopped(stop) => {
+                ContractRefusal::Expansion(ExpansionFailure::Stopped(stop))
+            }
             _ => ContractRefusal::Admission,
         },
         crate::SubjectRefusal::Stopped(stop) => ContractRefusal::Expansion(stop),

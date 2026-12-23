@@ -650,6 +650,7 @@ mod atom_reading_cache_tests {
 #[cfg(test)]
 mod prepare_stop_tests {
     use super::*;
+    use fsl_foundation::stop_record::StopCause;
 
     /// QSL-4271 FND-007: a cancel or value-limit stop of a TP-4 instance translation
     /// settles as the run's own stop, like `prepare`'s. No owning AC.
@@ -665,11 +666,17 @@ mod prepare_stop_tests {
                 ..
             }) if stop.cause == StopCause::Cancelled
         ));
-        let limit = ModelCheckRefusal::Item(ItemRefusal::Stopped(filament_exact::Stop::ValueLimit {
-            limit: filament_exact::LimitKind::IntegerBits,
-            bound: 3,
-            needed: filament_exact::Needed::Exact(4),
-        }));
+        let limit = ModelCheckRefusal::Item(ItemRefusal::Stopped(
+            filament_exact::StopRecord::from_kernel(
+                filament_exact::Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::IntegerBits,
+                    bound: 3,
+                    needed: filament_exact::Needed::Exact(4),
+                },
+                filament_exact::limit_setting(filament_exact::LimitKind::IntegerBits),
+            )
+            .expect("integer bit exhaustion is a portable stop"),
+        ));
         fsl_eval::simulation::test_route::with_ctx(|ctx| {
             assert!(matches!(
                 settle_stop::<ModelTransition>(Err(limit), ctx),

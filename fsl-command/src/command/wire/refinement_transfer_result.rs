@@ -146,9 +146,7 @@ pub fn read_refinement_transfer_result(
         .map_err(|stop| match stop {
             filament_exact::Stop::Semantic(_) => NativeRunReadError::MalformedMember {
                 member: "refinement_transfer.refinement.node".to_owned(),
-                source: serde_json::Error::io(std::io::Error::other(
-                    fsl_replay::spine::NativeRunResultError::Stopped(stop),
-                )),
+                source: serde_json::Error::io(std::io::Error::other(format!("{stop:?}"))),
             },
             stop => NativeRunReadError::Stopped(stop),
         })?;

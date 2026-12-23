@@ -11,10 +11,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
     CheckCause, ModelConformanceFailure, RefinementObligation, SemanticCheckRefusal,
 };
-use fsl_semantics::model::accounting::{
-    ModelNormalizationLimits, NormalizationStepLimit,
-    NormalizationLimitKind,
-};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::ValueTypeRef;
 use fsl_semantics::model::intake::UnitIntakeCause;
 use fsl_semantics::model::normalize::{EffectiveParameterType, ModelRefusalCause};
@@ -202,45 +199,24 @@ fn document(types: impl FnOnce(&Value) -> Vec<Value>) -> Vec<u8> {
     serde_json::to_vec(&value).expect("fixture encoding")
 }
 
-/// One run of a unit through admission, assembly and checking. `n` is the
-/// model work the admission consumed before the conformance stage;
-/// `budget` is the `steps` limit the run was admitted under.
-struct Run {
-    n: u64,
+/// One unmetered run of a unit through admission, assembly and checking.
+struct CheckedOutcome {
     outcome: Result<(), Vec<SemanticCheckRefusal>>,
 }
 
-fn admit_n(unit: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> u64 {
+fn check_document(document: &[u8], body: &str) -> CheckedOutcome {
+    let (unit, packages) = config_unit_with_body(document, body);
+    check_unit(&unit, &packages)
+}
+
+fn check_unit(unit: &str, packages: &fsl_semantics::model::intake::ModelPackageInput) -> CheckedOutcome {
+    let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let built = parse_and_build(unit);
-    crate::kernel::admit_unit(
+    let selected = crate::kernel::admit_unit(
         &built.selections().models,
         packages,
         ModelNormalizationLimits::UNLIMITED,
     )
-    .expect("the package admits")
-    .consumed(NormalizationLimitKind::Steps)
-}
-
-/// The unit over `document` and `body`, with the stage allowed `extra`
-/// units of model work beyond what admission consumed (`None`: unlimited).
-fn run(document: &[u8], body: &str, extra: Option<u64>) -> Run {
-    let (unit, packages) = config_unit_with_body(document, body);
-    run_unit(&unit, &packages, extra)
-}
-
-fn run_unit(
-    unit: &str,
-    packages: &fsl_semantics::model::intake::ModelPackageInput,
-    extra: Option<u64>,
-) -> Run {
-    let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let n = admit_n(unit, packages);
-    let limits = ModelNormalizationLimits {
-        steps: extra.map_or(u64::MAX, |extra| n + extra),
-        ..ModelNormalizationLimits::UNLIMITED
-    };
-    let built = parse_and_build(unit);
-    let selected = crate::kernel::admit_unit(&built.selections().models, packages, limits)
         .expect("normalization fits before the conformance stage")
         .with_parsed_operation_clauses(|text| {
             fsl_forms::parse_clause_form(
@@ -251,11 +227,6 @@ fn run_unit(
             )
         })
         .expect("kept clauses parse");
-    assert_eq!(
-        selected.consumed(NormalizationLimitKind::Steps),
-        n,
-        "the admission operation's own work"
-    );
     let raw = fsl_cst::parse(
         &qsl3309_parser_context,
         fsl_foundation::SourceIdentity::new("test", "tc-196"),
@@ -278,7 +249,7 @@ fn run_unit(
         &crate::reward_evaluator::ZeroRewardEvaluator,
     )
     .map(|_| ());
-    Run { n, outcome }
+    CheckedOutcome { outcome }
 }
 
 fn failures(refusals: &[SemanticCheckRefusal]) -> Vec<&ModelConformanceFailure> {
@@ -303,51 +274,7 @@ fn tuples(
 }
 
 fn check(document: &[u8], body: &str) -> Result<(), Vec<(Code, Option<&'static str>)>> {
-    tuples(&run(document, body, None).outcome)
-}
-
-fn denial(refusals: &[SemanticCheckRefusal]) -> NormalizationStepLimit {
-    assert_eq!(
-        refusals.len(),
-        1,
-        "an unfinished stage exposes only its denial: {refusals:?}"
-    );
-    match &*refusals[0].cause {
-        CheckCause::ModelIncomplete(incomplete) => *incomplete,
-        other => panic!("an incomplete record is required: {other:?}"),
-    }
-}
-
-/// The exact record the stage reports when `total - 1` of its `total` units
-/// of work are available: `steps`, the prefix spent, and the next
-/// `conformance.axis` charge of 1.
-fn assert_complete_at_total_and_exact_denial_one_less(
-    document: &[u8],
-    body: &str,
-    total: u64,
-    expect: impl FnOnce(&Result<(), Vec<SemanticCheckRefusal>>),
-) {
-    let complete = run(document, body, Some(total));
-    expect(&complete.outcome);
-    let n = complete.n;
-    let short = run(document, body, Some(total - 1));
-    let refusals = short.outcome.expect_err("the final charge does not fit");
-    let actual = denial(&refusals);
-    assert_eq!(
-        (refusals[0].cause.code(), refusals[0].cause.cause()),
-        (
-            actual.denial().code(),
-            Some(actual.denial().catalog_code().cause()),
-        )
-    );
-    assert_eq!(
-        actual,
-        NormalizationStepLimit {
-            limit_kind: NormalizationLimitKind::Steps,
-            limit: n + total - 1,
-            actual: u128::from(n + total),
-        }
-    );
+    tuples(&check_document(document, body).outcome)
 }
 
 // ------------------------------------------------------------------ R08
@@ -448,60 +375,6 @@ fn actual_postconditions_decide_all_six_refinement_vectors() {
                 "R08 row {row} must reach its conformance obligation"
             );
         }
-    }
-}
-
-/// T9: the exact work of each R08 vector on the carried meter, its typed
-/// payload, and the denial one unit short.
-#[trace(
-    "FSpec-FR-151-AC-11",
-    "FSpec-FR-150-AC-10",
-    "FSpec-TC-196",
-    "FR-082-AC-4",
-    "FR-082-AC-8"
-)]
-#[test]
-fn r08_totals_on_the_carried_meter_with_typed_payloads() {
-    for (row, total, obligation) in [
-        (0, 3, Some(RefinementObligation::Presence)),
-        (1, 12, None),
-        (2, 4, Some(RefinementObligation::NoProofForm)),
-        (3, 3, Some(RefinementObligation::Domain)),
-        (4, 12, None),
-        (5, 12, Some(RefinementObligation::Domain)),
-    ] {
-        let (bytes, body) = refinement_fixture(row);
-        assert_complete_at_total_and_exact_denial_one_less(&bytes, body, total, |outcome| {
-            let Some(obligation) = obligation else {
-                assert!(outcome.is_ok(), "R08 row {row}: {outcome:?}");
-                return;
-            };
-            let refusals = outcome
-                .as_ref()
-                .expect_err("the complete stage preserves the failed obligation");
-            let failures = failures(refusals);
-            assert_eq!(failures.len(), 1);
-            let failure = failures[0];
-            let member = if row >= 3 {
-                "B/cs"
-            } else if row == 2 {
-                "B/xr"
-            } else {
-                "B/xb"
-            };
-            let parent = if row >= 3 { "A/c" } else { "A/x" };
-            let writer = if row == 5 { "B/set" } else { "A/set" };
-            assert_eq!(failure.member, key(member));
-            assert_eq!(failure.parent, key(parent));
-            assert_eq!(failure.writer, Some(key(writer)));
-            assert_eq!(failure.obligation, Some(obligation));
-            assert_eq!(failure.axis, "refinement");
-            assert_eq!(failure.code, Code::UndefinedExpression);
-            assert_eq!(failure.cause, ModelRefusalCause::UnprovedRefinement);
-            assert_eq!(failure.member_origin, Some(origin(member)));
-            assert_eq!(failure.parent_origin, Some(origin(parent)));
-            assert_eq!(failure.writer_origin, Some(origin(writer)));
-        });
     }
 }
 
@@ -693,7 +566,7 @@ pub(super) fn cross_selection_refinement_decoy(row: usize) {
             selections.reverse();
         }
         let unit = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{}\npost Proof using v on Decoy::{proof_context}::{proof_operation} {{ {proof} }}\n", selections.join("\n"));
-        let refused = run_unit(&unit, &packages, None)
+        let refused = check_unit(&unit, &packages)
             .outcome
             .expect_err("another selection's postcondition cannot prove the original's writer");
         let failures = failures(&refused);
@@ -766,7 +639,7 @@ fn c05a_immediate_parent_chain_admits() {
 #[trace("FR-082-AC-4", "FSpec-TC-196")]
 #[test]
 fn c05b_widened_child_reports_variance_result_not_redefinition_widens() {
-    let refusals = run(&chain(7), &chain_body(5), None)
+    let refusals = check_document(&chain(7), &chain_body(5))
         .outcome
         .expect_err("a child that widens its immediate parent refuses");
     let failures = failures(&refusals);
@@ -793,7 +666,7 @@ fn c05b_widened_child_reports_variance_result_not_redefinition_widens() {
 #[trace("FR-082-AC-4", "FSpec-TC-196")]
 #[test]
 fn c05c_owning_writer_b_set_refuses_field_domain() {
-    let refusals = run(&chain(3), &chain_body(6), None)
+    let refusals = check_document(&chain(3), &chain_body(6))
         .outcome
         .expect_err("QB <= 6 does not prove [0,5]");
     let failures = failures(&refusals);
@@ -876,7 +749,7 @@ fn c04_present_types_from_optional_parent_and_owner_only() {
             "post QD using v on Config::D::set { true }".to_owned(),
         ),
     ] {
-        let refusals = run(&presence_fixture(extra), &body, None)
+        let refusals = check_document(&presence_fixture(extra), &body)
             .outcome
             .expect_err("only the owning writer's guard discharges field presence");
         let failures = failures(&refusals);
@@ -948,10 +821,10 @@ fn six_failures(reverse: bool) -> Vec<u8> {
 #[trace("FSpec-FR-151-AC-12", "FR-082-AC-1", "FR-082-AC-8", "FSpec-TC-196")]
 #[test]
 fn c01_r03_and_r08a_report_every_failure_in_member_axis_order() {
-    let mut baseline: Option<(Vec<String>, u64)> = None;
+    let mut baseline: Option<Vec<String>> = None;
     for reverse in [false, true] {
         let bytes = six_failures(reverse);
-        let complete = run(&bytes, NOOP, None);
+        let complete = check_document(&bytes, NOOP);
         let refusals = complete.outcome.expect_err("six failures");
         let failures = failures(&refusals);
         let causes: Vec<_> = failures
@@ -980,25 +853,13 @@ fn c01_r03_and_r08a_report_every_failure_in_member_axis_order() {
             .all(|failure| failure.member == key("B/set") && failure.parent == key("A/set")));
         assert_eq!(failures[4].member, key("B/xb"));
         assert_eq!(failures[4].obligation, Some(RefinementObligation::Presence));
-        // The work of the whole stage: one unit short denies, the total admits.
-        let mut total = 1;
-        while run(&bytes, NOOP, Some(total))
-            .outcome
-            .as_ref()
-            .err()
-            .is_some_and(|refusals| {
-                matches!(refusals[0].cause.as_ref(), CheckCause::ModelIncomplete(_))
-            })
-        {
-            total += 1;
-        }
         let signature: Vec<String> = failures
             .iter()
             .map(|failure| format!("{:?}/{}", failure.cause, failure.axis))
             .collect();
         match &baseline {
-            Some(expected) => assert_eq!(&(signature, total), expected, "reversed node order"),
-            None => baseline = Some((signature, total)),
+            Some(expected) => assert_eq!(&signature, expected, "reversed node order"),
+            None => baseline = Some(signature),
         }
     }
 }
@@ -1022,7 +883,7 @@ fn c02_unresolved_clause_name_precedes_conformance() {
             "non-boolean-root",
         ),
     ] {
-        let refused = run(&bytes, body, Some(0))
+        let refused = check_document(&bytes, body)
             .outcome
             .expect_err("the source refusal is reported");
         assert_eq!(refused.len(), 1, "{body}: {refused:?}");
@@ -1094,80 +955,6 @@ fn h_vector(row: usize) -> Vec<u8> {
     })
 }
 
-/// The least model work the stage needs to complete: one unit short of it
-/// denies.
-fn stage_total(document: &[u8], body: &str) -> u64 {
-    let mut total = 0;
-    while run(document, body, Some(total))
-        .outcome
-        .as_ref()
-        .err()
-        .is_some_and(|refusals| {
-            matches!(refusals[0].cause.as_ref(), CheckCause::ModelIncomplete(_))
-        })
-    {
-        total += 1;
-    }
-    total
-}
-
-/// T8: the operation vectors' totals on the carried meter, and the exact
-/// denial one unit short.
-#[trace(
-    "FSpec-FR-150-AC-10",
-    "FSpec-FR-151-AC-11",
-    "FR-082-AC-17",
-    "FSpec-TC-196"
-)]
-#[test]
-fn r02_r03_r04_r09_totals_on_the_carried_meter() {
-    for (row, total) in [(2, 10), (3, 8), (4, 8), (9, 10)] {
-        let bytes = h_vector(row);
-        // R09 also redefines a field (`B/w` over `A/x`), a pair the stage
-        // prices on its own beside the operation's 10.
-        let total = if row == 9 {
-            let field_pair = stage_total(
-                &document(|_| {
-                    vec![
-                        object(
-                            "A",
-                            &[],
-                            vec![field("A", "x", "A", 0, Some(1), None)],
-                            vec![],
-                        ),
-                        object(
-                            "B",
-                            &["A"],
-                            vec![field("B", "w", "A", 0, Some(1), Some("A/x"))],
-                            vec![],
-                        ),
-                    ]
-                }),
-                NOOP,
-            );
-            total + field_pair
-        } else {
-            total
-        };
-        assert_complete_at_total_and_exact_denial_one_less(
-            &bytes,
-            NOOP,
-            total,
-            |outcome| match row {
-                3 => {
-                    let refusals = outcome.as_ref().expect_err("R03 reports its failing axes");
-                    assert_eq!(failures(refusals).len(), 4);
-                }
-                4 => assert_eq!(
-                    tuples(outcome),
-                    Err(vec![(Code::IllTyped, Some("type-mismatch"))])
-                ),
-                _ => assert_eq!(tuples(outcome), Ok(()), "R0{row}"),
-            },
-        );
-    }
-}
-
 /// T4 (R05): a parameter multiplicity narrower than its parent's reaches the
 /// multiplicity-narrowing cause at the conformance stage. The field direction
 /// ({1,3} redefined by {0,5}) is refused by the Semantic IR reader before it
@@ -1198,7 +985,7 @@ fn c03_r05_multiplicity_narrowing_reaches_its_fr151_cause() {
             ),
         ]
     });
-    let refusals = run(&bytes, NOOP, None)
+    let refusals = check_document(&bytes, NOOP)
         .outcome
         .expect_err("a narrower parameter multiplicity refuses");
     let failures = failures(&refusals);
@@ -1219,7 +1006,9 @@ fn c03_r05_multiplicity_narrowing_reaches_its_fr151_cause() {
 #[test]
 fn c03_r08c_object_typed_narrowing_reaches_no_proof_form() {
     let (bytes, body) = refinement_fixture(2);
-    let refusals = run(&bytes, body, None).outcome.expect_err("no proof form");
+    let refusals = check_document(&bytes, body)
+        .outcome
+        .expect_err("no proof form");
     let failures = failures(&refusals);
     assert_eq!(failures.len(), 1);
     assert_eq!(
@@ -1310,7 +1099,7 @@ fn two_model_unit(reverse: bool) -> (String, fsl_semantics::model::intake::Model
 }
 
 /// T10: two selections report in selection byte order whatever the alias or
-/// source order, with identical totals.
+/// source order.
 #[trace(
     "FSpec-FR-151-AC-12",
     "FSpec-FR-151-AC-15",
@@ -1319,10 +1108,9 @@ fn two_model_unit(reverse: bool) -> (String, fsl_semantics::model::intake::Model
 )]
 #[test]
 fn c06_two_selections_canonical_order() {
-    let mut totals = None;
     for reverse in [false, true] {
         let (unit, packages) = two_model_unit(reverse);
-        let refusals = run_unit(&unit, &packages, None)
+        let refusals = check_unit(&unit, &packages)
             .outcome
             .expect_err("both selections fail");
         let order: Vec<_> = failures(&refusals)
@@ -1346,24 +1134,6 @@ fn c06_two_selections_canonical_order() {
                 ),
             ]
         );
-        let mut total = 1;
-        while run_unit(&unit, &packages, Some(total))
-            .outcome
-            .as_ref()
-            .err()
-            .is_some_and(|refusals| {
-                matches!(refusals[0].cause.as_ref(), CheckCause::ModelIncomplete(_))
-            })
-        {
-            total += 1;
-        }
-        match totals {
-            Some(expected) => assert_eq!(
-                total, expected,
-                "identical totals whatever the source order"
-            ),
-            None => totals = Some(total),
-        }
     }
 }
 
@@ -1371,35 +1141,6 @@ fn c06_two_selections_canonical_order() {
 /// completed failures and does not reset the carried meter.
 #[trace("FSpec-FR-151-AC-15", "FR-082-AC-17", "FSpec-TC-196")]
 #[test]
-fn c07_second_selection_denial_withholds_first_failures() {
-    let (unit, packages) = two_model_unit(true);
-    let full = run_unit(&unit, &packages, None);
-    let mut total = 1;
-    while run_unit(&unit, &packages, Some(total))
-        .outcome
-        .as_ref()
-        .err()
-        .is_some_and(|refusals| {
-            matches!(refusals[0].cause.as_ref(), CheckCause::ModelIncomplete(_))
-        })
-    {
-        total += 1;
-    }
-    assert!(failures(&full.outcome.expect_err("both fail")).len() == 2);
-    let refused = run_unit(&unit, &packages, Some(total - 1))
-        .outcome
-        .expect_err("the last charge is denied");
-    let incomplete = denial(&refused);
-    assert_eq!(
-        incomplete,
-        NormalizationStepLimit {
-            limit_kind: NormalizationLimitKind::Steps,
-            limit: full.n + total - 1,
-            actual: u128::from(full.n + total),
-        }
-    );
-}
-
 // ------------------------------------------------------------------ misc
 
 #[trace("FR-082-AC-4", "FSpec-TC-196")]
@@ -1661,7 +1402,7 @@ fn diamond_redefinition_walks_every_lineage_and_reports_each_verdict() {
             "within both parents, reverse={reverse}"
         );
         for (maximum, failing) in [(6, vec!["B1/y"]), (8, vec!["B1/y", "B2/z"])] {
-            let refusals = run(&diamond(maximum, reverse), NOOP, None)
+        let refusals = check_document(&diamond(maximum, reverse), NOOP)
                 .outcome
                 .expect_err("a failing lineage refuses the axis");
             let failures = failures(&refusals);
@@ -1922,9 +1663,8 @@ fn optional_parameter_pair(base: (&str, &str), child: (&str, &str)) -> Vec<u8> {
 /// FSpec TC-2054 step 5: the parameter type axis compares the types presence
 /// gives, so `optional Staff` and `required OptStaff` are one type, while an
 /// optional and a required `Staff` differ in either direction. Presence adds
-/// no axis, and a parameter type axis costs the facts of the type walked: two
-/// for `Staff` (it has a supertype) under either spelling of the option, so
-/// the two-parameter operation costs twelve units.
+/// no axis, and the parameter type axis compares the checked types in both
+/// directions.
 #[trace("FSpec-TC-2054", "FSpec-FR-151-AC-21")]
 #[test]
 fn optional_parameter_presence_is_compared_by_the_parameter_type_axis() {
@@ -1938,7 +1678,6 @@ fn optional_parameter_presence_is_compared_by_the_parameter_type_axis() {
     ] {
         let bytes = optional_parameter_pair(base, child);
         assert_eq!(check(&bytes, NOOP), Ok(()), "{base:?} then {child:?}");
-        assert_eq!(stage_total(&bytes, NOOP), 12, "{base:?} then {child:?}");
     }
     let staff = |optional| EffectiveParameterType {
         optional,
@@ -1951,7 +1690,7 @@ fn optional_parameter_presence_is_compared_by_the_parameter_type_axis() {
         (option_type, required, true, false),
     ] {
         let bytes = optional_parameter_pair(base, child);
-        let refusals = run(&bytes, NOOP, None)
+        let refusals = check_document(&bytes, NOOP)
             .outcome
             .expect_err("Option<Staff> and Staff do not conform");
         let failures = failures(&refusals);

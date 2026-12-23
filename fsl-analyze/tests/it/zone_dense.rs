@@ -85,7 +85,7 @@ fn stored(outcome: &ZoneCheckOutcome<serde_json::Value>) -> u64 {
         ZoneCheckOutcome::Holds { stats, .. }
         | ZoneCheckOutcome::HoldsReduced { stats, .. }
         | ZoneCheckOutcome::Violated { stats, .. } => stats.symbolic_states,
-        ZoneCheckOutcome::Stopped { cause, .. } => std::panic::panic_any(*cause),
+        ZoneCheckOutcome::Stopped { cause, .. } => panic!("unexpected stop: {cause:?}"),
         other => panic!("expected a completed run, got {other:?}"),
     }
 }

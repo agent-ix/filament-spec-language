@@ -93,7 +93,10 @@ impl TransitionSystem for Chain {
         stop: ExpansionFailure,
         _ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<String>, ExpansionFailure> {
-        Ok(vec![format!("undetermined {state}: {}", stop.cause.code())])
+        Ok(vec![format!(
+            "undetermined {state}: {}",
+            stop.catalog_code().code()
+        )])
     }
 }
 

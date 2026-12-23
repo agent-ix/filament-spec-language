@@ -98,7 +98,9 @@ impl ExactProbBuildIssue {
             Self::Predicate(outcome) => outcome,
             Self::PredicateShared(outcome) => outcome.as_ref(),
             Self::Expansion(stop) => {
-                return stop.allocation_requested.map(|requested| (requested, None))
+                return stop
+                    .allocation_requested()
+                    .map(|requested| (requested, None))
             }
             _ => return None,
         };

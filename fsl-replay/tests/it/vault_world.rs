@@ -1919,8 +1919,10 @@ mod tp4 {
                 assert!(settled.warnings().next().is_none());
                 assert!(settled.replay_result().is_none());
                 match (name, settled.value()) {
-                    ("incomplete", TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Deadline)
-                    | ("failed", TerminalValue::Failed)
+                    ("incomplete", TerminalValue::Incomplete(IncompleteCause::Stopped { stop })) => {
+                        assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::Deadline);
+                    }
+                    ("failed", TerminalValue::Failed)
                     | ("failed tool run", TerminalValue::ToolFailed(ToolFailure::Crash))
                     | (
                         "unsupported",
@@ -2265,8 +2267,8 @@ mod tp4 {
                 &mut super::ctx(),
             ),
             Ok(fsl_replay::SmtProofCheck::Stopped(
-                fsl_replay::IncompleteCause::Stopped { stop } if stop.setting == Some(fsl_replay::ModelCheckLimit::CertificateMaxBytes.setting()) && stop.bound == Some(1)
-            ))
+                fsl_replay::IncompleteCause::Stopped { stop }
+            )) if stop.setting == Some(fsl_replay::ModelCheckLimit::CertificateMaxBytes.setting()) && stop.bound == Some(1)
         ));
         let outcome = SmtProofOutcome {
             basis: SmtProofBasis::BoundedComplete { depth: 3 },

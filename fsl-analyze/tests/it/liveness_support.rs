@@ -433,8 +433,8 @@ pub(crate) fn assert_stop(
             fsl_replay::IncompleteCause::ResourceExhausted,
         ) => {}
         (
-            fsl_replay::IncompleteCause::Cancelled { source: actual },
-            fsl_replay::IncompleteCause::Cancelled { source: expected },
+            fsl_replay::IncompleteCause::Stopped { stop: actual },
+            fsl_replay::IncompleteCause::Stopped { stop: expected },
         ) => assert_eq!(actual, expected),
         _ => panic!(
             "stop differs: actual={:?}, expected={:?}",

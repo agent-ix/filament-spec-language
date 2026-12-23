@@ -81,7 +81,14 @@ fn key_refusal(
         fsl_eval::simulation::StateKeyError::Encoding(refusal) => {
             successor_identity_refusal(refusal)
         }
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => super::kernel_refusal(exec, stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+            ProductClosureRefusal::Stopped(crate::certificate::exact_ops::stopped_cause(
+                Box::new(stop),
+            ))
+        }
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+            ProductClosureRefusal::NativeConstruction(crate::state_key_failure(failure))
+        }
     }
 }
 
@@ -323,7 +330,9 @@ pub(super) fn check(
             return Err(ProductClosureRefusal::Input("model-alias"));
         }
         check_model_bounds(&system, BOUND_POSITIONS, exec).map_err(|refusal| match refusal {
-            fsl_eval::simulation::NotSimulated::Stopped(stop) => super::kernel_refusal(exec, stop),
+            fsl_eval::simulation::NotSimulated::Stopped(record) => {
+                ProductClosureRefusal::Stopped(crate::certificate::exact_ops::stopped_cause(Box::new(record)))
+            }
             _ => ProductClosureRefusal::Input("model-bounds"),
         })?;
         grown(exec, growth(&mut systems, 1, &*exec))?;

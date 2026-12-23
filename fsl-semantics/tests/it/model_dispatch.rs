@@ -259,16 +259,10 @@ fn d01_the_eighth_dispatch_candidate_visit_is_incomplete_at_the_named_limit() {
     let LinkCheckOutcome::Incomplete(incomplete) = outcome else {
         panic!("expected an incomplete outcome, got {outcome:?}");
     };
-    assert_eq!(
-        incomplete.limit_kind,
-        NormalizationLimitKind::DispatchCandidates
-    );
-    assert_eq!(
-        incomplete.denial().setting(),
-        fsl_foundation::Setting::ModelDispatchCandidates
-    );
-    assert_eq!(incomplete.limit, 7);
-    assert_eq!(incomplete.actual, 8);
+    assert_eq!(incomplete.cause, filament_exact::StopCause::SearchLimit);
+    assert_eq!(incomplete.setting, Some("model.dispatch_candidates"));
+    assert_eq!(incomplete.bound, Some(7));
+    assert_eq!(incomplete.needed.map(|needed| (needed.amount, needed.unit)), Some((filament_exact::Needed::Exact(8), filament_exact::StopUnit::Count)));
 }
 
 /// D01's `dispatch_candidates` boundary, the other half of FR-151-AC-8: the
@@ -904,11 +898,10 @@ fn a_family_at_the_configured_bound_links_and_one_step_more_stops_incomplete() {
     let LinkCheckOutcome::Incomplete(stop) = link_chain(&over, limits) else {
         panic!("the family walk is denied at the first edge past the bound");
     };
-    assert_eq!(stop.limit_kind, NormalizationLimitKind::FamilySteps);
-    assert_eq!((stop.limit, stop.actual), (BOUND, 51));
-    let denial = stop.denial();
-    assert_eq!(denial.setting(), fsl_foundation::Setting::ModelFamilySteps);
-    assert_eq!(denial.actual(), 51);
+    assert_eq!(stop.cause, filament_exact::StopCause::SearchLimit);
+    assert_eq!(stop.setting, Some("model.family_steps"));
+    assert_eq!(stop.bound, Some(BOUND));
+    assert_eq!(stop.needed.map(|needed| (needed.amount, needed.unit)), Some((filament_exact::Needed::Exact(51), filament_exact::StopUnit::Edges)));
 }
 
 /// TC-196 C10, zero limit: on a nonempty family, `family_steps: 0` denies the
@@ -928,13 +921,10 @@ fn c10_a_zero_family_steps_limit_denies_the_first_followed_edge() {
     let LinkCheckOutcome::Incomplete(stop) = link_chain(&chain_package(3), limits) else {
         panic!("a nonempty family at family_steps 0 must be denied at its first edge");
     };
-    let denial = stop.denial();
-    let catalog = denial.catalog_code();
-    assert_eq!(catalog.code(), "stage_limit_exceeded");
-    assert_eq!(catalog.cause(), "node-count-exceeded");
-    assert_eq!(denial.setting(), fsl_foundation::Setting::ModelFamilySteps);
-    assert_eq!(denial.limit(), 0);
-    assert_eq!(denial.actual(), 1);
+    assert_eq!(stop.cause, filament_exact::StopCause::SearchLimit);
+    assert_eq!(stop.setting, Some("model.family_steps"));
+    assert_eq!(stop.bound, Some(0));
+    assert_eq!(stop.needed.map(|needed| (needed.amount, needed.unit)), Some((filament_exact::Needed::Exact(1), filament_exact::StopUnit::Edges)));
 }
 
 /// FR-083-AC-5: every published normalization default, the chain's own size.
@@ -965,10 +955,10 @@ fn a_thousand_link_chain_normalizes_and_links_at_every_published_default() {
     let NormalizeOutcome::Incomplete(refused) = normalize(&package, at(1_504_501)) else {
         panic!("one fact short refuses");
     };
-    assert_eq!(refused.limit_kind, NormalizationLimitKind::DerivationFacts);
-    assert_eq!(refused.limit, 1_504_501);
-    // A size counter reports the size reached, not consumed + size.
-    assert_eq!(refused.denial().actual(), 1_504_502);
+    assert_eq!(refused.cause, filament_exact::StopCause::SearchLimit);
+    assert_eq!(refused.setting, Some("model.derivation_facts"));
+    assert_eq!(refused.bound, Some(1_504_501));
+    assert_eq!(refused.needed.map(|needed| (needed.amount, needed.unit)), Some((filament_exact::Needed::Exact(1_504_502), filament_exact::StopUnit::Count)));
 }
 
 /// FR-083-AC-6: twice the length is past the default fact budget.
@@ -980,8 +970,9 @@ fn a_two_thousand_link_chain_refuses_the_default_fact_budget() {
     else {
         panic!("the default fact budget refuses a 2,000-link chain");
     };
-    assert_eq!(refused.limit_kind, NormalizationLimitKind::DerivationFacts);
-    assert_eq!(refused.limit, 1_600_000);
+    assert_eq!(refused.cause, filament_exact::StopCause::SearchLimit);
+    assert_eq!(refused.setting, Some("model.derivation_facts"));
+    assert_eq!(refused.bound, Some(1_600_000));
 }
 
 /// [`link_chain`] over a view normalized under the same limits.
@@ -1016,11 +1007,10 @@ fn a_thousand_link_chain_refuses_typed_one_edge_short_of_family_steps() {
     let LinkCheckOutcome::Incomplete(stop) = link_chain(&package, at(EDGES - 1)) else {
         panic!("the family walk is denied at the edge past 999");
     };
-    assert_eq!(stop.limit_kind, NormalizationLimitKind::FamilySteps);
-    assert_eq!(stop.actual, u128::from(EDGES));
-    let denial = stop.denial();
-    assert_eq!(denial.setting(), fsl_foundation::Setting::ModelFamilySteps);
-    assert_eq!(denial.actual(), u128::from(EDGES));
+    assert_eq!(stop.cause, filament_exact::StopCause::SearchLimit);
+    assert_eq!(stop.setting, Some("model.family_steps"));
+    assert_eq!(stop.bound, Some(EDGES - 1));
+    assert_eq!(stop.needed.map(|needed| (needed.amount, needed.unit)), Some((filament_exact::Needed::Exact(EDGES), filament_exact::StopUnit::Edges)));
 }
 
 /// The heap one normalization of the chain of `edges` links takes: what the

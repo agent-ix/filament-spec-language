@@ -1563,6 +1563,9 @@ fn call_evaluated(
         FamilyOutcome::FamilyEvaluated(result) => {
             panic!("{function}: expected Evaluated, got FamilyEvaluated({result:?})")
         }
+        FamilyOutcome::Stopped(stop) => {
+            panic!("{function}: expected Evaluated, got Stopped({stop:?})")
+        }
     }
 }
 

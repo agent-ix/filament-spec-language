@@ -213,7 +213,14 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
                         ctx.bounds(),
                         ctx.builder(),
                     )
-                    .map_err(AtomStop::Stopped)?
+                    .map_err(|stop| match ctx.portable_stop(stop, None) {
+                        Ok(record) => AtomStop::Stopped(*record),
+                        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                            AtomStop::Unobservable(fsl_eval::simulation::ExpansionFailure::from(
+                                stop,
+                            ))
+                        }
+                    })?
             {
                 bound = Some(row.reference.clone());
                 break;

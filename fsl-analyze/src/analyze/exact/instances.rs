@@ -728,11 +728,9 @@ fn on_each_window_document<'a>(
             let reference = system
                 .written_reference(object.clone(), &instance, exec.bounds(), exec.storage())
                 .map_err(|stop| {
-                    ProductRefusal::Document(Box::new(super::model_graph::kernel_stop(
-                        &exec.ctx(),
-                        cancel,
-                        stop,
-                    )))
+                    ProductRefusal::Stopped(crate::exact_probabilistic::ProductStop::Record(
+                        Box::new(stop),
+                    ))
                 })?
                 .map_err(ProductRefusal::Internal)?;
             Ok::<_, ProductRefusal>((instance, reference))

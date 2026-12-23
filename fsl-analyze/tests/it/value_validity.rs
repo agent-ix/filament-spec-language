@@ -662,7 +662,7 @@ fn assert_matches_vector(
         assert_eq!(item["cause"]["kind"], "stopped", "{id}: {item}");
         assert_eq!(
             item["cause"]["stop"],
-            serde_json::to_value(stop).expect("StopRecord has a wire representation"),
+            serde_json::to_value(stop.wire()).expect("StopRecordWire serializes"),
             "{id}: {item}"
         );
     }
@@ -1545,7 +1545,8 @@ fn a_cancelled_run_is_incomplete_cancelled_and_evaluates_nothing() {
     .expect("the explicit analysis request admits its output");
     assert!(matches!(
         terminal(&records[0]),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
 }
 
@@ -2950,7 +2951,8 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     .remove(0);
     assert!(matches!(
         terminal(&record),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ));
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 
@@ -2969,7 +2971,8 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
     assert!(
         matches!(
             terminal(&record),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{:?}",
         record.settlement

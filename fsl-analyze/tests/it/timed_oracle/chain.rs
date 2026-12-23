@@ -1428,7 +1428,7 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
 /// The typed outcome of a refuting-chain search stopped by its iteration limit.
 fn iteration_limit(value: u64) -> TerminalValue {
     TerminalValue::Incomplete(IncompleteCause::Stopped {
-        stop: ModelCheckLimit::ExactProbMaxIterations.stop_record(value, None),
+        stop: Box::new(ModelCheckLimit::ExactProbMaxIterations.stop_record(value, None)),
     })
 }
 

@@ -437,8 +437,8 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
             failure: AdmissionFailure::Stopped(stop),
             ..
         } => ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Stopped {
-            code: match stop {
-                filament_exact::Stop::Cancelled { .. } => Code::Cancelled.as_str(),
+            code: match stop.cause {
+                fsl_foundation::stop_record::StopCause::Cancelled => Code::Cancelled.as_str(),
                 _ => Code::ResourceExhausted.as_str(),
             },
         })),

@@ -60,7 +60,7 @@ pub(super) fn stale_step<S, M: MemoryModel>(
                     }
                     None => ReplayFault::expansion(stop, formula),
                 },
-                ReplayFault::kernel,
+                |record| ReplayFault::Incomplete(Box::new(record)),
             ),
             ctx,
         );
@@ -68,7 +68,7 @@ pub(super) fn stale_step<S, M: MemoryModel>(
         // an expansion stop. Neither that denial nor a failed observer charge
         // may be displaced by cancellation at the next poll.
         if let Some(stop) = system.model().finite_replay_stop() {
-            return Err(ReplayFault::kernel(stop.clone()));
+            return Err(ReplayFault::Incomplete(Box::new(stop.clone())));
         }
         #[cfg(feature = "test-support")]
         if matches!(

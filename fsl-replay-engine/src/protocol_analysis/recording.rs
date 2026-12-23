@@ -850,12 +850,17 @@ impl RecordingRefusal {
         /// A kernel stop is carried with its own catalog code: never a
         /// verdict, an invalid recording or a fault of the recording.
         fn stopped(stop: &filament_exact::Stop) -> (RefusalKind, CatalogCode) {
-            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
+            (RefusalKind::Native, CatalogCode::new(code.as_str(), cause))
+        }
+        fn recorded(stop: &fsl_foundation::stop_record::StopRecord) -> (RefusalKind, CatalogCode) {
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(stop);
             (RefusalKind::Native, CatalogCode::new(code.as_str(), cause))
         }
         fn key(error: &K) -> (RefusalKind, CatalogCode) {
             match error {
-                K::Stopped(stop) => stopped(stop),
+                K::Stopped(stop) => recorded(stop),
+                K::KernelFailure(failure) => stopped(&failure.0),
                 K::Encoding(E::Limit(limit)) => (RefusalKind::Limit, limit.catalog_code()),
                 K::Encoding(E::Allocation { .. }) => (
                     RefusalKind::Native,
@@ -927,7 +932,12 @@ impl RecordingRefusal {
                     } else {
                         RefusalKind::Native
                     },
-                    record.catalog,
+                    CatalogCode::new(
+                        fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record)
+                            .0
+                            .as_str(),
+                        fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(record).1,
+                    ),
                 ),
                 fsl_eval::simulation::ExpansionFailure::Allocation { .. } => (
                     RefusalKind::Native,
@@ -6312,6 +6322,27 @@ fn read_under_route<T>(
     read.map_err(recording_stop)
 }
 
+fn read_recorded_under_route<T>(
+    read: Result<Option<T>, fsl_foundation::stop_record::StopRecord>,
+) -> Result<Option<T>, RecordingRefusal> {
+    read.map_err(|record| requirements::recorded_stop(Box::new(record)))
+}
+
+fn read_expansion_under_route<T>(
+    read: Result<Option<T>, fsl_eval::simulation::ExpansionFailure>,
+) -> Result<Option<T>, RecordingRefusal> {
+    read.map_err(|failure| match failure {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            requirements::recorded_stop(Box::new(record))
+        }
+        other => RecordingRefusal::native_prefix_failure(
+            NativeProtocolPrefixRefusal::Expansion(
+                fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(other),
+            ),
+        ),
+    })
+}
+
 /// A package slot call that did not evaluate: its cancellation, storage stop,
 /// or canonical stop record is carried; other failures leave it without a value.
 fn call_failure<T>(failure: filament_eval::CallFailure) -> Result<Option<T>, RecordingRefusal> {
@@ -6414,7 +6445,7 @@ fn evaluate_fifo_channel_key(
             let Some(payload) = member_value(record, &value_type, input.types, ctx)? else {
                 return Ok(None);
             };
-            let Some(binder) = read_under_route(input.evaluator.package_node_key(
+            let Some(binder) = read_expansion_under_route(input.evaluator.package_node_key(
                 binder,
                 ctx.bounds(),
                 ctx.builder(),
@@ -6422,7 +6453,7 @@ fn evaluate_fifo_channel_key(
             else {
                 return Ok(None);
             };
-            let Some(required) = read_under_route(input.evaluator.package_protocol_slot_binders(
+            let Some(required) = read_recorded_under_route(input.evaluator.package_protocol_slot_binders(
                 key,
                 ctx.bounds(),
                 ctx.builder(),
@@ -6552,7 +6583,7 @@ fn evaluate_body_value<'a>(
             use fsl_eval::value::{
                 ProtocolSlotEvaluation, ProtocolSuppliedValue, ProtocolSupply, SuppliedValue,
             };
-            let Some(required) = read_under_route(input.evaluator.package_protocol_slot_binders(
+            let Some(required) = read_recorded_under_route(input.evaluator.package_protocol_slot_binders(
                 &slot,
                 ctx.bounds(),
                 ctx.builder(),
@@ -6562,7 +6593,7 @@ fn evaluate_body_value<'a>(
             };
             let mut binders = Vec::new();
             for (node, value) in protocol.slots.package_binders.iter().zip(frame) {
-                let Some(key) = read_under_route(input.evaluator.package_node_key(
+                let Some(key) = read_expansion_under_route(input.evaluator.package_node_key(
                     node,
                     ctx.bounds(),
                     ctx.builder(),

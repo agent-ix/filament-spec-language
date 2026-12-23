@@ -1110,7 +1110,7 @@ fn a_queue_overflow_stop_settles_unresolved_dynamics_with_task_search_evidence()
     .expect("the bounded planner entry read completes")
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
     let found = read.task_search.expect("the evidence is retained");
-    assert!(found.limit.is_none());
+    assert!(found.stop.is_none());
     assert_eq!(
         found.nodes.len(),
         evidence["nodes"].as_array().map_or(0, Vec::len),

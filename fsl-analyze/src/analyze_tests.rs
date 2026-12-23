@@ -2499,7 +2499,8 @@ mod tests {
         for record in &records[1..] {
             assert!(matches!(
                 record.terminal().map(TerminalRecord::value),
-                Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled)
+                Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+                    if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
             ));
         }
         assert!(!third_ran.get());
@@ -2540,7 +2541,8 @@ mod tests {
 
         assert!(matches!(
             records[0].terminal().map(TerminalRecord::value),
-            Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled)
+            Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 
@@ -2550,7 +2552,8 @@ mod tests {
         use filament_semantic_value::checking::{CheckMode, CheckingLimits};
         use fsl_model_intake::package_input;
         use fsl_replay::{
-            CheckedSubject, ModelCheckOutcome, OwnedCheckItem, ProtocolCertificateRequest,
+            CheckedSubject, ModelCheckLimit, ModelCheckOutcome, OwnedCheckItem,
+            ProtocolCertificateRequest,
             ProtocolCheckSubject, SubjectPackage, SubjectRunLimits,
         };
         use fsl_semantics::model::intake::admit_unit;
@@ -2642,8 +2645,7 @@ mod tests {
         let mut output_owner = output_admission(limits);
         let record = fsl_replay::settle_protocol_verdict_before_diagnostics(
             ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: None,
+                stop: ModelCheckLimit::MaxStates.stop_record(0, None),
                 stats: fsl_replay::RunStats::default(),
             },
             fsl_replay::ProtocolSettlementRequest {

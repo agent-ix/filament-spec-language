@@ -416,11 +416,26 @@ fn stopped(
             cause,
         )));
     }
+    let record = match record {
+        Some(record) => record,
+        None => match filament_eval::settle(stop) {
+            Err(failure) => return Err(CallFailure::Body(Box::new(failure))),
+            Ok(stop) => Box::new(
+                StopRecord::from_kernel(stop, fsl_foundation::Setting::StorageBuilderBytes.name())
+                    .map_err(|_| {
+                        CallFailure::Fault(InternalFault::new(
+                            "FR-568",
+                            "a-jit-stop-without-record-is-canonical-or-allocation",
+                        ))
+                    })?,
+            ),
+        },
+    };
     Ok(Evaluation {
-        outcome: FamilyOutcome::Evaluated(Outcome::Stopped(stop)),
+        outcome: FamilyOutcome::Stopped(*record.clone()),
         location,
         losses: Vec::new(),
-        stop: record,
+        stop: Some(record),
         peak_live_occurrences,
     })
 }
@@ -434,13 +449,14 @@ fn stopped_before_entry(
     exec: &EvalContext<'_>,
     peak_live_occurrences: u64,
 ) -> Result<Evaluation, CallFailure> {
-    if let Stop::Cancelled { cause } = stop {
-        return Err(CallFailure::Cancelled(cause));
+    if let Stop::Cancelled { cause } = &stop {
+        return Err(CallFailure::Cancelled(*cause));
     }
+    let record = exec.stop_record(stop.clone(), None).map(Box::new);
     stopped(
         stop,
         Some(site.clone()),
-        exec.stop_record(stop.clone(), None).map(Box::new),
+        record,
         peak_live_occurrences,
     )
 }
@@ -753,7 +769,7 @@ fn drive(
 /// stopped, with the record of that stop).
 #[implements("FR-568-AC-3")]
 pub(super) fn finish_evaluation(
-    value: Result<Option<Value>, (Stop, Box<StopRecord>)>,
+    value: Result<Option<Value>, (Stop, Option<Box<StopRecord>>)>,
     losses: Vec<LocatedLoss>,
     peak_live_occurrences: u64,
     (status, halt): (Result<Status, EntryRefusal>, Option<Halt>),
@@ -869,14 +885,14 @@ fn unsupported_copy(
     match reason.checked_copy(ctx.bounds(), ctx.builder()) {
         Ok(reason) => Err(CallFailure::Unsupported(reason)),
         Err(stop) => {
-            if let Stop::Cancelled { cause } = stop {
-                return Err(CallFailure::Cancelled(cause));
+            if let Stop::Cancelled { cause } = &stop {
+                return Err(CallFailure::Cancelled(*cause));
             }
             let site = match &reason.cause {
                 UnsupportedCause::Untranslatable { location, .. } => Some(location.clone()),
                 _ => None,
             };
-            stopped(stop.clone(), site, ctx.stop_record(stop).map(Box::new), 0)
+            stopped(stop.clone(), site, ctx.stop_record(stop.clone(), None).map(Box::new), 0)
         }
     }
 }

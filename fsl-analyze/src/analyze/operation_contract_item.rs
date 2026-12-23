@@ -551,21 +551,18 @@ fn contract_refused(
                 models: models.clone(),
             },
         ),
-        ContractRefusal::Expansion(stop) => match stop.allocation_requested() {
-            Some(requested) => fsl_replay::TerminalRecord::allocation_failed_with_location(
-                index, backend, requested, None,
-            ),
-            None => fsl_replay::TerminalRecord::failed_with(
-                index,
-                backend,
-                match stop {
-                    fsl_eval::simulation::ExpansionFailure::Stopped(record) => record.catalog,
-                    fsl_eval::simulation::ExpansionFailure::Fault(code) => *code,
-                    fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
-                        fsl_foundation::diagnostic::ALLOCATION_FAILED
-                    }
-                },
-            ),
+        ContractRefusal::Expansion(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                fsl_replay::TerminalRecord::incomplete(index, backend, crate::analyze::stop_cause(&record))
+            }
+            fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                fsl_replay::TerminalRecord::allocation_failed_with_location(
+                    index, backend, *requested_bytes, None,
+                )
+            }
+            fsl_eval::simulation::ExpansionFailure::Fault(code) => {
+                fsl_replay::TerminalRecord::failed_with(index, backend, code.clone())
+            }
         },
         ContractRefusal::Admission => fsl_replay::TerminalRecord::failed_with(
             index,

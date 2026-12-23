@@ -348,6 +348,10 @@ pub(super) fn model_input_error(
             }
         },
         E::PackageClause { node, failure } => match *failure {
+            PendingClauseForm::Stopped(stop) => super::ctx_stop_record(stop),
+            PendingClauseForm::Allocation { .. } | PendingClauseForm::Fault(_) => {
+                RunCause::AnalyzeFault
+            }
             PendingClauseForm::Use(original) => {
                 reference(ReferenceOutputError::UseForm(Box::new(original)))
             }
@@ -385,9 +389,6 @@ pub(super) fn model_input_error(
                 node.package(),
                 exec,
             ),
-            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
-                RunCause::NativeStop(stop)
-            }
         },
         _ => RunCause::AnalyzeFault,
     }

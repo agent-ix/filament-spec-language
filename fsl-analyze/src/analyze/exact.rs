@@ -8092,6 +8092,14 @@ fn replay_produced_witness<
                                         exec,
                                     );
                                 }
+                                Err(fsl_eval::simulation::StateKeyError::NotAStop(stop)) => {
+                                    return document_failure_at_claim(
+                                        candidate::stop_error(&exec.ctx(), stop.0),
+                                        subject,
+                                        claim,
+                                        exec,
+                                    );
+                                }
                                 Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => None,
                             };
                             if post_model.as_ref().is_some_and(|actual| {
@@ -8873,6 +8881,16 @@ fn replay_timed_paths(
                                                     exec,
                                                 );
                                             }
+                                            Err(fsl_eval::simulation::StateKeyError::NotAStop(
+                                                stop,
+                                            )) => {
+                                                return document_failure_at_claim(
+                                                    candidate::stop_error(&exec.ctx(), stop.0),
+                                                    subject,
+                                                    claim,
+                                                    exec,
+                                                );
+                                            }
                                             Err(fsl_eval::simulation::StateKeyError::Encoding(
                                                 _,
                                             )) => false,
@@ -9104,12 +9122,9 @@ fn activation_reference(
     let filament_exact::ValueType::Reference(object) = value_type else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    let reference = exec
-        .kernel(system.written_reference(object.clone(), instance, exec.bounds(), exec.storage()))
-        .map_err(|failure| match failure {
-            Fail::Stopped(record) => ProbabilityDocumentError::Stopped(record),
-            Fail::Kernel(stop) => ProbabilityDocumentError::Kernel(stop),
-        })?;
+    let reference = system
+        .written_reference(object.clone(), instance, exec.bounds(), exec.storage())
+        .map_err(|record| ProbabilityDocumentError::Stopped(Box::new(record)))?;
     reference
         .map(Some)
         .map_err(|_| ProbabilityDocumentError::Malformed)
@@ -9353,6 +9368,9 @@ fn state_key_failure(
             ProbabilityDocumentError::KeyEncoding(refusal)
         }
         fsl_eval::simulation::StateKeyError::Stopped(stop) => candidate::stop_error(exec, stop),
+        fsl_eval::simulation::StateKeyError::NotAStop(stop) => {
+            candidate::stop_error(exec, stop.0)
+        }
     }
 }
 

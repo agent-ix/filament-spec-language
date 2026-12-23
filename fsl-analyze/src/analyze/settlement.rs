@@ -61,14 +61,11 @@ pub(crate) fn settle_product_refusal(
             | NotSimulated::ConflictingIdentity(_)
             | NotSimulated::ProtocolInitial(_),
         ) => return Err(request),
+        request @ ProductRefusal::NotSimulated(NotSimulated::KernelFailure(_)) => {
+            return Err(request)
+        }
         ProductRefusal::NotSimulated(NotSimulated::Stopped(stop)) => {
-            return match item.stop_record(stop) {
-                Ok(record) => Err(ProductRefusal::Stopped(ProductStop::Record(record))),
-                Err(_) => Err(ProductRefusal::Internal(InternalFault::new(
-                    "exact-probability",
-                    "subject-stop-record-is-not-a-stop",
-                ))),
-            };
+            return Err(ProductRefusal::Stopped(ProductStop::Record(Box::new(stop))));
         }
         // FR-204's digital product exposes these recognized unsupported
         // forms as typed EN-5 terminal causes.
@@ -479,11 +476,17 @@ mod zone_document_tests {
 
         let cases = [
             (
-                ModelKeyError::Stopped(filament_exact::Stop::ValueLimit {
-                    limit: filament_exact::LimitKind::ValueOccurrences,
-                    bound: 1,
-                    needed: filament_exact::Needed::AtLeast(2),
-                }),
+                ModelKeyError::Stopped(
+                    fsl_foundation::stop_record::StopRecord::from_kernel(
+                        filament_exact::Stop::ValueLimit {
+                            limit: filament_exact::LimitKind::ValueOccurrences,
+                            bound: 1,
+                            needed: filament_exact::Needed::AtLeast(2),
+                        },
+                        "identity.input_bytes",
+                    )
+                    .expect("value limit is a canonical stop"),
+                ),
                 Code::ResourceExhausted,
             ),
             (ModelKeyError::SizeOverflow, Code::ResourceExhausted),

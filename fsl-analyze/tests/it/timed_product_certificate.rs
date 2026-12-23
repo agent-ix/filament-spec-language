@@ -3221,8 +3221,8 @@ fn a_cancelled_timed_refutation_settles_incomplete_with_the_cancel_source() {
         .expect("a terminal record")
         .value()
     {
-        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled { source }) => {
-            assert_eq!(*source, cause);
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop }) => {
+            assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::Cancelled);
         }
         other => panic!("a cancelled run settled {other:?}"),
     }
@@ -4545,7 +4545,8 @@ fn limits_and_cancellation_keep_their_own_cause() {
     assert!(
         matches!(
             record.terminal().expect("terminal").value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "{record:#?}"
     );

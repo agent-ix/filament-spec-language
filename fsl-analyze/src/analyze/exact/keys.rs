@@ -659,9 +659,9 @@ mod tests {
             IdentityLimits::default(),
             &closed,
         ) {
-            Err(ModelKeyError::Stopped(filament_exact::Stop::Physical(
-                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. },
-            ))) => {}
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.bound == Some(0) => {}
             Err(other) => std::panic::panic_any(other),
             Ok(_) => panic!("closed builder storage rejects the model key"),
         }
@@ -681,9 +681,8 @@ mod tests {
             IdentityLimits::default(),
             &stopped_exec,
         ) {
-            Err(ModelKeyError::Stopped(filament_exact::Stop::Cancelled {
-                cause: CancelCause::Deadline,
-            })) => {}
+            Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Deadline => {}
             Err(other) => std::panic::panic_any(other),
             Ok(_) => panic!("a cancelled budgeted key build remains cancelled"),
         }

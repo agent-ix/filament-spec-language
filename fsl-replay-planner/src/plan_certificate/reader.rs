@@ -1726,6 +1726,9 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
                     Err(RuleStop::from_stop(exec, stop))
                 }
+                filament_eval::FamilyOutcome::Stopped(stop) => {
+                    Err(RuleStop::from(Box::new(stop)))
+                }
                 filament_eval::FamilyOutcome::FamilyEvaluated(
                     filament_eval::FamilyResult::Undefined(_),
                 ) => Ok(Evaluated::Undefined),
@@ -1755,11 +1758,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 ),
             ),
             PolicyStateError::IdentityLimit { value } => RuleStop::IdentityLimit { value },
-            PolicyStateError::Stopped(stop) => RuleStop::from_stop(exec, stop),
-            PolicyStateError::Cancelled(cause) => RuleStop::Cancelled(cause),
+            PolicyStateError::Stopped(stop) => RuleStop::from(Box::new(stop)),
             PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Stopped(
                 stop,
-            )) => RuleStop::from_stop(exec, stop),
+            )) => RuleStop::from(Box::new(stop)),
             PolicyStateError::NativeKey(fsl_eval::simulation::model::ModelKeyError::Encoding(
                 original @ fsl_foundation::diagnostic::EncodingRefusal::Limit(_),
             )) => RuleStop::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original)),
@@ -1966,7 +1968,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                             Ok(AtomReading::False) => false,
                             Ok(AtomReading::Undefined(_)) => return Ok(MonitorStep::Reject),
                             Err(AtomStop::Stopped(stop)) => {
-                                return Err(RuleStop::from_stop(exec, stop));
+                                return Err(RuleStop::from(Box::new(stop)));
                             }
                             Err(AtomStop::Encoding(original)) => {
                                 return Err(RuleStop::Temporal(
@@ -2077,7 +2079,9 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         match refusal {
             fsl_eval::temporal::TemporalRefusal::Fault(fault) => RuleStop::Fault(fault),
             fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome) => match *outcome {
-                fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) => stop.into(),
+                fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) => {
+                    RuleStop::from(Box::new(stop))
+                }
                 fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => {
                     RuleStop::FamilyIncomplete(cause)
                 }

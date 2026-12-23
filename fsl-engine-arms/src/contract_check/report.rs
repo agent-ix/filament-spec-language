@@ -206,7 +206,11 @@ fn native_record<'r, 'p>(
                 ctx.bounds(),
                 ctx.builder(),
             )
-            .map_err(|stop| ContractRefusal::Expansion(stop.into()))?
+            .map_err(|stop| {
+                ContractRefusal::Expansion(fsl_eval::simulation::ExpansionFailure::from_stop(
+                    stop,
+                ))
+            })?
             .map_err(selection_refusal)?;
             if let Some(reason) = super::refusal(&selected) {
                 return issued_refusal(request, selected, reason);

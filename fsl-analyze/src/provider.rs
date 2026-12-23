@@ -61,8 +61,8 @@ pub struct ProviderResults {
     pub counterexamples: Vec<ItemCounterexample>,
     /// Diagnostics admitted from provider results, associated with their item indices.
     pub diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
-    /// A raw kernel stop that made the whole provider run incomplete.
-    pub stopped: Option<filament_exact::Stop>,
+    /// The canonical stop record that made the whole provider run incomplete.
+    pub stopped: Option<fsl_foundation::stop_record::StopRecord>,
     /// One request-scoped output owner shared by repeated document projections.
     output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
     /// The caller-bounded context used by later item and document projection.
@@ -193,6 +193,11 @@ fn stop_catalog(stop: &filament_exact::Stop) -> CatalogCode {
     }
 }
 
+fn record_stop_catalog(stop: &fsl_foundation::stop_record::StopRecord) -> CatalogCode {
+    let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_record_catalog(stop);
+    CatalogCode::new(code.as_str(), cause)
+}
+
 /// Run the caller's negotiated items over its checked package, source bytes
 /// and subject binding. This boundary chooses no engine and reads no file.
 #[allow(
@@ -246,15 +251,19 @@ pub fn run(
         }
         Err(failure) => {
             let stopped_before_item_run = match &failure {
-                StageFailure::Stopped(stop)
-                | StageFailure::Refused(
-                    AnalyzeRefusal::Binding(
-                        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                StageFailure::Stopped(stop) => {
+                    fsl_foundation::stop_record::StopRecord::from_kernel(
+                        stop.clone(),
+                        "provider.stage",
                     )
-                    | AnalyzeRefusal::Document(
-                        fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
-                    ),
-                ) => Some(stop.clone()),
+                    .ok()
+                }
+                StageFailure::Refused(AnalyzeRefusal::Binding(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                ))
+                | StageFailure::Refused(AnalyzeRefusal::Document(
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+                )) => Some(stop.clone()),
                 _ => None,
             };
             if let Some(stop) = stopped_before_item_run {
@@ -264,16 +273,16 @@ pub fn run(
                         Some(backend) => TerminalRecord::incomplete(
                             item.item.request_index,
                             backend,
-                            incomplete_stop(stop.clone()),
+                            crate::analyze::stop_cause(&stop),
                         ),
                         None => TerminalRecord::disposition_declined(
                             item.item.request_index,
                             ProofRefusalCause::IncompleteInput,
                             DeclineCode::Fsl(
-                                Code::from_code(stop_catalog(&stop).code())
+                                    Code::from_code(record_stop_catalog(&stop).code())
                                     .unwrap_or(Code::RuntimeInvariant),
                             ),
-                            stop_catalog(&stop),
+                            record_stop_catalog(&stop),
                         ),
                     })
                     .collect();
@@ -331,7 +340,7 @@ pub fn run(
                     }
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => (
                         Some(ProofRefusalCause::IncompleteInput),
-                        stop_catalog(&stop),
+                        record_stop_catalog(&stop),
                         None,
                     ),
                 },
@@ -3201,10 +3210,24 @@ pub(crate) fn settle_items(
             exec.builder(),
         ) {
             Ok(induction) => induction,
-            Err(stop) => {
-                let cause = incomplete_stop(stop);
+            Err(fsl_eval::simulation::ExpansionFailure::Stopped(stop)) => {
                 for index in indices {
-                    settled.insert(index, Err(Refusal::Incomplete(cause.clone())));
+                    settled.insert(index, Err(Refusal::Incomplete(crate::analyze::stop_cause(&stop))));
+                }
+                continue;
+            }
+            Err(failure) => {
+                for index in indices {
+                    let refusal = match &failure {
+                        fsl_eval::simulation::ExpansionFailure::Allocation { requested_bytes } => {
+                            Refusal::Allocation { requested: *requested_bytes, location: None }
+                        }
+                        fsl_eval::simulation::ExpansionFailure::Fault(code) => Refusal::Failed(*code),
+                        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                            Refusal::Incomplete(crate::analyze::stop_cause(record))
+                        }
+                    };
+                    settled.insert(index, Err(refusal));
                 }
                 continue;
             }
@@ -3413,9 +3436,7 @@ pub(crate) fn finish(
             _,
         ) => return Ok(EngineReport::Refused(Refusal::Failed(fault.catalog_code()))),
         ProviderSelection::Value(Err(ValueCheckSelection::Stopped(stop)), _) => {
-            return Ok(EngineReport::Refused(Refusal::Incomplete(incomplete_stop(
-                stop,
-            ))));
+            return Ok(EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&stop))));
         }
         // A contract and a composition have no value target to replay a
         // counterexample at: a `refuted` verdict is never accepted for them.

@@ -38,7 +38,7 @@ use fsl_replay_base::outcome::{native_allocation_details, OutcomeDiagnostic};
 use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
 use fsl_replay_base::request::{DependencyEntryWire, StateEnvironment};
 use fsl_replay_base::result::ReplaySource;
-use fsl_replay_base::shared_wire::diagnostic::{stop_allocation_bytes, stop_catalog};
+use fsl_replay_base::shared_wire::diagnostic::{kernel_stop_catalog, stop_allocation_bytes};
 use fsl_replay_base::witness::CanonicalAssignment;
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_engine::execute::{process_provider_obligation, BoundEntries, ParityIdentityError};
@@ -586,7 +586,7 @@ impl PluginReplayRefusal {
             Self::Cancelled(_) => (Code::Cancelled, None),
             Self::Stopped(_) => (Code::ResourceExhausted, None),
             Self::NativeStop(stop) => {
-                let (code, cause) = stop_catalog(stop);
+                let (code, cause) = kernel_stop_catalog(stop);
                 (code, Some(cause))
             }
         };

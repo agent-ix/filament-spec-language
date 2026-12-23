@@ -169,7 +169,7 @@ fn attempt(
             // As in production setup, a kernel stop is the owner's.
             Err(BareProtocolPreparationError::Identity(WireGraphPreparationError::Stopped(
                 stop,
-            ))) => return Err(ModelKeyError::Stopped(stop).into()),
+            ))) => return Err(ModelKeyError::from(stop).into()),
             Err(original) => refusal = Some(original),
         }
         Ok::<_, ModelKeyExpansionError>(None)
@@ -512,7 +512,7 @@ invariant PopulationHasMembers using v on M::ConfigVersion at current {
                             Ok(prepared) => clause = Some(prepared),
                             Err(BareProtocolPreparationError::Identity(
                                 WireGraphPreparationError::Stopped(stop),
-                            )) => return Err(ModelKeyError::Stopped(stop).into()),
+                            )) => return Err(ModelKeyError::from(stop).into()),
                             Err(original) => refusal = Some(original),
                         }
                         Ok::<_, ModelKeyExpansionError>(None)

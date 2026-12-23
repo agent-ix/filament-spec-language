@@ -10,6 +10,7 @@ use fsl_eval::simulation::model::{
     Action, ClauseOutcome, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
 use fsl_eval::simulation::{ExpansionFailure, StateKeyError};
+use fsl_foundation::stop_record::StopRecord;
 use ix_trace_rs::implements;
 
 use super::{PlanOutcome, PlanScenario};
@@ -34,22 +35,9 @@ pub(crate) enum DistributionKeyError {
     Limit,
     /// The kernel stopped the key's construction: a value limit, a storage
     /// bound, cancellation or a physical failure, as it arose.
-    Stopped(Stop),
-}
-
-impl From<StateKeyError> for DistributionKeyError {
-    fn from(original: StateKeyError) -> Self {
-        match original {
-            StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
-            StateKeyError::Stopped(stop) => Self::Stopped(stop),
-        }
-    }
-}
-
-impl From<Stop> for DistributionKeyError {
-    fn from(stop: Stop) -> Self {
-        Self::Stopped(stop)
-    }
+    Stopped(StopRecord),
+    /// An allocation or semantic failure that has no portable stop record.
+    Failure(ExpansionFailure),
 }
 
 #[derive(Debug)]
@@ -63,12 +51,27 @@ pub(crate) enum AdvanceError<T> {
     StateKey(fsl_foundation::diagnostic::EncodingRefusal),
 }
 
-impl<T> From<StateKeyError> for AdvanceError<T> {
-    fn from(original: StateKeyError) -> Self {
-        match original {
-            StateKeyError::Encoding(refusal) => Self::StateKey(refusal),
-            StateKeyError::Stopped(stop) => Self::Invocation(PolicyStateError::from(stop)),
-        }
+fn advance_key_error<T>(error: StateKeyError, ctx: &EvalContext<'_>) -> AdvanceError<T> {
+    match error {
+        StateKeyError::Encoding(refusal) => AdvanceError::StateKey(refusal),
+        StateKeyError::Stopped(stop) => AdvanceError::Invocation(PolicyStateError::from(stop)),
+        StateKeyError::NotAStop(failure) => match route_failure(failure.0, ctx) {
+            DistributionKeyError::Failure(failure) => AdvanceError::Expansion(failure),
+            DistributionKeyError::Stopped(record) => {
+                AdvanceError::Invocation(PolicyStateError::from(record))
+            }
+            DistributionKeyError::Capacity { .. }
+            | DistributionKeyError::Encoding(_)
+            | DistributionKeyError::Limit => unreachable!("NotAStop has no encoding or bound"),
+        },
+    }
+}
+
+fn distribution_key_error(error: StateKeyError, ctx: &EvalContext<'_>) -> DistributionKeyError {
+    match error {
+        StateKeyError::Encoding(refusal) => DistributionKeyError::Encoding(refusal),
+        StateKeyError::Stopped(stop) => DistributionKeyError::Stopped(stop),
+        StateKeyError::NotAStop(failure) => route_failure(failure.0, ctx),
     }
 }
 
@@ -288,7 +291,7 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
             AdvanceError::Invocation(PolicyStateError::from(original))
         }
         fsl_eval::simulation::model::NativeCandidateError::Cancelled(cause) => {
-            AdvanceError::Invocation(PolicyStateError::Cancelled(cause))
+            AdvanceError::Invocation(PolicyStateError::Stopped(StopRecord::interruption(cause)))
         }
         fsl_eval::simulation::model::NativeCandidateError::Preparation(original) => {
             AdvanceError::Preparation(original)
@@ -518,7 +521,7 @@ pub(crate) fn canonicalize_scenario<T>(
             system
                 .state_key(&outcome.state, system.identity_limits(), ctx)
                 .map(|(key, _)| (key, outcome))
-                .map_err(AdvanceError::from)
+                .map_err(|error| advance_key_error(error, ctx))
         })
         .collect::<Result<Vec<_>, _>>()?;
     keyed.sort_by(|(left_key, left), (right_key, right)| {
@@ -530,7 +533,7 @@ pub(crate) fn canonicalize_scenario<T>(
         if let Some(previous) = scenario.outcomes.last_mut() {
             let (previous_key, _) = system
                 .state_key(&previous.state, system.identity_limits(), ctx)
-                .map_err(AdvanceError::from)?;
+                .map_err(|error| advance_key_error(error, ctx))?;
             if merge_equal_probability(
                 &previous_key,
                 &state_key,
@@ -566,6 +569,7 @@ pub(crate) fn key(
         output: &mut Vec<u8>,
         bytes: &[u8],
         bound: Option<u64>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), DistributionKeyError> {
         let length = u64::try_from(bytes.len()).map_err(|_| DistributionKeyError::Capacity {
             requested: bytes.len(),
@@ -580,41 +584,75 @@ pub(crate) fn key(
             .ok_or(DistributionKeyError::Capacity {
                 requested: usize::MAX,
             })?;
-        route::growth(output, additional, route)?;
+        route::growth(output, additional, route).map_err(|stop| route_failure(stop, ctx))?;
         output.extend_from_slice(&length.to_be_bytes());
         output.extend_from_slice(bytes);
         Ok(())
     }
 
     let mut encoded_scenarios = Vec::new();
-    route::growth(&mut encoded_scenarios, scenarios.len(), &route)?;
+    route::growth(&mut encoded_scenarios, scenarios.len(), &route)
+        .map_err(|stop| route_failure(stop, ctx))?;
     for scenario in scenarios {
         let mut encoded_outcomes = Vec::new();
-        route::growth(&mut encoded_outcomes, scenario.outcomes.len(), &route)?;
+        route::growth(&mut encoded_outcomes, scenario.outcomes.len(), &route)
+            .map_err(|stop| route_failure(stop, ctx))?;
         for outcome in &scenario.outcomes {
-            let (state, _) = system.state_key(&outcome.state, system.identity_limits(), ctx)?;
-            let probability = route::rational_text(&outcome.probability, &route)?;
+            let (state, _) = system
+                .state_key(&outcome.state, system.identity_limits(), ctx)
+                .map_err(|error| distribution_key_error(error, ctx))?;
+            let probability = route::rational_text(&outcome.probability, &route)
+                .map_err(|stop| route_failure(stop, ctx))?;
             let mut encoded = Vec::new();
-            append(&route, &mut encoded, &state, bound)?;
-            append(&route, &mut encoded, probability.as_bytes(), bound)?;
+            append(&route, &mut encoded, &state, bound, ctx)?;
+            append(&route, &mut encoded, probability.as_bytes(), bound, ctx)?;
             for monitor in &outcome.monitors {
-                append(&route, &mut encoded, monitor, bound)?;
+                append(&route, &mut encoded, monitor, bound, ctx)?;
             }
             encoded_outcomes.push(encoded);
         }
         encoded_outcomes.sort_unstable();
         let mut encoded = Vec::new();
         for outcome in encoded_outcomes {
-            append(&route, &mut encoded, &outcome, bound)?;
+            append(&route, &mut encoded, &outcome, bound, ctx)?;
         }
         encoded_scenarios.push(encoded);
     }
     encoded_scenarios.sort_unstable();
     let mut encoded = Vec::new();
     for scenario in encoded_scenarios {
-        append(&route, &mut encoded, &scenario, bound)?;
+        append(&route, &mut encoded, &scenario, bound, ctx)?;
     }
     Ok(encoded)
+}
+
+pub(super) fn route_failure(stop: Stop, ctx: &EvalContext<'_>) -> DistributionKeyError {
+    match ctx.portable_stop(stop, None) {
+        Ok(record) => DistributionKeyError::Stopped(*record),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+            let failure = match stop {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation { requested_bytes }) => {
+                    ExpansionFailure::allocation(requested_bytes)
+                }
+                Stop::Physical(filament_exact::PhysicalStop::Capacity { .. }) => {
+                    ExpansionFailure::fault(CatalogCode::new(
+                        "resource_exhausted",
+                        "reservation-size-overflow",
+                    ))
+                }
+                Stop::Semantic(_) => ExpansionFailure::fault(CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                )),
+                Stop::Cancelled { .. }
+                | Stop::ValueLimit { .. }
+                | Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit { .. }) => {
+                    unreachable!("portable kernel stops were retained as StopRecord")
+                }
+            };
+            DistributionKeyError::Failure(failure)
+        }
+    }
 }
 
 /// Construct the initial deterministic support.

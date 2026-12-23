@@ -212,27 +212,23 @@ fn origin_prefix(
     let model = match ModelSystem::new(subject.model.simulation.clone(), &mut exec) {
         Ok(model) => model,
         Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-            *stopped = Some(record_kernel_stop(stop));
+            *stopped = Some(stop);
             return None;
         }
         Err(_) => return None,
     };
     let system = match ProtocolSystem::new(model, &subject, Sc, &mut exec) {
         Ok(system) => system,
-        Err(fsl_eval::simulation::protocol::ProtocolRefusal::InitialStop(failure)) => {
-            if let fsl_eval::simulation::ExpansionFailure::Stopped(record) = failure {
-                *stopped = Some(record);
-            }
+        Err(fsl_eval::simulation::protocol::ProtocolRefusal::Stopped(record)) => {
+            *stopped = Some(record);
             return None;
         }
         Err(_) => return None,
     };
     let initial = match system.try_initial(&mut exec) {
         Ok(initial) => initial.into_iter().next()?,
-        Err(fsl_eval::simulation::protocol::ProtocolRefusal::InitialStop(failure)) => {
-            if let fsl_eval::simulation::ExpansionFailure::Stopped(record) = failure {
-                *stopped = Some(record);
-            }
+        Err(fsl_eval::simulation::protocol::ProtocolRefusal::Stopped(record)) => {
+            *stopped = Some(record);
             return None;
         }
         Err(_) => return None,
@@ -330,7 +326,7 @@ fn match_native_successors(
             Ok(Some(step)) => step,
             Ok(None) | Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => continue,
             Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
-                *stopped = Some(record_kernel_stop(stop));
+                *stopped = Some(stop);
                 return None;
             }
         };

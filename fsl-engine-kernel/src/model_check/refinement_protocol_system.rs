@@ -462,7 +462,8 @@ impl<'a> AbstractProtocolSystem<'a> {
         &self,
         state: &ProtocolCandidate,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<Expansion<ProtocolTransition, ProtocolCandidate, ModelFinding>, ExpansionFailure> {
+    ) -> Result<Expansion<ProtocolTransition, ProtocolCandidate, ModelFinding>, ExpansionFailure>
+    {
         match (&self.0.inner, state) {
             (ProtocolSystemKind::Sc(system), ProtocolCandidate::Sc(state)) => {
                 let expansion = system.successors(state, ctx)?;

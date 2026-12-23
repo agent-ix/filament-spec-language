@@ -750,12 +750,9 @@ fn activation_instance<'a>(
                     _ => ProbabilityWitnessError::Refused,
                 })?;
             for instance in instances.as_slice() {
-                let written = meter.kernel(system.written_reference(
-                    object.clone(),
-                    instance,
-                    meter.bounds(),
-                    meter.storage(),
-                ))?;
+                let written = system
+                    .written_reference(object.clone(), instance, meter.bounds(), meter.storage())
+                    .map_err(|stop| meter.stop_record_error(stop))?;
                 if written.as_ref() == Ok(named) {
                     return Ok(Some(named));
                 }
@@ -1171,9 +1168,9 @@ fn read_predicate(
                 ProbabilityWitnessError::from(ProbabilityDocumentError::Stopped(Box::new(record)))
             }
             stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
-            | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {
-                ProbabilityWitnessError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
-            }
+            | fsl_eval::simulation::ExpansionFailure::Fault(_)) => ProbabilityWitnessError::Build(
+                Box::new(crate::ExactProbBuildIssue::Expansion(stop)),
+            ),
         })?;
     let reading = readings.pop().ok_or(ProbabilityWitnessError::Refused)?;
     Ok(meter.kernel(reading.at(state.clocks(), &meter.ctx()))?)

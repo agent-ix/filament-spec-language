@@ -61,10 +61,13 @@ fn finite_replay_report_fault(
     use super::finite_replay::ReplayFault;
     use fsl_eval::simulation::ExpansionLimit;
     use fsl_replay::ModelCheckLimit;
-    let reached = |limit, value| EngineReport::Refused(Refusal::Incomplete(
+    let reached = |limit: fsl_replay::ModelCheckLimit, value: u64| EngineReport::Refused(Refusal::Incomplete(
         IncompleteCause::Stopped { stop: Box::new(limit.stop_record(value, None)) },
     ));
     match error {
+        ReplayFault::Incomplete(record) => {
+            EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&record)))
+        }
         ReplayFault::ExpansionLimit {
             limit: ExpansionLimit::MaxCandidates,
             bound,
@@ -73,15 +76,12 @@ fn finite_replay_report_fault(
             limit: ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_),
             ..
         } => EngineReport::Refused(Refusal::Incomplete(IncompleteCause::ResourceExhausted)),
-        ReplayFault::Cancelled(source) => {
-            EngineReport::Refused(Refusal::Incomplete(crate::analyze::interrupted_cause(source)))
-        }
-        ReplayFault::Kernel(stop) => {
-            EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
-        }
-        ReplayFault::Incomplete(record) => {
-            EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&record)))
-        }
+        ReplayFault::Stopped(stop) => match stop {
+            fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&record)))
+            }
+            stop => EngineReport::Refused(crate::analyze::items::native_construction(stop)),
+        },
         ReplayFault::PackageUse(failure) => EngineReport::Refused(Refusal::ReferenceOutput(
             Box::new(fsl_replay::ReferenceOutputError::UseSource(failure)),
         )),
@@ -118,9 +118,6 @@ fn finite_replay_report_fault(
                 }
             }
             EngineReport::Refused(crate::analyze::admission(&failure))
-        }
-        ReplayFault::Stopped(stop) => {
-            EngineReport::Refused(crate::analyze::items::native_construction(stop))
         }
         ReplayFault::Identity(error) => EngineReport::Refused(Refusal::Identity(error)),
         ReplayFault::UnboundCapacity(capacities) => {
@@ -214,6 +211,15 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
                 detail,
             ))
         }
+        PendingClauseForm::Stopped(stop) => EngineReport::Refused(Refusal::Incomplete(
+            crate::analyze::stop_cause(&stop),
+        )),
+        PendingClauseForm::Allocation { requested_bytes } => {
+            EngineReport::Refused(Refusal::Allocation { requested: requested_bytes, location: None })
+        }
+        PendingClauseForm::Fault(code) => {
+            EngineReport::Refused(Refusal::Failed(code))
+        }
         PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop))
         | PendingClauseForm::Build(PackageClauseRefusal::Stopped(stop))
         | PendingClauseForm::Build(PackageClauseRefusal::Domains(
@@ -285,11 +291,15 @@ fn unread_trace_item<'a>(index: RequestIndex, failure: TraceReadError) -> Analyz
                     }))
                 }
                 TraceReadError::Stopped(stop) => {
-                    finite_replay_report_fault(ReplayFault::Kernel(stop))
+                    finite_replay_report_fault(ReplayFault::Stopped(
+                        fsl_eval::simulation::ExpansionFailure::from_stop(stop),
+                    ))
                 }
-                TraceReadError::Cancelled(source) => {
-                    finite_replay_report_fault(ReplayFault::Cancelled(source))
-                }
+                TraceReadError::Cancelled(source) => finite_replay_report_fault(
+                    ReplayFault::Stopped(fsl_eval::simulation::ExpansionFailure::from_stop(
+                        filament_exact::Stop::Cancelled { cause: source },
+                    )),
+                ),
                 TraceReadError::Broken => finite_replay_fault(),
             })
         },
@@ -331,7 +341,9 @@ pub(crate) fn finite_replay_item<'a>(
                 Ok(limits) => limits,
                 Err(stop) => {
                     return Ok(finite_replay_report_fault(
-                        super::finite_replay::ReplayFault::Kernel(stop),
+                        super::finite_replay::ReplayFault::Stopped(
+                            fsl_eval::simulation::ExpansionFailure::from_stop(stop),
+                        ),
                     ));
                 }
             };

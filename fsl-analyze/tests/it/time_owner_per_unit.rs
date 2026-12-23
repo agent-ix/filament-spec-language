@@ -372,8 +372,8 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
                 matches!(
                     record.value(),
                     fsl_replay::TerminalValue::Incomplete(
-                        fsl_replay::IncompleteCause::Cancelled { .. }
-                    )
+                        fsl_replay::IncompleteCause::Stopped { stop }
+                    ) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
                 )
             }),
             Err(_) => false,

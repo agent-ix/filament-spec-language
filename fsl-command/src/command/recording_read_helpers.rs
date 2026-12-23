@@ -313,7 +313,7 @@ pub(super) fn finish_recording_acquisition_headers(
                         }
                         Prefix::Key(Key::Stopped(stop))
                         | Prefix::Expansion(Expansion::Key(Key::Stopped(stop))) => {
-                            valid &= write_kernel_stop(header, stop);
+                            valid &= write_stop_record(header, stop);
                         }
                         Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
                         | Prefix::Expansion(Expansion::Key(Key::Encoding(
@@ -430,4 +430,21 @@ pub(super) fn finish_recording_acquisition_headers(
         ),
         code.category(),
     )
+}
+
+fn write_stop_record(
+    header: &mut fsl_replay::outcome::RecordingHeaderStorage,
+    stop: &fsl_foundation::stop_record::StopRecord,
+) -> bool {
+    let mut valid = header.set_static("source", stop.cause.as_str());
+    if let Some(setting) = stop.setting {
+        valid &= header.set_static("setting", setting);
+    }
+    if let Some(bound) = stop.bound {
+        valid &= header.set_u128("bound", u128::from(bound));
+    }
+    if let Some(needed) = stop.needed {
+        valid &= write_stop_amount(header, "actual", needed.amount);
+    }
+    valid
 }

@@ -1577,8 +1577,8 @@ fn the_limits_publish_their_defaults() {
                 stop,
                 ..
             }
-        ) if stop.setting == Some(ModelCheckLimit::MaxAutomatonStates.setting())
-            && stop.bound == Some(1),
+        if stop.setting == Some(ModelCheckLimit::MaxAutomatonStates.setting())
+            && stop.bound == Some(1)),
         "{outcome:?}"
     );
 }

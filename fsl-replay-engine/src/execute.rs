@@ -1593,7 +1593,7 @@ where
         Ok(converted) => converted,
         Err(Stopped::Refusal(refusal)) => return Err(*refusal),
         Err(Stopped::Supplied(failure)) => return settle_supplied(request, failure),
-        Err(Stopped::Kernel(stop)) => return Err(stop_refusal(ctx, stop)),
+        Err(Stopped::Kernel(stop)) => return Err(ReplayRefusal::Stopped(Box::new(stop))),
     };
     // FR-098 steps 3 and 4: without a named environment the call runs over
     // unresolved references; otherwise the selected package route admits the
@@ -1628,6 +1628,10 @@ where
         FunctionClaim::Predicate => false,
     };
     let (replayed, value) = match evaluation.outcome {
+        FamilyOutcome::Stopped(record) => {
+            stopped = Some(Box::new(record));
+            (Category::Incomplete, None)
+        }
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => match (&claim, value) {
             (FunctionClaim::Predicate, Value::Boolean(holds)) => (
                 if holds {

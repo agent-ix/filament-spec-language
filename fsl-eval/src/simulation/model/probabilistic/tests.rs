@@ -184,7 +184,7 @@ fn diagnostic_candidate_boundary_counts_actual_native_values() {
         // independent of the budget's completion flag or implementation counts.
         if candidates < 2 {
             assert_eq!(
-                result.unwrap_err().limit,
+                result.unwrap_err().limit(),
                 Some(ExpansionLimit::MaxCandidates),
                 "{route}"
             );
@@ -212,7 +212,7 @@ fn diagnostic_candidate_boundary_counts_actual_native_values() {
                 system
                     .values_of(&ValueType::Boolean, &start, &mut expansion, &mut ctx)
                     .unwrap_err()
-                    .limit,
+                    .limit(),
                 Some(ExpansionLimit::MaxCandidates),
                 "{route}: another dependency does not get a fresh expansion counter"
             );
@@ -241,7 +241,7 @@ fn diagnostic_candidate_boundary_counts_actual_native_values() {
             let mut bulk = system.budget();
             bulk.charge(&mut ctx).unwrap();
             assert_eq!(
-                bulk.charge_many(5, &mut ctx).unwrap_err().limit,
+                bulk.charge_many(5, &mut ctx).unwrap_err().limit(),
                 Some(ExpansionLimit::MaxCandidates)
             );
             let Some(fsl_foundation::budget::DiagnosticStop::Budget(BudgetStop::Limit(limit))) =
@@ -730,13 +730,8 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut test_context(&test_bounds(cancel)),
         );
-        let deadline = |stop: &Stop| {
-            matches!(
-                stop,
-                Stop::Cancelled {
-                    cause: CancelCause::Deadline
-                }
-            )
+        let deadline = |stop: &fsl_foundation::stop_record::StopRecord| {
+            stop.cause == fsl_foundation::stop_record::StopCause::Deadline
         };
         assert!(
             match &result {
@@ -744,7 +739,7 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
                     deadline(stop)
                 }
                 Err(ModelKeyExpansionError::Expansion(stop)) => {
-                    stop.kernel.as_deref().is_some_and(deadline)
+                    stop.stop_record().is_some_and(deadline)
                 }
                 _ => false,
             },
@@ -807,7 +802,7 @@ fn not_markov_complete_key_fallback_keeps_the_later_minimum() {
 
     /// The stop a refused key reports.
     fn denied() -> ExpansionFailure {
-        super::super::walk::exhausted(ExpansionLimit::MaxCandidates)
+        super::super::walk::exhausted(ExpansionLimit::MaxCandidates, 0, 1)
     }
 
     struct Keys {
@@ -1618,12 +1613,14 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
     assert!(low > 0, "the refusal holds builder bytes");
     assert!(run(low).is_ok(), "the held bytes admit");
     let refused = run(low - 1);
-    let storage = |stop: &Stop| matches!(stop, Stop::Physical(PhysicalStop::WorkspaceLimit { .. }));
+    let storage = |stop: &fsl_foundation::stop_record::StopRecord| {
+        stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+    };
     assert!(
         match &refused {
             Err(ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))) => storage(stop),
             Err(ModelKeyExpansionError::Expansion(stop)) => {
-                stop.kernel.as_deref().is_some_and(storage)
+                stop.stop_record().is_some_and(storage)
             }
             _ => false,
         },
@@ -2230,12 +2227,11 @@ fn contract_operation_preserves_a_raw_cancellation_stop() {
         .input()
         .contract_operation(&declaring, name, &bounds, context.builder())
         .expect_err("a cancelled identifier read is stopped");
-    assert_eq!(
+    assert!(matches!(
         failure,
-        AdmissionFailure::Stopped(Stop::Cancelled {
-            cause: CancelCause::Requested,
-        })
-    );
+        AdmissionFailure::Stopped(record)
+            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
+    ));
 }
 
 /// FR-277-AC-4: reward admission keeps the original evaluator Stop intact.
@@ -2253,12 +2249,11 @@ fn reward_check_preserves_a_raw_cancellation_stop() {
     let failure = system
         .check_rewards(&mut context)
         .expect_err("a cancelled reward evaluation is stopped");
-    assert_eq!(
+    assert!(matches!(
         failure,
-        AdmissionFailure::Stopped(Stop::Cancelled {
-            cause: CancelCause::Deadline,
-        })
-    );
+        AdmissionFailure::Stopped(record)
+            if record.cause == fsl_foundation::stop_record::StopCause::Deadline
+    ));
 }
 
 /// FR-187-AC-4: with several negative rewards the package route names the
@@ -2678,12 +2673,11 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     );
     assert!(
         matches!(
-            stopped,
+            &stopped,
             Err(super::super::ModelRestoreError::Key(
-                super::super::ModelKeyError::Stopped(filament_exact::Stop::Physical(
-                    filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
-                ))
-            ))
+                super::super::ModelKeyError::Stopped(record)
+            )) if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && record.bound == Some(0)
         ),
         "caller storage stop: {stopped:?}"
     );
@@ -2696,12 +2690,10 @@ fn restored_model_keys_preserve_successors_and_refuse_initial_provenance() {
     );
     assert!(
         matches!(
-            stopped,
+            &stopped,
             Err(super::super::ModelRestoreError::Key(
-                super::super::ModelKeyError::Stopped(filament_exact::Stop::Cancelled {
-                    cause: filament_exact::CancelCause::Deadline
-                })
-            ))
+                super::super::ModelKeyError::Stopped(record)
+            )) if record.cause == fsl_foundation::stop_record::StopCause::Deadline
         ),
         "{stopped:?}"
     );

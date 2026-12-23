@@ -8,6 +8,7 @@ use filament_exact::{LimitKind, Needed, Stop as KernelStop};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_foundation::diagnostic::FaultEnvelope;
+use fsl_foundation::stop_record::StopRecord;
 /// The checker halt of a model query's halt. An absent key names its
 /// binding by the node's wire text, rendered under the route's bounds.
 pub(super) fn model_query_halt(
@@ -58,6 +59,7 @@ pub(super) fn model_query_halt(
 
 pub(super) enum Halt {
     Stop(Stop),
+    Recorded(StopRecord),
     Located {
         stop: Box<Stop>,
         location: Option<ExpressionLocation>,
@@ -79,6 +81,12 @@ impl From<InternalFault> for Halt {
 impl From<Stop> for Halt {
     fn from(stop: Stop) -> Self {
         Self::Stop(stop)
+    }
+}
+
+impl From<StopRecord> for Halt {
+    fn from(stop: StopRecord) -> Self {
+        Self::Recorded(stop)
     }
 }
 

@@ -435,11 +435,8 @@ fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
     .expect("a low spill ceiling is a typed stopped outcome");
     assert!(matches!(
         outcome,
-        ModelCheckOutcome::Stopped {
-            cause: fsl_replay::IncompleteCause::ResourceExhausted,
-            stop,
-            ..
-        } if stop.setting == Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
+        ModelCheckOutcome::Stopped { stop }
+            if stop.setting == Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
             && stop.bound == Some(32)
     ));
 }
@@ -2634,7 +2631,7 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
     assert_protocol_certificate_fields(
         closure_check_with(&case, "Fill", &letters, certificate, &limits),
         TemporalCertificateCheck::Stopped(IncompleteCause::Stopped {
-            stop: ModelCheckLimit::MaxStates.stop_record(value, None),
+            stop: Box::new(ModelCheckLimit::MaxStates.stop_record(value, None)),
         }),
     );
     match (case

@@ -458,9 +458,11 @@ pub(super) fn prepared_item_selected<'a>(
                 | ProofVerdict::Checked(fsl_replay::ZoneCertificateVerdict::Stopped(cause)) =
                     &proof.verdict
                 {
-                    accounting::update(&mut accounting, |record| {
-                        accounting::incomplete_stop(record, cause)
-                    });
+                    if let fsl_replay::IncompleteCause::Stopped { stop } = cause {
+                        accounting::update(&mut accounting, |record| {
+                            accounting::incomplete_stop(record, stop)
+                        });
+                    }
                 }
                 if matches!(
                     proof.verdict,

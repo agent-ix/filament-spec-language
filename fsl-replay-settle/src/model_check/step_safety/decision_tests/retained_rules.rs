@@ -199,7 +199,7 @@ fn aggregate_safety_retains_the_original_incomplete_hypothesis() {
         assert!(matches!(
             hypothesis.value().incomplete_cause(),
             Some(IncompleteCause::Stopped { stop })
-                if stop.setting == Some(ModelCheckLimit::ContractCheckMaxCases.setting().name())
+                if stop.setting == Some(ModelCheckLimit::ContractCheckMaxCases.setting())
                     && stop.bound == Some(1)
         ));
         let settled = settle_step_simulations(
@@ -292,7 +292,7 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
                     assert!(matches!(
                         row.value.incomplete_cause(),
                         Some(IncompleteCause::Stopped { stop })
-                            if stop.setting == Some(ModelCheckLimit::CertificateMaxBytes.setting().name())
+                            if stop.setting == Some(ModelCheckLimit::CertificateMaxBytes.setting())
                                 && stop.bound == Some(1)
                     ));
                 } else {

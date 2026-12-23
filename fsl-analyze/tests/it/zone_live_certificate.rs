@@ -567,9 +567,8 @@ fn the_liveness_checker_enforces_its_own_edge_limit_and_deadline() {
     let deadline = fixture.bounds().cancel();
     assert!(matches!(
         check(enough, deadline),
-        ZoneCertificateVerdict::Stopped(IncompleteCause::Cancelled {
-            source: CancelCause::Deadline
-        })
+        ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(deadline.cause(), Some(CancelCause::Deadline));
 }

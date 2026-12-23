@@ -204,7 +204,7 @@ pub(in crate::probability_certificate) fn copy_evidence(
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let (bounds, storage) = (meter.bounds(), meter.storage());
     let key = |error: fsl_eval::simulation::model::ModelKeyError| match error {
-        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_record_error(stop),
         _ => ProbabilityDocumentError::Malformed,
     };
     let mut scheduler = Vec::new();
@@ -265,7 +265,7 @@ pub(in crate::probability_certificate) fn copy_step(
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let (bounds, storage) = (meter.bounds(), meter.storage());
     let key = |error: fsl_eval::simulation::model::ModelKeyError| match error {
-        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+        fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_record_error(stop),
         _ => ProbabilityDocumentError::Malformed,
     };
     let draw = match step.draw.as_deref() {
@@ -339,7 +339,9 @@ pub(in crate::probability_certificate) fn copy_undefined(
         })
         .transpose()
         .map_err(|error| match error {
-            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => meter.stop_error(stop),
+            fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                meter.stop_record_error(stop)
+            }
             _ => ProbabilityDocumentError::Malformed,
         })?;
     Ok(ProbabilityUndefinedWitness {
@@ -1696,10 +1698,13 @@ fn key_of(
         )
         .map_err(|error| match error {
             fsl_eval::simulation::StateKeyError::Stopped(stop) => {
-                ProbabilityWitnessError::from(meter.stop_error(stop))
+                ProbabilityWitnessError::from(meter.stop_record_error(stop))
             }
             fsl_eval::simulation::StateKeyError::Encoding(_) => {
                 ExactProbabilityGraphError::ExpansionRefused.into()
+            }
+            fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+                expansion(crate::state_key_failure(failure))
             }
         })?;
     model_product_key(binding, &bytes, None, limits.document, cancel)

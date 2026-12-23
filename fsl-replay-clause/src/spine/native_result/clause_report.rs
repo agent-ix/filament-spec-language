@@ -254,7 +254,7 @@ fn write_document(
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
     wire: &WireLimits<'_>,
 ) -> Result<ClauseResultBytes, NativeRunResultError> {
-    wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
+    wire.bounds.poll().map_err(super::record_stop)?;
     let witness = report
         .witness
         .as_ref()
@@ -265,7 +265,7 @@ fn write_document(
         .as_ref()
         .map(|ledger| {
             fsl_replay_spine::spine::write_ledger(ledger, wire.bounds, wire.storage)
-                .map_err(NativeRunResultError::Stopped)?
+                .map_err(super::record_stop)?
                 .map_err(NativeRunResultError::Ledger)
         })
         .transpose()?;
@@ -276,7 +276,7 @@ fn write_document(
         .transpose()?
         .flatten();
     let correction = window.and_then(|window| window.correction()).or(issued.as_deref());
-    let mut support_storage = wire.storage.reserve(0).map_err(NativeRunResultError::Stopped)?;
+    let mut support_storage = wire.storage.reserve(0).map_err(super::record_stop)?;
     // FR-267 "Run identity wire": a compile-stage disposition names neither
     // a package nor a claim.
     let binding = report.binding.as_deref().filter(|_| {
@@ -335,15 +335,15 @@ fn write_document(
                             .ok_or(fsl_replay_base::result::CauseCodecError::PathAdmissionSizeOverflow)?;
                         owner.admit_projected_nodes(length_amount(evaluation.support.len()))
                             .map_err(CauseCodecError::OutputAdmission)?;
-                        support_storage.resize(length_amount(bytes)).map_err(NativeRunResultError::Stopped)?;
+                        support_storage.resize(length_amount(bytes)).map_err(super::record_stop)?;
                         let mut support = Vec::new();
                         support.try_reserve_exact(evaluation.support.len()).map_err(|_| {
-                            NativeRunResultError::Stopped(Stop::Physical(PhysicalStop::Allocation {
+                            super::record_stop(Stop::Physical(PhysicalStop::Allocation {
                                 requested_bytes: bytes,
                             }))
                         })?;
                         for pair in &evaluation.support {
-                            wire.bounds.poll().map_err(NativeRunResultError::Stopped)?;
+                            wire.bounds.poll().map_err(super::record_stop)?;
                             let atom = window
                                 .atom_names
                                 .get(&filament_checked::model::temporal::FormulaNodeId::from_arena_index(
@@ -352,7 +352,7 @@ fn write_document(
                                 .ok_or(NativeRunResultError::Counterexample)?;
                             let requested = support_storage.bytes().checked_add(length_amount(atom.len()))
                                 .ok_or(CauseCodecError::PathAdmissionSizeOverflow)?;
-                            support_storage.resize(requested).map_err(NativeRunResultError::Stopped)?;
+                            support_storage.resize(requested).map_err(super::record_stop)?;
                             support.push(SupportWire {
                                 position: pair.position.index(),
                                 atom: atom.clone(),
@@ -410,7 +410,7 @@ fn encode_document(
     serialized?;
 
     let mut reader = IdentityAdmission::new(wire.bounds, wire.storage)
-        .map_err(NativeRunResultError::Stopped)?;
+        .map_err(super::record_stop)?;
     let parsed = filament_canonical::read_with_reservation(
         &json.bytes,
         length_amount(json.bytes.len()),
@@ -422,7 +422,7 @@ fn encode_document(
 
     let mut canonical = FundedBytes::new(wire)?;
     let mut encoder = IdentityAdmission::new(wire.bounds, wire.storage)
-        .map_err(NativeRunResultError::Stopped)?;
+        .map_err(super::record_stop)?;
     let encoded = filament_canonical::encode_with_reservation(
         &mut canonical,
         &parsed.root(),
@@ -447,13 +447,13 @@ impl<'a> FundedBytes<'a> {
         Ok(Self {
             bounds: wire.bounds,
             bytes: Vec::new(),
-            storage: wire.storage.reserve(0).map_err(NativeRunResultError::Stopped)?,
+            storage: wire.storage.reserve(0).map_err(super::record_stop)?,
             stop: None,
         })
     }
 
     fn stopped(&mut self) -> Result<(), NativeRunResultError> {
-        self.stop.take().map_or(Ok(()), |stop| Err(NativeRunResultError::Stopped(stop)))
+        self.stop.take().map_or(Ok(()), |stop| Err(super::record_stop(stop)))
     }
 
     fn append(&mut self, bytes: &[u8]) -> Result<(), Stop> {

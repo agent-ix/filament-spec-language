@@ -1938,8 +1938,10 @@ fn pre_cancelled_projection_returns_cancelled_before_analysis() {
             .terminal()
             .expect("a terminal cancellation")
             .value(),
-        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
+        &TerminalValue::Incomplete(IncompleteCause::Stopped {
+            stop: Box::new(fsl_foundation::stop_record::StopRecord::interruption(
+                CancelCause::Requested,
+            )),
         }),
         &mut output_admission,
     );

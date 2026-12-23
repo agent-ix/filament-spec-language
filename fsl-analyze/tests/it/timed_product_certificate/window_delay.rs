@@ -228,9 +228,8 @@ fn delay_window_on_each_preserves_original_storage_and_cancel() {
     let record = run(request(&world, "Claim"), fixture.bounds().cancel());
     assert!(matches!(
         record.terminal().expect("cancelled").value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Deadline
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
 }
@@ -293,9 +292,8 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
     .remove(0);
     assert!(matches!(
         record.terminal().expect("a cancellation record").value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Deadline
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
 }

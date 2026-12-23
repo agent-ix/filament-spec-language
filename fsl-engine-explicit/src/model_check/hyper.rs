@@ -202,7 +202,9 @@ pub(super) fn atom_halt(
     ctx: &EvalContext<'_>,
 ) -> ModelCheckRefusal {
     match stop {
-        fsl_eval::model_subject::AtomStop::Stopped(stop) => super::check::stopped_refusal(stop),
+        fsl_eval::model_subject::AtomStop::Stopped(stop) => {
+            ModelCheckRefusal::StateUnobservable(ExpansionFailure::Stopped(stop))
+        }
         other => atom_refusal(other, ctx)
             .unwrap_or_else(|_| fault("an-atom-stop-other-than-a-kernel-stop-is-no-record")),
     }
@@ -317,16 +319,15 @@ pub(super) fn settle_hyper_stop(
     use fsl_semantics::model::observation::AdmissionFailure;
     let carried = match &refusal {
         ModelCheckRefusal::StateUnobservable(stop) => stop.stop_record().cloned(),
-        ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => Some(stop.clone()),
+        ModelCheckRefusal::Protocol(ProtocolRefusal::Stopped(stop)) => Some(stop.clone()),
         ModelCheckRefusal::KeyConstruction(ModelKeyError::Stopped(stop))
         | ModelCheckRefusal::Footprint(FootprintError::Stopped(stop))
-        | ModelCheckRefusal::Item(
-            ItemRefusal::Stopped(stop) | ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop)),
-        ) => exec::record(ctx, stop.clone()).ok().map(|record| *record),
+        | ModelCheckRefusal::Item(ItemRefusal::Stopped(stop)) => Some(stop.clone()),
+        ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Stopped(stop))) => {
+            exec::record(ctx, stop.clone()).ok().map(|record| *record)
+        }
         ModelCheckRefusal::Admission(failure) => match failure.as_ref() {
-            AdmissionFailure::Stopped(stop) => {
-                exec::record(ctx, stop.clone()).ok().map(|record| *record)
-            }
+            AdmissionFailure::Stopped(stop) => Some(stop.clone()),
             _ => None,
         },
         _ => None,
@@ -334,7 +335,7 @@ pub(super) fn settle_hyper_stop(
     let Some(stop) = carried else {
         return Err(refusal);
     };
-    Ok(stopped(stop, None, &Totals::default()))
+    Ok(stopped(stop, &Totals::default()))
 }
 
 /// The analyzer's accounting-aware producer entry, requiring the same faithful
@@ -472,7 +473,7 @@ fn check_hyper_inner(
         request: &request,
         systems,
         group: copy_symmetry(copy, ctx.bounds()).map_err(|stop| {
-            ModelCheckRefusal::KeyConstruction(fsl_eval::simulation::model::ModelKeyError::Stopped(
+            ModelCheckRefusal::KeyConstruction(fsl_eval::simulation::model::ModelKeyError::from(
                 stop,
             ))
         })?,
@@ -529,7 +530,7 @@ fn admit_reductions(
             Err(reduce::ClosureRefusal::Stopped(stop)) => {
                 let stop = super::check::expansion_stopped(stop, ctx, system.max_candidates())?
                     .ok_or_else(|| fault("model-expansion-invariant"))?;
-                return Ok(Err(stopped(stop, None, &Totals::default())));
+                return Ok(Err(stopped(stop, &Totals::default())));
             }
             Err(reduce::ClosureRefusal::Encoding(refusal)) => return Err(refusal.into()),
             Err(reduce::ClosureRefusal::Initial(_)) => {
@@ -708,10 +709,9 @@ impl Totals {
     }
 }
 
-fn stopped(stop: StopRecord, count: Option<u64>, totals: &Totals) -> HyperOutcome {
+fn stopped(stop: StopRecord, totals: &Totals) -> HyperOutcome {
     HyperOutcome::Stopped {
         stop,
-        count,
         stats: totals.stats(),
     }
 }
@@ -725,7 +725,7 @@ fn cancelled_stop(source: filament_exact::CancelCause) -> StopRecord {
 }
 
 fn exhausted(limit: ModelCheckLimit, value: u64, totals: &Totals) -> HyperOutcome {
-    stopped(limit.stop_record(value, None), None, totals)
+    stopped(limit.stop_record(value, None), totals)
 }
 
 /// A subject's own system, recording why an expansion stopped: the engine
@@ -796,9 +796,8 @@ impl RetainedTransitionSystem for Watched<'_, '_> {
 enum Ending {
     /// The frontier emptied.
     Complete,
-    /// A limit or a cancellation stopped the run; the count is the one a
-    /// counted budget reached (FR-184).
-    Stopped(StopRecord, Option<u64>),
+    /// A limit or a cancellation stopped the run.
+    Stopped(StopRecord),
     Incomplete(IncompleteCause),
     /// A kernel stop seen where the route context could not be read; it is
     /// recorded as the route's stop by [`Ending::settle`].
@@ -832,7 +831,7 @@ impl Ending {
         invariant: &'static str,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
         match self.settle(ctx)? {
-            Self::Stopped(stop, count) => Ok(stopped(stop, count, totals)),
+            Self::Stopped(stop) => Ok(stopped(stop, totals)),
             Self::Incomplete(cause) => Ok(HyperOutcome::Incomplete {
                 cause,
                 stats: totals.stats(),
@@ -853,7 +852,7 @@ fn stop_ending(
     ctx: &EvalContext<'_>,
 ) -> Result<Ending, ModelCheckRefusal> {
     match exec::record(ctx, stop) {
-        Ok(record) => Ok(Ending::Stopped(*record, None)),
+        Ok(record) => Ok(Ending::Stopped(*record)),
         Err(other) => Err(super::check::stopped_refusal(other)),
     }
 }
@@ -1012,13 +1011,14 @@ fn instance_verdict(outcome: Option<HyperOutcome>) -> InstanceVerdict<Option<Hyp
     match &outcome {
         None => InstanceVerdict::Proved(outcome),
         Some(HyperOutcome::Violated { .. }) => InstanceVerdict::Refuted(outcome),
-        Some(HyperOutcome::Stopped {
-            cause: IncompleteCause::Cancelled { .. },
-            ..
-        }) => InstanceVerdict::RunStop {
-            outcome,
-            cancel: true,
-        },
+        Some(HyperOutcome::Stopped { stop, .. })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled =>
+        {
+            InstanceVerdict::RunStop {
+                outcome,
+                cancel: true,
+            }
+        }
         Some(_) => InstanceVerdict::NotProved(outcome),
     }
 }
@@ -1042,17 +1042,7 @@ fn restated(outcome: HyperOutcome, totals: &Totals) -> HyperOutcome {
     let stats = totals.stats();
     match outcome {
         HyperOutcome::Undecided { cause, .. } => HyperOutcome::Undecided { cause, stats },
-        HyperOutcome::Stopped {
-            cause,
-            limit,
-            count,
-            ..
-        } => HyperOutcome::Stopped {
-            cause,
-            limit,
-            count,
-            stats,
-        },
+        HyperOutcome::Stopped { stop, .. } => HyperOutcome::Stopped { stop, stats },
         HyperOutcome::BoundReached { depth, covers, .. } => HyperOutcome::BoundReached {
             depth,
             covers,
@@ -1234,7 +1224,7 @@ impl<'a> Run<'_, 'a> {
         let mut totals = Totals::default();
         if self.cancel.poll() {
             if let Some(source) = self.cancel.cause() {
-                return Ok(stopped(cancelled_stop(source), None, &totals));
+                return Ok(stopped(cancelled_stop(source), &totals));
             }
         }
         if let Some(empty) = self.empty {
@@ -1735,7 +1725,7 @@ impl<'a> Run<'_, 'a> {
 
     fn cancelled(&self, totals: &Totals) -> Result<HyperOutcome, ModelCheckRefusal> {
         match self.cancel.cause() {
-            Some(source) => Ok(stopped(cancelled_stop(source), None, totals)),
+            Some(source) => Ok(stopped(cancelled_stop(source), totals)),
             None => Err(fault("a-cancelled-run-has-a-cause")),
         }
     }
@@ -1829,7 +1819,7 @@ impl<'a> Run<'_, 'a> {
         });
         let stop = super::check::expansion_stopped(stop, ctx, max_candidates)?
             .ok_or_else(|| fault("model-expansion-invariant"))?;
-        Ok(Ending::Stopped(stop, None))
+        Ok(Ending::Stopped(stop))
     }
 
     /// The ending a product's recorded halt settles.
@@ -1844,21 +1834,19 @@ impl<'a> Run<'_, 'a> {
             }
             HyperProductHalt::Stopped(stop)
             | HyperProductHalt::Atom(fsl_eval::model_subject::AtomStop::Stopped(stop)) => {
-                stop_ending(stop, ctx)?
+                Ending::Stopped(stop)
             }
-            HyperProductHalt::WitnessSet(count) => Ending::Stopped(
+            HyperProductHalt::WitnessSet(_) => Ending::Stopped(
                 ModelCheckLimit::MaxWitnessSet
                     .stop_record(self.request.limits.max_witness_set, None),
-                Some(count),
             ),
-            HyperProductHalt::Cancelled(source) => Ending::Stopped(cancelled_stop(source), None),
+            HyperProductHalt::Cancelled(source) => Ending::Stopped(cancelled_stop(source)),
             HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
                 Ending::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause))
             }
-            HyperProductHalt::Automaton(limit) => Ending::Stopped(
-                ModelCheckLimit::MaxAutomatonStates.stop_record(limit, None),
-                None,
-            ),
+            HyperProductHalt::Automaton(limit) => {
+                Ending::Stopped(ModelCheckLimit::MaxAutomatonStates.stop_record(limit, None))
+            }
             HyperProductHalt::AutomatonKey(error) => {
                 return Err(HyperRefusal::Automaton(error).into())
             }
@@ -1960,7 +1948,7 @@ impl<'a> Run<'_, 'a> {
                 )));
             }
             Err(AutomatonError::Cancelled(source)) => {
-                return Ok(Err(stopped(cancelled_stop(source), None, totals)));
+                return Ok(Err(stopped(cancelled_stop(source), totals)));
             }
             Err(other) => return Err(HyperRefusal::Automaton(other).into()),
         };
@@ -2038,9 +2026,8 @@ impl<'a> Run<'_, 'a> {
             Ok(()) => return Ok(()),
             Err(BudgetStop::Limit(limit)) => Ending::Stopped(
                 ModelCheckLimit::AnalysisRetainedBytes.stop_record(limit.configured_bound(), None),
-                None,
             ),
-            Err(BudgetStop::Cancelled(source)) => Ending::Stopped(cancelled_stop(source), None),
+            Err(BudgetStop::Cancelled(source)) => Ending::Stopped(cancelled_stop(source)),
             // The admission hook has no route context: the kernel stop is
             // kept as it is and recorded when the run's ending is settled.
             Err(BudgetStop::Kernel(stop)) => Ending::Halted(stop),
@@ -2159,10 +2146,10 @@ impl<'a> Run<'_, 'a> {
                         widen(spent.max_transitions),
                     ),
                 };
-                Ending::Stopped(limit.stop_record(value, None), None)
+                Ending::Stopped(limit.stop_record(value, None))
             }
             Outcome::Cancelled { .. } => match self.cancel.cause() {
-                Some(source) => Ending::Stopped(cancelled_stop(source), None),
+                Some(source) => Ending::Stopped(cancelled_stop(source)),
                 None => return Err(fault("a-cancelled-run-has-a-cause")),
             },
             Outcome::Stopped { .. } => match self.retain_stop.borrow_mut().take() {
@@ -2180,7 +2167,7 @@ impl<'a> Run<'_, 'a> {
             }
         };
         match ending.settle(ctx)? {
-            Ending::Stopped(stop, count) => return Ok(Err(stopped(stop, count, totals))),
+            Ending::Stopped(stop) => return Ok(Err(stopped(stop, totals))),
             Ending::Incomplete(cause) => {
                 return Ok(Err(HyperOutcome::Incomplete {
                     cause,

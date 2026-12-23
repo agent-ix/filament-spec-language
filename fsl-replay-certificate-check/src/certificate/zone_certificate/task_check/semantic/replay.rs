@@ -23,7 +23,7 @@ use fsl_foundation::task_transition::{
 };
 
 use super::funding::{self, Funding, Stop};
-use super::replay_resources::Diagnostic;
+use super::replay_resources::{Diagnostic, TaskReplayResourceRefusal};
 
 /// Borrowed adapters to the original replay caller's resource policies.
 /// None of these operations may create a counter, ledger, cancellation token,
@@ -54,6 +54,8 @@ pub(in super::super) trait ReplayResources: Funding {
     fn copy_rational(&self, value: &Rational) -> Result<Rational, Self::Stop>;
     /// A kernel stop of exact arithmetic or of a model evaluation.
     fn kernel(&self, stop: filament_exact::Stop) -> Self::Stop;
+    /// A canonical stop record returned by a model-key operation.
+    fn stopped(&self, record: fsl_foundation::stop_record::StopRecord) -> Self::Stop;
 }
 
 /// The execution refusal remains the native replay refusal. A denied resource
@@ -168,8 +170,9 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             Stop::Allocation => ReplayStop::Resource(self.resources.allocation()),
             Stop::Work => ReplayStop::Resource(self.resources.denied()),
             Stop::Kernel(stop) => ReplayStop::Resource(self.resources.kernel(stop)),
+            Stop::Stopped(stop) => ReplayStop::Resource(self.resources.stopped(stop)),
             Stop::SourceKey(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)) => {
-                ReplayStop::Resource(self.resources.kernel(stop))
+                ReplayStop::Resource(self.resources.stopped(stop))
             }
             Stop::SourceKey(_) => ReplayStop::Product(TaskProductReplayRefusal::Transition),
             Stop::Automaton(_) | Stop::Plan(_) | Stop::Key(_) => {

@@ -417,13 +417,16 @@ fn configured_with_starts<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
                 .into_instances()
                 .into_iter()
                 .map(|instance| {
-                    let reference = item
-                        .kernel(system.written_reference(
+                    let reference = system
+                        .written_reference(
                             object.clone(),
                             &instance,
                             item.bounds(),
                             item.storage(),
-                        ))?
+                        )
+                        .map_err(|stop| {
+                            ProductRefusal::Stopped(super::ProductStop::Record(Box::new(stop)))
+                        })?
                         .map_err(ProductRefusal::Internal)?;
                     Ok((Some(instance), Some(reference)))
                 })
@@ -462,13 +465,16 @@ fn configured_with_starts<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
                 .into_instances()
                 .into_iter()
                 .map(|instance| {
-                    let reference = item
-                        .kernel(system.written_reference(
+                    let reference = system
+                        .written_reference(
                             object.clone(),
                             &instance,
                             item.bounds(),
                             item.storage(),
-                        ))?
+                        )
+                        .map_err(|stop| {
+                            ProductRefusal::Stopped(super::ProductStop::Record(Box::new(stop)))
+                        })?
                         .map_err(ProductRefusal::Internal)?;
                     Ok(Some((instance, reference)))
                 })
@@ -2122,7 +2128,9 @@ fn scale_of(
 /// it from: a stop keeps its record, anything else is the subject's fault.
 fn plain_key_refusal(item: &ItemExec<'_>, error: ModelKeyError) -> ProductRefusal {
     match error {
-        ModelKeyError::Stopped(stop) => item.fail(stop).into(),
+        ModelKeyError::Stopped(stop) => {
+            ProductRefusal::Stopped(super::ProductStop::Record(Box::new(stop)))
+        }
         _ => fault("a-model-key-operation-reads-the-admitted-subject"),
     }
 }

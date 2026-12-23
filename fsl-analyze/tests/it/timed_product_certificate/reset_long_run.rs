@@ -1339,14 +1339,13 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
         let ordinary = system
             .actions(state.discrete(), &mut exec)
             .expect_err("unqualified post-presence evaluation remains fail closed");
-        assert_eq!(
-            ordinary.cause,
-            filament_semantic_value::catalog::CatalogCode::new(
+        assert!(matches!(ordinary,
+            fsl_eval::simulation::ExpansionFailure::Fault(cause)
+                if cause == filament_semantic_value::catalog::CatalogCode::new(
                 "runtime_invariant",
                 "established-invariant-broken"
             )
-        );
-        assert_eq!(ordinary.limit, None);
+        ));
         let actions = timed
             .actions(state.discrete(), &mut exec)
             .unwrap_or_else(|error| std::panic::panic_any(error))
@@ -1640,7 +1639,8 @@ fn reset_ratio_cancellation_keeps_its_cause() {
     let record = run(&fixture);
     assert!(
         matches!(record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Incomplete(IncompleteCause::Cancelled { source })) if *source == cause),
+            Some(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled),
         "the requested stop prevents a numerical verdict: {record:#?}"
     );
 }

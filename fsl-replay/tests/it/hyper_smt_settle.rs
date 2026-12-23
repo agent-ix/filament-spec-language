@@ -208,7 +208,20 @@ fn settle_with(
     result: HyperSmtResult,
 ) -> Result<fsl_replay::HyperRecord, HyperSettleRefusal> {
     let requested = match &result {
-        HyperSmtResult::LimitStopped { limit, .. } => vec![limit.limit],
+        HyperSmtResult::LimitStopped { limit, .. } => [
+            ModelCheckLimit::SmtMaxSolverSteps,
+            ModelCheckLimit::SmtMaxSolverTime,
+            ModelCheckLimit::SmtEncodingMaxConstants,
+            ModelCheckLimit::SmtEncodingMaxApplications,
+            ModelCheckLimit::SmtEncodingMaxMonitorAtoms,
+            ModelCheckLimit::SmtEncodingMaxMonitorStates,
+            ModelCheckLimit::SmtEncodingMaxCandidates,
+            ModelCheckLimit::SmtEncodingMaxScriptBytes,
+            ModelCheckLimit::MaxStates,
+        ]
+        .into_iter()
+        .filter(|candidate| Some(candidate.setting()) == limit.setting)
+        .collect(),
         _ => Vec::new(),
     };
     let subjects = [world.subject()];
@@ -479,9 +492,8 @@ fn smt_limit_stops_are_named_and_non_smt_limits_refuse() {
             }
         )
         .unwrap_err(),
-        HyperSettleRefusal::LimitNotApplicable {
-            limit: stop if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
-        }
+        HyperSettleRefusal::LimitNotApplicable { limit: stop }
+            if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
     ));
     assert!(matches!(
         settle(
@@ -494,9 +506,8 @@ fn smt_limit_stops_are_named_and_non_smt_limits_refuse() {
             },
         )
         .unwrap_err(),
-        HyperSettleRefusal::LimitNotApplicable {
-            limit: stop if stop.setting == Some(ModelCheckLimit::SmtEncodingMaxConstants.setting())
-        }
+        HyperSettleRefusal::LimitNotApplicable { limit: stop }
+            if stop.setting == Some(ModelCheckLimit::SmtEncodingMaxConstants.setting())
     ));
 }
 

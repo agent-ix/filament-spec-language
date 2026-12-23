@@ -486,7 +486,7 @@ fn settle_liveness(
                 record_of(
                     row_stopped_run(
                         IncompleteCause::ResourceExhausted,
-                        Some(stop.as_ref().clone()),
+                        Some(stop.as_ref().as_ref().clone()),
                     ),
                     limits,
                     None,
@@ -535,7 +535,7 @@ fn settle_liveness(
                         ))
                     }
                     RefinementTraceSettlement::Stopped(reached) => {
-                        row_stopped_run(IncompleteCause::ResourceExhausted, Some(*reached))
+                        row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached.clone()))
                     }
                 };
                 replay_settlement = Some(retained);
@@ -557,6 +557,9 @@ fn settle_liveness(
                 }
             }
         }),
+        ModelCheckOutcome::Incomplete { cause, .. } => {
+            row_stopped_run(super::settle::copy_incomplete_cause(cause), None)
+        }
         ModelCheckOutcome::RefutedIgnoringConstraints { .. } => {
             row_inconclusive(InconclusiveCause::RefutedIgnoringConstraints)
         }
@@ -635,13 +638,15 @@ fn refinement_replay_refusal_row(
     ctx: &EvalContext<'_>,
 ) -> Result<Row, ModelCheckSettlementError> {
     let refusal = match refusal {
-        ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => stop_refusal(ctx, stop),
+        ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => {
+            ReplayRefusal::Stopped(Box::new(stop))
+        }
         ReplayRefusal::RefinementSubject(original) => {
             let ProtocolSystemsRefusal::Package(failure) = *original else {
                 return row_refused(ReplayRefusal::RefinementSubject(original));
             };
             match (*failure).into_stop() {
-                Ok(stop) => stop_refusal(ctx, stop),
+                Ok(stop) => ReplayRefusal::Stopped(Box::new(stop)),
                 Err(failure) => ReplayRefusal::RefinementSubject(Box::new(
                     ProtocolSystemsRefusal::Package(Box::new(failure)),
                 )),
@@ -795,7 +800,7 @@ fn settle_refinement_safety_retaining(
                         ))
                     }
                     RefinementTraceSettlement::Stopped(reached) => {
-                        row_stopped_run(IncompleteCause::ResourceExhausted, Some(*reached))
+                        row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached.clone()))
                     }
                 };
                 replay_settlement = Some(retained);
@@ -1116,10 +1121,7 @@ mod retained_replay_tests {
         assert!(reproduced.replay_parity_handle().is_none());
 
         let inline = RetainedRefinementTraceSettlement::try_retain(
-            RefinementTraceSettlement::Stopped(StopRecord {
-                limit: ModelCheckLimit::MaxStates,
-                value: 1,
-            }),
+            RefinementTraceSettlement::Stopped(ModelCheckLimit::MaxStates.stop_record(1, None)),
             bounds,
             &inline_owner,
         )

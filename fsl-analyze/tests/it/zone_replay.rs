@@ -552,7 +552,7 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
                 stop,
                 ..
             }
-        } if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(0)),
+        if stop.setting == Some(ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(0)),
         "{settlement:?}"
     );
     let record = settle_zone_check(
@@ -668,8 +668,8 @@ fn a_violation_on_time_locked_behaviour_does_not_reproduce() {
             assert!(
                 matches!(
                     &stopped,
-                    ModelTraceObservation::Stopped { reached, .. }
-                        if reached.limit == ModelCheckLimit::MaxStates && reached.value == 1
+                    ModelTraceObservation::Stopped { stop, .. }
+                        if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(1)
                 ),
                 "{stopped:?}"
             );

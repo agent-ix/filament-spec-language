@@ -55,6 +55,9 @@ pub enum ModelKeyError {
     /// A construction size cannot be represented by this platform.
     #[error("model key size overflow")]
     SizeOverflow,
+    /// A physical or semantic kernel failure occurred while building a key.
+    #[error("model key operation failed outside a stop: {0:?}")]
+    KernelFailure(filament_exact::NotAStop),
 }
 
 impl From<Stop> for ModelKeyError {

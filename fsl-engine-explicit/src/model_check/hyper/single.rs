@@ -621,10 +621,9 @@ impl<'a> Run<'_, 'a, '_> {
             |state, key| {
                 if cancel.poll() {
                     if let Some(source) = cancel.cause() {
-                        stop = Some(Ok(Halt {
-                            cause: IncompleteCause::Cancelled { source },
-                            limit: None,
-                        }));
+                        stop = Some(Ok(Halt::Incomplete(IncompleteCause::Stopped {
+                            stop: Box::new(StopRecord::interruption(source)),
+                        })));
                         return true;
                     }
                 }
@@ -650,10 +649,7 @@ impl<'a> Run<'_, 'a, '_> {
             }
             // A bound or an interruption of the walk stops phase 0.
             Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
-                return match exec::record(ctx, stop) {
-                    Ok(record) => Ok(Err(halt_of(record))),
-                    Err(other) => Err(stopped_refusal(other)),
-                };
+                return Ok(Err(Halt::Stopped(stop)));
             }
             Err(_) => return Err(fault("phase-zero-walk-samples")),
         };
@@ -755,10 +751,9 @@ impl<'a> Run<'_, 'a, '_> {
             }
             TemporalOutcome::Incomplete(record) => return Ok(Err(halt_of(record))),
             TemporalOutcome::WindowLimitReached(_) => {
-                return Ok(Err(cancelled(ctx).unwrap_or(Halt {
-                    cause: IncompleteCause::ResourceExhausted,
-                    limit: None,
-                })));
+                return Ok(Err(
+                    cancelled(ctx).unwrap_or(Halt::Incomplete(IncompleteCause::ResourceExhausted))
+                ));
             }
             _ => return Err(fault("the-evaluator-reads-the-candidate-on-a-lasso")),
         }
@@ -993,14 +988,7 @@ impl<'a> Run<'_, 'a, '_> {
                 return retained_end(end);
             }
         }
-        Halt {
-            stop: StopRecord::from_kernel(
-                filament_exact::Stop::Cancelled { cause: source },
-                "model.hyper_single",
-            )
-            .expect("cancellation is a stop"),
-        }
-        .into_end(ctx)
+        Halt::Stopped(StopRecord::interruption(source)).into_end(ctx)
     }
 
     /// The end a product's recorded halt settles.
@@ -1018,19 +1006,12 @@ impl<'a> Run<'_, 'a, '_> {
             // A bound or an interruption is the route's own stop record.
             ProductHalt::Stopped(stop)
             | ProductHalt::Atom(fsl_eval::model_subject::AtomStop::Stopped(stop)) => {
-                match exec::record(ctx, stop) {
-                    Ok(record) => halt_of(record),
-                    Err(other) => return Err(stopped_refusal(other)),
-                }
+                Halt::Stopped(stop)
             }
-            ProductHalt::Cancelled(source) => Halt {
-                cause: IncompleteCause::Cancelled { source },
-                limit: None,
-            },
-            ProductHalt::ConstraintFamilyIncomplete(cause) => Halt {
-                cause: IncompleteCause::FamilySemanticIncomplete(cause),
-                limit: None,
-            },
+            ProductHalt::Cancelled(source) => Halt::Stopped(StopRecord::interruption(source)),
+            ProductHalt::ConstraintFamilyIncomplete(cause) => {
+                Halt::Incomplete(IncompleteCause::FamilySemanticIncomplete(cause))
+            }
             ProductHalt::Automaton(limit) => stopped(ModelCheckLimit::MaxAutomatonStates, limit),
             ProductHalt::AutomatonKey(error) => return Err(HyperRefusal::Automaton(error).into()),
             ProductHalt::Atom(stop) => return Err(super::atom_halt(stop, ctx)),
@@ -1924,43 +1905,31 @@ fn decide_closed(
                     // A reading that stopped settles no witness: the search is
                     // incomplete, never a trap.
                     ClosedVerdict::Incomplete(record) => {
-                        let halt = halt_of(record);
-                        stopped = Some(RunEnd::Stopped {
-                            cause: halt.cause,
-                            limit: halt.limit,
-                        });
+                        stopped = Some(RunEnd::Stopped(*record));
                         break 'initials;
                     }
                     ClosedVerdict::Stopped { stop, .. } => {
-                        let halt = match exec::record(ctx, stop) {
-                            Ok(record) => halt_of(record),
+                        let record = match exec::record(ctx, stop) {
+                            Ok(record) => record,
                             Err(other) => return Err(stopped_refusal(other)),
                         };
-                        stopped = Some(RunEnd::Stopped {
-                            cause: halt.cause,
-                            limit: halt.limit,
-                        });
+                        stopped = Some(RunEnd::Stopped(*record));
                         break 'initials;
                     }
                     ClosedVerdict::FamilyIncomplete(cause) => {
-                        stopped = Some(RunEnd::Stopped {
-                            cause: IncompleteCause::FamilySemanticIncomplete(cause),
-                            limit: None,
-                        });
+                        stopped = Some(RunEnd::Incomplete(
+                            IncompleteCause::FamilySemanticIncomplete(cause),
+                        ));
                         break 'initials;
                     }
                     ClosedVerdict::FamilyIncompleteShared(cause) => {
-                        stopped = Some(RunEnd::Stopped {
-                            cause: IncompleteCause::SharedFamilySemanticIncomplete(cause),
-                            limit: None,
-                        });
+                        stopped = Some(RunEnd::Incomplete(
+                            IncompleteCause::SharedFamilySemanticIncomplete(cause),
+                        ));
                         break 'initials;
                     }
                     ClosedVerdict::MatchUndetermined { .. } => {
-                        stopped = Some(RunEnd::Stopped {
-                            cause: IncompleteCause::ResourceExhausted,
-                            limit: None,
-                        });
+                        stopped = Some(RunEnd::Incomplete(IncompleteCause::ResourceExhausted));
                         break 'initials;
                     }
                     ClosedVerdict::UniversalUnmatched

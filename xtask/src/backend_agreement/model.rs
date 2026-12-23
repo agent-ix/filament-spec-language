@@ -180,10 +180,9 @@ pub(super) fn recheck_model(
             ModelTraceObservation::FamilyIncompleteShared(incomplete) => {
                 refused(&incomplete.code, &incomplete.cause)
             }
-            ModelTraceObservation::Stopped { reached, .. } => Recheck::Refused {
-                code: "resource_exhausted".to_owned(),
-                cause: reached.limit.setting().to_owned(),
-            },
+            ModelTraceObservation::Stopped { stop, .. } => {
+                super::driver::recheck_stop_record(&stop)
+            }
         },
         Err(refusal) => from_refusal(&refusal),
     }

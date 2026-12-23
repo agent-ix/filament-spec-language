@@ -349,15 +349,12 @@ fn a_subject_that_alone_exceeds_max_states_stops_before_the_product_is_built() {
         .run(limits, &Cancel::new())
         .expect("the run is not refused");
     let HyperOutcome::Stopped {
-        cause,
         stop,
-        count,
         stats,
     } = outcome
     else {
         panic!("the state bound stops the run");
     };
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
         stop.setting,
         Some(ModelCheckLimit::MaxStates.setting())
@@ -459,11 +456,9 @@ fn a_match_refused_or_incomplete_at_a_joint_step_is_undetermined() {
     assert!(matches!(
         stopped,
         HyperOutcome::Stopped {
-            cause: IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            },
+            stop,
             ..
-        }
+        } if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
     ), "the match Stop remains explicit: {stopped:?}");
 }
 
@@ -538,7 +533,6 @@ fn the_products_limits_and_cancellation_stop_the_run() {
     let mut states = ModelCheckLimits::default();
     states.limits.max_states = 5;
     let HyperOutcome::Stopped {
-        cause,
         stop,
         stats,
         ..
@@ -548,7 +542,6 @@ fn the_products_limits_and_cancellation_stop_the_run() {
     else {
         panic!("expected the product to stop");
     };
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
         stop.setting,
         Some(ModelCheckLimit::MaxStates.setting())
@@ -575,19 +568,13 @@ fn the_products_limits_and_cancellation_stop_the_run() {
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new().with_cancel(cancel);
-    let HyperOutcome::Stopped { cause, limit, .. } = world
+    let HyperOutcome::Stopped { stop, .. } = world
         .run(ModelCheckLimits::default(), fixture.bounds().cancel())
         .expect("the run is not refused")
     else {
         panic!("expected the run to be cancelled");
     };
-    assert!(matches!(
-        cause,
-        IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        }
-    ));
-    assert_eq!(limit, None);
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::Cancelled);
 }
 
 /// The clause over one object parameter `v` and one variable `a`, whose body
@@ -1089,12 +1076,11 @@ fn the_products_edges_are_counted_against_max_transitions() {
     );
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 10;
-    let HyperOutcome::Stopped { cause, stop, .. } =
+    let HyperOutcome::Stopped { stop, .. } =
         world.run(limits, &Cancel::new()).expect("not refused")
     else {
         panic!("expected the product to stop");
     };
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
     assert_eq!(
         stop.setting,
         Some(ModelCheckLimit::MaxTransitions.setting())

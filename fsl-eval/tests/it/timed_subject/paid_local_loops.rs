@@ -143,10 +143,8 @@ fn paid_local_loops_honor_a_starved_builder_and_a_cancellation() {
         };
         let refused = |error: ModelKeyError| {
             if cancelled {
-                error
-                    == ModelKeyError::Stopped(Stop::Cancelled {
-                        cause: CancelCause::Deadline,
-                    })
+                matches!(error, ModelKeyError::Stopped(record)
+                    if record.cause == fsl_foundation::stop_record::StopCause::Deadline)
             } else {
                 paid_initial::workspace_refused(&error)
             }
@@ -332,11 +330,15 @@ fn nested_refused<T>(
 ) -> bool {
     use fsl_eval::simulation::model::TimedStop;
     match result {
-        Err(ModelKeyError::Stopped(stop)) | Ok(Err(TimedStop::PredicateStopped(stop))) => {
+        Err(ModelKeyError::Stopped(stop)) => {
             paid_initial::kernel_refused(Some(&stop), cancelled)
         }
+        Ok(Err(TimedStop::PredicateStopped(stop))) => {
+            let record = fsl_eval::simulation::ExpansionFailure::from_stop(stop);
+            paid_initial::kernel_refused(record.stop_record(), cancelled)
+        }
         Ok(Err(TimedStop::Expansion(stop))) => {
-            paid_initial::kernel_refused(stop.kernel_stop(), cancelled)
+            paid_initial::kernel_refused(stop.stop_record(), cancelled)
         }
         _ => false,
     }

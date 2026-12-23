@@ -27,7 +27,7 @@ pub enum ZoneReduction {
 }
 
 /// The budget a run reached, with its setting.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ZoneCheckLimit {
     /// `max_symbolic_states`.
     MaxSymbolicStates(u64),
@@ -44,7 +44,7 @@ pub enum ZoneCheckLimit {
 }
 
 /// Why a run stopped with no verdict.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ZoneStop {
     /// A budget was reached.
     LimitReached(ZoneCheckLimit),
@@ -97,7 +97,7 @@ impl From<TimedVacuity> for ZoneUndecided {
 }
 
 /// Why the safety half stopped with no verdict.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TimedRefinementStop {
     /// An EN-6 budget or the caller's cancellation.
     Zone(ZoneStop),

@@ -568,7 +568,7 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                 key_budget.borrow_mut().take_stop()
             };
             match (encoded, stopped) {
-                (Err(_), Some(stop)) => Err(ModelKeyError::Stopped(stop)),
+                (Err(_), Some(stop)) => Err(ModelKeyError::from(stop)),
                 (encoded, _) => encoded.map(ProbabilityProductKey::from_canonical_bytes),
             }
         })()
@@ -915,12 +915,16 @@ fn enumerate(
             .collect::<Vec<_>>();
         system
             .state_predicates(state, &predicates, &mut meter.ctx_mut())
-            .map_err(|mut error| match (error.kernel.take(), cancel.tripped()) {
-                (Some(stop), _) => meter.stop_error(*stop),
-                (None, Some(cause)) => ProbabilityDocumentError::Cancelled(cause),
-                (None, None) => ProbabilityDocumentError::Build(Box::new(
-                    crate::ExactProbBuildIssue::Expansion(error),
-                )),
+            .map_err(|error| match error {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    meter.stop_record_error(record)
+                }
+                error => match cancel.tripped() {
+                    Some(cause) => ProbabilityDocumentError::Cancelled(cause),
+                    None => ProbabilityDocumentError::Build(Box::new(
+                        crate::ExactProbBuildIssue::Expansion(error),
+                    )),
+                },
             })?
             .into_iter()
             .map(|reading| match reading {
@@ -3129,9 +3133,11 @@ impl MeasurePayoffKind {
             .collect::<Vec<_>>();
         let truths = system
             .state_predicates(initial, &inputs, &mut meter.ctx_mut())
-            .map_err(|mut error| match error.kernel.take() {
-                Some(stop) => meter.stop_error(*stop),
-                None => ProbabilityDocumentError::Build(Box::new(
+            .map_err(|error| match error {
+                fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+                    meter.stop_record_error(record)
+                }
+                error => ProbabilityDocumentError::Build(Box::new(
                     crate::ExactProbBuildIssue::Expansion(error),
                 )),
             })?

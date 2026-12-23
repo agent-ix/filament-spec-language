@@ -93,7 +93,7 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
     ) -> PackageSelectionNotRead {
         let reason = reason.into();
         if let Some(stop) = reason.stop() {
-            return PackageSelectionNotRead::Stopped(stop.clone());
+            return super::selection_stop(stop.clone());
         }
         super::package_attribution_failure(claim, atom, reason, pointer)
     }
@@ -182,7 +182,7 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
                 }
             };
             return selected.map_err(|failure| {
-                super::selection_stop(&failure).map_or_else(
+                super::selection_stop_record_from_failure(&failure).map_or_else(
                     || self.use_failure_at_slot(OccurrenceSourceRefusal::UnknownNode.into(), slot),
                     PackageSelectionNotRead::Stopped,
                 )
@@ -216,7 +216,7 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
                 self.use_failure_at_slot(reason, slot)
             }
             fsl_package::BareUseProjectionRefusal::Selection(failure) => {
-                super::selection_stop(&failure).map_or_else(
+                super::selection_stop_record_from_failure(&failure).map_or_else(
                     || self.use_failure_at_slot(OccurrenceSourceRefusal::UnknownNode.into(), slot),
                     PackageSelectionNotRead::Stopped,
                 )
@@ -381,9 +381,7 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
             .package
             .temporal_clause_node(self.key, ctx.bounds(), ctx.builder())
             .map_err(|refusal| match refusal {
-                fsl_package::BareClauseRefusal::Stopped(stop) => {
-                    PackageSelectionNotRead::Stopped(stop)
-                }
+                fsl_package::BareClauseRefusal::Stopped(stop) => super::selection_stop(stop),
                 _ => self.attribution(0, OccurrenceSourceRefusal::UnknownNode),
             })?;
         let view = fsl_package::checked_views::temporal_subject(
@@ -392,7 +390,7 @@ impl<'a, 'p> PackageSubjectContext<'a, 'p> {
             ctx.bounds(),
             ctx.builder(),
         )
-        .map_err(PackageSelectionNotRead::Stopped)?
+        .map_err(super::selection_stop)?
         .map_err(|_| self.attribution(0, OccurrenceSourceRefusal::UnknownNode))?;
         let uses = view.formula_graph();
         Ok(uses

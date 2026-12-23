@@ -241,7 +241,7 @@ pub enum TransferSettlementRefusal {
     /// The route's bounds, storage or cancellation stopped a subject's
     /// admission; the kernel stop is kept as it arose.
     #[error("transfer subject admission stopped: {0:?}")]
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
 /// The declaration identities requested for one transfer settlement.

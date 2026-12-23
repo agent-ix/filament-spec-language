@@ -512,19 +512,10 @@ fn prepare<'item: 'exec, 'exec>(
         .map(|instance| {
             system
                 .written_reference(object.clone(), instance, route.bounds(), route.storage())
-                .map_err(|stop| {
-                    let ctx = route.ctx();
-                    match ctx.route().stop_record(stop) {
-                        Ok(record) => ProductRefusal::Stopped(
-                            crate::exact_probabilistic::ProductStop::Record(record),
-                        ),
-                        Err(_) => ProductRefusal::Internal(
-                            filament_semantic_value::catalog::InternalFault::new(
-                                "conditional-long-run",
-                                "reference-copy-stop-is-portable",
-                            ),
-                        ),
-                    }
+                .map_err(|record| {
+                    ProductRefusal::Stopped(crate::exact_probabilistic::ProductStop::Record(
+                        Box::new(record),
+                    ))
                 })?
                 .map_err(ProductRefusal::Internal)
         })

@@ -429,15 +429,14 @@ pub(crate) fn stop_cause(
     use fsl_eval::automaton::{AutomatonError, PolicyStateError};
     match stop {
         RuleStop::Stopped(record) => record_cause(&record),
-        RuleStop::Kernel(stop)
-        | RuleStop::NativePolicy(PolicyStateError::Stopped(stop))
-        | RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(stop)) => {
+        RuleStop::Kernel(stop) => kernel_cause(stop, exec),
+        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(stop)) => {
             kernel_cause(stop, exec)
         }
-        RuleStop::NativePolicy(
-            PolicyStateError::Cancelled(cause)
-            | PolicyStateError::Automaton(AutomatonError::Cancelled(cause)),
-        ) => PlanStopCause::Cancelled(cause),
+        RuleStop::NativePolicy(PolicyStateError::Stopped(record)) => record_cause(&record),
+        RuleStop::NativePolicy(PolicyStateError::Automaton(AutomatonError::Cancelled(cause))) => {
+            PlanStopCause::Cancelled(cause)
+        }
         RuleStop::NativePolicy(PolicyStateError::Automaton(AutomatonError::StateLimit {
             limit,
         })) => {
@@ -565,16 +564,15 @@ pub(crate) fn checker_stop_cause(
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
             Failure::PackageInput(original) => PlanSearchError::PackageInput(original),
             Failure::PackagePolicy(original) => PlanSearchError::PackagePolicy(original),
-            Failure::NativePolicy(PolicyStateError::Stopped(stop))
-            | Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(
-                stop,
-            )) => {
+            Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(stop)) => {
                 return kernel_cause(stop, exec);
             }
-            Failure::NativePolicy(
-                PolicyStateError::Cancelled(cause)
-                | PolicyStateError::Automaton(AutomatonError::Cancelled(cause)),
-            ) => return PlanStopCause::Cancelled(cause),
+            Failure::NativePolicy(PolicyStateError::Stopped(record)) => {
+                return record_cause(&record);
+            }
+            Failure::NativePolicy(PolicyStateError::Automaton(AutomatonError::Cancelled(cause))) => {
+                return PlanStopCause::Cancelled(cause);
+            }
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
             }
@@ -613,7 +611,7 @@ pub(crate) fn checker_stop_cause(
             setting,
         },
         Stop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-        Stop::Stopped(stop) => return kernel_cause(stop, exec),
+        Stop::Stopped(stop) => return record_cause(&stop),
         Stop::ContractUndefined { clause, state } => {
             PlanStopCause::ContractUndefined { clause, state }
         }
@@ -657,7 +655,10 @@ mod tests {
             .poll()
             .expect_err("the cancelled context stops");
         let search = super::stop_cause(
-            super::RuleStop::NativePolicy(PolicyStateError::Stopped(search_stop)),
+            super::RuleStop::NativePolicy(PolicyStateError::Stopped(
+                exec.stop_record(search_stop, None)
+                    .expect("cancellation is a canonical stop"),
+            )),
             &exec,
         );
         let checker_stop = exec
@@ -666,7 +667,10 @@ mod tests {
             .expect_err("the cancelled context keeps stopping");
         let checker = super::checker_stop_cause(
             PlanCertificateCheckStop::NativeFailure(Box::new(
-                PlanCertificateCheckFailure::NativePolicy(PolicyStateError::Stopped(checker_stop)),
+                PlanCertificateCheckFailure::NativePolicy(PolicyStateError::Stopped(
+                    exec.stop_record(checker_stop, None)
+                        .expect("cancellation is a canonical stop"),
+                )),
             )),
             &exec,
         );

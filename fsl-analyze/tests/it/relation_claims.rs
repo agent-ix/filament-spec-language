@@ -110,12 +110,12 @@ fn relation_tuple_limit_and_depth_bound_are_reported() {
         &mut exec,
     )
     .expect("the relation check is admitted");
-    let ModelRelationOutcome::Stopped { limit, stats, .. } = stopped else {
+    let ModelRelationOutcome::Stopped { stop, stats, .. } = stopped else {
         panic!("the relation tuple limit stops the run: {stopped:?}");
     };
     assert_eq!(
-        limit.expect("a named limit").limit,
-        ModelCheckLimit::MaxRelationTuples
+        stop.setting,
+        Some(ModelCheckLimit::MaxRelationTuples.setting())
     );
     assert_eq!(stats.relation_tuples, 10);
 

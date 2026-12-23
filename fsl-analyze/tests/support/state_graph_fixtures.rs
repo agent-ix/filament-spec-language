@@ -25,18 +25,13 @@ pub(crate) fn assert_incomplete_fields(
         return;
     }
     match (actual, expected) {
-        (IncompleteCause::TimedOut, IncompleteCause::TimedOut)
-        | (IncompleteCause::ResourceExhausted, IncompleteCause::ResourceExhausted)
+        (IncompleteCause::ResourceExhausted, IncompleteCause::ResourceExhausted)
         | (IncompleteCause::UnresolvedDynamics, IncompleteCause::UnresolvedDynamics)
         | (IncompleteCause::CertificateUnchecked, IncompleteCause::CertificateUnchecked)
         | (
             IncompleteCause::RouteUnavailableRegionMdp,
             IncompleteCause::RouteUnavailableRegionMdp,
         ) => {}
-        (
-            IncompleteCause::Cancelled { source: actual },
-            IncompleteCause::Cancelled { source: expected },
-        ) => assert_eq!(actual, expected),
         (
             IncompleteCause::Stopped { stop: actual },
             IncompleteCause::Stopped { stop: expected },

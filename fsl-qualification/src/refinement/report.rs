@@ -286,7 +286,7 @@ pub const fn stage_name(stage: ClauseRunStage) -> &'static str {
 /// The limits one side's `incomplete` class reached.
 pub fn limit_reports(side: SideName, classification: &Classification) -> Vec<LimitReport> {
     classification
-        .limits()
+        .stops()
         .iter()
         .map(|limit| {
             let setting = limit.setting.unwrap_or("search-limit");

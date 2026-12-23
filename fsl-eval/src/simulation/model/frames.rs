@@ -296,6 +296,7 @@ pub(super) mod test_context {
 
 #[cfg(test)]
 mod result_order_tests {
+    use crate::simulation::expansion::ExpansionFailure;
     use super::super::encode::Typing;
     use super::order_result_candidates;
     use super::test_context;
@@ -1409,6 +1410,9 @@ fn outcome_key(
         Ok((bytes, _)) => Ok(bytes),
         Err(key::StateKeyError::Stopped(stopped)) => Err(ExpansionFailure::Stopped(stopped)),
         Err(key::StateKeyError::Encoding(_)) => Err(stop(BROKEN)),
+        Err(key::StateKeyError::NotAStop(stop)) => {
+            Err(ExpansionFailure::from_stop(stop.0))
+        }
     }
 }
 

@@ -931,7 +931,7 @@ mod tests {
                     .map(Some)
                     .map_err(|stop| {
                         crate::simulation::model::ModelKeyExpansionError::Key(
-                            ModelKeyError::Stopped(stop),
+                            ModelKeyError::from(stop),
                         )
                     })
             };
@@ -971,7 +971,7 @@ mod tests {
                     .map(Some)
                     .map_err(|stop| {
                         crate::simulation::model::ModelKeyExpansionError::Key(
-                            ModelKeyError::Stopped(stop),
+                            ModelKeyError::from(stop),
                         )
                     })
             };

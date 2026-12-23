@@ -87,13 +87,14 @@ pub(super) fn environment_refusal(
     failure: AdmissionFailure,
     ctx: &EvalContext<'_>,
 ) -> ReplayRefusal {
-    environment_refusal_or_stop(failure).unwrap_or_else(|stop| stop_refusal(ctx, stop))
+    environment_refusal_or_stop(failure)
+        .unwrap_or_else(|stop| ReplayRefusal::Stopped(Box::new(stop)))
 }
 
 /// [`environment_refusal`] for a caller that carries the stop itself.
 pub(super) fn environment_refusal_or_stop(
     failure: AdmissionFailure,
-) -> Result<ReplayRefusal, Stop> {
+) -> Result<ReplayRefusal, fsl_foundation::stop_record::StopRecord> {
     match failure {
         AdmissionFailure::Stopped(stop) => Err(stop),
         AdmissionFailure::Fault(_) => Ok(ReplayRefusal::Admission(failure)),

@@ -86,7 +86,7 @@ pub enum NativeRunResultError {
     IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
     /// The caller's bound, cancel or storage stopped the write; the stop is
     /// carried, never a defect of the report.
-    Stopped(filament_exact::Stop),
+    Stopped(fsl_foundation::stop_record::StopRecord),
 }
 
 impl core::fmt::Display for NativeRunResultError {

@@ -28,7 +28,7 @@ fn selection_failure(
         )
     };
     match error {
-        PackageSelectionNotRead::Stopped(stop) => super::stopped(stop),
+        PackageSelectionNotRead::Stopped(stop) => super::recorded_stop(Box::new(stop)),
         PackageSelectionNotRead::Run(refusal) => match super::carry_call_stop(*refusal) {
             Err(stop) => stop,
             Ok(refusal) => fault(format_args!("Run({refusal:?})")),
@@ -100,7 +100,7 @@ pub(super) fn package_requirement(
     let mut retained_counterexample = None;
     let candidate = match run_package_finite_subject(&request, ctx) {
         Err(Refusal::Selection(error)) => return Err(selection_failure(name, error, cancel)),
-        Err(Refusal::Stopped(stop)) => return Err(super::stopped(stop)),
+        Err(Refusal::Stopped(stop)) => return Err(super::recorded_stop(Box::new(stop))),
         Err(Refusal::Trace(refusal)) => Err(RecordingRefusal::new(
             "invalid-value",
             format!("requirement `{name}`: {}", refusal.message),

@@ -11,7 +11,6 @@
 //! is built; the package's `lock` supplies every law the call evaluates under,
 //! the integer-division law included (FR-767).
 
-use fsl_replay_base::reference_codec::ReferenceCodecExt as _;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -19,7 +18,10 @@ use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::SuppliedBackends;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_package_read::{reader_protocol_projection::UnsupportedReason, BarePackage, BareSelectionFailure};
+use fsl_package_read::{
+    reader_protocol_projection::UnsupportedReason, BarePackage, BareSelectionFailure,
+};
+use fsl_replay_base::reference_codec::ReferenceCodecExt as _;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -172,10 +174,11 @@ fn run_package_resolving(
     if segment.is_empty() || segment.contains('.') || !is_identifier(segment) {
         return Err(missing());
     }
-    let name = QualifiedName::unqualified(segment, &bounds, &storage).map_err(|error| match error {
-        fsl_foundation::QualifiedNameError::Stopped(stop) => stopped(stop),
-        fsl_foundation::QualifiedNameError::Invalid(_) => missing(),
-    })?;
+    let name =
+        QualifiedName::unqualified(segment, &bounds, &storage).map_err(|error| match error {
+            fsl_foundation::QualifiedNameError::Stopped(stop) => stopped(stop),
+            fsl_foundation::QualifiedNameError::Invalid(_) => missing(),
+        })?;
     let projection = match package.project_function(segment, &bounds, &storage) {
         Ok(Some(projection)) => projection,
         Ok(None) => return Err(missing()),
@@ -254,13 +257,17 @@ fn run_package_resolving(
     let catalog = match (call.canonical_values, views, strict_value_forms) {
         (true, Some(models), true) => Some(
             fsl_package_read::reference_catalog::ReferenceCatalog::from_admitted_call(
-                package.package(), models, &bounds, &storage,
+                package.package(),
+                models,
+                &bounds,
+                &storage,
             )
-                .map_err(|cause| match cause {
-                    fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(stop) =>
-                        stopped(stop),
-                    cause => super::run_value::catalog_refusal(cause),
-                })?,
+            .map_err(|cause| match cause {
+                fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(stop) => {
+                    stopped(stop)
+                }
+                cause => super::run_value::catalog_refusal(cause),
+            })?,
         ),
         _ => None,
     };
@@ -311,13 +318,20 @@ fn run_package_resolving(
         universe_of: &universe_of,
         restore_reference: references.as_ref().map(|_| {
             &restore
-                as &dyn Fn(&serde_json::Value)
+                as &dyn Fn(
+                    &serde_json::Value,
+                )
                     -> Result<filament_exact::ObjectReference, super::run_value::ReadStop>
         }),
     });
-    let forms = Forms::from_admitted(world.types(), world.source_enums(), strict_value_forms, &route)
-        .with_canonical_writer(&encode)
-        .in_world(package.package().name(), object_world.as_ref());
+    let forms = Forms::from_admitted(
+        world.types(),
+        world.source_enums(),
+        strict_value_forms,
+        &route,
+    )
+    .with_canonical_writer(&encode)
+    .in_world(package.package().name(), object_world.as_ref());
     // Enum scope is admitted before arguments. Existing form and argument
     // refusals retain their original validation points below.
     for (_, value_type) in &parameters {
@@ -465,7 +479,7 @@ fn unit_bounds(
                 Box::new(RunRefusal::ObjectEnvironment(record))
             }
             AdmissionFailure::Fault(fault) => Box::new(RunRefusal::Fault(fault)),
-            AdmissionFailure::Stopped(stop) => super::call::stop_refusal(exec, stop),
+            AdmissionFailure::Stopped(stop) => Box::new(RunRefusal::Stopped(Box::new(stop))),
         }),
     }
 }
@@ -535,19 +549,23 @@ mod tests {
         .expect("ConfigVersion package emits")
         .into_value();
         let bytes = emitted.package().bytes();
-        let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(&models, &BTreeMap::new())
-            .expect("the seed model is admissible evidence");
+        let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
+            &models,
+            &BTreeMap::new(),
+        )
+        .expect("the seed model is admissible evidence");
         let read_limits =
             fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
-        let admitted = fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
-            bytes,
-            &evidence,
-            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
-            read_limits,
-            &bounds,
-            &storage,
-        )
-        .expect("the emitted ConfigVersion bytes are admitted");
+        let admitted =
+            fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
+                bytes,
+                &evidence,
+                &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                read_limits,
+                &bounds,
+                &storage,
+            )
+            .expect("the emitted ConfigVersion bytes are admitted");
         let empty_identities = fsl_package_read::ReadIdentityRows::of_rows(
             &admitted,
             Vec::new(),
@@ -572,20 +590,22 @@ mod tests {
             crate::route::test_limits(),
             SuppliedLimits::default(),
         );
-        let source_result = crate::spine::run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
-            crate::CompileUnit {
-                source: identity,
-                package_name: "config_version".to_owned(),
-                path,
-                bytes: source.as_bytes(),
-            },
-            &models,
-            &crate::spine::DependencyInput::default(),
-            limits,
-            &call,
-            &ObjectEnvironment::default(),
-            &cancel,
-        )).map(|execution| execution.outcome);
+        let source_result =
+            crate::spine::run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
+                crate::CompileUnit {
+                    source: identity,
+                    package_name: "config_version".to_owned(),
+                    path,
+                    bytes: source.as_bytes(),
+                },
+                &models,
+                &crate::spine::DependencyInput::default(),
+                limits,
+                &call,
+                &ObjectEnvironment::default(),
+                &cancel,
+            ))
+            .map(|execution| execution.outcome);
         assert!(
             matches!(&source_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::UnboundParameter { .. })),
             "source route: {source_result:?}"
@@ -614,11 +634,13 @@ mod tests {
         };
         assert_eq!(package_refusal.code().category().exit_code(), 21);
 
-        let equality =
-            fsl_package_read::source_read::equality_witness(
-                emitted.emission(), &admitted, &bounds, &storage,
-            )
-                .expect("the genuine emission supplies its equality witness");
+        let equality = fsl_package_read::source_read::equality_witness(
+            emitted.emission(),
+            &admitted,
+            &bounds,
+            &storage,
+        )
+        .expect("the genuine emission supplies its equality witness");
         let aligned_identities = fsl_package_read::ReadIdentityRows::of_rows(
             &admitted,
             selected.selected_models().exact_declaration_rows().to_vec(),

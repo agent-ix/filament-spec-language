@@ -3954,8 +3954,9 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
     let required = system
         .invariant_findings_at(&roots[0], &mut route::root(&route::bounds()))
         .unwrap_err();
-    assert_eq!(required.cause.code(), "invalid_runtime_input");
-    assert_eq!(required.cause.cause(), "missing-required-artifact");
+    let code = required.catalog_code();
+    assert_eq!(code.code(), "invalid_runtime_input");
+    assert_eq!(code.cause(), "missing-required-artifact");
 }
 
 fn no_initial_two_cell_document() -> Json {

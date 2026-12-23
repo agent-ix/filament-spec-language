@@ -50,7 +50,7 @@ fn capture(
         model_parameters(&mut accounting, protocol, output_owner, ctx)?;
     }
     if let Some(zone) = record.zone_check.as_deref() {
-        super::super::accounting::reached(&mut accounting, zone.stop())?;
+        super::super::accounting::reached(&mut accounting, zone.stop().cloned())?;
     }
     if let Some(terminal) = terminal {
         record_fingerprint_collision(&mut accounting, terminal)?;
@@ -77,8 +77,10 @@ pub(crate) fn value_stop(
     accounting: &mut ItemAccounting,
     value: &TerminalValue,
 ) -> Result<(), AccountingError> {
-    if let Some(cause) = value.incomplete_cause() {
-        super::super::accounting::incomplete_stop(accounting, cause)?;
+    if let Some(fsl_replay_base::result::terminal_data::IncompleteCause::Stopped { stop }) =
+        value.incomplete_cause()
+    {
+        super::super::accounting::incomplete_stop(accounting, stop)?;
     }
     Ok(())
 }
@@ -166,7 +168,7 @@ pub(crate) fn hyper_parameters(
         }
         accounting.set_limit(used.limit.as_str(), used.value)?;
     }
-    super::super::accounting::reached(accounting, hyper.stop())
+    super::super::accounting::reached(accounting, hyper.stop().cloned())
 }
 
 /// Apply model-result metadata after the engine returns its terminal value.
@@ -198,7 +200,7 @@ pub(crate) fn graph_parameters(
     for (limit, value) in graph.limits() {
         accounting.set_limit(limit.as_str(), *value)?;
     }
-    super::super::accounting::reached(accounting, graph.stop())
+    super::super::accounting::reached(accounting, graph.stop().cloned())
 }
 
 #[cfg(test)]
@@ -318,7 +320,9 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     ctx: &EvalContext<'_>,
 ) -> Result<(), AccountingError> {
     accounting.set_method(method, model.depth())?;
-    if let Some(reached) = model.stop() {
+    if let Some(fsl_replay_base::result::terminal_data::IncompleteCause::Stopped { stop: reached }) =
+        model.value().incomplete_cause()
+    {
         if let Some(setting) = reached.setting {
             accounting.mark_reached(setting)?;
         }

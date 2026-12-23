@@ -106,7 +106,7 @@ fn even_an_empty_snapshot_funds_physical_banks_before_expansion() {
     );
     assert!(
         matches!(&result, Err(TimedSubjectRefusal::Construction(stop))
-            if stop.limit.is_some() && stop.allocation_requested.is_none()),
+            if stop.limit().is_some() && stop.allocation_requested().is_none()),
         "a bank beyond the route's storage is refused before it is allocated: {:?}",
         result.err()
     );
@@ -114,13 +114,14 @@ fn even_an_empty_snapshot_funds_physical_banks_before_expansion() {
     let cancelled = TimedSystem::new(&held, "M", &crate::support::route::root(&bounds));
     let cause = match &cancelled {
         Err(TimedSubjectRefusal::Cancelled(cause)) => Some(*cause),
-        Err(TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(
-            filament_exact::Stop::Cancelled { cause },
-        ))) => Some(*cause),
-        Err(TimedSubjectRefusal::Construction(stop)) => match stop.kernel_stop() {
-            Some(filament_exact::Stop::Cancelled { cause }) => Some(*cause),
-            _ => None,
-        },
+        Err(TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(record))) => {
+            (record.cause == fsl_foundation::stop_record::StopCause::Deadline)
+                .then_some(CancelCause::Deadline)
+        }
+        Err(TimedSubjectRefusal::Construction(stop)) => stop
+            .stop_record()
+            .filter(|record| record.cause == fsl_foundation::stop_record::StopCause::Deadline)
+            .map(|_| CancelCause::Deadline),
         _ => None,
     };
     assert_eq!(cause, Some(CancelCause::Deadline), "{:?}", cancelled.err());
@@ -241,12 +242,8 @@ fn a_late_bag_clock_keeps_its_age_only_after_funded_matching() {
         &mut crate::support::route::root(&bounds),
     );
     assert!(
-        matches!(
-            cancelled,
-            Err(ModelKeyError::Stopped(Stop::Cancelled {
-                cause: CancelCause::Deadline
-            }))
-        ),
+            matches!(&cancelled, Err(ModelKeyError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Deadline),
         "{cancelled:?}"
     );
 }

@@ -325,7 +325,7 @@ pub enum HyperSettleRefusal {
     #[error("the item has no product identity: {0}")]
     ItemIdentity(Box<SmtEncodingRefusal>),
     /// An SMT solver was stopped by a limit that does not bound its query.
-    #[error("the limit {} does not bound an SMT query", .limit.as_str())]
+    #[error("the limit {} does not bound an SMT query", .limit.setting.unwrap_or("unknown"))]
     LimitNotApplicable {
         /// The non-applicable limit.
         limit: StopRecord,
@@ -619,6 +619,9 @@ fn settle_hyper_check_with(
     let row = (|| -> Result<Row, HyperSettleRefusal> {
         let original = outcome.as_ref().expect("the unsettled outcome is present");
         Ok(match original {
+            HyperOutcome::Incomplete { cause, .. } => {
+                row_incomplete(super::settle::copy_incomplete_cause(cause))
+            }
             HyperOutcome::HoldsReduced { reductions, .. }
                 if reductions.iter().any(|reduction| {
                     matches!(
@@ -718,7 +721,7 @@ fn settle_hyper_check_with(
                 SettlementBasis::ClosedScope,
             ),
             HyperOutcome::HoldsUnchecked { .. } => {
-                row_incomplete(IncompleteCause::CertificateUnchecked, None)
+                row_incomplete(IncompleteCause::CertificateUnchecked)
             }
             HyperOutcome::FingerprintComplete {
                 fingerprint_bits,
@@ -774,11 +777,11 @@ fn settle_hyper_check_with(
                     shared_family_row(cause)
                 }
                 Ok(ModelTraceObservation::Stopped {
-                    reached,
+                    stop,
                     count: held,
                 }) => {
                     count = held;
-                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
+                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop))
                 }
                 Err(refusal) => replay_refused_row(refusal, ctx)?,
             },
@@ -1040,13 +1043,13 @@ pub fn settle_hyper_smt(
                 HyperSmtResult::LimitStopped { limit, .. } => {
                     if ![ModelCheckLimit::SmtMaxSolverSteps, ModelCheckLimit::SmtMaxSolverTime]
                         .into_iter()
-                        .any(|kind| limit.setting == Some(kind.setting().name()))
+                        .any(|kind| limit.setting == Some(kind.setting()))
                     {
                         return Err(HyperSettleRefusal::LimitNotApplicable {
                             limit: limit.clone(),
                         });
                     }
-                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(limit))
+                    row_stopped_run(IncompleteCause::ResourceExhausted, Some(limit.clone()))
                 }
                 HyperSmtResult::BackendFault { .. } => row_failed(),
                 HyperSmtResult::Cancelled { source, .. } => {
@@ -1121,7 +1124,9 @@ fn encoding_refusal(
 ) -> Result<Row, HyperSettleRefusal> {
     match refusal {
         SmtEncodingRefusal::Stopped(stop) => {
-            match super::existential_settle::product_stop(ctx, stop.clone()) {
+            match fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Stopped(IncompleteCause::Stopped {
+                stop: Box::new(stop.clone()),
+            }) {
                 fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Stopped(
                     cause,
                 ) => Ok(row_stopped_run(cause, None)),
@@ -1179,8 +1184,7 @@ fn replay_refused_row(
             None,
         )),
         ReplayRefusal::NativeExpansion(stop) => Err(HyperSettleRefusal::NativeConstruction(stop)),
-        ReplayRefusal::ValueMaterialization(stop)
-        | ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => {
+        ReplayRefusal::ValueMaterialization(stop) => {
             match super::existential_settle::product_stop(ctx, stop) {
                 fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Stopped(
                     cause,
@@ -1188,6 +1192,10 @@ fn replay_refused_row(
                 refusal => Err(refusal.into()),
             }
         }
+        ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => Ok(row_stopped_run(
+            IncompleteCause::Stopped { stop: Box::new(stop) },
+            None,
+        )),
         refusal => row_refused(refusal).map_err(Into::into),
     }
 }

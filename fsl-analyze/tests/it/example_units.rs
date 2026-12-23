@@ -763,11 +763,9 @@ fn the_model_only_pass_finds_the_undefined_letter_a_dead_automaton_leaves() {
         matches!(
             outcome,
             Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
                 stop,
                 ..
-            })
-        ) if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(1),
+            }) if stop.setting == Some(ModelCheckLimit::MaxStates.setting()) && stop.bound == Some(1)),
         "{outcome:?}"
     );
 }

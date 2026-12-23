@@ -523,7 +523,7 @@ fn instances_of(
     for instance in instances {
         let reference = system
             .written_reference(object.clone(), &instance, meter.bounds(), meter.storage())
-            .map_err(|stop| meter.stop_error(stop))?
+            .map_err(|stop| meter.stop_record_error(stop))?
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
         result.push((instance, reference));
     }
@@ -998,7 +998,12 @@ fn model_bytes(
     ) {
         Ok((bytes, _)) => Ok(Some(bytes)),
         Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => Ok(None),
-        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => Err(meter.stop_error(stop)),
+        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => {
+            Err(meter.stop_record_error(stop))
+        }
+        Err(fsl_eval::simulation::StateKeyError::NotAStop(failure)) => {
+            Err(crate::state_key_failure(failure).into())
+        }
     }
 }
 

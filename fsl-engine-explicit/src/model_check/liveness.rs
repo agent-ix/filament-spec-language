@@ -145,7 +145,6 @@ use fsl_eval::simulation::{
 use fsl_eval::simulation::{StateKey, StateKeyError};
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::{diagnostic::EncodingRefusal, Setting};
 use fsl_replay_base::instance_records::vocabulary::{
     Combined, InstanceRecordStep, InstanceVerdict,
@@ -921,8 +920,9 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         _identity: IdentityLimits,
         ctx: &EvalContext<'_>,
     ) -> Result<usize, StateKeyError> {
-        Ok(std::mem::size_of::<ModelSimState>()
-            .saturating_add(model_state_retained_bytes(state.state(), ctx)?))
+        Ok(std::mem::size_of::<ModelSimState>().saturating_add(
+            model_state_retained_bytes(state.state(), ctx).map_err(state_key_failure)?,
+        ))
     }
 
     #[implements("FR-126-AC-32", "FR-101-AC-21")]
@@ -1123,17 +1123,20 @@ where
         identity: IdentityLimits,
         ctx: &EvalContext<'_>,
     ) -> Result<usize, StateKeyError> {
-        let model_state = model_state_retained_bytes(state.model().state(), ctx)?;
+        let model_state =
+            model_state_retained_bytes(state.model().state(), ctx).map_err(state_key_failure)?;
         let protocol_key = self
             .encoded_state_key(state, identity, ctx)?
             .as_bytes()
             .len();
         Ok(state
-            .retained_bytes(self.memory(), ctx.bounds(), ctx.builder())?
+            .retained_bytes(self.memory(), ctx.bounds(), ctx.builder())
+            .map_err(state_key_failure)?
             .saturating_add(
                 state
                     .over()
-                    .checked_retained_bytes(ctx.bounds(), ctx.builder())?,
+                    .checked_retained_bytes(ctx.bounds(), ctx.builder())
+                    .map_err(state_key_failure)?,
             )
             .saturating_add(model_state)
             // The canonical protocol key bounds the dynamic component,
@@ -1220,7 +1223,7 @@ where
                         .application()
                         .map_or(0, ModelTransition::retained_bytes),
                 )
-                .saturating_add(binder_record_bytes(transition, ctx)?)
+                .saturating_add(binder_record_bytes(transition, ctx).map_err(state_key_failure)?)
                 .saturating_add(self.successor_state_retained_bytes(state, identity, ctx)?)
                 .saturating_add(
                     self.encoded_state_key(state, identity, ctx)?
@@ -1235,7 +1238,7 @@ where
                         .application()
                         .map_or(0, ModelTransition::retained_bytes),
                 )
-                .saturating_add(binder_record_bytes(transition, ctx)?);
+                .saturating_add(binder_record_bytes(transition, ctx).map_err(state_key_failure)?);
         }
         Ok(bytes)
     }
@@ -1666,6 +1669,8 @@ enum Halt {
     Expansion(ExpansionFailure),
     /// A semantic family stopped independently of the value limits.
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
+    /// A bounded temporal evaluation could not complete.
+    ResourceExhausted,
     /// An atom's evaluation reached a bound, or the run was interrupted.
     Stopped(Box<StopRecord>),
     /// The caller cancelled the run.
@@ -1692,8 +1697,41 @@ impl Halt {
     fn key(error: StateKeyError) -> Self {
         match error {
             StateKeyError::Encoding(refusal) => Self::Refusal(ModelCheckRefusal::Encoding(refusal)),
-            StateKeyError::Stopped(stop) => Self::kernel(stop),
+            StateKeyError::Stopped(stop) => Self::Expansion(ExpansionFailure::Stopped(stop)),
+            StateKeyError::NotAStop(stop) => Self::Expansion(non_stop_expansion(stop)),
         }
+    }
+}
+
+fn state_key_failure(stop: Stop) -> StateKeyError {
+    match StopRecord::from_kernel(
+        stop,
+        fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
+    ) {
+        Ok(record) => StateKeyError::Stopped(record),
+        Err(not_stop) => StateKeyError::NotAStop(not_stop),
+    }
+}
+
+pub(super) fn non_stop_expansion(not_stop: filament_exact::NotAStop) -> ExpansionFailure {
+    use filament_exact::{PhysicalStop, Stop};
+    match not_stop.0 {
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+            ExpansionFailure::allocation(requested_bytes)
+        }
+        Stop::Physical(PhysicalStop::Capacity { .. }) => ExpansionFailure::fault(CatalogCode::new(
+            "resource_exhausted",
+            "reservation-size-overflow",
+        )),
+        Stop::Semantic(_) => ExpansionFailure::fault(CatalogCode::new(
+            "runtime_invariant",
+            "established-invariant-broken",
+        )),
+        Stop::Cancelled { .. }
+        | Stop::ValueLimit { .. }
+        | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => ExpansionFailure::fault(
+            CatalogCode::new("runtime_invariant", "non-stop-kernel-error-is-a-stop"),
+        ),
     }
 }
 
@@ -1702,7 +1740,12 @@ impl Halt {
 fn key_expansion_error(error: StateKeyError) -> ModelKeyExpansionError {
     match error {
         StateKeyError::Encoding(refusal) => refusal.into(),
-        StateKeyError::Stopped(stop) => stop.into(),
+        StateKeyError::Stopped(stop) => {
+            ModelKeyExpansionError::Expansion(ExpansionFailure::Stopped(stop))
+        }
+        StateKeyError::NotAStop(stop) => {
+            ModelKeyExpansionError::Expansion(non_stop_expansion(stop))
+        }
     }
 }
 
@@ -2176,7 +2219,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 Halt::Refusal(fault("a-byte-charge-is-no-kernel-charge"))
             }
         };
-        Err(self.record(halt).cause)
+        Err(self.record(halt).catalog_code())
     }
 
     fn key_expansion_stop(&self, error: ModelKeyExpansionError) -> ExpansionFailure {
@@ -2186,7 +2229,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                 self.record(Halt::Refusal(ModelCheckRefusal::Encoding(error)))
             }
             ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
-                self.record(Halt::kernel(stop))
+                self.record(Halt::Expansion(ExpansionFailure::Stopped(stop)))
             }
             ModelKeyExpansionError::Key(other) => {
                 self.record(Halt::Refusal(ModelCheckRefusal::KeyConstruction(other)))
@@ -3067,7 +3110,7 @@ where
                         ProtocolFootprintError::Expansion(stop) => stop,
                         ProtocolFootprintError::Model(
                             fsl_eval::simulation::model::FootprintError::Stopped(stop),
-                        ) => ExpansionFailure::from_stop(stop),
+                        ) => ExpansionFailure::Stopped(stop),
                         ProtocolFootprintError::Model(_)
                         | ProtocolFootprintError::PackageExpression(_)
                         | ProtocolFootprintError::Refused(_)
@@ -3088,7 +3131,7 @@ where
                     state.model.model(),
                     shared,
                 )
-                .map_err(ExpansionFailure::from_stop)?,
+                .map_err(ExpansionFailure::Stopped)?,
         );
         let visible: Vec<bool> = match self.anchor_reads.as_ref() {
             Some(anchors) => {
@@ -4069,11 +4112,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 limit,
                 stats,
             ))),
-            AutomatonError::Cancelled(source) => Ok(Err(stopped(
-                IncompleteCause::Cancelled { source },
-                None,
-                stats,
-            ))),
+            AutomatonError::Cancelled(source) => Ok(Err(stopped(cancelled_stop(source), stats))),
             other => Err(LivenessRefusal::from(other).into()),
         }
     }
@@ -4276,6 +4315,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             Halt::FamilyIncomplete(cause) => {
                 Ending::Incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(cause)))
             }
+            Halt::ResourceExhausted => Ending::Incomplete(IncompleteCause::ResourceExhausted),
             Halt::Automaton(limit) => reached(ModelCheckLimit::MaxAutomatonStates, limit),
             Halt::RetainedBytes(bound) => reached(ModelCheckLimit::AnalysisRetainedBytes, bound),
             Halt::InitialStates => reached(
@@ -4285,7 +4325,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             Halt::Refusal(refusal) => return Err(refusal),
             Halt::Expansion(stop) => {
                 match expansion_stopped(stop, ctx, self.request.max_candidates)? {
-                    Some(stop) => Ending::Stopped(*stop),
+                    Some(stop) => Ending::Stopped(stop),
                     None => return Err(fault("model-expansion-invariant")),
                 }
             }
@@ -4459,8 +4499,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             return Ok(phase);
         }
         let limits = self.request.limits.limits;
-        let out_of =
-            |limit, value: usize| Some(Ending::Stopped(limit.stop_record(widen(value), None)));
+        let out_of = |limit: ModelCheckLimit, value: usize| {
+            Some(Ending::Stopped(limit.stop_record(widen(value), None)))
+        };
         let mut examined = Depths::default();
         let mut live = LiveProductIndex::new();
         for (index, state) in run.graph.states().iter().enumerate() {
@@ -4984,7 +5025,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             QuotientStop::Cancelled => self.cancelled(ctx),
             QuotientStop::Rename(ModelKeyExpansionError::Expansion(stop)) => expansion(stop),
             QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop))) => {
-                expansion(ExpansionFailure::from_stop(stop))
+                expansion(ExpansionFailure::Stopped(stop))
             }
             QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Encoding(error))) => {
                 Err(ModelCheckRefusal::Encoding(error))

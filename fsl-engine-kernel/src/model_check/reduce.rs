@@ -355,7 +355,10 @@ pub fn closure_under_limit(
 fn key_refusal(error: StateKeyError) -> ClosureRefusal {
     match error {
         StateKeyError::Encoding(refusal) => ClosureRefusal::Encoding(refusal),
-        StateKeyError::Stopped(stop) => ClosureRefusal::Stopped(ExpansionFailure::from_stop(stop)),
+        StateKeyError::Stopped(stop) => ClosureRefusal::Stopped(stop.into()),
+        StateKeyError::NotAStop(failure) => {
+            ClosureRefusal::Stopped(super::state_key_failure(failure))
+        }
     }
 }
 

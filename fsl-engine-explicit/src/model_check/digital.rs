@@ -229,7 +229,10 @@ fn stop_halt(stop: Stop, stats: RunStats, ctx: &EvalContext<'_>) -> Halt {
             stop: *record,
             stats,
         })),
-        Err(stop) => DigitalRefusal::Instances(NotSimulated::Stopped(stop)).into(),
+        Err(stop) => DigitalRefusal::Instances(NotSimulated::KernelFailure(
+            ExpansionFailure::from_stop(stop),
+        ))
+        .into(),
     }
 }
 
@@ -243,7 +246,7 @@ fn record_halt(stop: fsl_foundation::stop_record::StopRecord, stats: RunStats) -
 fn expansion_halt(stop: ExpansionFailure, stats: RunStats, ctx: &EvalContext<'_>) -> Halt {
     let _ = ctx;
     match stop {
-        ExpansionFailure::Stopped(record) => record_halt(*record, stats),
+        ExpansionFailure::Stopped(record) => record_halt(record, stats),
         stop @ (ExpansionFailure::Allocation { .. } | ExpansionFailure::Fault(_)) => {
             DigitalRefusal::Instances(NotSimulated::native_construction(stop)).into()
         }
@@ -400,6 +403,7 @@ pub fn run_digital<L: ModelLetters>(
             ..
         } => Some(NonZeno::Refuted),
         ModelCheckOutcome::Undecided { .. }
+        | ModelCheckOutcome::Incomplete { .. }
         | ModelCheckOutcome::FingerprintComplete { .. }
         | ModelCheckOutcome::Violated { .. }
         | ModelCheckOutcome::Holds { .. }
@@ -788,7 +792,10 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     /// failure is a broken invariant of the route.
     fn key_halt(&self, error: StateKeyError, ctx: &EvalContext<'_>) -> Halt {
         match error {
-            StateKeyError::Stopped(stop) => self.kernel_stop(stop, ctx),
+            StateKeyError::Stopped(stop) => self.stopped(stop),
+            StateKeyError::NotAStop(stop) => {
+                self.expansion(super::liveness::non_stop_expansion(stop), ctx)
+            }
             StateKeyError::Encoding(_) => DigitalRefusal::Fault("state-key").into(),
         }
     }
@@ -796,7 +803,10 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     /// A timed state key failure, as [`Self::key_halt`].
     fn model_key_halt(&self, error: ModelKeyError, ctx: &EvalContext<'_>) -> Halt {
         match error {
-            ModelKeyError::Stopped(stop) => self.kernel_stop(stop, ctx),
+            ModelKeyError::Stopped(stop) => self.stopped(stop),
+            ModelKeyError::KernelFailure(stop) => {
+                self.expansion(super::liveness::non_stop_expansion(stop), ctx)
+            }
             _ => DigitalRefusal::Fault("state-key").into(),
         }
     }
@@ -825,7 +835,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 self.limit(ModelCheckLimit::MaxClocks, max_clocks)
             }
             TimedStop::PredicateStopped(stop) => self.kernel_stop(stop, ctx),
-            TimedStop::Expansion(ExpansionFailure::Stopped(stop)) => record_halt(*stop, self.stats),
+            TimedStop::Expansion(ExpansionFailure::Stopped(stop)) => record_halt(stop, self.stats),
             TimedStop::Expansion(_) => self.undecided(),
             _ => self.undecided(),
         })

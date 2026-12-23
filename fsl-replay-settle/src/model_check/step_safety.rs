@@ -618,12 +618,7 @@ fn decisive_safety(
             Ok(RefinementTraceSettlement::Stopped(reached)) => row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached)),
             Err(ReplayRefusal::Stopped(stop)) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
             Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(stop))) => {
-                match ctx.portable_stop(stop, None) {
-                    Ok(stop) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
-                    Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-                        return Err(ModelCheckSettlementError::NativeConstruction(stop.into()));
-                    }
-                }
+                row_stopped_run(IncompleteCause::Stopped { stop: Box::new(stop) }, None)
             }
             Err(refusal) => row_refused(refusal)?,
         }

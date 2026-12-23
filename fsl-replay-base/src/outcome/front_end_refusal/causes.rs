@@ -444,7 +444,7 @@ mod deep_cause_tests {
                 assert_eq!(reached.bound, Some(10));
                 assert_eq!(
                     reached.needed.map(|needed| needed.amount),
-                    Some(Needed::Exact(11))
+                    Some(filament_exact::Needed::Exact(11))
                 );
             })
             .expect("the thread starts")

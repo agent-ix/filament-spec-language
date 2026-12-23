@@ -185,8 +185,11 @@ fn admission_refused(
     exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     match failure {
-        AdmissionFailure::Stopped(stop) => kernel_stopped(exec, stop)
-            .map_err(|stop| UnsettledRefusal::NativeConstruction(stop.into())),
+        AdmissionFailure::Stopped(stop) => Ok(statistical_record_of(
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(stop),
+            }),
+        )),
         _ => Err(UnsettledRefusal::Admission),
     }
 }
@@ -366,7 +369,13 @@ fn predicate_record(outcome: &ClauseOutcome, exec: &Exec<'_>) -> Option<Statisti
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
             statistical_record_failed(*code)
         }
-        ClauseOutcome::KernelStopped(stop) => return kernel_stopped(exec, stop.clone()).ok(),
+        ClauseOutcome::KernelStopped(stop) => {
+            return Some(statistical_record_of(TerminalValue::Incomplete(
+                IncompleteCause::Stopped {
+                    stop: Box::new(stop.clone()),
+                },
+            )))
+        }
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::NotBoolean => statistical_record_failed(BROKEN),

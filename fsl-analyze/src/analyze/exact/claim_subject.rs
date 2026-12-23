@@ -103,10 +103,7 @@ pub(super) fn claim_bindings(
         .map(|instance| {
             let reference = system
                 .written_reference(object.clone(), instance, exec.bounds(), exec.storage())
-                .map_err(|stop| match exec.fail(stop) {
-                    Fail::Stopped(record) => ClaimSubjectError::Stopped(record),
-                    Fail::Kernel(stop) => ClaimSubjectError::Kernel(stop),
-                })?
+                .map_err(|record| ClaimSubjectError::Stopped(Box::new(record)))?
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
             Ok(ClaimBinding {
                 instance: instance.clone(),

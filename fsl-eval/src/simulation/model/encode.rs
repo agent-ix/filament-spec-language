@@ -57,6 +57,7 @@ pub(crate) fn state_key_error(
     use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
     match error {
         ModelKeyError::Stopped(stop) => StateKeyError::Stopped(stop),
+        ModelKeyError::KernelFailure(stop) => StateKeyError::NotAStop(stop),
         ModelKeyError::Encoding(refusal) => StateKeyError::Encoding(refusal),
         ModelKeyError::Unsupported(reason) => {
             StateKeyError::Encoding(EncodingRefusal::NoEncoding(reason.to_owned()))

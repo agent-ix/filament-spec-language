@@ -363,12 +363,9 @@ fn spill_ceiling_preserves_fresh_evidence_when_persistence_is_unsupported() {
                     assert!(matches!(
                         facts.records[0].value(),
                         fsl_replay::TerminalValue::Incomplete(
-                            fsl_replay::IncompleteCause::LimitReached {
-                                limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
-                                value: 37,
-                                required: None,
-                            }
-                        )
+                            fsl_replay::IncompleteCause::Stopped { stop }
+                        ) if stop.setting == Some(fsl_replay::ModelCheckLimit::SpillMemoryBytes.setting())
+                            && stop.bound == Some(37)
                     ));
                     let item = &result.value.as_value()["items"][0];
                     assert!(item["axes"].is_object());
@@ -973,11 +970,10 @@ mod persisted_analyze {
             )),
             "incomplete" => assert!(matches!(
                 facts.records[0].value(),
-                fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                    limit: fsl_replay::ModelCheckLimit::ValueCheckMaxCases,
-                    value: 1,
-                    ..
-                })
+                fsl_replay::TerminalValue::Incomplete(
+                    fsl_replay::IncompleteCause::Stopped { stop }
+                ) if stop.setting == Some(fsl_replay::ModelCheckLimit::ValueCheckMaxCases.setting())
+                    && stop.bound == Some(1)
             )),
             _ => panic!("unexercised terminal form"),
         }
@@ -1955,10 +1951,8 @@ mod persisted_analyze {
                     assert!(matches!(
                         facts.records[0].value(),
                         fsl_replay::TerminalValue::Incomplete(
-                            fsl_replay::IncompleteCause::Cancelled {
-                                source: filament_exact::CancelCause::Deadline
-                            }
-                        )
+                            fsl_replay::IncompleteCause::Stopped { stop }
+                        ) if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
                     ));
                     result
                 },

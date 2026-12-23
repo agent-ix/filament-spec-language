@@ -318,7 +318,7 @@ fn a_cancellation_when_binding_b_is_read_overrides_binding_a() {
     });
     assert!(
         matches!(
-            outcome,
+            &outcome,
             Ok(ModelCheckOutcome::Stopped { stop,
                 ..
             }) if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled

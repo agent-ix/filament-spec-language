@@ -55,9 +55,8 @@ pub(super) fn timed_carried(stop: TimedStop) -> Option<ExpansionFailure> {
 /// which is a state with no key.
 pub(super) fn key_carried(error: StateKeyError) -> Option<ExpansionFailure> {
     match error {
-        StateKeyError::Stopped(stop) if !matches!(stop, Stop::Semantic(_)) => {
-            Some(ExpansionFailure::from_stop(stop))
-        }
+        StateKeyError::Stopped(stop) => Some(ExpansionFailure::Stopped(stop)),
+        StateKeyError::NotAStop(failure) => Some(crate::state_key_failure(failure)),
         _ => None,
     }
 }

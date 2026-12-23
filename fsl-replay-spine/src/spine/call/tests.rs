@@ -910,7 +910,7 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
     use fsl_semantics::model::intake::SelectedModel;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionSteps, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding, AdmissionOutcome, AdmissionSteps, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
 
@@ -1310,7 +1310,7 @@ fn tc_792_lookup_present_absent_malformed_and_cancelled_vectors_preserve_owners(
     use filament_semantic_value::absence::AbsenceMode;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_binding, lookup, AdmissionSteps, AdmissionOutcome, LookupKey, LookupOutcome,
+        admit_binding, lookup, AdmissionOutcome, AdmissionSteps, LookupKey, LookupOutcome,
         PopulationAdmissionLimits, PopulationDocument, PopulationMember,
     };
 

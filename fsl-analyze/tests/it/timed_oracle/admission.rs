@@ -341,9 +341,8 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     let record = run(&world, world.request(), fixture.bounds().cancel());
     assert!(matches!(
         record.terminal().expect("cancellation record").value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: filament_exact::CancelCause::Deadline
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(record.region_cause, None);
     // Keep a real initial snapshot but remove every instance of Call.

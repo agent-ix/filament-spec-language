@@ -15,7 +15,7 @@ pub(crate) use crate::proof_result::solver_basis::SolverHorizon;
 pub(crate) use crate::proof_result::solver_basis::{
     ClaimHorizon, SolverCoverage, SolverMethod, SolverOutcome, SolverStop,
 };
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, Rational, Stop};
 use ix_trace_rs::implements;
 #[cfg(test)]
 use std::collections::BTreeSet;

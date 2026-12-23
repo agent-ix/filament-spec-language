@@ -245,7 +245,14 @@ fn node_text(
 ) -> Result<String, PackageSelectionNotRead> {
     fsl_foundation::node_wire::node_key_to_text(key, ctx.bounds(), ctx.builder())
         .and_then(|text| super::owned_text(text.as_str()))
-        .map_err(PackageSelectionNotRead::Stopped)
+        .map_err(|stop| match ctx.portable_stop(stop, None) {
+            Ok(record) => PackageSelectionNotRead::Stopped(*record),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                PackageSelectionNotRead::Run(Box::new(
+                    fsl_replay_spine::spine::RunRefusal::KernelStop(stop),
+                ))
+            }
+        })
 }
 
 pub(super) fn screen(

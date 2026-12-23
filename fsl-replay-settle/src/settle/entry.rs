@@ -1914,7 +1914,7 @@ mod analyze_spill {
         assert!(matches!(
             entry.record.value(),
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-                if stop.setting == Some(ModelCheckLimit::SpillMemoryBytes.setting().name())
+                if stop.setting == Some(ModelCheckLimit::SpillMemoryBytes.setting())
                     && stop.bound == Some(1024)
         ));
     }

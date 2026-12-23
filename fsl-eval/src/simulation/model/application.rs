@@ -1545,7 +1545,7 @@ mod tests {
             &mut ctx,
         );
         assert_eq!(
-            stopped.err().map(|stop| stop.limit),
+            stopped.err().map(|stop| stop.limit()),
             Some(Some(ExpansionLimit::MaxCandidates))
         );
     }

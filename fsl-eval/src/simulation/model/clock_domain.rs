@@ -927,6 +927,7 @@ fn charge_seed(work: &mut u128, limit: u64) -> Result<(), ClockDomainRefusal> {
 }
 #[cfg(test)]
 mod tests {
+    use crate::simulation::expansion::ExpansionFailure;
     use filament_exact::{ClockPlaceReference, MapType, Value, ValueType};
     use ix_trace_rs::trace;
 
@@ -989,8 +990,10 @@ mod tests {
         assert!(
             matches!(&refused, Err(ClockDomainRefusal::Stopped(stop))
             if matches!(
-                stop.kernel.as_deref(),
-                Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+                stop,
+                ExpansionFailure::Stopped(record)
+                    if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                        && record.bound == Some(0)
             )),
             "an unfunded construction is the storage stop: {refused:?}"
         );
@@ -1005,8 +1008,9 @@ mod tests {
         assert!(
             matches!(&cancelled, Err(ClockDomainRefusal::Stopped(stop))
             if matches!(
-                stop.kernel.as_deref(),
-                Some(Stop::Cancelled { cause: CancelCause::Deadline })
+                stop,
+                ExpansionFailure::Stopped(record)
+                    if record.cause == fsl_foundation::stop_record::StopCause::Deadline
             )),
             "a cancelled route keeps its cause: {cancelled:?}"
         );

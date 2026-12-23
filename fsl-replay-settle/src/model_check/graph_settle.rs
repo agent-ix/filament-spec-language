@@ -696,16 +696,16 @@ fn settle_shared_state_graph(
             ..
         } => row_stopped_run(
             IncompleteCause::ResourceExhausted,
-            Some(stop.as_ref().clone()),
+            Some(stop.as_ref().as_ref().clone()),
         ),
         StateGraphOutcome::NoDecision {
             end: RunEnd::Stopped(stop),
             ..
-        } => row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop)),
+        } => row_stopped_run(IncompleteCause::ResourceExhausted, Some(stop.clone())),
         StateGraphOutcome::NoDecision {
             end: RunEnd::Incomplete(cause),
             ..
-        } => row_incomplete(cause),
+        } => row_stopped_run(super::settle::copy_incomplete_cause(cause), None),
         StateGraphOutcome::NoDecision {
             end: RunEnd::IncompleteShared { cause },
             ..
@@ -854,7 +854,7 @@ fn replayed(
             GraphReplaySettlement::Stopped(reached) => replay_limit_row(reached),
         },
         Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(stop))) => {
-            graph_setup_stop(ctx, stop)?
+            row_stopped_run(IncompleteCause::Stopped { stop: Box::new(stop) }, None)
         }
         Err(refusal) => row_refused(refusal)?,
     })
@@ -995,7 +995,7 @@ mod replay_refusal_tests {
         assert!(matches!(
             row.value.native_value(),
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-                if stop.setting == Some(ModelCheckLimit::MaxStates.setting().name())
+                if stop.setting == Some(ModelCheckLimit::MaxStates.setting())
                     && stop.bound == Some(4)
         ));
         assert_eq!(row.label, ResultLabel::Failed);

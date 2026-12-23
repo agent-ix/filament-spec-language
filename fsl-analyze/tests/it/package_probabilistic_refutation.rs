@@ -316,7 +316,7 @@ fn enum_draws_preserve_workload_package_refutation_parity() {
 /// index to spell its actual non-random arguments and random draws.
 #[trace("FR-940-AC-6", "FR-741-AC-3", "FR-203-AC-8")]
 #[test]
-fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Result<(), filament_exact::Stop> {
+fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() -> Result<(), fsl_foundation::stop_record::StopRecord> {
     use fsl_analyze::analyze::document::{
         resolve_items, settle_run, AnalyzeRun, ItemSelection, SubjectSelection,
     };

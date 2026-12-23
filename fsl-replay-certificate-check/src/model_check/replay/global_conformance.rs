@@ -287,7 +287,7 @@ fn scan<M: MemoryModel>(
             return cut(
                 owner,
                 ModelCheckLimit::MaxStates,
-                request.limits.limits.max_states,
+                u64::try_from(request.limits.limits.max_states).unwrap_or(u64::MAX),
                 expanded.saturating_add(1),
             );
         }
@@ -341,7 +341,7 @@ fn scan<M: MemoryModel>(
                 return cut(
                     owner,
                     ModelCheckLimit::MaxTransitions,
-                    request.limits.limits.max_transitions,
+                    u64::try_from(request.limits.limits.max_transitions).unwrap_or(u64::MAX),
                     transitions.saturating_add(1),
                 );
             }

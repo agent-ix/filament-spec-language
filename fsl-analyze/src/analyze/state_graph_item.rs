@@ -221,9 +221,11 @@ fn run(
     let mut exec = root.exec();
     let report = run_with_accounting(read, owner, cancel, &mut exec, &mut accounting)?;
     if let EngineReport::Refused(Refusal::Incomplete(cause)) = &report {
-        accounting::update(&mut accounting, |record| {
-            accounting::incomplete_stop(record, cause)
-        });
+        if let fsl_replay::IncompleteCause::Stopped { stop } = cause {
+            accounting::update(&mut accounting, |record| {
+                accounting::incomplete_stop(record, stop)
+            });
+        }
     }
     Ok(report.with_accounting(accounting))
 }
@@ -445,7 +447,7 @@ fn run_with_accounting(
             settlement::accounting::exploration_method(record.value()),
             record.max_depth(),
         )?;
-        accounting::reached(core, record.stop())
+        accounting::reached(core, record.stop().cloned())
     });
     let spelled = match evidence_of(&system, claim, instance, exec) {
         Ok(evidence) => evidence,
@@ -514,12 +516,15 @@ fn run_with_accounting(
 /// The replay refusal of a kernel `stop` met while preparing the replay: its
 /// portable record, or the native construction failure a stop that is no
 /// bound stop is.
-fn replay_stop(stop: filament_exact::Stop, exec: &EvalContext<'_>) -> ReplayRefusal {
-    match exec.portable_stop(stop, None) {
-        Ok(record) => ReplayRefusal::Stopped(record),
-        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
-            ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionFailure::from_stop(stop))
+fn replay_stop(
+    stop: impl Into<fsl_eval::simulation::ExpansionFailure>,
+    _exec: &EvalContext<'_>,
+) -> ReplayRefusal {
+    match stop.into() {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
+            ReplayRefusal::Stopped(Box::new(record))
         }
+        failure => ReplayRefusal::NativeExpansion(failure),
     }
 }
 
@@ -718,6 +723,15 @@ fn run_digital(
                 ZoneCheckRefusal::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from(
                     stop,
                 )),
+                read,
+                cancel,
+            );
+        }
+        Err(fsl_replay::CounterexampleWireError::KernelFailure(stop)) => {
+            return stopped(
+                ZoneCheckRefusal::NativeConstruction(
+                    fsl_eval::simulation::ExpansionFailure::from_stop(stop.0),
+                ),
                 read,
                 cancel,
             );
@@ -1196,6 +1210,15 @@ fn run_timed(
                     cancel,
                 );
             }
+            Err(fsl_replay::CounterexampleWireError::KernelFailure(stop)) => {
+                return stopped(
+                    ZoneCheckRefusal::NativeConstruction(
+                        fsl_eval::simulation::ExpansionFailure::from_stop(stop.0),
+                    ),
+                    read,
+                    cancel,
+                );
+            }
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
         };
         let certificate_document = serde_json::json!({
@@ -1411,7 +1434,7 @@ fn timed_path_state_key(
         .ok_or(ZoneCheckRefusal::Fault("state-graph-undefined-initial"))?;
     timed.state_key(initial, exec).map_err(|error| match error {
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
-            ZoneCheckRefusal::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(
+            ZoneCheckRefusal::NativeConstruction(fsl_eval::simulation::ExpansionFailure::Stopped(
                 stop,
             ))
         }
@@ -1455,7 +1478,7 @@ fn evidence_of(
     claim: &CheckedStateGraphClaim,
     instance: &StateGraphInstanceOutcome,
     exec: &EvalContext<'_>,
-) -> Result<Option<GraphEvidence>, filament_exact::Stop> {
+) -> Result<Option<GraphEvidence>, fsl_eval::simulation::ExpansionFailure> {
     let Some(bound) = bound_instance(system, claim, instance.over.as_ref(), exec)? else {
         return Ok(None);
     };
@@ -1522,7 +1545,7 @@ fn bound_instance(
     claim: &CheckedStateGraphClaim,
     reference: Option<&ObjectReference>,
     exec: &EvalContext<'_>,
-) -> Result<Option<Option<ModelInstance>>, filament_exact::Stop> {
+) -> Result<Option<Option<ModelInstance>>, fsl_eval::simulation::ExpansionFailure> {
     use fsl_eval::simulation::model::NoClaimInstances;
     use fsl_eval::simulation::NotSimulated;
     let (Some(over), Some(reference)) = (claim.over(), reference) else {
@@ -1534,7 +1557,7 @@ fn bound_instance(
         exec.builder(),
     ) {
         Ok(instances) => instances,
-        Err(NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop))) => return Err(stop),
+        Err(NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop))) => return Err(stop.into()),
         Err(_) => return Ok(None),
     };
     for instance in instances.as_slice() {
@@ -1581,7 +1604,10 @@ fn evidence_wire(
             exec.bounds(),
             exec.builder(),
         )
-        .map_err(fsl_replay::CounterexampleWireError::Stopped)?,
+        .map_err(|stop| match exec.portable_stop(stop, None) {
+            Ok(record) => fsl_replay::CounterexampleWireError::Stopped(*record),
+            Err(failure) => fsl_replay::CounterexampleWireError::KernelFailure(failure),
+        })?,
     };
     fsl_replay::graph_evidence_wire(
         evidence,
@@ -1943,7 +1969,7 @@ fn graph_limit_refusal(
     exec: &EvalContext<'_>,
 ) -> EngineReport {
     use fsl_replay::{DigitalGraphLimit, IncompleteCause, ModelCheckLimit};
-    let limit_reached = |limit, value| {
+    let limit_reached = |limit: ModelCheckLimit, value: u64| {
         EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Stopped {
             stop: Box::new(limit.stop_record(value, None)),
         }))

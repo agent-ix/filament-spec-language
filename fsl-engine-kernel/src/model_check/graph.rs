@@ -658,7 +658,7 @@ pub fn model_restore_error(
             StateRebuildError::KeyEncoding(error)
         }
         ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => {
-            StateRebuildError::Expansion(ExpansionFailure::from_stop(stop))
+            StateRebuildError::Expansion(stop.into())
         }
         other => StateRebuildError::Restore(other.to_string()),
     }
@@ -1143,7 +1143,7 @@ where
                     break Outcome::Stopped {
                         stats: graph.stats(transitions),
                         frontier: graph.frontier(source, &mut queue)?,
-                        cause: stop.cause,
+                        cause: stop.catalog_code(),
                     };
                 }
             };
@@ -1223,7 +1223,7 @@ where
                                 break 'run Outcome::Stopped {
                                     stats: graph.stats(transitions),
                                     frontier: graph.frontier(source, &mut queue)?,
-                                    cause: stop.cause,
+                                    cause: stop.catalog_code(),
                                 };
                             }
                             Err(ReconstructionError::Encoding(error)) => return Err(error.into()),
@@ -1322,7 +1322,7 @@ where
         let (state, permutation) = match canonical(system, group, state, identity_limits, ctx) {
             Ok(canonical) => canonical,
             Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
-            Err(ModelKeyExpansionError::Expansion(stop)) => return Ok(Err(stop.cause)),
+            Err(ModelKeyExpansionError::Expansion(stop)) => return Ok(Err(stop.catalog_code())),
         };
         let order = encode(&transition, identity_limits)?;
         let state_key = key(&state)?;
@@ -1373,7 +1373,7 @@ fn apply_ample_choice<S: RetainedTransitionSystem>(
             successors.retain(|(_, _, _, transition, ..)| chosen.contains(transition));
             Ok(Ok(()))
         }
-        Err(stop) => Ok(Err(stop.cause)),
+        Err(stop) => Ok(Err(stop.catalog_code())),
     }
 }
 

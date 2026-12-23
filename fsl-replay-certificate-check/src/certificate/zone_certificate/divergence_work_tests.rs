@@ -59,7 +59,7 @@ fn dense_zeno_counts_late_clock_assignments_against_the_original_work_bound() {
         run(&short, &exec),
         Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
             IncompleteCause::Stopped { stop }
-        ))) if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting().name())
+        ))) if stop.setting == Some(ModelCheckLimit::ZoneMaxCheckWork.setting())
             && stop.bound == Some(bound)
     ));
 

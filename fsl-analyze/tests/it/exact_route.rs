@@ -489,9 +489,8 @@ fn cancellation_preserves_the_cause_for_exact_members() {
     assert!(
         matches!(
             records[0].value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested
-            })
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
         "cancelled exact item terminal: {:#?}",
         records[0].value()

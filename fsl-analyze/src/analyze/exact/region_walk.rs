@@ -266,7 +266,12 @@ fn raw_state_key(
     match system.state_key(state, limits, &exec.ctx()) {
         Ok(key) => Ok(Some(key.0)),
         Err(StateKeyError::Encoding(_)) => Ok(None),
-        Err(StateKeyError::Stopped(stop)) => Err(stop.into()),
+        Err(StateKeyError::Stopped(record)) => {
+            Err(fsl_eval::simulation::ExpansionFailure::Stopped(record))
+        }
+        Err(StateKeyError::NotAStop(stop)) => {
+            Err(fsl_eval::simulation::ExpansionFailure::from_stop(stop.0))
+        }
     }
 }
 

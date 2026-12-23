@@ -646,7 +646,9 @@ impl<S> ReplayFault<S> {
                     fsl_eval::simulation::model::PendingClauseForm::ReferenceExecutionUnavailable,
                 ))
             }
-            fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => Self::kernel(stop),
+            fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => {
+                Self::Incomplete(Box::new(stop))
+            }
             _ => Self::Broken,
         }
     }
@@ -663,8 +665,8 @@ impl<S> ReplayFault<S> {
             NotSimulated::RequiresBound(_) => Self::RequiresBound,
             NotSimulated::UnboundCapacity(capacities) => Self::UnboundCapacity(capacities),
             NotSimulated::ConflictingIdentity(conflict) => Self::ConflictingIdentity(conflict),
-            NotSimulated::Stopped(stop)
-            | NotSimulated::Extent(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
+            NotSimulated::Stopped(stop) => Self::Incomplete(Box::new(stop)),
+            NotSimulated::Extent(fsl_semantics::family::ClassifyFailure::Stopped(stop)) => {
                 Self::kernel(stop)
             }
             _ => Self::Broken,
@@ -945,7 +947,7 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
     poll(ctx)?;
     if let Some(stop) = fsl_eval::simulation::model::ModelSystem::finite_replay_stop(system.model())
     {
-        return Err(ReplayFault::kernel(stop.clone()));
+        return Err(ReplayFault::Incomplete(Box::new(stop.clone())));
     }
     let initial = initial.map_err(|refusal| match refusal {
         ProtocolRefusal::Stopped(stop) => ReplayFault::Incomplete(Box::new(stop)),
@@ -979,11 +981,11 @@ fn replay_steps<A: FiniteReplayEvaluator, M: MemoryModel>(
         let expansion = system.successors(&state, ctx);
         poll(ctx)?;
         if let Some(stop) = system.model().finite_replay_stop() {
-            return Err(ReplayFault::kernel(stop.clone()));
+            return Err(ReplayFault::Incomplete(Box::new(stop.clone())));
         }
         let expansion = expansion.map_err(|stop| ReplayFault::expansion(stop, formula))?;
         if let Some(stop) = ModelSystem::finite_replay_denial(&expansion.findings) {
-            return Err(ReplayFault::kernel(stop));
+            return Err(ReplayFault::Incomplete(Box::new(stop)));
         }
         if let Some((locus, guard_of, cause)) = undefined_finding(&expansion.findings) {
             // StateKey is an Arc handle. Keep the same key as the last step.
@@ -1515,7 +1517,7 @@ pub fn package_replay_trace<'a, A: FiniteReplayEvaluator>(
     )
     .map_err(|refusal| match refusal {
         fsl_eval::simulation::protocol::PackageProgramRefusal::Stopped(stop) => {
-            ReplayFault::kernel(stop)
+            ReplayFault::Incomplete(Box::new(stop))
         }
         _ => ReplayFault::Broken,
     })?;

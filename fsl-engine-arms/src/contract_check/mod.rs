@@ -484,6 +484,7 @@ fn authenticate_claim(
             }
         }
         select_contract(package, request.claim.claim(), ctx.bounds(), ctx.builder())
+            .map_err(fsl_eval::simulation::ExpansionFailure::from_stop)
     } else if matches!(request.input, Some(ContractInput::Simulation(_))) {
         // Generated simulation rows retain their separately admitted refinement input.
         return Ok(());
@@ -499,7 +500,7 @@ fn authenticate_claim(
         Ok(Ok(selected)) if selected == request.claim => Ok(()),
         Ok(Err(ContractSelection::Fault(fault))) => Err(ContractRefusal::Fault(fault)),
         Ok(_) => Err(ContractRefusal::Admission),
-        Err(stop) => Err(ContractRefusal::Expansion(stop.into())),
+        Err(failure) => Err(ContractRefusal::Expansion(failure)),
     }
 }
 

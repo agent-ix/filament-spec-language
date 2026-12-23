@@ -504,15 +504,15 @@ pub(super) fn item<'a>(
     .at_claim(package, fsl_route::request::ItemKind::Formula, &item.claim)
 }
 
-fn stop_refusal(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> EngineReport {
-    match exec.portable_stop(stop, None) {
-        Ok(record) => {
+fn stop_refusal(
+    _exec: &EvalContext<'_>,
+    stop: impl Into<fsl_eval::simulation::ExpansionFailure>,
+) -> EngineReport {
+    match stop.into() {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
             EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&record)))
         }
-        Err(_) => EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-            "runtime_invariant",
-            "established-invariant-broken",
-        ))),
+        failure => EngineReport::Refused(super::items::native_construction(failure)),
     }
 }
 

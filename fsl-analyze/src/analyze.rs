@@ -2131,7 +2131,13 @@ impl DocumentGraphs {
                 )
                 .map_err(|error| match error {
                     BoundedWireGraphError::Stop(stop) => {
-                        AnalyzeRefusal::Document(AdmissionFailure::Stopped(stop))
+                        AnalyzeRefusal::Document(AdmissionFailure::Stopped(
+                            fsl_foundation::stop_record::StopRecord::from_kernel(
+                                stop,
+                                "document.read",
+                            )
+                            .expect("wire graph stop is recordable"),
+                        ))
                     }
                     BoundedWireGraphError::Graph(error) => {
                         AnalyzeRefusal::Emission(GraphUnavailable::Unreadable(error.to_string()))
@@ -2142,7 +2148,13 @@ impl DocumentGraphs {
                 Err(AnalyzeRefusal::Package(refusal))
             }
             Err(crate::provider::NotAdmitted::Stopped(stop)) => {
-                Err(AnalyzeRefusal::Document(AdmissionFailure::Stopped(stop)))
+                Err(AnalyzeRefusal::Document(AdmissionFailure::Stopped(
+                    fsl_foundation::stop_record::StopRecord::from_kernel(
+                        stop,
+                        "document.read",
+                    )
+                    .expect("provider stop is recordable"),
+                )))
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => Ok(fsl_package_base::EmissionGraph::into_parts(retained).0),
@@ -2353,12 +2365,12 @@ fn stopped_retention_document(
     operation: Operation,
     failure: &filament_exact::Stop,
 ) -> OutcomeDocument {
-    if let Some(requested) =
-        fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(failure)
-    {
-        return OutcomeDocument::native_allocation(operation, requested, None);
-    }
-    let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(failure);
+    let record = fsl_foundation::stop_record::StopRecord::from_kernel(
+        failure.clone(),
+        "output.retention",
+    )
+    .expect("retention stop is recordable");
+    let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(&record);
     OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category()).with_diagnostics(
         vec![OutcomeDiagnostic::new(
             Some(cause),
@@ -3083,7 +3095,12 @@ impl AnalyzeRefusal {
                 {
                     return OutcomeDocument::native_allocation(operation, requested, None);
                 }
-                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(failure);
+                let record = fsl_foundation::stop_record::StopRecord::from_kernel(
+                    failure.clone(),
+                    "replay.retention",
+                )
+                .expect("retention stop is recordable");
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(&record);
                 OutcomeDocument::new(operation, None, code.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(cause),
@@ -3146,10 +3163,12 @@ impl AnalyzeRefusal {
                 use fsl_replay_base::shared_wire::diagnostic::{
                     stop_allocation_bytes, stop_catalog,
                 };
-                if let Some(requested) = stop_allocation_bytes(stop) {
-                    return OutcomeDocument::native_allocation(operation, requested, None);
-                }
-                let (code, cause) = stop_catalog(stop);
+                let record = fsl_foundation::stop_record::StopRecord::from_kernel(
+                    stop.clone(),
+                    "value.kernel",
+                )
+                .expect("kernel stop is recordable");
+                let (code, cause) = stop_catalog(&record);
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
                         Some(cause),
@@ -3241,9 +3260,22 @@ impl AnalyzeRefusal {
                         | TransitionCause::NullReceiver
                         | TransitionCause::InputBytes { .. } => None,
                     },
-                    ModelKeyError::Stopped(filament_exact::Stop::Physical(
-                        filament_exact::PhysicalStop::Allocation { requested_bytes },
+                    ModelKeyError::Stopped(stop)
+                        if stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit =>
+                    {
+                        stop.needed.and_then(|needed| match needed.amount {
+                            filament_exact::Needed::Exact(value) => {
+                                usize::try_from(value).ok()
+                            }
+                            _ => None,
+                        })
+                    }
+                    ModelKeyError::KernelFailure(filament_exact::NotAStop(
+                        filament_exact::Stop::Physical(
+                            filament_exact::PhysicalStop::Allocation { requested_bytes },
+                        ),
                     )) => Some(*requested_bytes),
+                    ModelKeyError::KernelFailure(_) => None,
                     ModelKeyError::Stopped(_)
                     | ModelKeyError::SizeOverflow
                     | ModelKeyError::Unsupported(_)
@@ -6966,7 +6998,9 @@ fn cancelled_terminal(
                 }
             }
         }
-        EngineReport::GlobalConformance(report) => report.terminal.into_cancelled(source),
+        EngineReport::GlobalConformance(_) => {
+            TerminalRecord::incomplete(index, backend, interrupted_cause(source))
+        }
         _ => TerminalRecord::incomplete(index, backend, interrupted_cause(source)),
     }
 }
@@ -8382,7 +8416,7 @@ mod proof_value_tests {
         let route = crate::test_context::TestRoot::new();
         let ctx = route.exec();
         let causes: [fn() -> IncompleteCause; 2] =
-            [limit, || interrupted_cause(CancelCause::Requested)];
+            [limit, || super::interrupted_cause(CancelCause::Requested)];
         for make in causes {
             let settled = proof_value(proof(ProofVerdict::Stopped(make())), &outcome(true), &ctx)
                 .expect("a pass stop settles only after closure");
@@ -8498,11 +8532,15 @@ mod package_read_stop_tests {
     fn package_read_stop_is_reported_as_incomplete() {
         let refusal = AnalyzeRefusal::Document(
             fsl_semantics::model::observation::AdmissionFailure::Stopped(
-                filament_exact::Stop::ValueLimit {
-                    limit: filament_exact::LimitKind::TextInputBytes,
-                    bound: 2,
-                    needed: filament_exact::Needed::AtLeast(3),
-                },
+                fsl_foundation::stop_record::StopRecord::from_kernel(
+                    filament_exact::Stop::ValueLimit {
+                        limit: filament_exact::LimitKind::TextInputBytes,
+                        bound: 2,
+                        needed: filament_exact::Needed::AtLeast(3),
+                    },
+                    "identity.input_bytes",
+                )
+                .expect("value limit is a canonical stop"),
             ),
         );
         let document = refusal.document();

@@ -905,7 +905,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::NativeStop(stop) => {
-                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+                Some(super::cause::native_stop_catalog(stop).1)
             }
             RunCause::ModelBasedPlan(error) => {
                 use filament_semantic_value::catalog::CatalogCoded;
@@ -1219,7 +1219,7 @@ fn clause_result(
             wire.storage
                 .reserve(filament_exact::length_amount(bytes.len()))
         })
-        .map_err(|stop| RunCause::clause_output(NativeRunResultError::Stopped(stop)))?;
+        .map_err(RunCause::NativeStop)?;
     let value = serde_json::from_slice(bytes).map_err(RunCause::Output)?;
     Ok(RunResult {
         // FR-285: a finite-window `pending` exits 0 and `indeterminate` 11.
@@ -1257,7 +1257,7 @@ fn extraction_original_regions(
     let _storage = wire
         .storage
         .reserve(filament_exact::length_amount(bytes.as_ref().len()))
-        .map_err(|stop| RunCause::clause_output(NativeRunResultError::Stopped(stop)))?;
+        .map_err(RunCause::NativeStop)?;
     let document: Value = serde_json::from_slice(bytes.as_ref()).map_err(RunCause::Output)?;
     let Some(locus) = document.pointer("/disposition/refusal/locus").cloned() else {
         return Ok(None);

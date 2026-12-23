@@ -86,7 +86,9 @@ impl UnsettledRefusal {
     )> {
         let outcome = match self {
             Self::NativeConstruction(stop) => {
-                return stop.allocation_requested.map(|requested| (requested, None));
+                return stop
+                    .allocation_requested()
+                    .map(|requested| (requested, None));
             }
             Self::PredicateRefused(outcome) => outcome,
             Self::PredicateShared(outcome) => outcome.as_ref(),

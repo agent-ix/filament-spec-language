@@ -184,6 +184,9 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
                 crate::simulation::StateKeyError::Encoding(_) => {
                     AtomStop::Unobservable(stop(BROKEN))
                 }
+                crate::simulation::StateKeyError::NotAStop(stop) => AtomStop::Unobservable(
+                    crate::simulation::ExpansionFailure::from_stop(stop.0),
+                ),
             })?;
         let known = cache
             .borrow()

@@ -438,7 +438,12 @@ fn cancellation_settles_incomplete_without_evidence() {
         let record = run(fixture.bounds().cancel());
         assert!(
             matches!(record.terminal().expect("a terminal record").value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause)
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == (if cause == CancelCause::Deadline {
+                    fsl_foundation::stop_record::StopCause::Deadline
+                } else {
+                    fsl_foundation::stop_record::StopCause::Cancelled
+                }))
         );
         assert!(
             record.exact_probabilistic.is_none(),
@@ -489,7 +494,12 @@ fn cancelling_after_the_solver_finishes_is_observed_by_the_independent_checker()
         );
         assert!(
             matches!(record.terminal().expect("a terminal record").value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source: actual }) if *actual == source)
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == (if source == CancelCause::Deadline {
+                    fsl_foundation::stop_record::StopCause::Deadline
+                } else {
+                    fsl_foundation::stop_record::StopCause::Cancelled
+                }))
         );
         assert!(
             record.exact_probabilistic.is_none(),
@@ -868,7 +878,7 @@ fn analyzer_document_budgets_preserve_stage_specific_stops_without_certification
         };
         assert!(matches!(record.terminal().unwrap().value(),
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-                if stop.setting == Some(expected.setting()) && stop.bound == Some(0) && stop.needed.is_none());
+                if stop.setting == Some(expected.setting()) && stop.bound == Some(0) && stop.needed.is_none()));
         assert_eq!(
             expected.setting(),
             if storage {
@@ -1483,10 +1493,10 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
                 (
                     "expansion",
                     TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-                        if stop.setting == Some(ModelCheckLimit::MaxCandidates.setting())
-                            && stop.bound == Some(0)
-                            && stop.needed.is_none()
                 )
+                    if stop.setting == Some(ModelCheckLimit::MaxCandidates.setting())
+                        && stop.bound == Some(0)
+                        && stop.needed.is_none()
             ),
             "{budget}: {settled:?}"
         );
@@ -2486,7 +2496,12 @@ fn a_refutation_settles_refuted_or_incomplete_under_storage_bounds_and_cancellat
         let record = run(None, fixture.bounds().cancel());
         assert!(matches!(
             record.terminal().expect("pre-cancelled terminal").value().native_value(),
-            TerminalValue::Incomplete(IncompleteCause::Cancelled { source }) if *source == cause
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if stop.cause == (if cause == CancelCause::Deadline {
+                    fsl_foundation::stop_record::StopCause::Deadline
+                } else {
+                    fsl_foundation::stop_record::StopCause::Cancelled
+                })
         ));
         assert!(record.probabilistic_counterexample.is_none());
         assert!(record.exact_probabilistic.is_none());

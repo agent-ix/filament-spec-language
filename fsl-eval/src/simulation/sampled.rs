@@ -498,6 +498,9 @@ impl<'s, 'a> ProbabilisticSampler<'s, 'a> {
                     SampleStop::Expansion(crate::simulation::ExpansionFailure::Stopped(stop))
                 }
                 crate::simulation::StateKeyError::Encoding(_) => broken(),
+                crate::simulation::StateKeyError::NotAStop(stop) => SampleStop::Expansion(
+                    crate::simulation::ExpansionFailure::from_stop(stop.0),
+                ),
             })?;
         Ok(SampledPosition { state, key })
     }

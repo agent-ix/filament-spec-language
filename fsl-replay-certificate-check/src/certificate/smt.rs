@@ -357,9 +357,10 @@ pub fn check_refinement_smt_proof(
         edges: Cell::new(0),
         exec: LentRoute::new(exec),
     };
-    match budget.poll().and_then(|()| {
-        request.with_certificate_request(|inner| check(inner, certificate, &budget))
-    }) {
+    match budget
+        .poll()
+        .and_then(|()| request.with_certificate_request(|inner| check(inner, certificate, &budget)))
+    {
         Ok(check) => Ok(check),
         Err(Halt::Check(check)) => Ok(check),
         Err(Halt::Rejected(rejection)) => Err(rejection),
@@ -407,7 +408,7 @@ pub fn validate_smt_proof_basis(
     request: &CertificateRequest<'_>,
     basis: &SmtProofBasis,
     ctx: &EvalContext<'_>,
-) -> Result<Result<(), CertificateRejection>, filament_exact::Stop> {
+) -> Result<Result<(), CertificateRejection>, fsl_foundation::stop_record::StopRecord> {
     let SmtProofBasis::BoundedComplete { .. } = basis else {
         return Ok(Ok(()));
     };
@@ -469,7 +470,9 @@ fn check_temporal(
         .map_err(|stop| budget.kernel(stop))?;
     let clause = match own_item_clause(&request.subject.package, &request.item, &budget.exec) {
         Ok(clause) => clause,
-        Err(ItemRefusal::Stopped(stop)) => return Err(budget.kernel(stop)),
+        Err(ItemRefusal::Stopped(stop)) => {
+            return Err(Halt::Check(SmtProofCheck::Stopped(exact_ops::stopped_cause(Box::new(stop)))))
+        }
         Err(_) => None,
     };
     let (format, carried): (ProofFormat, Vec<(QueryPart, SmtQueryKind, &RefutedQuery)>) =
@@ -557,7 +560,11 @@ fn check_temporal(
             Err(SmtEncodingRefusal::Fault(fault)) => {
                 return Err(Halt::Check(SmtProofCheck::Fault(fault)));
             }
-            Err(SmtEncodingRefusal::Stopped(stop)) => return Err(budget.kernel(stop)),
+            Err(SmtEncodingRefusal::Stopped(stop)) => {
+                return Err(Halt::Check(SmtProofCheck::Stopped(exact_ops::stopped_cause(
+                    Box::new(stop),
+                ))))
+            }
         };
         budget.bytes(expected.len())?;
         budget.bytes(carried.query.len())?;
@@ -649,7 +656,11 @@ fn check(
             Err(SmtEncodingRefusal::Fault(fault)) => {
                 return Err(Halt::Check(SmtProofCheck::Fault(fault)));
             }
-            Err(SmtEncodingRefusal::Stopped(stop)) => return Err(budget.kernel(stop)),
+            Err(SmtEncodingRefusal::Stopped(stop)) => {
+                return Err(Halt::Check(SmtProofCheck::Stopped(exact_ops::stopped_cause(
+                    Box::new(stop),
+                ))))
+            }
         };
         parts.push(Part {
             part,

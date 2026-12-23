@@ -9,7 +9,7 @@ use crate::statistical_witness_support::{
     copy_provenance, copy_value, copy_witness, replay, sampler,
 };
 use filament_checked::model::probabilistic::ProbScheduler;
-use filament_exact::{Cancel, StorageBox, Value};
+use filament_exact::{Cancel, CancelCause, StorageBox, Value};
 use filament_semantic_value::catalog::{CatalogCode, UndefinedReason};
 use fsl_analyze::statistical::{
     check_statistical, witness_reader, StatisticalRequest, DEFAULT_MAX_WITNESSES,

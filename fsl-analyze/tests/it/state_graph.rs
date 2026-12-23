@@ -396,7 +396,7 @@ pub(crate) fn assert_graph_fields(
             expected.outgoing(node).count()
         );
         for (actual, expected) in actual.outgoing(node).zip(expected.outgoing(node)) {
-            assert_eq!(actual, expected);
+            assert_eq!(actual.as_ref(), expected.as_ref());
         }
     }
     assert_end_fields(&actual.end, &expected.end, owner);
@@ -496,61 +496,49 @@ pub(crate) fn assert_model_outcome_fields(
         ) => assert_eq!(actual, expected),
         (
             Outcome::Stopped {
-                cause: actual,
-                limit: al,
+                stop: actual,
                 ..
             },
             Outcome::Stopped {
-                cause: expected,
-                limit: el,
+                stop: expected,
                 ..
             },
         ) => {
-            assert_eq!(al, el);
-            assert_incomplete_fields(actual, expected, owner);
+            assert_eq!(actual, expected);
         }
         (
             Outcome::StoppedShared {
-                cause: actual,
-                limit: al,
+                stop: actual,
                 ..
             },
             Outcome::StoppedShared {
-                cause: expected,
-                limit: el,
+                stop: expected,
                 ..
             },
         ) => {
-            assert_eq!(al, el);
-            assert_incomplete_fields(actual, expected, owner);
+            assert_eq!(actual.as_ref().as_ref(), expected.as_ref().as_ref());
         }
         (
             Outcome::Stopped {
-                cause: actual,
-                limit: al,
+                stop: actual,
                 ..
             },
             Outcome::StoppedShared {
-                cause: expected,
-                limit: el,
+                stop: expected,
                 ..
             },
         )
-        | (
+        => assert_eq!(actual, expected.as_ref().as_ref()),
+        (
             Outcome::StoppedShared {
-                cause: expected,
-                limit: el,
+                stop: actual,
                 ..
             },
             Outcome::Stopped {
-                cause: actual,
-                limit: al,
+                stop: expected,
                 ..
             },
-        ) => {
-            assert_eq!(al, el);
-            assert_incomplete_fields(actual, expected, owner);
-        }
+        ) => assert_eq!(actual.as_ref().as_ref(), expected),
         _ => panic!("the native model outcome variants must match"),
     }
 }
@@ -827,9 +815,8 @@ fn keyed_model_walks_observe_cancellation() {
                 StopReason::Stopped(code) if code.code() == "cancelled"
             ));
         }
-        Err(fsl_eval::simulation::NotSimulated::Stopped(filament_exact::Stop::Cancelled {
-            cause: CancelCause::Requested,
-        })) => {}
+        Err(fsl_eval::simulation::NotSimulated::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled => {}
         other => panic!("expected a requested interruption: {other:?}"),
     }
 }
@@ -2630,12 +2617,9 @@ fn an_overflowing_trace_index_and_a_cancellation_stop_before_any_walk() {
         &mut fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
     )
     .expect("checked");
-    let cancelled = RunEnd::Stopped {
-        cause: IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
-        },
-        limit: None,
-    };
+    let cancelled = RunEnd::Stopped(fsl_foundation::stop_record::StopRecord::interruption(
+        CancelCause::Requested,
+    ));
     crate::state_graph::assert_end_fields(
         &(result.graph.end),
         &(cancelled),

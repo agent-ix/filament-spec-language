@@ -683,7 +683,7 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
                 stop,
                 ..
             }
-        ) if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(0)),
+        if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(0)),
         "{result:?}"
     );
     assert_eq!(result.stats().product_edges, 0);
@@ -777,8 +777,7 @@ fn a_finite_first_closed_refutation_precedes_later_sibling_budget_work() {
             HyperOutcome::Stopped {
                 stop,
                 ..
-            }
-        ) if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1)),
+            } if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxTransitions.setting()) && stop.bound == Some(1)),
         "the first tuple holds and a second move is still required: {short:?}"
     );
     assert_eq!(short.stats().product_edges, 1);

@@ -151,7 +151,7 @@ pub(crate) fn relation_descriptor(
             ModelRelationDescriptor::of_source(package, selected, ctx.bounds(), ctx.builder())
                 .map_err(|failure| match failure {
                     fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                        stop_refusal(ctx, stop)
+                        ReplayRefusal::Stopped(Box::new(stop))
                     }
                     _ => shape_error("checked relation does not admit"),
                 })?

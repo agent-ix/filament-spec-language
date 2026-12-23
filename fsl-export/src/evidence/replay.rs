@@ -328,6 +328,7 @@ fn state_key_pair(
         Ok(pair) => Ok(Some(pair)),
         Err(StateKeyError::Stopped(stop)) => Err(stop.into()),
         Err(StateKeyError::Encoding(_)) => Ok(None),
+        Err(StateKeyError::NotAStop(stop)) => Err(stop.0.into()),
     }
 }
 

@@ -38,12 +38,14 @@ pub enum RefinementReplayOutput {
     Stopped {
         /// The original selected refinement.
         target: RefinementReplayTarget,
-        /// The reached model-check limit's public name.
-        limit: String,
-        /// Its original configured allowance.
-        value: u64,
-        /// The owning setting that raises the allowance.
-        setting: String,
+        /// The FR-286 stop cause.
+        cause: String,
+        /// The owning setting that raises the allowance, when bounded.
+        setting: Option<String>,
+        /// The configured allowance, when bounded.
+        bound: Option<u64>,
+        /// The measured need and unit, when present.
+        needed: Option<String>,
     },
 }
 
@@ -71,14 +73,15 @@ impl RefinementReplayOutput {
                 CauseFamily::Refinement,
                 super::writer_wire_limits(),
             ),
-            Self::Stopped {
-                limit,
-                value,
-                setting,
-                ..
-            } => StopRecord::from_wire(limit, setting, *value)
-                .map(|_| ())
-                .ok_or(CauseCodecError::Shape("replay limit")),
+            Self::Stopped { cause, setting, bound, needed, .. } => {
+                if cause.is_empty() || setting.as_ref().is_some_and(String::is_empty) {
+                    return Err(CauseCodecError::Shape("replay stop record"));
+                }
+                if bound.is_some() != setting.is_some() || needed.as_ref().is_some_and(String::is_empty) {
+                    return Err(CauseCodecError::Shape("replay stop record"));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -104,9 +107,10 @@ impl RefinementReplayOutput {
             },
             RefinementTraceSettlement::Stopped(reached) => Self::Stopped {
                 target,
-                limit: reached.limit.as_str().to_owned(),
-                value: reached.value,
-                setting: reached.limit.setting().to_owned(),
+                cause: reached.cause.as_str().to_owned(),
+                setting: reached.setting.map(str::to_owned),
+                bound: reached.bound,
+                needed: reached.needed.map(|needed| format!("{:?} {:?}", needed.amount, needed.unit)),
             },
         };
         output.validate_shape()?;
@@ -143,12 +147,13 @@ impl RefinementReplayOutput {
             }),
             Self::Stopped {
                 target,
-                limit,
-                value,
+                cause,
                 setting,
+                bound,
+                needed,
             } => json!({
                 "arm":"refinement", "target":target, "settlement":"incomplete",
-                "category":"incomplete", "limit":{"limit":limit, "value":value.to_string(), "setting":setting}
+                "category":"incomplete", "stop":{"cause":cause, "setting":setting, "bound":bound, "needed":needed}
             }),
         })
     }
@@ -170,15 +175,13 @@ impl RefinementReplayOutput {
                 cause: rename(row["disagreement"].clone(), "kind", "cause")?,
             },
             Some("incomplete") => {
-                let limit = &row["limit"];
+                let stop = &row["stop"];
                 Self::Stopped {
                     target,
-                    limit: limit["limit"].as_str().ok_or_else(invalid)?.to_owned(),
-                    value: limit["value"]
-                        .as_str()
-                        .and_then(|s| s.parse().ok())
-                        .ok_or_else(invalid)?,
-                    setting: limit["setting"].as_str().ok_or_else(invalid)?.to_owned(),
+                    cause: stop["cause"].as_str().ok_or_else(invalid)?.to_owned(),
+                    setting: stop["setting"].as_str().map(str::to_owned),
+                    bound: stop["bound"].as_u64(),
+                    needed: stop["needed"].as_str().map(str::to_owned),
                 }
             }
             _ => return Err(invalid()),
@@ -459,10 +462,13 @@ mod tests {
     fn actual_replay_stop_retains_its_limit_and_refinement_target() {
         let settlement =
             fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement::Stopped(
-                fsl_foundation::stop_record::StopRecord {
-                    limit: fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates,
-                    value: 17,
-                },
+                fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxStates.stop_record(
+                    17,
+                    Some(fsl_foundation::stop_record::StopNeeded {
+                        amount: filament_exact::Needed::Exact(18),
+                        unit: fsl_foundation::stop_record::StopUnit::Count,
+                    }),
+                ),
             );
         let output = RefinementReplayOutput::from_settlement("CasTwice", &settlement).unwrap();
         let row = output.replay_row().unwrap();

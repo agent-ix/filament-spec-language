@@ -386,15 +386,11 @@ fn stop_cause(
     use fsl_eval::automaton::{AutomatonError, PolicyStateError};
     match stop {
         RuleStop::Stopped(record) => record_cause(&record),
-        RuleStop::Kernel(stop)
-        | RuleStop::NativePolicy(PolicyStateError::Stopped(stop))
-        | RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(stop)) => {
-            kernel_cause(stop, exec)
-        }
-        RuleStop::NativePolicy(
-            PolicyStateError::Cancelled(cause)
-            | PolicyStateError::Automaton(AutomatonError::Cancelled(cause)),
-        ) => PlanStopCause::Cancelled(cause),
+        RuleStop::Kernel(stop) => kernel_cause(stop, exec),
+        RuleStop::NativePolicy(PolicyStateError::Stopped(record))
+        | RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(
+            record,
+        )) => record_cause(&record),
         RuleStop::NativePolicy(PolicyStateError::Automaton(AutomatonError::StateLimit {
             limit,
         })) => {
@@ -517,16 +513,12 @@ fn checker_stop_cause(
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
             Failure::PackageInput(original) => PlanSearchError::PackageInput(original),
             Failure::PackagePolicy(original) => PlanSearchError::PackagePolicy(original),
-            Failure::NativePolicy(PolicyStateError::Stopped(stop))
+            Failure::NativePolicy(PolicyStateError::Stopped(record))
             | Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateStopped(
-                stop,
+                record,
             )) => {
-                return kernel_cause(stop, exec);
+                return record_cause(&record);
             }
-            Failure::NativePolicy(
-                PolicyStateError::Cancelled(cause)
-                | PolicyStateError::Automaton(AutomatonError::Cancelled(cause)),
-            ) => return PlanStopCause::Cancelled(cause),
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
             }
@@ -565,7 +557,7 @@ fn checker_stop_cause(
             setting,
         },
         Stop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-        Stop::Stopped(stop) => return kernel_cause(stop, exec),
+        Stop::Stopped(stop) => return record_cause(&stop),
         Stop::ContractUndefined { clause, state } => {
             PlanStopCause::ContractUndefined { clause, state }
         }
@@ -1087,8 +1079,12 @@ fn operations(
 }
 
 /// Whether the original kernel stop carries the expected cancellation.
-fn stopped_by(stop: &filament_exact::Stop, cause: CancelCause) -> bool {
-    matches!(stop, filament_exact::Stop::Cancelled { cause: actual } if *actual == cause)
+fn stopped_by(stop: &fsl_foundation::stop_record::StopRecord, cause: CancelCause) -> bool {
+    matches!(
+        (stop.cause, cause),
+        (fsl_foundation::stop_record::StopCause::Cancelled, CancelCause::Requested)
+            | (fsl_foundation::stop_record::StopCause::Deadline, CancelCause::Deadline)
+    )
 }
 
 fn cancelled_fixture(cause: CancelCause) -> FixtureContext {

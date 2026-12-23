@@ -44,9 +44,9 @@ use crate::model_check::replay::{
 use crate::model_check::state_graph::{
     GraphEvidence, ModelLasso, ModelPath, TrapClosure, WitnessPath, WitnessSource,
 };
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_foundation::stop_record::StopRecord;
 
 use crate::certificate::product::{
     ProductClosureRefusal, ProductClosureRequest, ProductInputs as _,
@@ -187,7 +187,7 @@ pub(super) fn replay_evidence<S>(
         CheckedHyperLetters::for_evaluator(evaluator, evaluator_clause, vec![system], ctx)
             .map_err(|refusal| match refusal {
                 fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => {
-                    stop_refusal(ctx, stop)
+                    ReplayRefusal::Stopped(Box::new(stop))
                 }
                 _ => fault("the-HP-5-letters-match-the-subject"),
             })?;
@@ -345,7 +345,12 @@ fn identity_key_refusal(
         fsl_eval::simulation::StateKeyError::Encoding(error) => {
             refused(ModelTraceRefusal::Identity(error))
         }
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => stop_refusal(ctx, stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+            ReplayRefusal::Stopped(Box::new(stop))
+        }
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+            ReplayRefusal::NativeExpansion(crate::state_key_failure(failure))
+        }
     }
 }
 
@@ -913,7 +918,7 @@ fn replay_undefined(
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(ReplayRefusal::FamilyIncomplete(cause));
                 }
-                Err(AtomStop::Stopped(stop)) => return Err(stop_refusal(ctx, stop)),
+                Err(AtomStop::Stopped(stop)) => return Err(ReplayRefusal::Stopped(Box::new(stop))),
                 Err(AtomStop::Refused(_) | AtomStop::Unobservable(_)) => {
                     return Ok(false);
                 }
@@ -1209,7 +1214,12 @@ fn product_key_refusal(
 ) -> ReplayRefusal {
     match error {
         fsl_eval::simulation::StateKeyError::Encoding(_) => fault("HP-5-product-model-state-key"),
-        fsl_eval::simulation::StateKeyError::Stopped(stop) => stop_refusal(ctx, stop),
+        fsl_eval::simulation::StateKeyError::Stopped(stop) => {
+            ReplayRefusal::Stopped(Box::new(stop))
+        }
+        fsl_eval::simulation::StateKeyError::NotAStop(failure) => {
+            ReplayRefusal::NativeExpansion(crate::state_key_failure(failure))
+        }
     }
 }
 
@@ -1387,20 +1397,21 @@ fn graph_halt_result(
         HyperProductHalt::Expansion {
             stop: stop @ fsl_eval::simulation::ExpansionFailure::Allocation { .. },
             ..
-        } => {
-            return Err(crate::model_check::replay::native_construction(stop))
-        }
+        } => return Err(crate::model_check::replay::native_construction(stop)),
         HyperProductHalt::Automaton(value) => Some((ModelCheckLimit::MaxAutomatonStates, value)),
         HyperProductHalt::Expansion { stop, .. } => match stop {
             fsl_eval::simulation::ExpansionFailure::Stopped(record)
-                if record.setting == Some("expansion.max_candidates") => {
+                if record.setting == Some("expansion.max_candidates") =>
+            {
                 Some((ModelCheckLimit::MaxCandidates, max_candidates))
             }
             fsl_eval::simulation::ExpansionFailure::Stopped(_) => None,
-            fsl_eval::simulation::ExpansionFailure::Allocation { .. } => unreachable!("handled above"),
+            fsl_eval::simulation::ExpansionFailure::Allocation { .. } => {
+                unreachable!("handled above")
+            }
             fsl_eval::simulation::ExpansionFailure::Fault(_) => None,
         },
-        HyperProductHalt::Stopped(stop) => return Err(stop_refusal(ctx, stop)),
+        HyperProductHalt::Stopped(stop) => return Err(ReplayRefusal::Stopped(Box::new(stop))),
         HyperProductHalt::Cancelled(cause) => {
             return Err(stop_refusal(ctx, filament_exact::Stop::Cancelled { cause }))
         }
@@ -1703,7 +1714,11 @@ mod identity_halt_tests {
             ] {
                 let replayed = run(states, edges).unwrap();
                 assert!(
-                    matches!(replayed.settlement, GraphReplaySettlement::Stopped(StopRecord {limit, value:1}) if limit == expected),
+                    matches!(
+                        &replayed.settlement,
+                        GraphReplaySettlement::Stopped(stop)
+                            if *stop == expected.stop_record(1, None)
+                    ),
                     "{replayed:?}"
                 );
             }

@@ -213,11 +213,11 @@ fn race_candidate(
 ) -> Result<bool, SelectionStop> {
     match scan {
         Ok(accesses) => Ok(!accesses.non_atomic().is_empty()),
-        Err(ProtocolRefusal::InitialStop(stop)) => {
-            let bound = (stop.setting == Some("expansion.max_candidates")
-                && stop.bound == Some(max_candidates))
+        Err(ProtocolRefusal::Stopped(record)) => {
+            let bound = (record.setting == Some("expansion.max_candidates")
+                && record.bound == Some(max_candidates))
             .then_some(max_candidates);
-            Err((stop, bound))
+            Err((ExpansionFailure::Stopped(record), bound))
         }
         Err(_) => Ok(false),
     }
@@ -275,7 +275,7 @@ pub(super) fn package_race_candidate<'a>(
     limits: &AnalyzeLimits,
     protocol: &ProtocolBinding,
     exec: &mut EvalContext<'_>,
-) -> Result<Option<Result<bool, SelectionStop>>, filament_exact::Stop> {
+) -> Result<Option<Result<bool, SelectionStop>>, ExpansionFailure> {
     use fsl_eval::simulation::model::ProtocolDefinition;
     use fsl_eval::simulation::protocol::{Capacities, PackageProtocolProgram};
 
@@ -293,7 +293,7 @@ pub(super) fn package_race_candidate<'a>(
     let model = match ModelSystem::new(selected.model.simulation.clone(), exec) {
         Ok(model) => model,
         Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-            return Err(stop);
+            return Err(stop.into());
         }
         Err(_) => return Ok(None),
     };

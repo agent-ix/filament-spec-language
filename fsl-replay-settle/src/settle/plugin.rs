@@ -119,14 +119,27 @@ fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> 
         R::NativeProtocolKey(original) => {
             use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
             match *original {
-                P::Stopped { stop, .. } => Err(R::ValueMaterialization(stop)),
+                P::Stopped { stop, locus } => {
+                    match fsl_foundation::stop_record::StopRecord::from_kernel(
+                        stop,
+                        "native_protocol_prefix.storage_bytes",
+                    ) {
+                        Ok(record) => Err(R::Stopped(Box::new(record))),
+                        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                            Err(R::NativeProtocolKey(Box::new(P::Stopped {
+                                stop,
+                                locus,
+                            })))
+                        }
+                    }
+                }
                 original @ P::RecordedStop(_) => Err(R::NativeProtocolKey(Box::new(original))),
                 P::Key(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)) => {
-                    Err(R::ValueMaterialization(stop))
+                    Err(R::Stopped(Box::new(stop)))
                 }
                 P::Expansion(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
                     fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
-                )) => Err(R::ValueMaterialization(stop)),
+                )) => Err(R::Stopped(Box::new(stop))),
                 P::Expansion(expansion) => {
                     use fsl_eval::simulation::model::ModelKeyExpansionError as E;
                     if matches!(&expansion, E::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(_)))
@@ -140,11 +153,11 @@ fn stop_bearing(refusal: ReplayRefusal) -> Result<ReplayRefusal, ReplayRefusal> 
             }
         }
         R::NativeClause(original) => match original.into_stop() {
-            Ok(stop) => Err(R::ValueMaterialization(stop)),
+            Ok(stop) => Err(R::Stopped(Box::new(stop))),
             Err(original) => Ok(R::NativeClause(Box::new(original))),
         },
         R::NativeClausePreparation(original) => match original.into_stop() {
-            Ok(stop) => Err(R::ValueMaterialization(stop)),
+            Ok(stop) => Err(R::Stopped(Box::new(stop))),
             Err(original) => Ok(R::NativeClausePreparation(Box::new(original))),
         },
         R::InitialMapping(mapping) => {

@@ -203,8 +203,10 @@ fn member(
     ctx: &EvalContext<'_>,
 ) -> Result<Option<TaskProductCertificate>, Stop> {
     let num = Numbers::under(ctx.bounds(), ctx.builder());
-    let Some(rows) =
-        crate::task_admission::product::queue_bounds(automaton.product().plan().task_set, ctx.route())?
+    let Some(rows) = crate::task_admission::product::queue_bounds(
+        automaton.product().plan().task_set,
+        ctx.route(),
+    )?
     else {
         return Ok(None);
     };
@@ -242,14 +244,12 @@ fn member(
             constant: num.integer_of_big(&row.constant)?,
         });
     }
-    Ok(
-        crate::task_admission::product::closed_finite_product(
-            rows,
-            ceilings,
-            diagonals,
-            subtractions,
-        ),
-    )
+    Ok(crate::task_admission::product::closed_finite_product(
+        rows,
+        ceilings,
+        diagonals,
+        subtractions,
+    ))
 }
 
 /// Builds the certificate of the closed quotient `graph` of `automaton` for

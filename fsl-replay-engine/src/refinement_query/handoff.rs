@@ -356,7 +356,7 @@ mod tests {
             FAIL_RESERVATION_AFTER.with(|pending| pending.set(Some(successful_reservations)));
             assert!(matches!(
                 assemble_parts(&parts, &budget),
-                Err(RefinementHandoffRefusal::Stopped(
+                Err(RefinementHandoffRefusal::Incomplete(
                     IncompleteCause::ResourceExhausted
                 ))
             ));

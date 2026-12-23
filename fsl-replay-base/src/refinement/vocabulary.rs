@@ -247,7 +247,7 @@ pub enum StepViewRefusal {
     #[error(transparent)]
     Protocol(ProtocolRefusal),
     /// An expansion stopped: a budget ran out or an evaluation broke.
-    #[error("the protocol expansion stopped: {}/{}", .0.cause.code(), .0.cause.cause())]
+    #[error("the protocol expansion stopped: {0:?}")]
     Stopped(ExpansionFailure),
     /// A reached state's findings or terminal class are undetermined.
     #[error("state {0:?} is undetermined")]

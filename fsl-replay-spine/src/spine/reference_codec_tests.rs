@@ -971,9 +971,9 @@ fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resourc
                     matches!(
                         codec.reference_for(&valid, purpose, scope.fixture_scope()),
                         Err(ReferenceCodecError::Key {
-                            source: ModelKeyError::Stopped(Stop::Physical(_)),
+                            source: ModelKeyError::Stopped(record),
                             ..
-                        })
+                        }) if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
                     ),
                     "{name}"
                 );
@@ -991,11 +991,9 @@ fn every_reference_purpose_refuses_wrong_effective_identity_universe_and_resourc
                 matches!(
                     codec.reference_for(&valid, purpose, scope.fixture_scope()),
                     Err(ReferenceCodecError::Key {
-                        source: ModelKeyError::Stopped(Stop::Cancelled {
-                            cause: CancelCause::Deadline,
-                        }),
+                        source: ModelKeyError::Stopped(record),
                         ..
-                    })
+                    }) if record.cause == fsl_foundation::stop_record::StopCause::Deadline
                 ),
                 "{name}"
             );

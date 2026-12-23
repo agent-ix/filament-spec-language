@@ -4,6 +4,7 @@ mod tests {
     use super::*;
     use filament_eval::{EvalOutcome, FamilyOutcome};
     use filament_exact::Integer;
+    use fsl_foundation::stop_record::{StopCause, StopRecord};
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
@@ -327,13 +328,12 @@ mod tests {
         }
     }
 
-    /// TC-385 step 2: an exhaustive `match` with no `_` arm over a
-    /// `FamilyOutcome<Value>`, naming exactly `Evaluated` and
-    /// `FamilyEvaluated`. A third variant fails this to compile (`E0004`).
+    /// An exhaustive match over all public `FamilyOutcome` arms.
     fn outcome_arm(outcome: &FamilyOutcome<Value>) -> &'static str {
         match outcome {
             FamilyOutcome::Evaluated(_) => "Evaluated",
             FamilyOutcome::FamilyEvaluated(_) => "FamilyEvaluated",
+            FamilyOutcome::Stopped(_) => "Stopped",
         }
     }
 
@@ -458,6 +458,17 @@ mod tests {
         )
         .expect("a declared identity evaluates");
         assert_eq!(outcome_arm(&evaluation.outcome), "Evaluated");
+        let stopped = FamilyOutcome::<Value>::Stopped(StopRecord {
+            cause: StopCause::Cancelled,
+            setting: None,
+            bound: None,
+            needed: None,
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        });
+        assert_eq!(outcome_arm(&stopped), "Stopped");
         assert!(
             matches!(
                 &evaluation.outcome,

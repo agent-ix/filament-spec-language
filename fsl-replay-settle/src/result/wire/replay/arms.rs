@@ -269,17 +269,21 @@ struct PredicateWire {
 
 #[derive(Serialize)]
 struct ReachedWire {
-    limit: &'static str,
-    value: String,
-    setting: &'static str,
+    cause: &'static str,
+    setting: Option<&'static str>,
+    bound: Option<u64>,
+    needed: Option<String>,
 }
 
 impl From<&StopRecord> for ReachedWire {
     fn from(reached: &StopRecord) -> Self {
         Self {
-            limit: reached.limit.as_str(),
-            value: reached.value.to_string(),
-            setting: reached.limit.setting(),
+            cause: reached.cause.as_str(),
+            setting: reached.setting,
+            bound: reached.bound,
+            needed: reached
+                .needed
+                .map(|needed| format!("{:?} {:?}", needed.amount, needed.unit)),
         }
     }
 }

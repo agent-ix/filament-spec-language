@@ -164,7 +164,8 @@ impl<'r, 's> Joint<'r, 's> {
         self.systems
             .iter()
             .zip(components)
-            .map(|(system, state)| {
+            .enumerate()
+            .map(|(component, (system, state))| {
                 let keyed = system.state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -179,6 +180,12 @@ impl<'r, 's> Joint<'r, 's> {
                             }
                             crate::simulation::StateKeyError::Stopped(stop) => {
                                 HyperProductHalt::from(stop)
+                            }
+                            crate::simulation::StateKeyError::NotAStop(stop) => {
+                                HyperProductHalt::Expansion {
+                                    component,
+                                    stop: crate::simulation::ExpansionFailure::from_stop(stop.0),
+                                }
                             }
                         })
                     })

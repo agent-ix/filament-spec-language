@@ -215,6 +215,11 @@ where
             crate::simulation::StateKeyError::Stopped(stop) => {
                 ReplayError::Initial(NotSimulated::Stopped(stop))
             }
+            crate::simulation::StateKeyError::NotAStop(stop) => {
+                ReplayError::Initial(NotSimulated::KernelFailure(
+                    crate::simulation::ExpansionFailure::from_stop(stop.0),
+                ))
+            }
         })?
         .into_iter()
         .find(|item| item.key == trace.initial)

@@ -83,12 +83,16 @@ mod tests {
     #[test]
     fn tc_693_constants_scale_by_the_lcm_of_their_denominators() {
         let bounds = crate::zone_check::test_exec::bounds(filament_exact::Cancel::new());
-        let exec = fsl_foundation::exec::Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
-        let scaled = scale_constants(&[
-            rational(BigInt::from(1), 3),
-            rational(BigInt::from(5), 2),
-            rational(BigInt::from(1), 1),
-        ], &exec)
+        let exec =
+            fsl_foundation::exec::Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
+        let scaled = scale_constants(
+            &[
+                rational(BigInt::from(1), 3),
+                rational(BigInt::from(5), 2),
+                rational(BigInt::from(1), 1),
+            ],
+            &exec,
+        )
         .expect("scaled");
         assert_eq!(scaled.factor(), &BigInt::from(6));
         assert_eq!(
@@ -104,9 +108,13 @@ mod tests {
     fn tc_693_a_huge_constant_scales_and_computes_without_overflow() {
         let huge = BigInt::from(10).pow(30);
         let bounds = crate::zone_check::test_exec::bounds(filament_exact::Cancel::new());
-        let exec = fsl_foundation::exec::Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
-        let scaled = scale_constants(&[rational(huge.clone(), 1), rational(BigInt::from(1), 7)], &exec)
-            .expect("scaled");
+        let exec =
+            fsl_foundation::exec::Exec::route_root(&bounds, crate::zone_check::test_exec::owner());
+        let scaled = scale_constants(
+            &[rational(huge.clone(), 1), rational(BigInt::from(1), 7)],
+            &exec,
+        )
+        .expect("scaled");
         assert_eq!(scaled.factor(), &BigInt::from(7));
         let c: BigInt = &huge * 7_u32;
         assert_eq!(scaled.constants(), [c.clone(), BigInt::from(1)]);
