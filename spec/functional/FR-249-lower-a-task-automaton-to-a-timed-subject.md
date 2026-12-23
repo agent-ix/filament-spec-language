@@ -239,10 +239,12 @@ replay.
 
 ### The concrete search's coverage
 
-The concrete search covers states by the product state with each sporadic
-task's time since its arrival held at its minimum inter-arrival time: every
-later time admits the same releases. Traces and certificates record exact
-states. The setting `task_product.max_steps` bounds the search's expansions.
+Before the first miss, the concrete search covers states by the product state
+with each sporadic task's time since its arrival held at its minimum
+inter-arrival time: every later time admits the same releases. From the first
+miss on it covers exact product states, since a loop closes and replays on
+exact times. Traces and certificates record exact states. The setting
+`task_product.max_steps` bounds the search's expansions.
 
 ### A closed search without a certificate
 
@@ -300,6 +302,7 @@ releases.
 | FR-249-AC-17 | The task automaton of `schedulable OneFp on One under fixed_priority;` keeps each source clock exactly up to the largest constant its value can be compared with, constants reached through a carried clock and through a quantifier family part included. Where `copy` writes `self.ts = pre(self.us)` and `work`'s guard compares `ts`'s element with `5 ms`, the ceilings of the first three clocks are 5 for `us`'s element, 5 for `ts`'s and 0 for the next. Where `work`'s guard is `forall(e in self.ts: e.x >= 5 ms)`, the ceiling of the element's `x` is 5. | Test |
 | FR-249-AC-18 | Independent task-product certificate and trace selection retain releases and mode switches under aliases of the same checked model identity, and refuse `UnknownTimedOperation` when any release binding of the selected task set belongs to another model, including a matching binding followed by a foreign binding. This holds before finite-product and no-release certificate closure. Unrelated task-set declarations, mode switches on another checked model identity, a task set with no releases and an unreachable release remain admitted. | Test |
 | FR-249-AC-19 | The interval-demand fixture `Pair` has one LO task `a`, periodic 4 ms, deadline 3 ms, omitted BCET (zero), WCET 1 ms and priority 1, released by `test/counter`'s `Counter::inc` in a dense-time model; `PairFp` names `en-6`. Its concrete search closes and its proof attempt completes uncertified, without producing a certificate or encountering a producer/checker stop, certificate rejection or internal failure. The source request and its compiled-package request under the same published limits give equal complete items and exit 22: `incomplete`, cause `bounded-search-incomplete` with reason `certificate-unchecked`, with no certificate, `task_search` frontier or reached-limit marker. The release's task, selected model and declaring-operation identities and the sole EN-6 candidate remain intact. This concrete outcome makes no claim that the declared release is reachable or unreachable and does not replace the existing settlements of stops, rejections or failures. | Test |
+| FR-249-AC-20 | A dense-time model with clock `c`, `late` and `inflight` initially false: `go0` is enabled while `not late` and `c <= 0`, and sets `late`; `tick` is enabled at `c >= 5 ms`, resets `c` and sets `inflight`; `go1` is enabled while `inflight` and `c = 1 ms`, and clears `inflight`; `c <= 5 ms` always, and `c <= 0 ms` while `not late`. Task `a`, sporadic 2 ms, deadline 1 ms, `bcet` = `wcet` = 2 ms, is released by `go0` and `go1`. The `en-6` item of `schedulable SFp` is refuted at the `deadline-miss` of job 0 with `deadline` 1 ms, and replay reproduces it. The states after the `tick` steps at 5 ms and 10 ms differ only in the time since `a` arrived, and the loop closes only if both are kept. | Test (TC-704) |
 
 ## Dependencies
 
