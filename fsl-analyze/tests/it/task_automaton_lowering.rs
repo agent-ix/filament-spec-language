@@ -1374,3 +1374,23 @@ fn a_caller_work_bound_stops_the_task_product() {
     assert_symbolic_stop(&run.item(0), "max_check_work", 2);
     assert_eq!(run.exit, 22);
 }
+
+/// FSpec FR-418-AC-20: a zone byte bound the proof pass reaches is named with
+/// its value and setting.
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-20")]
+#[test]
+fn a_small_zone_byte_bound_names_itself() {
+    let request = one_task(
+        "task-product-zone-bytes",
+        json!([{"claim": "OneFp", "backend": "en-6"}]),
+    );
+    let run = analyze_under(&request, &[(Setting::ZoneCheckMaxZoneBytes, 64)]);
+    let item = run.item(0);
+    assert_symbolic_stop(&item, "max_zone_bytes", 64);
+    assert!(item["accounting"]["reached"]
+        .as_array()
+        .expect("the reached limit is accounted")
+        .iter()
+        .any(|name| name == "max_zone_bytes"));
+    assert_eq!(run.exit, 22);
+}

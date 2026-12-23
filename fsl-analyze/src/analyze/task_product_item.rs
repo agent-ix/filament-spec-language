@@ -1067,6 +1067,33 @@ fn bounds(engines: super::EngineBounds, options: &super::ItemOptions) -> super::
     bounds
 }
 
+/// FSpec FR-418-AC-20: a reached zone or retained byte bound of the proof
+/// pass is named as a reached count is.
+fn proof_stop_cause(
+    record: &fsl_foundation::stop_record::StopRecord,
+) -> fsl_replay::IncompleteCause {
+    let bytes = record
+        .setting
+        .and_then(Setting::from_name)
+        .filter(|setting| {
+            matches!(
+                setting,
+                Setting::ZoneCheckMaxZoneBytes | Setting::AnalysisRetainedBytes
+            )
+        })
+        .and_then(fsl_replay::ModelCheckLimit::from_setting);
+    match (record.cause, bytes, record.bound) {
+        (fsl_foundation::stop_record::StopCause::StorageLimit, Some(limit), Some(value)) => {
+            fsl_replay::IncompleteCause::LimitReached {
+                limit,
+                value,
+                required: None,
+            }
+        }
+        _ => crate::analyze::stop_cause(record),
+    }
+}
+
 struct TaskProofClaim<'a> {
     model: &'a str,
     checked_claim: &'a filament_checked::model::task::CheckedScheduleClaim,
@@ -1117,7 +1144,7 @@ fn prove<'a>(
         Err(stop) => {
             return TaskProof {
                 verdict: match exec.portable_stop(stop, None) {
-                    Ok(record) => ProofVerdict::Stopped(crate::analyze::stop_cause(&record)),
+                    Ok(record) => ProofVerdict::Stopped(proof_stop_cause(&record)),
                     Err(_) => ProofVerdict::Fault,
                 },
                 certificate: None,
@@ -1210,7 +1237,7 @@ fn prove<'a>(
             }
             Err(SymbolicStop::Stopped(stop)) => {
                 return TaskProof {
-                    verdict: ProofVerdict::Stopped(crate::analyze::stop_cause(&stop)),
+                    verdict: ProofVerdict::Stopped(proof_stop_cause(&stop)),
                     certificate: None,
                     native_certificate: None,
                 }
@@ -1235,7 +1262,7 @@ fn prove<'a>(
                 return TaskProof {
                     verdict: match exec.portable_stop(stop, None) {
                         Ok(record) => {
-                            ProofVerdict::Stopped(crate::analyze::stop_cause(&record))
+                            ProofVerdict::Stopped(proof_stop_cause(&record))
                         }
                         Err(_) => ProofVerdict::Fault,
                     },
