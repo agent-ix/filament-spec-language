@@ -78,13 +78,13 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
         use filament_checked::model::capability::Capability;
         if let fsl_route::CandidateOutcome::Candidates(set) = candidates {
             if set.candidates().is_empty() {
-                return (
+                return Ok((
                     fsl_route::routing::RouteDisposition::Unsupported,
                     Some(fsl_analyze::analyze::DispositionDiagnostic {
                         code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                         payload: fsl_analyze::analyze::Payload::Kind(item.kind),
                     }),
-                );
+                ));
             }
         }
         if matches!(
@@ -102,10 +102,10 @@ impl fsl_analyze::analyze::document::Negotiate for Refuse {
                 fsl_analyze::protocol_analysis::manifest::BACKEND_ID,
                 "the singleton is the public native protocol-analysis engine"
             );
-            return (
+            return Ok((
                 fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                 None,
-            );
+            ));
         }
         Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None))
     }
