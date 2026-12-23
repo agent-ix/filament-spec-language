@@ -485,7 +485,7 @@ fn the_plan_search_stops_at_its_named_limits() {
 /// pointer before any search.
 #[test]
 #[trace("FSpec-TC-2003", "FSpec-FR-801-AC-7")]
-#[trace("TC-2861", "FR-1011-AC-3")]
+#[trace("TC-2861", "FR-1011-AC-2")]
 fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
     let unit = plan_unit("Int[0, 3]", "", "Reach.length >= 1");
     let defaults = json!({
@@ -521,6 +521,10 @@ fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
     assert_eq!(exit, 20, "{value}");
     names(&value, "unknown-member");
     names(&value, "/synthesis/limits/max_steps");
+    let (exit, value) = plan(&unit, json!({"limits": {"max_work": 1}}));
+    assert_eq!(exit, 20, "{value}");
+    names(&value, "unknown-member");
+    names(&value, "/synthesis/limits/max_work");
 }
 
 /// FR-1011-AC-2, FSpec FR-801-AC-2: bounded plan search returns an
@@ -1927,7 +1931,7 @@ fn a_hybrid_model_plans_through_its_provider() {
 /// FR-1011-AC-1 and FR-1021-AC-1: hybrid search charges generated path
 /// states and candidate evaluations to the request's named limits.
 #[test]
-#[trace("FR-1011-AC-1", "FR-1021-AC-1")]
+#[trace("FR-1011-AC-1", "FR-1011-AC-2", "FR-1021-AC-1")]
 fn hybrid_plan_search_enforces_actual_state_and_step_limits() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
 
@@ -1944,22 +1948,13 @@ fn hybrid_plan_search_enforces_actual_state_and_step_limits() {
         "{value}"
     );
     assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
-    assert_eq!(
-        value["synthesis"]["explored"]["work"], 2,
-        "path extension is metered: {value}"
-    );
 
     let mut member = tank_member(Some(rational("1", "1")));
     member["limits"] = json!({"max_steps": 1});
-    let (_, value) = run_with_providers(&unit, member, reference_hybrid_providers());
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(value["synthesis"]["cause"]["limit"], "max_steps", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"]["setting"], "plan_search.max_steps",
-        "{value}"
-    );
-    assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
-    assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
+    let (exit, value) = run_with_providers(&unit, member, reference_hybrid_providers());
+    assert_eq!(exit, 20, "{value}");
+    names(&value, "unknown-member");
+    names(&value, "/synthesis/limits/max_steps");
 }
 
 /// FR-1021-AC-1: finite grid exhaustion has its own stop cause when neither
@@ -2368,7 +2363,7 @@ fn timed_objectives_admit_only_supported_continuous_extrema() {
         let (exit, value) = fixture(
             "timed-go",
             &|unit| unit.replace("minimize Reach.elapsed", objective),
-            json!({"limits":{"max_steps":1}}),
+            json!({}),
         );
         assert_eq!(exit, 21, "{value}");
         assert_eq!(value["code"], "unsupported_construct", "{value}");
@@ -6167,11 +6162,11 @@ fn an_unknown_later_policy_refuses_before_no_instance() {
     assert!(value.get("synthesis").is_none(), "{value}");
 }
 
-/// Policy instances follow snapshot order, and a low max_steps bound retains
-/// its explored prefix when the second instance would decide the result.
+/// A policy over two snapshot instances: when both satisfy the clause the
+/// empty plan is optimal, and when only the second rejects the plan is infeasible.
 #[test]
 #[trace("TC-2862", "FR-1012-AC-10", "FSpec-TC-1953", "FSpec-FR-803-AC-8")]
-fn policy_max_steps_preserves_ordered_instance_visits() {
+fn a_policy_over_two_snapshot_instances_decides_the_plan() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
@@ -6227,13 +6222,6 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     for (second_value, settings, status, exit_expected, states) in [
         (0, json!({"policy":["NeverFour"]}), "optimal", 0, 1),
         (4, json!({"policy":["NeverFour"]}), "infeasible", 10, 1),
-        (
-            4,
-            json!({"policy":["NeverFour"], "limits":{"max_steps":1}}),
-            "incomplete",
-            22,
-            1,
-        ),
     ] {
         let mut current = snapshot.clone();
         let population = current["populations"]
@@ -6302,14 +6290,14 @@ fn an_unbounded_plan_domain_names_its_unbounded_extent() {
 }
 
 /// A runtime's internal argument/frame enumeration cannot preempt the
-/// canonical apply/admit/goal charge order or discard its admitted prefix.
+/// canonical apply/admit/goal order or discard its admitted prefix under max_states.
 #[test]
 #[trace("FR-1011-AC-1", "FSpec-FR-801", "FSpec-FR-804-AC-4")]
-fn source_step_expansion_preserves_the_canonical_work_prefix() {
+fn source_step_expansion_preserves_the_admitted_prefix_under_max_states() {
     let unit = plan_unit("Int[1,1]", "", "true");
-    for (work, states, expected_plan) in [(1, 2, false), (3, 3, true)] {
-        let (exit, value) = plan(&unit, json!({"limits":{"max_steps":work}}));
-        let (repeat_exit, repeat) = plan(&unit, json!({"limits":{"max_steps":work}}));
+    for (bound, states, expected_plan) in [(1, 1, false), (2, 2, true)] {
+        let (exit, value) = plan(&unit, json!({"limits":{"max_states":bound}}));
+        let (repeat_exit, repeat) = plan(&unit, json!({"limits":{"max_states":bound}}));
         assert_eq!(repeat_exit, exit, "{repeat}");
         assert_eq!(
             repeat.to_string(),
@@ -6320,10 +6308,9 @@ fn source_step_expansion_preserves_the_canonical_work_prefix() {
         let outcome = &value["synthesis"];
         assert_eq!(outcome["status"], "incomplete", "{value}");
         assert_eq!(
-            outcome["cause"]["setting"], "plan_search.max_steps",
+            outcome["cause"]["setting"], "plan_search.max_states",
             "{value}"
         );
-        assert_eq!(outcome["explored"]["work"], work, "{value}");
         assert_eq!(outcome["explored"]["states"], states, "{value}");
         assert_eq!(!outcome["plan"].is_null(), expected_plan, "{value}");
         if expected_plan {
@@ -6874,7 +6861,6 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths
         "{value}"
     );
     assert_eq!(outcome["explored"]["states"], 1, "{value}");
-    assert_eq!(outcome["explored"]["work"], 1, "{value}");
     assert!(outcome["plan"].is_null(), "{value}");
     assert!(outcome["certificate"].is_null(), "{value}");
 }
