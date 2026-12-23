@@ -10450,27 +10450,32 @@ fn enclosing_declarations(
         &HashMap::new(),
     );
     // A declared type's `declaration` occurrence names its declared name
-    // (FR-322), which the assembler located. A retained external member type
-    // node is placed at the model-selection site, which the assembler also
-    // located, so the nodes only it reaches share that placement.
-    let mut declared = roots(occurrences, |location| {
+    // (FR-322), which the assembler located.
+    let declared = roots(occurrences, |location| {
         matches!(location.origin, Origin::TypeDeclaration { .. }) && location.depth() == 0
-    });
-    for (key, site) in selected_model_type_sites {
-        match declared.entry(key.clone()) {
-            hash_map::Entry::Vacant(entry) => {
-                entry.insert(site.clone());
-            }
-            hash_map::Entry::Occupied(mut entry) => {
-                if site < entry.get() {
-                    entry.insert(site.clone());
-                }
-            }
-        }
-    }
-    declared.retain(|key, _| !anchors.contains_key(key));
+    })
+    .into_iter()
+    .filter(|(key, _)| !anchors.contains_key(key))
+    .collect();
     let declared = relax(graph, &members, declared, &anchors);
     anchors.extend(declared);
+    // A retained external member type node is placed at its model-selection
+    // site, which the assembler also located. The model declaration nodes it
+    // reaches share that placement; its other reached nodes (bounds, scalar
+    // leaves) stay with the root of FR-093.
+    let selected: HashMap<NodeKey, Location> = selected_model_type_sites
+        .iter()
+        .filter(|(key, _)| !anchors.contains_key(*key))
+        .map(|(key, at)| (key.clone(), at.clone()))
+        .collect();
+    let reached = relax(graph, &members, selected, &anchors);
+    anchors.extend(reached.into_iter().filter(|(key, _)| {
+        selected_model_type_sites.contains_key(key)
+            || graph
+                .nodes
+                .get(key)
+                .is_some_and(|node| matches!(node.node_tag(), NodeTag::Model | NodeTag::Relation))
+    }));
     anchors
 }
 
