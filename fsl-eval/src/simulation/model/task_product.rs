@@ -699,6 +699,32 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         state: &TaskProductState,
         ctx: &EvalContext<'_>,
     ) -> Result<Vec<u8>, TaskProductStateKeyRefusal> {
+        self.keyed_state(state, false, ctx)
+    }
+
+    /// The key the concrete search covers states by: [`Self::state_key`],
+    /// with a sporadic task's time since its arrival held at its minimum
+    /// inter-arrival time. Every later time admits the same releases, so the
+    /// search closes where the exact key would grow without bound. Traces
+    /// and certificates record the exact key.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::state_key`].
+    pub fn search_state_key(
+        &self,
+        state: &TaskProductState,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<u8>, TaskProductStateKeyRefusal> {
+        self.keyed_state(state, true, ctx)
+    }
+
+    fn keyed_state(
+        &self,
+        state: &TaskProductState,
+        hold_sporadic_arrivals: bool,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<u8>, TaskProductStateKeyRefusal> {
         let numbers = Numbers::of(ctx);
         let (_, source_key) = self.source.system().state_key(
             state.source.discrete(),
@@ -718,9 +744,22 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             Ok(text)
         };
         let mut arrivals = Vec::with_capacity(state.arrivals.len());
-        for arrival in &state.arrivals {
+        for (task, arrival) in self.plan.task_set.tasks().iter().zip(&state.arrivals) {
             arrivals.push(match arrival {
-                Some(last) => Some(rational_text(&numbers.sub(&state.now, last)?)?),
+                Some(last) => {
+                    let elapsed = numbers.sub(&state.now, last)?;
+                    let held = match task.arrival() {
+                        Arrival::Sporadic { min_interarrival }
+                            if hold_sporadic_arrivals
+                                && numbers.order(&elapsed, min_interarrival)?
+                                    == Ordering::Greater =>
+                        {
+                            min_interarrival
+                        }
+                        _ => &elapsed,
+                    };
+                    Some(rational_text(held)?)
+                }
                 None => None,
             });
         }

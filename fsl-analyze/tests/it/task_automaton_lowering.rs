@@ -267,7 +267,7 @@ fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
         "task-product-timing",
         &["a", "b"],
         &declarations,
-        json!([{"claim": "PairFp", "backend": "en-6"}, {"claim": "PairFp"}]),
+        json!([{"claim": "PairFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": crate::task_product_producer::TASK_PRODUCT_CORRECTNESS_WORK_BOUND}}}, {"claim": "PairFp"}]),
     ));
     assert_eq!(run.exit, 0, "{}", run.document());
     let item = run.item(0);
@@ -854,7 +854,7 @@ fn a_periodic_overrun_settles_refuted_with_its_replayed_lasso() {
 #[test]
 fn a_release_backed_claim_routes_to_en_6_only_when_named() {
     let backed = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
-    let items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6"}]);
+    let items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": crate::task_product_producer::TASK_PRODUCT_CORRECTNESS_WORK_BOUND}}}]);
     let with = run("release-backed", &["a", "b"], &backed, items.clone());
     assert_eq!(with.exit, 0, "{}", with.document());
     let unnamed = with.item(0);
@@ -1142,6 +1142,127 @@ fn planner_entry(record: &Value) -> Value {
         "cause": cause,
         "task_search": record["task_search"],
     })
+}
+
+/// FR-249-AC-12: `task_product.max_steps` bounds the concrete search. Stopped
+/// before it reaches the miss, the item runs on to the symbolic pass, which
+/// certifies nothing for an unschedulable set, and settles the reached limit
+/// with its open frontier.
+#[trace("TC-704", "FR-249-AC-12")]
+#[test]
+fn a_task_product_step_bound_stops_the_concrete_search() {
+    let request = request_for(
+        "task-product-step-bound",
+        &["t1", "t2", "t3"],
+        &task_set_b(4),
+        json!([{"claim": "BFp", "backend": "en-6"}]),
+    );
+    let run = analyze_under(&request, &[(Setting::TaskProductMaxWork, 16)]);
+    let item = run.item(0);
+    assert_eq!(run.exit, 22, "{item}");
+    assert_eq!(label(&item), "incomplete", "{item}");
+    assert_eq!(item["counterexample"], Value::Null, "{item}");
+    let record = &item["record"];
+    assert_eq!(record["cause"]["kind"], "limit-reached", "{item}");
+    assert_eq!(record["cause"]["limit"], "max_steps", "{item}");
+    assert_eq!(record["cause"]["setting"], "task_product.max_steps");
+    assert_eq!(record["cause"]["value"], 16, "{item}");
+    assert_eq!(item["accounting"]["limits"]["max_steps"], 16, "{item}");
+    assert!(item["accounting"]["reached"]
+        .as_array()
+        .expect("the reached limit is accounted")
+        .iter()
+        .any(|name| name == "max_steps"));
+    let evidence = fsl_replay::planner::read_result_entry(
+        &planner_entry(record),
+        0,
+        fsl_replay::planner::ProviderParty::FirstParty,
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
+    )
+    .expect("the bounded planner entry read completes")
+    .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"))
+    .task_search
+    .expect("the open frontier is written");
+    assert!(evidence
+        .frontier
+        .iter()
+        .any(|row| row.reason == "work-limit"));
+    assert_eq!(evidence.limit.expect("the reached limit").value, 16);
+}
+
+/// FR-249-AC-12: the step bound limits only the concrete search, so a
+/// schedulable set stopped by it still proves from the symbolic pass.
+#[trace("TC-704", "FR-249-AC-12")]
+#[test]
+fn a_task_product_over_its_step_bound_still_proves() {
+    let declarations = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
+    let request = request_for(
+        "task-product-step-bound-proved",
+        &["a", "b"],
+        &declarations,
+        json!([{"claim": "PairFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": crate::task_product_producer::TASK_PRODUCT_CORRECTNESS_WORK_BOUND}}}]),
+    );
+    let run = analyze_under(&request, &[(Setting::TaskProductMaxWork, 1)]);
+    let item = run.item(0);
+    assert_eq!(run.exit, 0, "{item}");
+    assert_eq!(label(&item), "proved", "{item}");
+    assert_eq!(item["certificate"]["accepted"], true, "{item}");
+    assert!(item["accounting"]["reached"]
+        .as_array()
+        .expect("the concrete search's bound is accounted")
+        .iter()
+        .any(|name| name == "max_steps"));
+}
+
+/// FR-249-AC-20: two states after a miss that differ only in a sporadic
+/// task's time since arrival are both kept, so the loop from the earliest
+/// miss closes.
+#[trace("TC-704", "FR-249-AC-20")]
+#[test]
+fn a_loop_after_a_miss_closes_on_exact_arrival_times() {
+    use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
+    let body = format!(
+        "{DENSE}\
+         pre FirstReady using v on M::Call::go0 {{ not self.late and self.c <= 0 ms }}\n\
+         post FirstDone using v on M::Call::go0 {{ self.late }}\n\
+         pre TickReady using v on M::Call::tick {{ self.c >= 5 ms }}\n\
+         post Ticked using v on M::Call::tick {{ self.c = 0 ms and self.inflight }}\n\
+         pre SecondReady using v on M::Call::go1 {{ self.inflight and self.c = 1 ms }}\n\
+         post SecondDone using v on M::Call::go1 {{ not self.inflight }}\n\
+         time invariant Cycle when {{ true }} {{ self.c <= 5 ms }}\n\
+         time invariant Start when {{ not self.late }} {{ self.c <= 0 ms }}\n\
+         taskset S {{ task a sporadic 2 ms deadline 1 ms bcet 2 ms wcet 2 ms priority 1 lo; }}\n\
+         release S.a on M::Call::go0;\n\
+         release S.a on M::Call::go1;\n\
+         schedulable SFp on S under fixed_priority;\n"
+    );
+    let ws = Workspace::new("task-product-loop-after-miss");
+    let run = analyze(&request_over(
+        &ws,
+        &unit_text(PACKAGE, crate::zone_search::TIMED, &body),
+        &document(
+            &["c"],
+            &[
+                ("go0", &["late"]),
+                ("tick", &["inflight", "c"]),
+                ("go1", &["inflight"]),
+            ],
+        ),
+        &[rpc_snapshot()],
+        json!({"items": [{"claim": "SFp", "backend": "en-6"}]}),
+    ));
+    let item = run.item(0);
+    assert_eq!(label(&item), "refuted", "{item}");
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    let miss = item["counterexample"]["counterexample"]["prefix"]
+        .as_array()
+        .expect("a finite prefix")
+        .iter()
+        .map(|step| &step["transition"])
+        .find(|identity| identity["action"] == "deadline-miss")
+        .expect("a deadline-miss step");
+    assert_eq!(miss["job"], 0, "{item}");
+    assert_eq!(miss["deadline"]["numerator"], "1", "{item}");
 }
 
 /// FR-249: a closed task-product search with no accepted FR-418 certificate

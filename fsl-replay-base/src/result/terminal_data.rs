@@ -109,6 +109,9 @@ pub enum ModelCheckLimit {
     /// FSpec FR-418's checker work limit `max_check_work`; setting
     /// `zone_check.max_check_work`.
     ZoneMaxCheckWork,
+    /// FR-249: EN-6's expansion bound on the concrete task-product search;
+    /// setting `task_product.max_steps`.
+    TaskProductMaxSteps,
     /// The retained-byte allowance of one analysis item; setting
     /// `analysis.retained_bytes`.
     AnalysisRetainedBytes,

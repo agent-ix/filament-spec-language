@@ -94,9 +94,8 @@ pub(crate) struct RoutingExtra {
 /// provision of its one source.
 pub(crate) type World = crate::shared_world::World<RoutingExtra>;
 
-fn checked_graph(source: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
-    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    let declarations = match shared_world::declarations(
+fn declarations(source: &str) -> fsl_semantics::check::PackageDeclarations {
+    match shared_world::declarations(
         source,
         &UnitSource {
             authority: "agent-ix",
@@ -111,8 +110,12 @@ fn checked_graph(source: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRe
         Ok(declarations) => declarations,
         Err(shared_world::UnitFailure::Stopped(stop)) => std::panic::panic_any(stop),
         Err(failure) => panic!("the unit assembles: {failure:?}"),
-    };
-    declarations.check(
+    }
+}
+
+fn checked_graph(source: &str) -> Result<SourceCheckedGraph, Vec<SemanticCheckRefusal>> {
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    declarations(source).check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
@@ -125,11 +128,26 @@ impl World {
     }
 
     fn from_source(source: &str) -> Self {
-        let graph = checked_graph(source).expect("the unit checks");
+        // Emission needs the source owner of the original check (FSpec FR-322).
+        let mut owner = fsl_package::UseEmissionBudget::new(
+            fsl_package::EmitLimits::fixture(),
+            &filament_exact::Cancel::new(),
+        );
+        let graph = owner
+            .check_source(
+                declarations(source),
+                filament_semantic_value::checking::CheckMode::Linked,
+                Default::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+                false,
+            )
+            .expect("the unit checks");
         let provision =
             fsl_analyze::analyze::SourceProvision::single(graph.source(), source.as_bytes());
         Self {
-            package: std::sync::Arc::new(fsl_package::CheckedPackage::link(graph)),
+            package: std::sync::Arc::new(
+                fsl_package::link_prepared(graph, owner).expect("original source owner"),
+            ),
             documents: ModelDocuments::without_models(),
             initial: Vec::new(),
             extra: RoutingExtra { provision },

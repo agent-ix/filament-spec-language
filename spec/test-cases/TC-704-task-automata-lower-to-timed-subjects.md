@@ -30,7 +30,7 @@ evidence, and release admission. This replaces the former
 Scope: FR-249-AC-1 to FR-249-AC-6, FR-249-AC-11 to FR-249-AC-16,
 FR-237-AC-7 to FR-237-AC-13, FSpec FR-364-AC-21, FSpec FR-364-AC-22 (its
 `queue_growth` cycle case), FSpec FR-364-AC-23, FSpec FR-364-AC-24,
-FR-239-AC-6, FR-249-AC-17,
+FR-239-AC-6, FR-249-AC-12, FR-249-AC-17, FR-249-AC-20,
 FR-235-AC-6, FR-128-AC-9, and FR-230-AC-7.
 
 ## Test Procedure
@@ -69,9 +69,9 @@ a two-job preemption scenario, a mixed-criticality task with distinct
    `en-6`, replay its counterexample, then replay it with the stutter delay
    0, and replay the original record against the unguarded `OnceAgain` (`sporadic 1 ms`)
    variant. Analyze the `OnceLocked` variant and its FR-417 time-lock item.
-10. Rerun the FR-249-AC-9 claim of TC-3008 with
-    `temporal.limits.max_task_product_work` set to the full run's expansion
-    count at the miss node plus one (FR-249-AC-12).
+10. Rerun the FR-249-AC-9 claim of TC-3008 with the setting
+    `task_product.max_steps` set to 16, below the count at which the concrete
+    search reaches its refutation (FR-249-AC-12).
 11. Replay the FR-249-AC-9 counterexample with `loop` emptied through the
     `ModelTrace` entry (FR-237-AC-8).
 12. Check FR-249-AC-13's `mode` declarations over `C` and `MC` (FSpec
@@ -106,6 +106,9 @@ Tag executable tests with the criterion IDs in scope, for example
 evidence that the runtime provider implements the search semantics.
 Tag step 19 with `#[trace("TC-704", "FR-237-AC-13")]`.
 20. Build the task automaton of `OneFp` where `copy` carries `us`'s element into `ts` and `work` compares `ts` with `5 ms`, and where `work` is guarded by `forall(e in self.ts: e.x >= 5 ms)`; read the clock ceilings.
+21. Run `PairFp` with `backend` `en-6` and `task_product.max_steps` 1
+    (FR-249-AC-12's last clause).
+22. Analyze the FR-249-AC-20 model's `SFp` with `backend` `en-6`.
 
 ## Expected Results
 
@@ -141,10 +144,10 @@ Tag step 19 with `#[trace("TC-704", "FR-237-AC-13")]`.
   `OnceAgain` refuses at `/loop/0/transition`. `OnceLocked` proves on the
   closed certificate with the miss node `locked`, and its time-lock item
   refutes.
-- Step 10: `incomplete`, `limit-reached{limit: max_task_product_work}`, with
-  `task_search` nodes that include the miss state and a frontier row of
-  reason `work-limit`, no `counterexamples`
-  entry, never `refuted`.
+- Step 10: `incomplete`, `limit-reached{limit: max_steps, setting:
+  task_product.max_steps}`, with `task_search` evidence naming that limit and
+  a frontier row of reason `work-limit`, no `counterexamples` entry, never
+  `refuted`.
 - Step 11: refused `malformed_wire` at `/loop` before any exploration; the
   admitted-endpoint arm is not run.
 - Step 12: the switch is recorded in source order beside the releases;
@@ -192,3 +195,6 @@ Tag step 19 with `#[trace("TC-704", "FR-237-AC-13")]`.
   `ModelTraceRefusal::TraceAlphabet`, naming required and supplied
   alphabets, before any step replays. Neither mismatch reproduces.
 - Step 20: ceilings 5, 5, 0 for the first three clocks of the carried form, and 5 for the family element's `x`.
+- Step 21: `proved` by an accepted certificate, with `max_steps` accounted as
+  reached.
+- Step 22: refuted at job 0's miss at 1 ms; replay reproduces.

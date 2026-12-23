@@ -41,6 +41,7 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
         !matches!(
             check_task_product(
                 &product,
+                fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
                 &mut exec,
             )
             .expect("the search is admitted"),

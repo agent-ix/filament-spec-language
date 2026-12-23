@@ -2895,13 +2895,15 @@ impl<O> Checker<'_, '_, '_, '_, O> {
         if !certificate.nodes.iter().all(node_ok)
             || certificate.initials.iter().any(|&node| node >= nodes)
             || !graph_part_ok
-            || !admitted_shape_ok
             || certificate
                 .admitted
                 .as_ref()
                 .is_some_and(|witness| witness.start >= nodes)
         {
             return malformed(CertificateMember::Nodes);
+        }
+        if !admitted_shape_ok {
+            return malformed(CertificateMember::Admitted);
         }
         // The Büchi part for a liveness product, the divergence part for
         // the time-lock-freedom item, each shaped to the nodes. The

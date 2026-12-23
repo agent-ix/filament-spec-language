@@ -117,7 +117,12 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
     let timed = TimedSystem::new(&system, "M", &exec).expect("the timed subject admits");
     let product = TaskProductSystem::new(timed, "BFp", &exec).expect("the product admits");
     let TaskProductSearchOutcome::Refuted(refutation) =
-        check_task_product(&product, &mut exec).unwrap()
+        check_task_product(
+            &product,
+            fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
+            &mut exec,
+        )
+        .unwrap()
     else {
         panic!("the original B product has its native missed-deadline lasso")
     };
@@ -162,7 +167,12 @@ fn prepared_native_bytes_match_every_actual_regression_and_control_path_state() 
     let once_product = TaskProductSystem::new(once_timed, "OnceFp", &exec)
         .expect("the one-shot product admits");
     let TaskProductSearchOutcome::Refuted(once_refutation) =
-        check_task_product(&once_product, &mut exec).unwrap()
+        check_task_product(
+            &once_product,
+            fsl_foundation::DEFAULT_TASK_PRODUCT_MAX_WORK,
+            &mut exec,
+        )
+        .unwrap()
     else {
         panic!("the one-shot control has its native missed-deadline path")
     };

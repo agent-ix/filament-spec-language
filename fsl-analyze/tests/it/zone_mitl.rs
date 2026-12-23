@@ -100,23 +100,10 @@ fn settles_stops_at_its_budgets_and_repeats() {
         panic!("a cancelled run stops");
     };
     assert_eq!(cause, ZoneStop::Cancelled);
-    use fsl_replay::ZoneCertificateWire as _;
-    let root = crate::route::TestRoot::new();
-    let exec = root.exec();
-    let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M", &exec)
-        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
-    let identity =
-        fsl_replay::certificate_identity_wire(&crate::zone_search::claim_occurrence(&world), "M")
-            .expect("the claim identity is encoded");
-    let certificate_document = || {
-        let stored = proved(decide(&world));
-        fsl_replay::read_stored_certificate(&stored, &exec)
-            .expect("the stored certificate reads")
-            .to_wire_with_source(identity.clone(), &timed, &exec)
-            .expect("the certificate writes")
-    };
-    assert_eq!(certificate_document(), certificate_document());
+    // The stored form has no equality, and its wire form has no name for the
+    // claim automaton's clock, so compare the whole stored value's rendering.
+    let certificate = || format!("{:?}", proved(decide(&world)));
+    assert_eq!(certificate(), certificate());
     let strict = settles(4, "[0 ms, 3 ms)");
     assert_eq!(violated(decide(&strict)), violated(decide(&strict)));
 }

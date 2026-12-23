@@ -11,14 +11,22 @@ use fsl_eval::simulation::model::{
     TaskProductMoveRefusal, TaskProductState, TaskProductStateKeyRefusal, TaskProductSystem,
     TaskProductTrace, TaskProductTraceStep, TimedStop,
 };
+use fsl_foundation::setting::Setting;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_foundation::task_transition::TaskProductTransition;
 
+use super::search::counted;
 use crate::numbers::Numbers;
+
+/// The most steps the canonical refutation takes from the search bound, so
+/// the general search keeps the rest.
+const CANONICAL_REFUTATION_MAX_STEPS: u64 = 512;
 
 /// Why the dedicated task-product search returned no settled result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TaskProductSearchStop {
-    /// The route stopped at a cooperative poll.
+    /// The route stopped at a cooperative poll, or the search reached its
+    /// `task_product.max_steps` bound.
     Stopped(Box<fsl_foundation::stop_record::StopRecord>),
     /// A continuous demand or jitter choice needs bounded path selection.
     UnresolvedChoice,
@@ -31,6 +39,17 @@ pub enum TaskProductSearchStop {
     RegionClosureRequired,
     /// The caller cancelled this search.
     Cancelled(CancelCause),
+}
+
+impl TaskProductSearchStop {
+    /// Whether the concrete search stopped at its own step bound. The bound
+    /// limits only this search: the symbolic proof is still owed.
+    #[must_use]
+    pub fn reached_step_bound(&self) -> bool {
+        matches!(self, Self::Stopped(stop)
+            if stop.cause == StopCause::SearchLimit
+                && stop.setting == Some(Setting::TaskProductMaxWork.name()))
+    }
 }
 
 /// An unexpanded task-product node retained by the bounded search.
@@ -109,9 +128,9 @@ struct LassoVisit {
     trace_position: usize,
 }
 
-/// Search one task-product subject under a bounded event expansion, polling
-/// the route's cancellation between canonical and general product
-/// expansions.
+/// Search one task-product subject for at most `max_steps` expansions (the
+/// `task_product.max_steps` setting), polling the route's cancellation
+/// between canonical and general product expansions.
 ///
 /// This provider returns a refutation only when a concrete task path misses a
 /// deadline and its trace closes a positive-delay repeated state. Exhaustion
@@ -119,6 +138,7 @@ struct LassoVisit {
 /// of a miss.
 pub fn check_task_product(
     product: &TaskProductSystem<'_, '_>,
+    max_steps: u64,
     ctx: &mut EvalContext<'_>,
 ) -> Result<TaskProductSearchOutcome, TaskProductSearchRefusal> {
     let cancel = ctx.bounds().cancel();
@@ -127,7 +147,7 @@ pub fn check_task_product(
     }
     let builder = ctx.builder().clone();
     let num = Numbers::under(ctx.bounds(), &builder);
-    let preferred_refutation = match preferred_refutation(product, ctx) {
+    let preferred_refutation = match preferred_refutation(product, max_steps, ctx) {
         Ok(result) => result,
         Err(TaskProductSearchRefusal::Stopped(stop)) => {
             return Ok(TaskProductSearchOutcome::Stopped {
@@ -244,11 +264,17 @@ pub fn check_task_product(
                 });
             }
         }
-        let key = product.state_key(&pending.state, ctx)?;
+        // A loop closes and replays on exact elapsed times, so the sporadic
+        // saturation holds only before the first miss.
+        let key = if pending.state.deadline_missed() {
+            product.state_key(&pending.state, ctx)?
+        } else {
+            product.search_state_key(&pending.state, ctx)?
+        };
         if !pending.state.deadline_missed() || pending.delay_since_step.is_zero() {
-            // Before the first miss, exact observationally equal product
-            // states have identical futures. Keep only their earliest visit;
-            // the time-ordered queue therefore retains the earliest possible
+            // Before the first miss, states with equal search keys have
+            // identical futures. Keep only their earliest visit; the
+            // time-ordered queue therefore retains the earliest possible
             // deadline-miss path while collapsing repeated periodic schedules.
             // After a miss, preserve each path's continuation history until a
             // replayable lasso or queue-growth witness is found.
@@ -263,6 +289,23 @@ pub fn check_task_product(
                 trace: copy_trace(&pending.trace, ctx)?,
                 final_delay: pending.delay_since_step.clone(),
                 stop: TaskProductSearchStop::QueueOverflow,
+            });
+        }
+        if let Err(stop) = counted(ctx.route(), Setting::TaskProductMaxWork, max_steps) {
+            let frontier = std::iter::once(TaskProductSearchFrontier {
+                state_key: key,
+                depth: pending.depth,
+                trace: pending.trace,
+                final_delay: pending.delay_since_step,
+                stop: TaskProductSearchStop::Stopped(stop.clone()),
+            })
+            .chain(unresolved)
+            .collect();
+            return Ok(TaskProductSearchOutcome::Stopped {
+                cause: TaskProductSearchStop::Stopped(stop),
+                frontier,
+                expanded,
+                transitions,
             });
         }
         expanded = expanded.saturating_add(1);
@@ -581,6 +624,7 @@ fn copy_lasso_history(
 /// and no jitter.
 fn preferred_refutation(
     product: &TaskProductSystem<'_, '_>,
+    max_steps: u64,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<TaskProductSearchRefutation>, TaskProductSearchRefusal> {
     let mut no_jitter = true;
@@ -589,7 +633,7 @@ fn preferred_refutation(
         no_jitter &= task.jitter().is_zero();
     }
     if product.plan().has_fixed_work_demand() && no_jitter {
-        canonical_refutation(product, ctx)
+        canonical_refutation(product, max_steps, ctx)
     } else {
         Ok(None)
     }
@@ -597,11 +641,13 @@ fn preferred_refutation(
 
 fn canonical_refutation(
     product: &TaskProductSystem<'_, '_>,
+    max_steps: u64,
     ctx: &mut EvalContext<'_>,
 ) -> Result<Option<TaskProductSearchRefutation>, TaskProductSearchRefusal> {
     let builder = ctx.builder().clone();
     let num = Numbers::under(ctx.bounds(), &builder);
     let zero = held(&num, num.zero().map_err(stopped)?)?;
+    let mut taken = 0_u64;
     for (initial_state, mut state) in product
         .initial(ctx)
         .map_err(TaskProductSearchRefusal::TimedSource)?
@@ -619,6 +665,14 @@ fn canonical_refutation(
         let mut lasso_history = Vec::<LassoVisit>::new();
         loop {
             ctx.poll().map_err(TaskProductSearchRefusal::Stopped)?;
+            // A refused visit is not a stop here: the general search makes
+            // the next visit and reports it with its frontier.
+            if taken >= CANONICAL_REFUTATION_MAX_STEPS
+                || counted(ctx.route(), Setting::TaskProductMaxWork, max_steps).is_err()
+            {
+                return Ok(None);
+            }
+            taken += 1;
             let queue_cap_blocked = product
                 .queue_cap_blocked(&state, ctx)
                 .map_err(TaskProductSearchRefusal::TimedSource)?;
@@ -651,7 +705,7 @@ fn canonical_refutation(
                 }
             }
             if !state.deadline_missed() {
-                let key = product.state_key(&state, ctx)?;
+                let key = product.search_state_key(&state, ctx)?;
                 if !pre_miss.insert(key) {
                     break;
                 }

@@ -394,7 +394,7 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
                     &timed,
                     &crate::route::TestRoot::new().exec()
                 ),
-                Err(ZoneCertificateWireError::Shape(_))
+                Err(ZoneCertificateWireError::Unsupported("bounds"))
             ));
             continue;
         }
