@@ -253,8 +253,8 @@ pub mod package_call;
 pub mod run_value;
 pub use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 pub use call::{
-    run, Call, CallArgument, CallExecution, CallOutcome, CallSnapshot, CallValue, RunRefusal,
-    RunRequest, UnsupportedResultReason, WireArgument, DEFAULT_LIVE_OCCURRENCES,
+    run, run_with_exec, Call, CallArgument, CallExecution, CallOutcome, CallSnapshot, CallValue,
+    RunRefusal, RunRequest, UnsupportedResultReason, WireArgument, DEFAULT_LIVE_OCCURRENCES,
 };
 pub(crate) use call::{run_reading_with_policy, CallEmissionPolicy};
 pub use identity_form::{effective_form, node_key_form, universe_form};

@@ -974,6 +974,33 @@ pub fn run<W: super::SourceWriter>(
     }
 }
 
+/// Run a call using the caller's route bounds and shared storage owner.
+///
+/// The owner must be the one created for this request and must carry the same
+/// cancellation handle as `request.cancel`. The route borrows its bounds and
+/// clones only the shared storage ledger; it does not create another owner.
+#[implements("FR-100-AC-27", "FR-255-AC-1")]
+pub fn run_with_exec<W: super::SourceWriter>(
+    request: RunRequest<'_>,
+    exec: &Exec<'_>,
+) -> Result<CallExecution, Box<RunRefusal>> {
+    match run_reading_with_owner_and_policy::<W, _>(
+        request,
+        Some(exec),
+        CallEmissionPolicy::Complete,
+        |_, _, _, _| Ok(()),
+    ) {
+        Ok((outcome, ())) => Ok(outcome),
+        Err(refusal) => match checked_call_value_stop(&refusal) {
+            Some(incomplete) => Ok(CallExecution {
+                backend: None,
+                outcome: CallOutcome::Incomplete(incomplete),
+            }),
+            None => Err(refusal),
+        },
+    }
+}
+
 /// Source preparation uses the call's value bounds. Report its value stops
 /// with the same incomplete result as a bound reached during evaluation.
 #[implements("FR-255-AC-7", "FR-286-AC-5")]
@@ -1080,6 +1107,25 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
         &[fsl_package_base::TemporalClockSelection],
     ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<(CallExecution, T), Box<RunRefusal>> {
+    run_reading_with_owner_and_policy::<W, T>(
+        request,
+        None,
+        emission_policy,
+        read,
+    )
+}
+
+fn run_reading_with_owner_and_policy<W: super::SourceWriter, T>(
+    request: RunRequest<'_>,
+    caller_exec: Option<&Exec<'_>>,
+    emission_policy: CallEmissionPolicy,
+    read: impl FnOnce(
+        &CheckedUnit,
+        Option<&EmittedUnit>,
+        &AdmittedModels,
+        &[fsl_package_base::TemporalClockSelection],
+    ) -> Result<T, Box<RunRefusal>>,
+) -> Result<(CallExecution, T), Box<RunRefusal>> {
     let RunRequest {
         unit:
             CompileUnit {
@@ -1109,8 +1155,19 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
     backends
         .member(call.backend)
         .map_err(|entry| Box::new(RunRefusal::Unsupported(entry)))?;
-    let bounds = crate::route::route_bounds(call.accounting, cancel);
-    let mut ctx = crate::route::route_ctx(&bounds, call.storage);
+    let owned_bounds;
+    let bounds = if let Some(exec) = caller_exec {
+        exec.bounds()
+    } else {
+        owned_bounds = crate::route::route_bounds(call.accounting, cancel);
+        &owned_bounds
+    };
+    let cancel = caller_exec.map_or(cancel, |exec| exec.bounds().cancel());
+    let mut ctx = if let Some(exec) = caller_exec {
+        crate::route::route_ctx_with_owner(bounds, exec.storage().budget().clone(), cancel)
+    } else {
+        crate::route::route_ctx(bounds, call.storage)
+    };
     let refusal = |failure| match failure {
         StageFailure::Cancelled(cause) => Box::new(RunRefusal::Cancelled(cause)),
         StageFailure::Stopped(stop) => Box::new(RunRefusal::KernelStop(stop)),
@@ -3050,6 +3107,9 @@ mod execution_tests;
 
 #[cfg(test)]
 mod argument_owner_tests;
+
+#[cfg(test)]
+mod driver_api_tests;
 
 /// Check already evaluated clause arguments without a supplied wire form.
 #[doc(hidden)]
