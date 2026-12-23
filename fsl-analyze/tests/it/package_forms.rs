@@ -1267,12 +1267,18 @@ fn package_holds_equals_source_holds_where_undefined() {
             over: &reference,
             captures: &[],
         };
-        let traced_source = source
+        let mut traced_source = source
             .evaluate_holds_traced(&atom, binders, &objects, observation.clone(), &mut exec)
             .expect("the source traced form evaluates");
-        let traced_package = bare
+        let mut traced_package = bare
             .evaluate_holds_traced(&atom, binders, &objects, observation.clone(), &mut exec)
             .expect("the package traced form evaluates");
+        // The evaluator's stop record carries its dispatch step count, which
+        // FR-286 marks build-specific and excludes from comparisons, and the
+        // callee of each frame, which a bytes-only package has no function
+        // table to name (FR-940-AC-6 equates the values, locations and trail).
+        traced_source.evaluation.stop = None;
+        traced_package.evaluation.stop = None;
         assert_eq!(
             format!("{traced_package:?}"),
             format!("{traced_source:?}"),
