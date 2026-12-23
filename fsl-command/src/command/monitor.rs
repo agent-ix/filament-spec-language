@@ -1759,7 +1759,7 @@ mod tests {
                 _bounds: &filament_exact::Bounds,
                 _storage: &filament_exact::StorageBudget,
                 _cancel: &filament_exact::Cancel,
-            ) -> Result<
+            ) -> std::result::Result<
                 (
                     fsl_route::routing::RouteDisposition,
                     Option<fsl_analyze::analyze::DispositionDiagnostic>,

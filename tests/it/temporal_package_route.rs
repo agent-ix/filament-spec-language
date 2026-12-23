@@ -55,9 +55,9 @@ mod source_journeys {
     }
 
     pub(super) fn run(path: &Path) -> (u8, Value, Value) {
-        let output = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let output = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let outcome = output.outcome.as_ref().expect("a lifecycle outcome");
@@ -69,8 +69,9 @@ mod source_journeys {
     }
 
     fn run_rover_example(path: &Path) -> (u8, Value, Value) {
-        let request = fsl_command::command::RunRequest::new(path, &crate::negotiation::Fr290);
-        let output = fsl_command::command::run(&request)
+        let mut negotiate = crate::negotiation::Fr290;
+        let mut request = fsl_command::command::RunRequest::new(path, &mut negotiate);
+        let output = fsl_command::command::run(&mut request)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let outcome = output.outcome.as_ref().expect("a lifecycle outcome");
         let document = serde_json::from_slice(
@@ -300,9 +301,9 @@ mod source_journeys {
         request["request"]["clause"]["selection"]["temporal"]["over"] =
             json!({"reference": {"population": "test:temporal-corpus", "key": "reading"}});
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-        let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        let error = fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
             &path,
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
         ))
         .expect_err("an observation key must resolve before evaluation");
         assert_eq!(error.category().exit_code(), 20, "{error}");

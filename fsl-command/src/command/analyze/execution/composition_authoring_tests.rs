@@ -27,7 +27,7 @@ impl Negotiate for NativeOnly {
         filament_exact::Stop,
     > {
         if item.kind != filament_checked::model::capability::Capability::TemporalSatisfaction {
-            return (fsl_route::routing::RouteDisposition::InvalidRequest, None);
+            return Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None));
         }
         let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
             panic!("native component has a candidate");
@@ -39,10 +39,10 @@ impl Negotiate for NativeOnly {
             candidate.id().as_str(),
             fsl_analyze::model_check::manifest::BACKEND_ID
         );
-        (
+        Ok((
             fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
             None,
-        )
+        ))
     }
 }
 fn composition_paths(

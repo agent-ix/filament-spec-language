@@ -40,6 +40,7 @@ serde_path_to_error = "0.1.20"
 thiserror = "2.0.20"
 
 [dev-dependencies]
+filament-exact = { workspace = true, features = ["test-support"] }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }

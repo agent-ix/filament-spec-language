@@ -2433,7 +2433,7 @@ fn equivalent_package_analyze(items: Value, providers: Vec<fsl_analyze::analyze:
     .unwrap();
     let result = fsl_command::command::analyze_with_providers(
         &path,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
         providers,
         &fsl_analyze::provider::ProviderOptions::default(),
         &filament_exact::Cancel::new(),

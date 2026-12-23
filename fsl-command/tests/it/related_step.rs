@@ -10,7 +10,7 @@ mod fixture;
 
 fn compare_package(dir: &Path, expected: &Value, exit: u8) {
     let (_handoff, path) = fixture::compile(dir);
-    let replay = command::analyze(&path, &crate::negotiation::Fr290, &Cancel::new())
+    let replay = command::analyze(&path, &mut crate::negotiation::Fr290, &Cancel::new())
         .expect("package replay");
     assert_eq!(replay.exit_code, exit, "{}", replay.value.as_value());
     assert_eq!(&replay.value.as_value()["items"][0]["record"], expected);
@@ -26,7 +26,7 @@ fn compare_package(dir: &Path, expected: &Value, exit: u8) {
 #[trace("FSpec-FR-051-AC-9")]
 fn prot_007_observed_send_requires_the_declared_relationship() {
     for related in [true, false] {
-        let (dir, plain, guarded) = fixture::prepare(related, &crate::negotiation::Fr290);
+        let (dir, plain, guarded) = fixture::prepare(related, &mut crate::negotiation::Fr290);
         for program in if related {
             vec![&guarded]
         } else {
@@ -36,7 +36,7 @@ fn prot_007_observed_send_requires_the_declared_relationship() {
             std::fs::write(dir.path().join("order.native"), program).unwrap();
             let result = command::analyze(
                 &dir.path().join("positive.json"),
-                &crate::negotiation::Fr290,
+                &mut crate::negotiation::Fr290,
                 &Cancel::new(),
             )
             .expect("the supplied trace reaches replay");
@@ -75,7 +75,7 @@ fn stale_and_order_controls(dir: &Path, guarded: &str) {
         std::fs::write(&path, serde_json::to_vec(input).unwrap()).unwrap();
         let result = command::analyze(
             &dir.join("positive.json"),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             &Cancel::new(),
         )
         .expect("negative control");
@@ -119,7 +119,7 @@ fn stale_and_order_controls(dir: &Path, guarded: &str) {
 #[test]
 #[trace("FSpec-FR-051-AC-9")]
 fn awaited_receive_uses_the_matched_node_and_excludes_timeout() {
-    let (dir, plain, _) = fixture::prepare(false, &crate::negotiation::Fr290);
+    let (dir, plain, _) = fixture::prepare(false, &mut crate::negotiation::Fr290);
     let dir = dir.path();
     let prefix = plain.split_once("  receive Got").unwrap().0.replace(
         "model M =",
@@ -147,7 +147,7 @@ fn awaited_receive_uses_the_matched_node_and_excludes_timeout() {
         std::fs::write(dir.join("order.native"), program).unwrap();
         let run = command::analyze(
             &dir.join("search.json"),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             &Cancel::new(),
         )
         .expect("await witness");
@@ -165,7 +165,7 @@ fn awaited_receive_uses_the_matched_node_and_excludes_timeout() {
         std::fs::write(dir.join("trace.json"), serde_json::to_vec(trace).unwrap()).unwrap();
         let run = command::analyze(
             &dir.join("positive.json"),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             &Cancel::new(),
         )
         .expect("await replay");

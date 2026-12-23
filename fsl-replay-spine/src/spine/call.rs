@@ -24,12 +24,11 @@ use crate::backends::ExecutionSupply;
 pub(super) use crate::outcome::call_record::{CallIncomplete, CallLocus, CallRefusal};
 use crate::outcome::label::kernel_undefined_reason;
 use crate::spine::compile::CompileUnit;
-use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits};
+use filament_eval::{FamilyOutcome, FamilyResult, SessionLimits, StopAtStep};
 use filament_exact::{
-    Cancel, CancelCause, Integer, Outcome, Refusal, SemanticStop, Stop, Value, ValueLimits,
-    ValueType,
+    Cancel, CancelCause, Integer, Outcome, PhysicalStop, Refusal, SemanticStop, Stop, Value,
+    ValueLimits, ValueType,
 };
-use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::{CatalogCode, Category, InternalFault};
 use filament_semantic_value::declaration::{EnvironmentError, EnvironmentFailure};
 use filament_semantic_value::location::ExpressionLocation as Location;
@@ -38,6 +37,7 @@ use fsl_eval::execution::{
 };
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::diagnostic::{Locus, RefusalRecord};
+use fsl_foundation::exec::Exec;
 use fsl_foundation::source::Source;
 use fsl_foundation::Code;
 use fsl_package_base::CheckedPackage;
@@ -974,15 +974,116 @@ pub fn run<W: super::SourceWriter>(
     }
 }
 
-/// Source preparation uses the call's value bounds. Report its value stops
-/// with the same incomplete result as a bound reached during evaluation.
-#[implements("FR-255-AC-7", "FR-286-AC-5")]
-fn checked_call_value_stop(refusal: &RunRefusal) -> Option<CallIncomplete> {
-    use filament_exact::LimitKind;
-    use fsl_foundation::stop_record::{limit_setting, StopCause, StopNeeded, StopRecord, StopUnit};
+/// Run a call using the caller's route bounds and shared storage owner.
+///
+/// `exec` is the one context the caller created for this request. Its bounds
+/// (value limits and cancellation handle) replace `request.call.accounting`,
+/// `request.call.storage` and `request.cancel`, and every storage charge goes
+/// to its storage ledger, so the caller can project the outcome against the
+/// same ledger afterwards. No second owner is created.
+///
+/// A stop reaches the caller in one of three forms, so handle all of them:
+///
+/// - `Ok` with [`CallOutcome::Incomplete`]: a value bound, or a storage bound
+///   met during source preparation or evaluation. A record from the evaluator
+///   carries its call stack and build-specific step count.
+/// - `Err` with [`RunRefusal::Stopped`] and a record: a storage bound met while
+///   admitting arguments or projecting the result.
+/// - `Err` with [`RunRefusal::Cancelled`] and no record: the handle was
+///   cancelled or its deadline passed. The interpreter reports a cancellation
+///   during evaluation this way (FR-100-AC-12); a compiled backend that
+///   observes it may return an `Incomplete` record instead.
+#[implements("FR-100-AC-27", "FR-255-AC-1")]
+pub fn run_with_exec<W: super::SourceWriter>(
+    request: RunRequest<'_>,
+    exec: &Exec<'_>,
+) -> Result<CallExecution, Box<RunRefusal>> {
+    run_on_caller_exec::<W>(
+        request,
+        CallerRoute {
+            exec,
+            stop_at: None,
+        },
+    )
+}
+
+/// [`run_with_exec`], stopping before the evaluator dispatch `stop_at` names
+/// with cause `stop_at.cause` (the local `--stop-at-step N` diagnostic).
+///
+/// The injected stop is an [`CallOutcome::Incomplete`] record. It is not a real
+/// cancellation: that one returns [`RunRefusal::Cancelled`] with no record on
+/// the interpreter. Every other stop takes one of [`run_with_exec`]'s forms.
+/// Repeating the same step under the same build, input and bounds reproduces
+/// the same stopped record; a step past the last dispatch never stops the run.
+/// The caller's cancellation handle is not touched. The step count is
+/// diagnostic only and must not feed a verdict, identity or comparison across
+/// builds. The call route is single-threaded, so the step number is stable.
+#[implements("FR-277-AC-17")]
+pub fn run_with_stop_at_step<W: super::SourceWriter>(
+    request: RunRequest<'_>,
+    exec: &Exec<'_>,
+    stop_at: StopAtStep,
+) -> Result<CallExecution, Box<RunRefusal>> {
+    run_on_caller_exec::<W>(
+        request,
+        CallerRoute {
+            exec,
+            stop_at: Some(stop_at),
+        },
+    )
+}
+
+/// The caller's request-owned context, and the diagnostic stop it asked for.
+#[derive(Clone, Copy)]
+struct CallerRoute<'a, 'b> {
+    exec: &'a Exec<'b>,
+    stop_at: Option<StopAtStep>,
+}
+
+fn run_on_caller_exec<W: super::SourceWriter>(
+    request: RunRequest<'_>,
+    caller: CallerRoute<'_, '_>,
+) -> Result<CallExecution, Box<RunRefusal>> {
+    match run_reading_with_owner_and_policy::<W, _>(
+        request,
+        Some(caller),
+        CallEmissionPolicy::Complete,
+        |_, _, _, _| Ok(()),
+    ) {
+        Ok((outcome, ())) => Ok(outcome),
+        Err(refusal) => match checked_call_value_stop(&refusal)
+            .or_else(|| caller_storage_stop(&refusal, caller.exec))
+        {
+            Some(incomplete) => Ok(CallExecution {
+                backend: None,
+                outcome: CallOutcome::Incomplete(incomplete),
+            }),
+            None => Err(refusal),
+        },
+    }
+}
+
+/// Source preparation reserves from the caller's storage ledger. Report a
+/// stop at it as the incomplete result naming that ledger's setting.
+#[implements("FR-255-AC-1", "FR-286-AC-5")]
+fn caller_storage_stop(refusal: &RunRefusal, exec: &Exec<'_>) -> Option<CallIncomplete> {
+    let (stop, location) = preparation_stop(refusal)?;
+    if !matches!(stop, Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) {
+        return None;
+    }
+    let record = exec.stop_record(stop.clone()).ok()?;
+    Some(CallIncomplete {
+        stop: *record,
+        location: location.cloned(),
+    })
+}
+
+/// The kernel stop a refusal of source preparation carries, with where it
+/// arose when the checker knows.
+fn preparation_stop(refusal: &RunRefusal) -> Option<(&Stop, Option<&Location>)> {
     use fsl_semantics::check::{AssemblyCause, CheckCause};
 
-    let (stop, location) = match refusal {
+    Some(match refusal {
         RunRefusal::KernelStop(stop) => (stop, None),
         RunRefusal::Compile(compile) => match compile.as_ref() {
             CompileRefusal::Assembly { refusal } => {
@@ -1004,7 +1105,17 @@ fn checked_call_value_stop(refusal: &RunRefusal) -> Option<CallIncomplete> {
             _ => return None,
         },
         _ => return None,
-    };
+    })
+}
+
+/// Source preparation uses the call's value bounds. Report its value stops
+/// with the same incomplete result as a bound reached during evaluation.
+#[implements("FR-255-AC-7", "FR-286-AC-5")]
+fn checked_call_value_stop(refusal: &RunRefusal) -> Option<CallIncomplete> {
+    use filament_exact::LimitKind;
+    use fsl_foundation::stop_record::{limit_setting, StopCause, StopNeeded, StopRecord, StopUnit};
+
+    let (stop, location) = preparation_stop(refusal)?;
     let Stop::ValueLimit {
         limit,
         bound,
@@ -1080,6 +1191,20 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
         &[fsl_package_base::TemporalClockSelection],
     ) -> Result<T, Box<RunRefusal>>,
 ) -> Result<(CallExecution, T), Box<RunRefusal>> {
+    run_reading_with_owner_and_policy::<W, T>(request, None, emission_policy, read)
+}
+
+fn run_reading_with_owner_and_policy<W: super::SourceWriter, T>(
+    request: RunRequest<'_>,
+    caller: Option<CallerRoute<'_, '_>>,
+    emission_policy: CallEmissionPolicy,
+    read: impl FnOnce(
+        &CheckedUnit,
+        Option<&EmittedUnit>,
+        &AdmittedModels,
+        &[fsl_package_base::TemporalClockSelection],
+    ) -> Result<T, Box<RunRefusal>>,
+) -> Result<(CallExecution, T), Box<RunRefusal>> {
     let RunRequest {
         unit:
             CompileUnit {
@@ -1109,8 +1234,28 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
     backends
         .member(call.backend)
         .map_err(|entry| Box::new(RunRefusal::Unsupported(entry)))?;
-    let bounds = crate::route::route_bounds(call.accounting, cancel);
-    let mut ctx = crate::route::route_ctx(&bounds, call.storage);
+    let owned_bounds;
+    let (bounds, cancel) = match caller {
+        Some(caller) => (caller.exec.bounds(), caller.exec.bounds().cancel()),
+        None => {
+            owned_bounds = crate::route::route_bounds(call.accounting, cancel);
+            (&owned_bounds, cancel)
+        }
+    };
+    let mut ctx = match caller {
+        Some(caller) => {
+            let ctx = crate::route::route_ctx_with_owner(
+                bounds,
+                caller.exec.storage().budget().clone(),
+                cancel,
+            );
+            match caller.stop_at {
+                Some(stop_at) => ctx.stopping_at(stop_at),
+                None => ctx,
+            }
+        }
+        None => crate::route::route_ctx(bounds, call.storage),
+    };
     let refusal = |failure| match failure {
         StageFailure::Cancelled(cause) => Box::new(RunRefusal::Cancelled(cause)),
         StageFailure::Stopped(stop) => Box::new(RunRefusal::KernelStop(stop)),
@@ -1205,7 +1350,15 @@ pub(crate) fn run_reading_with_policy<W: super::SourceWriter, T>(
         }
     };
     let outcome = run_compiled_with_emission(
-        &checked, &models, call, artifact, objects, backends, prepare, &mut ctx,
+        &checked,
+        &models,
+        call,
+        artifact,
+        objects,
+        backends,
+        prepare,
+        &mut ctx,
+        caller.is_some(),
     )?;
     let read = read(&checked, emitted.as_ref(), &models, &selections)?;
     Ok((outcome, read))
@@ -1236,6 +1389,7 @@ pub fn run_compiled(
         backends,
         prepare,
         ctx,
+        false,
     )
 }
 
@@ -1251,6 +1405,7 @@ fn run_compiled_with_emission(
     backends: &SuppliedBackends<'_>,
     prepare: &PrepareLimits,
     ctx: &mut fsl_eval::context::EvalContext<'_>,
+    locate_stops: bool,
 ) -> Result<CallExecution, Box<RunRefusal>> {
     backends
         .member(call.backend)
@@ -1396,7 +1551,12 @@ fn run_compiled_with_emission(
             let mut sources = Vec::with_capacity(1 + checked.libraries().len());
             sources.push(checked.source().clone());
             sources.extend(checked.libraries().iter().cloned());
-            let outcome = match &evaluation.outcome {
+            // The evaluator's own record of where it stopped, read before the
+            // evaluation is consumed by the outcome mapping.
+            let located = locate_stops
+                .then(|| ctx.borrow().portable_stop_of(&evaluation))
+                .flatten();
+            let mut outcome = match &evaluation.outcome {
                 FamilyOutcome::Evaluated(Outcome::Completed(value))
                     if call.canonical_values
                         || !matches!(
@@ -1431,6 +1591,9 @@ fn run_compiled_with_emission(
                     ctx.borrow().route(),
                 )?,
             };
+            if let (CallOutcome::Incomplete(incomplete), Some(located)) = (&mut outcome, located) {
+                incomplete.stop = *located;
+            }
             Ok(CallExecution {
                 backend: Some(backend),
                 outcome,
@@ -3050,6 +3213,9 @@ mod execution_tests;
 
 #[cfg(test)]
 mod argument_owner_tests;
+
+#[cfg(test)]
+mod driver_api_tests;
 
 /// Check already evaluated clause arguments without a supplied wire form.
 #[doc(hidden)]

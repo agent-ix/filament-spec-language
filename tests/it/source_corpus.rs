@@ -346,11 +346,11 @@ fn execute_request(
                 ));
             }
             let ran = if format == "native-analyze/1" {
-                fsl_command::command::analyze(request, &OneCandidate, &Cancel::new())
+                fsl_command::command::analyze(request, &mut OneCandidate, &Cancel::new())
             } else {
-                fsl_command::command::run(&fsl_command::command::RunRequest::new(
+                fsl_command::command::run(&mut fsl_command::command::RunRequest::new(
                     request,
-                    &crate::negotiation::Fr290,
+                    &mut crate::negotiation::Fr290,
                 ))
             };
             match ran {
@@ -2147,17 +2147,17 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
         use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
         use fsl_route::routing::RouteDisposition;
         match candidates {
-            fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => (
+            fsl_route::CandidateOutcome::Candidates(set) if set.candidates().len() == 1 => Ok((
                 RouteDisposition::Supported(set.candidates()[0].clone()),
                 None,
-            ),
-            _ => (
+            )),
+            _ => Ok((
                 RouteDisposition::Unsupported,
                 Some(DispositionDiagnostic {
                     code: fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
                     payload: Payload::Kind(item.kind),
                 }),
-            ),
+            )),
         }
     }
 }

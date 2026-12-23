@@ -21,7 +21,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
         ) -> Result<(RouteDisposition, Option<DispositionDiagnostic>), filament_exact::Stop>
         {
             self.0.cancel(filament_exact::CancelCause::Requested);
-            (RouteDisposition::Unsupported, None)
+            Ok((RouteDisposition::Unsupported, None))
         }
     }
     let declarations = PROGRAM.split("verify Release").next().unwrap();
@@ -40,7 +40,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
                 serde_json::to_vec(&json!({"format":"native-run/1","request":member})).unwrap(),
             )
             .unwrap();
-            let request = RunRequest {
+            let mut request = RunRequest {
                 cancel: Some(cancel),
                 ..RunRequest::new(&path, negotiate)
             };
@@ -54,7 +54,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
     let direct = run_cancelled(
         model_test("Ready"),
         &direct_cancel,
-        &crate::negotiation::Fr290,
+        &mut crate::negotiation::Fr290,
     );
     assert_eq!(direct.0, 22);
     assert_eq!(direct.1["code"], "cancelled");
@@ -62,7 +62,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
     let plan = run_cancelled(
         package_plan(plan_request()),
         &cancel,
-        &CancelAfterNegotiation(cancel.clone()),
+        &mut CancelAfterNegotiation(cancel.clone()),
     );
     assert_eq!(
         plan.0, 21,

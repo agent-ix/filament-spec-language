@@ -49,7 +49,8 @@ use filament_eval::{
     StorageLimits,
 };
 use filament_exact::{
-    Bounds, Location, NodeKey, Origin, Outcome, PhysicalStop, Stop, StorageBudget, StorageClass,
+    Bounds, Cancel, Location, NodeKey, Origin, Outcome, PhysicalStop, Stop, StorageBudget,
+    StorageClass,
 };
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_foundation::exec::{Exec as RouteExec, StorageOwner};
@@ -282,7 +283,10 @@ impl<'b> EvalContext<'b> {
         }
         if let Some(at) = at {
             record.location.clone_from(&at.location);
-            record.call_stack = call_stack(&at.frames, self.bounds(), self.builder());
+            // Names are rendered under the same limits but a live handle: a
+            // cancelled stop must still say where it was.
+            let rendering = Bounds::new(*self.bounds().limits(), Cancel::new());
+            record.call_stack = call_stack(&at.frames, &rendering, self.builder());
             record.steps = Some(at.steps);
         }
         Ok(record)
@@ -381,6 +385,27 @@ mod tests {
             }
         }
         None
+    }
+
+    #[test]
+    #[trace("FR-286-AC-5")]
+    fn a_stop_under_a_tripped_handle_still_names_its_callees() {
+        let cancel = Cancel::new();
+        let bounds = bounds(cancel.clone());
+        let mut ctx = EvalContext::route_root(&bounds, limits(), SETTINGS);
+        ctx.push_frame(FrameRecord {
+            callee: Some(fsl_replay_base::test_support::fixture_node(1)),
+            site: None,
+        });
+        ctx.begin_dispatch().expect("the evaluation is under way");
+        cancel.cancel(CancelCause::Requested);
+        let stop = ctx.begin_dispatch().expect_err("the handle is cancelled");
+        let at = ctx.stop_record(None);
+        let record = ctx.portable_stop(stop, Some(&at)).expect("a stop");
+        assert_eq!(record.cause, StopCause::Cancelled);
+        assert_eq!(record.call_stack.len(), 1);
+        assert_ne!(record.call_stack[0].callee, UNRENDERED_FRAME);
+        assert_ne!(record.call_stack[0].callee, EXPRESSION_FRAME);
     }
 
     #[test]

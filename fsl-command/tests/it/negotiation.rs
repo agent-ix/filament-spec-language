@@ -25,7 +25,7 @@ impl fsl_analyze::analyze::document::Negotiate for Fr290 {
         use fsl_analyze::analyze::{DispositionDiagnostic, Payload};
         use fsl_route::routing::RouteDisposition;
         use fsl_route::NegotiationOutcome;
-        match candidates {
+        Ok(match candidates {
             fsl_route::CandidateOutcome::UnknownBackend(backend) => (
                 RouteDisposition::InvalidRequest,
                 Some(DispositionDiagnostic {
@@ -49,6 +49,12 @@ impl fsl_analyze::analyze::document::Negotiate for Fr290 {
                     )),
                 ),
             },
-        }
+        })
     }
+}
+
+/// An FR-290 negotiation that lives as long as the program, for requests that
+/// outlive the statement building them.
+pub(crate) fn fr290() -> &'static mut Fr290 {
+    Box::leak(Box::new(Fr290))
 }

@@ -89,7 +89,7 @@ pub(super) mod outcome_read_tests {
             filament_exact::Stop,
         > {
             if item.kind != filament_checked::model::capability::Capability::TemporalSatisfaction {
-                return (fsl_route::routing::RouteDisposition::InvalidRequest, None);
+                return Ok((fsl_route::routing::RouteDisposition::InvalidRequest, None));
             }
             let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
                 panic!("the native temporal claim has a candidate");
@@ -97,10 +97,10 @@ pub(super) mod outcome_read_tests {
             let [candidate] = set.candidates() else {
                 panic!("the native temporal claim has one candidate");
             };
-            (
+            Ok((
                 fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
                 None,
-            )
+            ))
         }
     }
 

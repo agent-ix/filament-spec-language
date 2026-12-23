@@ -927,7 +927,7 @@ fn protocol_deadlines_at_record_commit_and_final_settlement_preserve_the_prefix(
         let observed = reached.clone();
         let cancel = Cancel::new();
         let result = command::run_with_test_clock(
-            &RunRequest {
+            &mut RunRequest {
                 cancel: Some(&cancel),
                 ..RunRequest::new(&path, &mut crate::negotiation::Fr290)
             },

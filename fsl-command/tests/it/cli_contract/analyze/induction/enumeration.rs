@@ -66,7 +66,7 @@ fn induction_base_replays_only_the_checked_enum_declaration() {
             &case.json("analyze.json", &input),
             RunLimits::default(),
             &CommandLimits::analyze(),
-            &crate::negotiation::Fr290,
+            &mut crate::negotiation::Fr290,
             vec![induction_engine(Box::new(EnumWitness))],
             &ProviderOptions::default(),
             &Cancel::new(),
