@@ -1136,6 +1136,19 @@ fn canonical_integer(
         filament_exact::Stop::Semantic(filament_exact::SemanticStop::IntegerSpelling) => {
             ProbabilityDocumentError::Malformed
         }
+        // The check's integer-bit ceiling is the document's scalar ceiling.
+        filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::IntegerBits,
+            bound,
+            needed,
+        } => exceeded(
+            ProbabilityDocumentLimit::RationalBits,
+            bound,
+            match needed {
+                filament_exact::Needed::Exact(n) | filament_exact::Needed::AtLeast(n) => n,
+                filament_exact::Needed::Unrepresentable => u64::MAX,
+            },
+        ),
         stop => meter.stop_error(stop),
     })
 }

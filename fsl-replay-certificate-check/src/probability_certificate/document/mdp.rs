@@ -1736,6 +1736,26 @@ pub(super) fn checker_admission_error<T>(
                 actual,
             },
         }),
+        Err(ProbabilityDocumentError::IntegerText {
+            bit_bound,
+            decimal_digits,
+        }) => Err(ProbabilityDocumentError::Stopped(
+            meter.exec().limit_exceeded(
+                fsl_foundation::stop_record::StopCause::ValueLimit,
+                ProbabilityDocumentLimit::RationalBits.setting(),
+                bit_bound,
+                fsl_foundation::stop_record::StopNeeded {
+                    // d decimal digits need at least 3(d-1)+1 bits.
+                    amount: filament_exact::Needed::AtLeast(
+                        decimal_digits
+                            .saturating_sub(1)
+                            .saturating_mul(3)
+                            .saturating_add(1),
+                    ),
+                    unit: fsl_foundation::stop_record::StopUnit::Bits,
+                },
+            ),
+        )),
         Err(ProbabilityDocumentError::Stopped(mut record))
             if document_owns_scalar_bound && record.setting == Some("value.integer_bits") =>
         {
