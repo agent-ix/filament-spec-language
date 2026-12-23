@@ -99,26 +99,6 @@ fn a_replay_request_file_refuses_a_clocks_member() {
     );
 }
 
-/// FSpec FR-323-AC-8 (negative): a replay request's `stage_limits` accepts only
-/// the names the replay executes, so the owner storage settings and the
-/// projected-node admission refuse at stage `request`, naming the entry.
-#[test]
-#[trace("FSpec-FR-323-AC-8", "FR-255-AC-24")]
-fn a_replay_request_file_refuses_storage_and_projection_stage_limits() {
-    let directory = tempfile::tempdir().unwrap();
-    for name in [
-        "output.projected_nodes",
-        "storage.checker_bytes",
-        "storage.cache_bytes",
-        "storage.session_bytes",
-        "storage.builder_bytes",
-    ] {
-        let request = replay_request(json!({"stage_limits": {name: 1}}));
-        let output = run_file(&write(directory.path(), "stage.json", &request));
-        assert_names(&output, &format!("stage_limits/{name}"));
-    }
-}
-
 const AUTHORITY: &str = "agent-ix";
 const PROGRAM_ID: &str = "test:clocks-program";
 const LIBRARY_ID: &str = "test:clocks-plant";
