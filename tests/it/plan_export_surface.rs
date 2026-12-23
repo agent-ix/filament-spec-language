@@ -3568,10 +3568,18 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             },
             record,
         }) if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
-    ), "FR-447-AC-20 retains pre-cancellation before any provider call");
+    ), "FR-620-AC-21 retains cancellation observed at boundary entry");
     let index = fsl_foundation::RequestIndex::new(0);
     let backend = fsl_foundation::BackendId::new("nonproof");
+    let incomplete = fsl_replay::TerminalRecord::incomplete(
+        index,
+        backend.clone(),
+        fsl_replay::IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Requested,
+        },
+    );
     for (label, record) in [
+        ("incomplete", incomplete),
         (
             "unsupported",
             fsl_replay::TerminalRecord::disposition_unsupported(
