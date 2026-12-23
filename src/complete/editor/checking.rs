@@ -91,49 +91,78 @@ mod position_tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::OnceLock;
 
+    /// Project one position, cancelling with the given cause at the given
+    /// projection poll (zero-based), and count the projection's polls.
+    fn project_cancelling_at(
+        cancel_at: Option<(usize, CancelCause)>,
+    ) -> (Result<NavigationAnswer, DocumentFailure>, usize) {
+        let source = b"language \"ix:native\" edition \"1-draft\"; profile v=\"filament.value.complete/v1\"; function f using v(x: Boolean): Boolean pure { x and x }";
+        let armed = Arc::new(AtomicBool::new(false));
+        let probe = Arc::clone(&armed);
+        let owner = Arc::new(OnceLock::<Cancel>::new());
+        let owner_ref = Arc::downgrade(&owner);
+        let polls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&polls);
+        let cancel = Cancel::observing(move || {
+            if probe.load(Ordering::Relaxed) {
+                let poll = counted.fetch_add(1, Ordering::Relaxed);
+                if let Some((_, cause)) = cancel_at.filter(|(at, _)| *at == poll) {
+                    owner_ref.upgrade().unwrap().get().unwrap().cancel(cause);
+                }
+            }
+        });
+        owner.set(cancel.clone()).unwrap();
+        let prepared = Arc::new(
+            prepare_check_position(
+                Path::new("projection.native"),
+                &CheckInputs::default(),
+                source,
+                &BTreeMap::new(),
+                &cancel,
+            )
+            .unwrap(),
+        );
+        let document = crate::complete::AuthoringDocument::open_prepared(
+            Arc::new(crate::complete::CompleteParser::new()),
+            Arc::clone(&prepared),
+        );
+        let request = document.position_request(
+            prepared,
+            source.iter().rposition(|byte| *byte == b'x').unwrap(),
+        );
+        let mut profile = None;
+        let checked =
+            checked_position(&request, AuthoringQueryKind::Navigation, &mut profile).unwrap();
+        armed.store(true, Ordering::Relaxed);
+        let answer = project_navigation(&request, checked);
+        (answer, polls.load(Ordering::Relaxed))
+    }
+
     #[test]
     #[trace("FSpec-TC-223")]
     fn authoring_projection_returns_only_the_original_cancellation() {
-        let source = b"language \"ix:native\" edition \"1-draft\"; profile v=\"filament.value.complete/v1\"; function f using v(x: Boolean): Boolean pure { x and x }";
+        let (answer, polls) = project_cancelling_at(None);
+        let Ok(NavigationAnswer::Bound { references, .. }) = answer else {
+            panic!("the live projection is bound");
+        };
+        // One poll per projected span, definition included, and a final one.
+        assert!(
+            polls >= references.len() + 2,
+            "{polls} polls for {} references",
+            references.len()
+        );
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let armed = Arc::new(AtomicBool::new(false));
-            let probe = Arc::clone(&armed);
-            let owner = Arc::new(OnceLock::<Cancel>::new());
-            let owner_ref = Arc::downgrade(&owner);
-            let polls = AtomicUsize::new(0);
-            let cancel = Cancel::observing(move || {
-                if probe.load(Ordering::Relaxed) && polls.fetch_add(1, Ordering::Relaxed) == 8 {
-                    owner_ref.upgrade().unwrap().get().unwrap().cancel(cause);
-                }
-            });
-            owner.set(cancel.clone()).unwrap();
-            let prepared = Arc::new(
-                prepare_check_position(
-                    Path::new("projection.native"),
-                    &CheckInputs::default(),
-                    source,
-                    &BTreeMap::new(),
-                    &cancel,
-                )
-                .unwrap(),
-            );
-            let document = crate::complete::AuthoringDocument::open_prepared(
-                Arc::new(crate::complete::CompleteParser::new()),
-                Arc::clone(&prepared),
-            );
-            let request = document.position_request(
-                prepared,
-                source.iter().rposition(|byte| *byte == b'x').unwrap(),
-            );
-            let mut profile = None;
-            let checked =
-                checked_position(&request, AuthoringQueryKind::Navigation, &mut profile).unwrap();
-            armed.store(true, Ordering::Relaxed);
-            assert!(matches!(
-                project_navigation(&request, checked),
-                Err(DocumentFailure::Compiler(failure))
-                    if matches!(*failure, StageFailure::Cancelled(actual) if actual == cause)
-            ));
+            for at in 0..polls {
+                let (answer, _) = project_cancelling_at(Some((at, cause)));
+                assert!(
+                    matches!(
+                        answer,
+                        Err(DocumentFailure::Compiler(failure))
+                            if matches!(*failure, StageFailure::Cancelled(actual) if actual == cause)
+                    ),
+                    "cancelled at projection poll {at}"
+                );
+            }
         }
     }
 }
