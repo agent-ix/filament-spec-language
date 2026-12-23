@@ -16,7 +16,7 @@ use filament_eval_corpus::{
     AdmissionRefusal, Bundle, CaseAdmission, CaseEvaluator, CaseKey, CaseRecord, ComparedRecord,
     LoadRefusal, NoRecord, Report,
 };
-use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, Value};
+use filament_exact::{Bounds, Cancel, StorageBudget, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -117,7 +117,7 @@ impl CaseEvaluator for StdSide<'_> {
             &ObjectEnvironment::default(),
             &mut context,
         );
-        compared_record(&result, &bounds)
+        compared_record(&result)
     }
 }
 
@@ -133,7 +133,7 @@ impl CaseEvaluator for NoStdSide<'_> {
         let mut context = route_context(&bounds);
         let arguments = copy_arguments(admitted, context.bounds(), context.builder())?;
         let result = run_no_std_entry(admitted, Entry::Value, arguments, &mut context)?;
-        compared_record(&result, &bounds)
+        compared_record(&result)
     }
 }
 
@@ -173,14 +173,11 @@ fn copy_arguments(
         .collect()
 }
 
-/// Serialize one bounded evaluation using its caller's value limits and a
-/// finite workspace dedicated to the compared-record representation.
+/// Serialize one bounded evaluation as its compared record.
 fn compared_record(
-    result: &Result<filament_eval::Evaluation, filament_eval::CallFailure>,
-    bounds: &Bounds,
+    run: &Result<filament_eval::Evaluation, filament_eval::CallFailure>,
 ) -> Result<ComparedRecord, NoRecord> {
-    let storage = StorageBudget::new(StorageClass::Builder, RUNNER_STORAGE_BYTES);
-    ComparedRecord::build(result, bounds, &storage).map_err(|error| NoRecord {
+    ComparedRecord::build(run).map_err(|error| NoRecord {
         reason: format!("the bounded evaluator result is recordable: {error:?}"),
     })
 }
@@ -352,7 +349,7 @@ pub(crate) fn run_entry(admitted: &Admitted, entry: Entry) -> Result<ComparedRec
             run_no_std_entry(admitted, entry, arguments, &mut context)?
         }
     };
-    compared_record(&result, &bounds)
+    compared_record(&result)
 }
 
 /// A case's `Value` of the first integer result, for the hand-derived tables.

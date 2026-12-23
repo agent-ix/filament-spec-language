@@ -244,7 +244,7 @@ impl<'b> EvalContext<'b> {
     /// The evaluator's record of a stop arising now, located at `location`.
     #[must_use]
     pub fn stop_record(&self, location: Option<Location>) -> EvalStopRecord {
-        self.eval.stop_record(location)
+        self.eval.stop_record(None, location)
     }
 
     /// Poll cancellation where no dispatch is taken: tail calls and cache hits.
