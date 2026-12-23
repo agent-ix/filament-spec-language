@@ -619,7 +619,7 @@ fn repeating_the_second_related_clause_preserves_public_rows() {
             .as_array()
             .expect("nodes are present")
             .iter()
-        .map(|node| (node["node_id"].as_str().unwrap().to_owned(), node.clone()))
+            .map(|node| (node["node_id"].to_string(), node.clone()))
             .collect::<BTreeMap<_, _>>()
     };
     assert_eq!(node_index(&base), node_index(&repeated));

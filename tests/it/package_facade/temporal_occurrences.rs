@@ -365,7 +365,7 @@ fn required_clock_selection_refusals_are_typed_and_located() {
     assert_eq!(refusal.cause(), Some("timed-node-reference"));
 }
 
-#[trace("TC-1267", "FR-337-AC-29")]
+#[trace("TC-1267", "FR-337-AC-29", "FR-093-AC-80")]
 #[test]
 fn a_model_owned_clock_unit_types_both_duration_bounds() {
     let model_source = br#"language "ix:native" edition "1-draft";

@@ -100,6 +100,10 @@ fn assert_check(actual: &TemporalCertificateCheck, expected: &TemporalCertificat
             assert_eq!(actual_required, expected_required);
         }
         (
+            TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop: actual }),
+            TemporalCertificateCheck::Stopped(IncompleteCause::Stopped { stop: expected }),
+        ) => assert_eq!(actual, expected),
+        (
             TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: actual }),
             TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled { source: expected }),
         ) => assert_eq!(actual, expected),

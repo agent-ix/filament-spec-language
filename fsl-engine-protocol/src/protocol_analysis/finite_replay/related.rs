@@ -29,6 +29,7 @@ pub(super) fn stale_step<S, M: MemoryModel>(
     let mut related = None;
     if let Some(node) = step.transition.get("node").and_then(|value| value.as_str()) {
         let mut attempted = false;
+        let caller = ctx.bounds().cancel().clone();
         let failure = system.rejected_relationship(
             state,
             node,
@@ -36,6 +37,11 @@ pub(super) fn stale_step<S, M: MemoryModel>(
                 attempted = true;
                 #[cfg(feature = "test-support")]
                 super::visit(super::Event::Diagnosing);
+                // A caller stop requested before the diagnosis begins is
+                // returned before any candidate is enumerated.
+                if let Some(cause) = caller.cause() {
+                    return Err(ReplayFault::Cancelled(cause));
+                }
                 #[cfg(feature = "test-support")]
                 super::visit(super::Event::Enumerating);
                 Ok(())

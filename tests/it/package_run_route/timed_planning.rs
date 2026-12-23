@@ -441,21 +441,21 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
     let unit = r#"language "ix:native" edition "1-draft";
         profile v = "filament.value.complete/v1";
         profile t = "filament.temporal.infinite-trace/v1";
-        profile unsupported = "filament.temporal.timed/v1";
+        profile unsupported = "filament.temporal.fixed-sample.false-extension/v1";
         profile timing = "filament.temporal.complete/v1";
         model M = "test/plan-time";
         dimension Time;
         unit s : Time = rational(1,1);
         time M dense unit s;
-        type Lengths = Int[0,0];
+        type Lengths = Int[0,1];
         temporal Reject using t over (c: M::Machine) clock "model-steps" on origin {
             always[0,0] holds(c.done)
         }
         temporal Admit using t over (c: M::Machine) clock "model-steps" on origin {
             always[0,0] holds(not c.done)
         }
-        temporal Unsupported using unsupported over (c: M::Machine) clock "model-time" on origin {
-            always[0 s,1 s] holds(not c.done)
+        temporal Unsupported using unsupported over (c: M::Machine) clock "model-steps" on origin {
+            always[0,0] holds(not c.done)
         }
         synthesis Reach using v grammar M::Machine domain Lengths satisfies { true };
     "#;
@@ -589,7 +589,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             merges: false,
             config: PlanCertificateCheckConfig {
                 min_length: 0,
-                max_length: 0,
+                max_length: 1,
                 max_state_key_bytes: 1 << 20,
             },
             entries: Vec::new(),
@@ -627,7 +627,7 @@ fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occ
             PlanCertificateCheckFailure::NativePolicy(
                 fsl_eval::automaton::PolicyStateError::Automaton(
                     fsl_eval::automaton::AutomatonError::ProfileNotTranslated {
-                        profile: filament_checked::model::temporal::TemporalProfile::Timed,
+                        profile: filament_checked::model::temporal::TemporalProfile::FixedSampleFalseExtension,
                     }
                 )
             )
@@ -1844,8 +1844,8 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
         type Lengths = Int[1,2];
         synthesis Reach using v grammar M::Machine domain Lengths satisfies { Reach.final.mark >= 1 };
     "#;
-    // Admit the initial state and the first plan state; the next state
-    // stored after the winner exceeds the state bound.
+    // The first invocation admits its states and stores the winner. The second
+    // invocation needs one more state than this bound admits.
     const AFTER_BEST: u64 = 2;
     const FULL_SEARCH: u64 = 100;
 
@@ -1861,12 +1861,12 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
         } else {
             json!({"program": {"source": source("unit.native")}})
         };
-        let run = |search_work, cancel: &Cancel| {
+        let run = |search_states, cancel: &Cancel| {
             let mut request = json!({
                 "models": models,
                 "synthesis": {
                     "declaration": "Reach", "initial": "initial.json",
-                    "limits": {"max_states": search_work},
+                    "limits": {"max_states": search_states},
                 },
             });
             request
@@ -2108,7 +2108,6 @@ fn dense_safety_prunes_at_the_first_decisive_model_position() {
         } else {
             unit
         };
-        synthesis["limits"] = json!({"max_steps":work});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(
             directory.path(),
@@ -2133,7 +2132,6 @@ fn dense_safety_prunes_at_the_first_decisive_model_position() {
             assert_eq!(outcome["status"], expected, "{formula}: {document}");
             assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
             if expected == "infeasible" {
-                assert_eq!(outcome["explored"]["work"], work, "{document}");
                 assert_eq!(outcome["explored"]["states"], 1, "{document}");
             }
         }
@@ -2183,10 +2181,8 @@ fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
         pre EarlyAt using ops on M::Machine::early { self.x <= 1 s }
         pre LateAt using ops on M::Machine::late { self.x >= 2 s }
     "#;
-    // Initial policy, three authored trials per expanded node, two admitted
-    // policy updates, one terminal goal and one objective. Early is a raw
-    // trial at the live mark node, with no admitted timed child to update.
-    synthesis["limits"] = json!({"max_steps":11});
+    // Early is a raw trial at the live mark node, with no admitted timed
+    // child to update, so only three search states are admitted.
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
     let from_source = run(
         directory.path(),
@@ -2207,7 +2203,6 @@ fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
         let outcome = &document["synthesis"];
         assert_eq!(outcome["status"], "optimal", "{document}");
         assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
-        assert_eq!(outcome["explored"]["work"], 11, "{document}");
         assert_eq!(outcome["explored"]["states"], 3, "{document}");
         assert_eq!(
             outcome["plan"]["steps"][0]["operation"], "mark_dirty",

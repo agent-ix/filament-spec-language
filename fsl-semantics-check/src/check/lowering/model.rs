@@ -3605,7 +3605,7 @@ impl<'a> Lowering<'a> {
     /// plays no part. `enclosing_declarations` places the node, and the nodes
     /// only it reaches, at that site when no region, body, measure, state
     /// clause or protocol attempt does.
-    fn record_selected_model_type(&mut self, key: &NodeKey, location: &Location) {
+    pub(super) fn record_selected_model_type(&mut self, key: &NodeKey, location: &Location) {
         self.selected_model_type_sites
             .entry(key.clone())
             .and_modify(|site| {

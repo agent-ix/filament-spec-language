@@ -90,6 +90,25 @@ impl StopCause {
     }
 }
 
+impl StopCause {
+    /// The cancellation this cause records: a requested cancel or an expired
+    /// deadline. It is the inverse of `StopCause::from(CancelCause)`; every
+    /// other cause is a bound.
+    #[must_use]
+    #[implements("FR-128-AC-20")]
+    pub const fn cancel_cause(self) -> Option<CancelCause> {
+        match self {
+            Self::Cancelled => Some(CancelCause::Requested),
+            Self::Deadline => Some(CancelCause::Deadline),
+            Self::ValueLimit
+            | Self::StorageLimit
+            | Self::SearchLimit
+            | Self::LiveFrames
+            | Self::InputLimit => None,
+        }
+    }
+}
+
 impl From<CancelCause> for StopCause {
     fn from(cause: CancelCause) -> Self {
         match cause {

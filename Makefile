@@ -379,6 +379,7 @@ check-test-support-off-clippy:
 # lists itself as one still builds without it. This is a compile check only.
 check-test-support-off:
 	cargo check --locked -p fsl-analyze --lib --bins
+	cargo check --locked -p fsl-bench --lib --bins
 	cargo check --locked -p fsl-command --lib --bins
 	cargo check --locked -p fsl-conformance --lib --bins
 	cargo check --locked -p fsl-certificate-mutation --lib --bins

@@ -6390,6 +6390,7 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
     /// FR-391: `lookup<T>(M::P, r) absent m` over the population the snapshot
     /// of the node's observation lists, with FR-084's coverage check of `T`
     /// and `lookup`'s conformance of the reference to `T`.
+    #[implements("FR-125-AC-12", "FR-125-AC-19")]
     fn named_lookup(
         &mut self,
         node: N,
@@ -6441,7 +6442,10 @@ impl<'a, 'm, 'b, N: NodeSource<'a>> Machine<'a, 'm, 'b, N> {
         match (present, absence) {
             (true, AbsenceMode::Empty) => {
                 admit_occurrences(bounds, 2)?;
-                Ok(into_stop(OptionValue::construct(
+                // The reference's object type conforms to the queried type
+                // (checked above), possibly as a descendant of the declared
+                // payload type, so strict equal-type admission would refuse it.
+                Ok(into_stop(OptionValue::construct_admitted(
                     payload()?,
                     Some(Value::Reference(reference)),
                     bounds,

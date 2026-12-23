@@ -366,8 +366,10 @@ fn replay_read_witness(
         &request.dependencies,
     )
     .unwrap();
-    let context_owner = fsl_replay_base::test_support::FixtureContext::new()
-        .with_cancel(cancel.clone());
+    // Only the replay of the carried trace runs under `cancel`: the model and
+    // its copies are set up under a live handle, so a cancelled `cancel`
+    // reaches the replay and not the fixture.
+    let context_owner = fsl_replay_base::test_support::FixtureContext::new();
     let mut context = fsl_replay_spine::route::route_ctx(
         context_owner.bounds(),
         filament_eval::StorageLimits {
@@ -386,7 +388,7 @@ fn replay_read_witness(
     let letters = system.clause_letters(node, &context).unwrap();
     let operations =
         fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
-    let route = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let route = fsl_replay_base::test_support::FixtureContext::new();
     let read = read_native_run_result(&serde_json::to_vec(document).unwrap()).unwrap();
     let NativeRunResult::Clause(record) = read else {
         panic!("a clause record")
@@ -466,8 +468,10 @@ fn replay_read_witness(
         final_delay: None,
         closure_stutters: Vec::new(),
     };
+    let replay_route =
+        fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let mut context = fsl_replay_spine::route::route_ctx(
-        route.bounds(),
+        replay_route.bounds(),
         filament_eval::StorageLimits {
             pending_bytes: 1 << 30,
             builder_bytes: 1 << 30,
