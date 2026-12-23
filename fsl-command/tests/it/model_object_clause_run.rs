@@ -386,6 +386,116 @@ fn public_compile_retains_external_object_member_shapes() {
     );
 }
 
+
+/// FR-093-AC-80: the package of a unit whose selected `Service` has a
+/// many-valued bounded-text member and bounded-integer members, and whose
+/// program names neither, emits with every node placed at a region.
+#[test]
+#[trace("FR-093-AC-80")]
+fn public_compile_places_leaves_reached_only_through_selected_member_types() {
+    let mut model: serde_json::Value = serde_json::from_str(MODEL).unwrap();
+    let origin = |identity: &str| {
+        json!({"generated": {
+            "generatorIdentity": identity,
+            "generatorVersion": "1.0.0",
+            "inputIdentities": [identity]
+        }})
+    };
+    let label = "ix://example/architecture/Label";
+    let constraint = |keyword: &str, operands: serde_json::Value, code: &str| {
+        let identity = format!("{label}/constraints/{keyword}");
+        json!({
+            "identity": identity,
+            "keyword": keyword,
+            "operands": operands,
+            "appliesTo": label,
+            "diagnosticCode": code,
+            "origin": origin(&identity)
+        })
+    };
+    model["types"].as_array_mut().unwrap().push(json!({
+        "identity": label,
+        "displayName": "Label",
+        "kind": {"module": "example/architecture", "name": "value_type"},
+        "roles": [],
+        "origin": origin(label),
+        "constraints": [
+            constraint("minLength", json!({"value": 0}), "text.minLength"),
+            constraint("maxLength", json!({"value": 16}), "text.maxLength"),
+            constraint("format", json!({"name": "text-profile:nfc"}), "text.format")
+        ],
+        "extensions": [],
+        "unknownPolicy": "reject",
+        "scalar": "string"
+    }));
+    let service = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["identity"] == "ix://example/architecture/Service")
+        .expect("fixture Service object type");
+    let tags = "ix://example/architecture/Service/tags";
+    service["fields"].as_array_mut().unwrap().push(json!({
+        "identity": tags,
+        "name": "tags",
+        "typeRef": label,
+        "presence": "required",
+        "nullable": false,
+        "defaultKind": "none",
+        "multiplicity": {"lower": 0, "upper": 8, "ordered": false, "unique": true},
+        "origin": origin(tags)
+    }));
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("model.semantic-ir.json"),
+        serde_json::to_vec(&model).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("program.fsl"),
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model Arch = \"example/architecture\";\n\
+         invariant EveryServiceOwned using v on Arch::Service at current { present(self.owner) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("compile.json"),
+        json!({
+            "format": "native-compile/1",
+            "request": {
+                "models": [{
+                    "format": "semantic-ir/2.0.0",
+                    "source": {
+                        "file": "model.semantic-ir.json",
+                        "authority": "example",
+                        "identity": "example:architecture/model",
+                        "document": "model",
+                        "formal_revision": 1
+                    }
+                }],
+                "program": {"source": {
+                    "file": "program.fsl",
+                    "authority": "example",
+                    "identity": "example:architecture/architecture",
+                    "document": "architecture",
+                    "formal_revision": 1
+                }}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let output = crate::command_harness::compile(&directory.path());
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "public compile must place the text set and bounded integer leaves; stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
 #[test]
 #[trace("FR-287-AC-15")]
 fn public_run_error_text_names_an_unlocated_occurrence_and_node() {

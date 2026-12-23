@@ -3515,7 +3515,7 @@ impl<'a> Lowering<'a> {
         let source_location = selected_model_type_location(model, location);
         for field in fields {
             let type_node = self.type_node(field.value_type(), &source_location)?;
-            self.record_selected_model_type(&type_node, &source_location)?;
+            self.record_selected_model_type(&type_node, &source_location);
             self.source_value_member_nodes
                 .insert((key.clone(), field.name().to_owned()), type_node);
         }
@@ -3547,7 +3547,7 @@ impl<'a> Lowering<'a> {
         let source_location = selected_model_type_location(model, location);
         for (position, value_type) in positions.iter().enumerate() {
             let type_node = self.type_node(value_type, &source_location)?;
-            self.record_selected_model_type(&type_node, &source_location)?;
+            self.record_selected_model_type(&type_node, &source_location);
             self.source_value_member_nodes
                 .insert((key.clone(), position.to_string()), type_node);
         }
@@ -3576,7 +3576,7 @@ impl<'a> Lowering<'a> {
         for attribute in attributes.iter() {
             let field = attribute.field();
             let value_node = self.type_node(field.value_type(), &source_location)?;
-            self.record_selected_model_type(&value_node, &source_location)?;
+            self.record_selected_model_type(&value_node, &source_location);
             self.source_value_member_nodes
                 .insert((key.clone(), field.name().to_owned()), value_node);
         }
@@ -3584,7 +3584,7 @@ impl<'a> Lowering<'a> {
         for operation in scope.operations().declared_by(effective) {
             for (parameter, value_type) in operation.parameters() {
                 let value_node = self.type_node(value_type, &source_location)?;
-                self.record_selected_model_type(&value_node, &source_location)?;
+                self.record_selected_model_type(&value_node, &source_location);
                 self.source_parameter_nodes.insert(
                     (key.clone(), operation.name().to_owned(), parameter.clone()),
                     value_node,
@@ -3592,7 +3592,7 @@ impl<'a> Lowering<'a> {
             }
             if let Some(value_type) = operation.result() {
                 let value_node = self.type_node(value_type, &source_location)?;
-                self.record_selected_model_type(&value_node, &source_location)?;
+                self.record_selected_model_type(&value_node, &source_location);
                 self.source_result_nodes
                     .insert((key.clone(), operation.name().to_owned()), value_node);
             }
@@ -3600,21 +3600,20 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Keep one generated value-type occurrence at the real model-selection
-    /// site. Several retained members can share the same type node.
-    fn record_selected_model_type(
-        &mut self,
-        key: &NodeKey,
-        location: &Location,
-    ) -> Result<(), SemanticCheckRefusal> {
-        if self
-            .occurrences
-            .first_origin(key, OccurrenceRole::Generated, |at| at == location)
-            .is_none()
-        {
-            self.record(key.clone(), OccurrenceRole::Generated, location.clone())?;
-        }
-        Ok(())
+    /// Note the model-selection site of one retained member type node. A node
+    /// shared by several selections keeps the least site, so lowering order
+    /// plays no part. `enclosing_declarations` places the node, and the nodes
+    /// only it reaches, at that site when no region, body, measure, state
+    /// clause or protocol attempt does.
+    fn record_selected_model_type(&mut self, key: &NodeKey, location: &Location) {
+        self.selected_model_type_sites
+            .entry(key.clone())
+            .and_modify(|site| {
+                if location < site {
+                    *site = location.clone();
+                }
+            })
+            .or_insert_with(|| location.clone());
     }
 
     /// Root one checked object in the unit's source model. The placeholder is
