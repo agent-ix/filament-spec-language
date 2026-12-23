@@ -159,15 +159,15 @@ fn fixture_for_template_with_event(
         .replace("as (committed: M::Flag)", "as (committed: Boolean)")
         .replace("as (closed: M::Receipt)", "as (closed: Boolean)")
         .replace("committed.ready", "committed")
-        .replace("capture target: M::Total = forward.total;\n", "")
+        .replace("capture wanted: M::Total = forward.total;\n", "")
         .replace("capture partialTarget: M::Total = partialForward.total;\n", "")
-        .replace("target >= 0", "true")
+        .replace("wanted >= 0", "true")
         .replace("partialTarget >= 0", "true")
-        .replace("target >= 0 and not activated", "not activated")
+        .replace("wanted >= 0 and not activated", "not activated")
         .replace("partialTarget >= 0 and not partialActivated", "not partialActivated")
         .replace("recover (recovered: M::Receipt)", "recover (recovered: Boolean)")
         .replace("recover (partialRecovered: M::Receipt)", "recover (partialRecovered: Boolean)")
-        .replace("recovered.total = target and not activated", "true")
+        .replace("recovered.total = wanted and not activated", "true")
         .replace(
             "partialRecovered.total = partialTarget and not partialActivated",
             "true",
@@ -177,8 +177,8 @@ fn fixture_for_template_with_event(
             "on origin {",
         )
         .replace(
-            "not trigger.ready and target >= 0",
-            "trigger.ready and target >= 0",
+            "not trigger.ready and wanted >= 0",
+            "trigger.ready and wanted >= 0",
         )
         .replace(
             "not partialTrigger.ready and partialTarget >= 0",

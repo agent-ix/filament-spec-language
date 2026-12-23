@@ -1150,8 +1150,8 @@ fn source_with_called_equality() -> String {
             "model M = \"test/orders\";\nfunction isOne using v(x: Int[0, 9]): Boolean pure { x = 1 }",
         )
         .replace(
-            "when { not trigger.ready and target >= 0 } {\n      capture activated",
-            "when { not trigger.ready and target >= 0 and isOne(3) } {\n      capture activated",
+            "when { not trigger.ready and wanted >= 0 } {\n      capture activated",
+            "when { not trigger.ready and wanted >= 0 and isOne(3) } {\n      capture activated",
         )
 }
 
@@ -1338,7 +1338,7 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
             vec![
                 ("earlier", attempt(earlier)),
                 ("later", attempt(later)),
-                ("target", filament_exact::Value::Integer(fixture_integer_value(5))),
+                ("wanted", filament_exact::Value::Integer(fixture_integer_value(5))),
                 ("activated", filament_exact::Value::Boolean(false)),
             ],
         );
@@ -1347,7 +1347,7 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
         });
         (completed(result), slot, given)
     };
-    // earlier.tally < 3 and later.tally = earlier.tally + 1 and target >= 0
+    // earlier.tally < 3 and later.tally = earlier.tally + 1 and wanted >= 0
     // and not activated.
     let (held, slot, given) = relation(1, 2);
     assert!(is_boolean(&held, true), "{held:?}");
@@ -1396,7 +1396,7 @@ fn the_retry_relation_evaluates_from_the_handoff_files_alone() {
         &selected,
         vec![
             ("trigger", flag),
-            ("target", filament_exact::Value::Integer(fixture_integer_value(5))),
+            ("wanted", filament_exact::Value::Integer(fixture_integer_value(5))),
         ],
     );
     let result = fsl_eval::simulation::test_route::with_ctx(|ctx| {
@@ -1640,7 +1640,7 @@ fn equality_slots_reuse_the_decisions_retained_by_exact_budget_admission() {
                         )],
                     ),
                 ),
-                ("target", filament_exact::Value::Integer(fixture_integer_value(5))),
+                ("wanted", filament_exact::Value::Integer(fixture_integer_value(5))),
                 ("activated", filament_exact::Value::Boolean(false)),
             ],
         );
