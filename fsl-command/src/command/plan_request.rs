@@ -617,7 +617,7 @@ pub fn unsupported_outcome(header: OutcomeHeader<'_>, cause: Value) -> Value {
     }
     document.insert(
         "explored".to_owned(),
-        json!({"states": 0, "work": 0, "nan_objectives": 0, "undefined_objectives": 0}),
+        json!({"states": 0, "nan_objectives": 0, "undefined_objectives": 0}),
     );
     document.insert("limits".to_owned(), limits_member(header.limits));
     document.insert("cause".to_owned(), cause);
@@ -842,23 +842,23 @@ mod tests {
                 "wrong-value-kind",
             ),
             (
-                json!({"limits": {"max_steps": 0}}),
-                "/request/synthesis/limits/max_steps",
+                json!({"limits": {"max_states": 0}}),
+                "/request/synthesis/limits/max_states",
                 "invalid-value",
             ),
             (
-                json!({"limits": {"max_steps": -1}}),
-                "/request/synthesis/limits/max_steps",
+                json!({"limits": {"max_states": -1}}),
+                "/request/synthesis/limits/max_states",
                 "invalid-value",
             ),
             (
-                json!({"limits": {"max_steps": 1.5}}),
-                "/request/synthesis/limits/max_steps",
+                json!({"limits": {"max_states": 1.5}}),
+                "/request/synthesis/limits/max_states",
                 "invalid-value",
             ),
             (
-                json!({"limits": {"max_steps": "10"}}),
-                "/request/synthesis/limits/max_steps",
+                json!({"limits": {"max_states": "10"}}),
+                "/request/synthesis/limits/max_states",
                 "wrong-value-kind",
             ),
             (
@@ -889,13 +889,13 @@ mod tests {
             );
         }
         let above: Value = serde_json::from_str(
-            r#"{"declaration": "Reach", "initial": "s.json", "limits": {"max_steps": 18446744073709551616}}"#,
+            r#"{"declaration": "Reach", "initial": "s.json", "limits": {"max_states": 18446744073709551616}}"#,
         )
         .unwrap();
         assert_eq!(
             refusal(above),
             (
-                "/request/synthesis/limits/max_steps".to_owned(),
+                "/request/synthesis/limits/max_states".to_owned(),
                 "invalid-value"
             )
         );
@@ -1026,9 +1026,7 @@ mod tests {
         .unwrap();
         let limits = request.limits.by_setting();
         assert_eq!(limits["plan_search.max_states"], 500);
-        assert_eq!(limits["plan_search.max_steps"], 100_000_000);
         assert_eq!(limits["plan_search.max_certificate_entries"], 16_777_216);
-        assert_eq!(limits["plan_search.max_check_work"], 100_000_000);
         assert_eq!(limits["plan_search.max_state_key_bytes"], 1_048_576);
     }
 
