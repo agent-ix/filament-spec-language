@@ -10460,9 +10460,9 @@ fn enclosing_declarations(
     let declared = relax(graph, &members, declared, &anchors);
     anchors.extend(declared);
     // A retained external member type node is placed at its model-selection
-    // site, which the assembler also located. The model declaration nodes it
-    // reaches share that placement; its other reached nodes (bounds, scalar
-    // leaves) stay with the root of FR-093.
+    // site, which the assembler also located. The model declaration and
+    // composite type nodes it reaches share that placement; its other
+    // reached nodes (bounds, scalar leaves) stay with the root of FR-093.
     let selected: HashMap<NodeKey, Location> = selected_model_type_sites
         .iter()
         .filter(|(key, _)| !anchors.contains_key(*key))
@@ -10474,7 +10474,10 @@ fn enclosing_declarations(
             || graph
                 .nodes
                 .get(key)
-                .is_some_and(|node| matches!(node.node_tag(), NodeTag::Model | NodeTag::Relation))
+                .is_some_and(|node| matches!(
+                    node.node_tag(),
+                    NodeTag::Model | NodeTag::Relation | NodeTag::CompositeType
+                ))
     }));
     anchors
 }
