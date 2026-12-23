@@ -2232,6 +2232,13 @@ pub(super) fn zone_refusal(refusal: ZoneCheckRefusal) -> Result<Refusal, Analyze
             },
             None => Refusal::Failed(stop.cause),
         },
+        // A cancel keeps its own catalog code; it is not an engine defect.
+        ZoneCheckRefusal::Stopped(crate::zone_check::ZoneStop::Cancelled) => Refusal::Failed(
+            fsl_eval::simulation::ExpansionStop::from(Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested,
+            })
+            .cause,
+        ),
         ZoneCheckRefusal::RequiresBound(_) => Refusal::RequiresBound,
         ZoneCheckRefusal::Symmetry(_) => symmetry(),
         // The forms EN-6 does not decide yet.
