@@ -252,9 +252,7 @@ settings! {
     SmtMaxSolverSteps => "smt.max_solver_steps", "SMT backend", StepBudget, Some(100_000_000);
     SmtMaxSolverTime => "smt.max_solver_time", "SMT backend", ElapsedTime, Some(60);
     PlanSearchMaxStates => "plan_search.max_states", "plan search", NodeCount, Some(10_000_000);
-    PlanSearchMaxWork => "plan_search.max_steps", "plan search", StepBudget, Some(100_000_000);
     PlanSearchMaxCertificateEntries => "plan_search.max_certificate_entries", "plan search", NodeCount, Some(16_777_216);
-    PlanSearchMaxCheckWork => "plan_search.max_check_work", "plan certificate checker", StepBudget, Some(100_000_000);
     PlanSearchMaxStateKeyBytes => "plan_search.max_state_key_bytes", "plan search", InputBytes, Some(1_048_576);
 }
 
@@ -379,9 +377,7 @@ impl Setting {
                 | Self::SmtMaxSolverSteps
                 | Self::SmtMaxSolverTime
                 | Self::PlanSearchMaxStates
-                | Self::PlanSearchMaxWork
                 | Self::PlanSearchMaxCertificateEntries
-                | Self::PlanSearchMaxCheckWork
                 | Self::PlanSearchMaxStateKeyBytes
         )
     }
@@ -777,9 +773,7 @@ mod tests {
             ("smt.max_solver_steps", Some(100000000)),
             ("smt.max_solver_time", Some(60)),
             ("plan_search.max_states", Some(10000000)),
-            ("plan_search.max_steps", Some(100000000)),
             ("plan_search.max_certificate_entries", Some(16777216)),
-            ("plan_search.max_check_work", Some(100000000)),
             ("plan_search.max_state_key_bytes", Some(1048576)),
         ];
         assert_eq!(TABLE.len(), Setting::COUNT);

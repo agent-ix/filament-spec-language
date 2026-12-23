@@ -2997,8 +2997,6 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::IntakeInputBytes
             | Setting::ReplayInputBytes
             | Setting::TaskProductMaxWork
-            | Setting::PlanSearchMaxWork
-            | Setting::PlanSearchMaxCheckWork
             | Setting::FormatOutputBytes
             | Setting::GenerateOutputBytes
             | Setting::GenerateSteps

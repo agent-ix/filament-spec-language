@@ -281,15 +281,15 @@ fn task_proof_work_settings_preserve_default_equal_and_raised_values() {
     };
     let default = CallerLimits::from_operands([]).expect("defaults");
     assert_eq!(bound(&default, Setting::ZoneCheckMaxCheckWork), 100_000);
-    assert_eq!(
-        bound(&default, Setting::PlanSearchMaxCheckWork),
-        100_000_000
-    );
+    let task_product_default = bound(&default, Setting::TaskProductMaxWork);
     for work in [100_000, 200_000, 100_000_000] {
         let operand = format!("zone_check.max_check_work={work}");
         let limits = CallerLimits::from_operands([operand.as_str()]).expect("positive work");
         assert_eq!(bound(&limits, Setting::ZoneCheckMaxCheckWork), work);
-        assert_eq!(bound(&limits, Setting::PlanSearchMaxCheckWork), 100_000_000);
+        assert_eq!(
+            bound(&limits, Setting::TaskProductMaxWork),
+            task_product_default
+        );
     }
     let refused = CallerLimits::from_operands(["zone_check.max_check_work=0"]).unwrap_err();
     assert_eq!(refused.operand, "zone_check.max_check_work=0");
