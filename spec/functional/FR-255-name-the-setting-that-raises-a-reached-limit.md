@@ -582,11 +582,14 @@ a zone certificate, `certificate_check.max_certificate_edges`,
 `certificate_check.max_certificate_bytes` and `zone_check.max_check_work`. This
 specification adds to that list `i2.read_storage_bytes`, the step counters of
 the work-budget interface (`s1.steps`, `s3.steps`, `environment.steps`,
-`model.steps`, `admission.steps`, `i2.steps`) and the `value.*` settings; a
-`value.*` entry replaces the request's value limit of that name (Behavior 10). The `storage.*` owner settings and
-`output.projected_nodes` are compile-request settings: `replay` and a replay
-request refuse them as `invalid_runtime_input/unknown-member`. Every setting
-the replay does not execute is refused the same way, including `exact_prob.*`,
+`model.steps`, `admission.steps`, `i2.steps`), `evaluation.deadline_ms`, `emit.use_location_steps`,
+`emit.use_location_storage` and the `value.*` settings; a
+`value.*` entry replaces the request's value limit of that name (Behavior 10).
+The `storage.*` owner settings and `output.projected_nodes` are compile-request
+settings: a replay request refuses them as
+`invalid_runtime_input/unknown-member`; the replay command refuses them as
+operation-unavailable (FR-255-AC-24). Every setting the replay does not
+execute is refused the same way on each surface, including `exact_prob.*`,
 `statistical.*`, `zone_check.*` other than the certificate case above, the
 other `certificate_check.*` settings, `schedule.max_demand_points`, `hybrid.*`,
 `smt_encoding.*`, `smt.*`, `plan_search.*`, `task_product.max_steps`,
