@@ -174,11 +174,13 @@ fn application_invariants_execute_and_bounded_termination_is_inapplicable() {
     }
 }
 
-/// The actual source evaluator needs no value allowance for either Boolean
-/// leaf: under all-zero value limits both literals still evaluate.
+/// The actual source evaluator needs one value occurrence, the Boolean result
+/// itself (FR-255 "Value and storage limits"), and nothing else for either
+/// Boolean leaf: under all-zero value limits but that one occurrence both
+/// literals still evaluate.
 #[trace("TC-2022", "FR-730-AC-1", "FR-940-AC-6")]
 #[test]
-fn literal_loop_invariant_source_evaluator_needs_no_value_allowance() {
+fn literal_loop_invariant_source_evaluator_needs_one_value_occurrence() {
     use fsl_eval::simulation::model::ModelEvaluator;
     use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -224,7 +226,10 @@ fn literal_loop_invariant_source_evaluator_needs_no_value_allowance() {
             .loop_proof()
             .expect("proof");
         let root = crate::route::TestRoot::with_limits(
-            crate::counter::ZERO,
+            filament_exact::ValueLimits {
+                value_occurrences: 1,
+                ..crate::counter::ZERO
+            },
             &filament_exact::Cancel::new(),
         );
         let mut exec = root.exec();
