@@ -1005,7 +1005,7 @@ fn run_vector_is_selected_with_its_single_decoded_tuple() {
     );
     assert_eq!(finding.unit, "run-inc-0");
     assert_eq!(finding.entry, "inc");
-    assert_eq!(format!("{:?}", finding.arguments), "[Integer(Integer(4))]");
+    assert!(single_integer_argument(&finding.arguments, 4));
 }
 
 #[test]
@@ -1388,7 +1388,7 @@ fn reference_preparation_failures_are_findings() {
                 (finding.unit.as_str(), finding.entry.as_str()),
                 ("run-inc-0", "inc")
             );
-            assert_eq!(format!("{:?}", finding.arguments), "[Integer(Integer(4))]");
+            assert!(single_integer_argument(&finding.arguments, 4));
             assert!(finding.result.is_none());
             match &finding.kind {
                 FindingKind::ReferenceFault => assert!(fault),
@@ -2079,7 +2079,7 @@ fn a_prefix_call_is_compared() {
         finding.kind,
         FindingKind::Difference(ParityMember::OkAgainstErr)
     );
-    assert_eq!(format!("{:?}", finding.arguments), "[Integer(Integer(4))]");
+    assert!(single_integer_argument(&finding.arguments, 4));
     let reference = format!("{:?}", finding.reference);
     assert!(
         reference.contains("Arity { declared: 2, supplied: 1 }"),
@@ -2304,4 +2304,9 @@ fn finding_retention_is_bounded_without_stopping_the_run() {
     assert_eq!(report.backends[0].compared, 150);
     assert_eq!(report.backends[0].findings.len(), 100);
     assert_eq!(report.backends[0].total_findings, 150);
+}
+
+/// Whether a finding's argument tuple is exactly the one integer `expected`.
+fn single_integer_argument(arguments: &[Value], expected: i64) -> bool {
+    matches!(arguments, [Value::Integer(value)] if *value == Integer::from(expected))
 }

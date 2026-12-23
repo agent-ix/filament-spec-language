@@ -1051,7 +1051,7 @@ fn compare_unit(
                 // The gap is decided on every construct of the entry, whichever
                 // construct the backend names. An entry whose constructs cannot
                 // be read is not shown to be outside the coverage, so it fails.
-                let within = match entry_within_coverage(
+                let gap = match entry_within_coverage(
                     package,
                     selection,
                     coverage,
@@ -1063,9 +1063,9 @@ fn compare_unit(
                         return Err(ParityRefusal::Stopped(stop));
                     }
                     Err(PrepareFailure::Cancelled(_)) => return Err(ParityRefusal::Cancelled),
-                    Err(PrepareFailure::Limit(_) | PrepareFailure::Fault(_)) => false,
+                    Err(PrepareFailure::Limit(_) | PrepareFailure::Fault(_)) => true,
                 };
-                if !within {
+                if gap {
                     record_finding(
                         report,
                         limits.max_reported,
