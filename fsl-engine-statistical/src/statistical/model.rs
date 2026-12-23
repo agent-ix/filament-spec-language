@@ -2431,6 +2431,9 @@ fn state_key_halt(error: fsl_eval::simulation::StateKeyError) -> SampleHalt {
 /// [`state_key_halt`] for a timed state's key.
 fn model_key_halt(error: fsl_eval::simulation::model::ModelKeyError) -> SampleHalt {
     match error {
+        fsl_eval::simulation::model::ModelKeyError::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+        ) => SampleHalt::Expansion(ExpansionFailure::allocation(requested)),
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
             SampleHalt::Expansion(ExpansionFailure::Stopped(stop))
         }
