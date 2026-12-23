@@ -6799,15 +6799,10 @@ mod time_window_exact {
             .expect("a terminal outcome item")
             .expect("the outcome item spells");
         let wire = serde_json::to_value(item).expect("the outcome serializes");
-        assert_eq!(wire["cause"]["kind"], "stopped", "{wire:#?}");
+        assert_eq!(wire["cause"]["limit"], "max_states", "{wire:#?}");
+        assert_eq!(wire["cause"]["value"], 64, "{wire:#?}");
         assert_eq!(
-            wire["cause"]["stop"],
-            serde_json::to_value(
-                ModelCheckLimit::ExactProbMaxStates
-                    .stop_record(64, None)
-                    .wire(|_| "location".to_owned()),
-            )
-            .expect("StopRecord serializes"),
+            wire["cause"]["setting"], "exact_prob.max_states",
             "{wire:#?}"
         );
     }

@@ -2124,6 +2124,11 @@ impl RecordingHeaderStorage {
                 cause,
                 code: DeclineCode::Fsl(code),
             } => (Some(cause.as_str()), Some(code.as_str()), None),
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
+                if required_count(stop).is_some() =>
+            {
+                return None
+            }
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => match stop_source(stop)
             {
                 Some(source) => (Some("cancelled"), None, Some(source)),
@@ -5094,6 +5099,21 @@ fn fill_stop(item: &mut ItemCause, stop: &StopRecord) {
     );
 }
 
+/// The sample count a fixed-N statistical preflight stop needed (FR-191), the
+/// one named-limit stop FR-331 writes a `required` member for.
+fn required_count(stop: &StopRecord) -> Option<u64> {
+    let (ModelCheckLimit::Statistical(_), _) = ModelCheckLimit::reached(stop)? else {
+        return None;
+    };
+    if stop.cause != fsl_foundation::stop_record::StopCause::SearchLimit {
+        return None;
+    }
+    match stop.needed?.amount {
+        Needed::Exact(count) => Some(count),
+        Needed::AtLeast(_) | Needed::Unrepresentable => None,
+    }
+}
+
 fn fill_bound_stop(
     item: &mut ItemCause,
     limit: &'static str,
@@ -5129,6 +5149,7 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
                 item.limit = Some(CauseLimit::Name(limit.as_str()));
                 item.value = Some(value);
                 item.setting = Some(limit.setting());
+                item.required = required_count(stop).map(|count| count.to_string());
             }
             _ => item = stop_cause(stop, "limit-reached", None),
         },

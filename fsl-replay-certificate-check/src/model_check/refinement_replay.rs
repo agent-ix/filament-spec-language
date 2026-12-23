@@ -772,13 +772,21 @@ fn grow<T>(values: &mut Vec<T>, extra: usize, ctx: &EvalContext<'_>) -> Result<(
         .map_err(|stop| super::replay::stop_refusal(ctx, stop))
 }
 
-/// The step verdict of an expansion failure; portable stops keep their record.
+/// The step verdict of an expansion failure, after a stop other than the
+/// candidate bound is carried: [`stop_verdict`] reads every other failure.
 fn kernel_verdict(
     _ctx: &EvalContext<'_>,
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     stop: fsl_eval::simulation::ExpansionFailure,
 ) -> Result<StepVerdict, ReplayRefusal> {
-    Ok(stop_verdict(system, stop))
+    match stop {
+        fsl_eval::simulation::ExpansionFailure::Stopped(record)
+            if record.setting != Some("expansion.max_candidates") =>
+        {
+            Err(ReplayRefusal::Stopped(Box::new(record)))
+        }
+        stop => Ok(stop_verdict(system, stop)),
+    }
 }
 
 /// A mapping's expansion stop: a kernel stop other than a semantic one is

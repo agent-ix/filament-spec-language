@@ -707,7 +707,7 @@ impl<'p> ValueTarget<'p> {
                     )
                     .map_err(|stop| match StopRecord::from_kernel(
                         stop,
-                        "value_check.storage_bytes",
+                        fsl_replay_spine::route::BUILDER_BYTES_SETTING,
                     ) {
                         Ok(record) => CounterexampleWireError::Stopped(record),
                         Err(failure) => CounterexampleWireError::KernelFailure(failure),

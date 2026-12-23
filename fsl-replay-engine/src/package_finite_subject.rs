@@ -75,7 +75,7 @@ pub enum PackageSelectionNotRead {
 pub(super) fn selection_stop(stop: Stop) -> PackageSelectionNotRead {
     match fsl_foundation::stop_record::StopRecord::from_kernel(
         stop,
-        "package_selection.storage_bytes",
+        fsl_replay_spine::route::BUILDER_BYTES_SETTING,
     ) {
         Ok(record) => PackageSelectionNotRead::Stopped(record),
         Err(filament_exact::NotAStop(stop)) => PackageSelectionNotRead::Run(Box::new(
@@ -87,7 +87,7 @@ pub(super) fn selection_stop(stop: Stop) -> PackageSelectionNotRead {
 fn selection_stop_record(stop: Stop) -> Option<fsl_foundation::stop_record::StopRecord> {
     match fsl_foundation::stop_record::StopRecord::from_kernel(
         stop,
-        "package_selection.storage_bytes",
+        fsl_replay_spine::route::BUILDER_BYTES_SETTING,
     ) {
         Ok(record) => Some(record),
         Err(filament_exact::NotAStop(_)) => None,

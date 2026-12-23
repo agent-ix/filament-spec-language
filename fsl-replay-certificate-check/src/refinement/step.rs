@@ -1716,8 +1716,14 @@ impl Soft {
 /// value; a broken invariant is a fault.
 pub(crate) fn stop_verdict(system: &ModelSystem<'_>, stop: ExpansionFailure) -> StepVerdict {
     match stop {
-        ExpansionFailure::Stopped(record) => StepVerdict::Stopped(record),
-        ExpansionFailure::Allocation { .. } => StepVerdict::NativeConstruction(stop),
+        ExpansionFailure::Stopped(record)
+            if record.setting == Some("expansion.max_candidates") =>
+        {
+            StepVerdict::Stopped(record)
+        }
+        ExpansionFailure::Stopped(_) | ExpansionFailure::Allocation { .. } => {
+            StepVerdict::NativeConstruction(stop)
+        }
         ExpansionFailure::Fault(_) => refinement_step("system-invariant"),
     }
 }

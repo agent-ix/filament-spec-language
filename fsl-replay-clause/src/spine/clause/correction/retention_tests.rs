@@ -193,7 +193,7 @@ fn boundary(run: bool, shared: bool) {
             bound: exact - 1,
             requested: Needed::Exact(exact),
         }),
-        "correction.storage_bytes",
+        fsl_replay_spine::route::BUILDER_BYTES_SETTING,
     )
     .expect("retained storage exhaustion is a portable stop");
     assert!(matches!(

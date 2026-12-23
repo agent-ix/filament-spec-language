@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 mod clause_report;
 
 fn record_stop(stop: filament_exact::Stop) -> NativeRunResultError {
-    NativeRunResultError::from_kernel(stop, "clause.result")
+    NativeRunResultError::from_kernel(stop, fsl_replay_spine::route::BUILDER_BYTES_SETTING)
 }
 
 /// An occurrence locus is spelled under the originating wire limits.

@@ -601,7 +601,6 @@ fn assert_matches_vector(
     let expected = &case["outcome"]["results"][0];
     let result = expected["result"].as_str().unwrap();
     let mut undefined_reason = None;
-    let mut stopped_record = None;
     let found = violations(model);
     match terminal(&record) {
         TerminalValue::Proved {
@@ -641,18 +640,12 @@ fn assert_matches_vector(
         }
         TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => {
             let cause = &expected["cause"];
-            assert_eq!(
-                cause["setting"],
-                ModelCheckLimit::ValueCheckMaxCases.setting(),
-                "{id}"
-            );
-            assert_eq!(cause["value"], stop.bound.unwrap_or_default(), "{id}");
-            assert_eq!(
-                stop.setting,
-                Some(ModelCheckLimit::ValueCheckMaxCases.setting()),
-                "{id}"
-            );
-            stopped_record = Some(stop.as_ref().clone());
+            let (limit, value) = ModelCheckLimit::reached(stop).expect("a named limit stop");
+            assert_eq!(cause["type"], "limit-reached", "{id}");
+            assert_eq!(cause["limit"], limit.as_str(), "{id}");
+            assert_eq!(cause["setting"], limit.setting(), "{id}");
+            assert_eq!(cause["value"], value, "{id}");
+            assert_eq!(limit, ModelCheckLimit::ValueCheckMaxCases, "{id}");
         }
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_)) => {
             assert_eq!(expected["result"], "inconclusive", "{id}");
@@ -661,16 +654,6 @@ fn assert_matches_vector(
     }
     let item = serde_json::to_value(item_of(record, package, output_owner)).unwrap();
     assert_eq!(item["result"], result, "{id}: the result");
-    if let Some(stop) = stopped_record {
-        // FR-286 serializes every item stop as one common StopRecord.
-        assert_eq!(item["cause"]["kind"], "stopped", "{id}: {item}");
-        assert_eq!(
-            item["cause"]["stop"],
-            serde_json::to_value(stop.wire(|_| serde_json::Value::Null))
-                .expect("StopRecordWire serializes"),
-            "{id}: {item}"
-        );
-    }
     if let Some(reason) = undefined_reason {
         assert_eq!(
             item["cause"]["kind"], "undefined-evaluation",

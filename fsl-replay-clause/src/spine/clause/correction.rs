@@ -31,7 +31,7 @@ use fsl_replay_spine::spine::evidence_ledger::{
 use fsl_replay_spine::spine::{ClauseRunSelection, NativeRunResultError, TraceInput};
 
 fn recorded_stop(stop: filament_exact::Stop) -> NativeRunResultError {
-    NativeRunResultError::from_kernel(stop, "correction.storage_bytes")
+    NativeRunResultError::from_kernel(stop, fsl_replay_spine::route::BUILDER_BYTES_SETTING)
 }
 
 /// FR-526: a finite-window result's place in its correction chain.
@@ -498,7 +498,7 @@ mod tests {
                 bound: bytes - 1,
                 requested: Needed::Exact(bytes),
             }),
-            "correction.storage_bytes",
+            fsl_replay_spine::route::BUILDER_BYTES_SETTING,
         )
         .expect("retained storage exhaustion is a portable stop");
         assert!(matches!(
@@ -526,7 +526,7 @@ mod tests {
                 bound: bytes,
                 requested: Needed::Exact(2 * bytes),
             }),
-            "correction.storage_bytes",
+            fsl_replay_spine::route::BUILDER_BYTES_SETTING,
         )
         .expect("retained storage exhaustion is a portable stop");
         assert!(matches!(
