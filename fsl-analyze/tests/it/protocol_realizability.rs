@@ -82,7 +82,7 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
-    fn native_read(&self) -> fsl_package::AdmittedPackageRead<'_> {
+    pub(crate) fn native_read(&self) -> fsl_package::AdmittedPackageRead<'_> {
         fsl_package::read_evaluation_package(
             &self.checked,
             fsl_semantics::library::LibraryName::new(self.checked.checked().package_name().to_owned()).unwrap(),
@@ -92,7 +92,7 @@ impl Fixture {
         ).expect("the original checked source and its own emission admit together")
     }
 
-    fn bind_native<'a>(&'a self, read: &'a fsl_package::AdmittedPackageRead<'_>, mut request: RealizabilityRequest<'a>) -> RealizabilityRequest<'a> {
+    pub(crate) fn bind_native<'a>(&'a self, read: &'a fsl_package::AdmittedPackageRead<'_>, mut request: RealizabilityRequest<'a>) -> RealizabilityRequest<'a> {
         assert!(std::ptr::eq(request.subject.model.simulation.input.reference_source_owner().unwrap(), &self.checked));
         request.subject.model.simulation.input.source_read = Some(fsl_package::SourceRead::new(read, &self.documents.packages, &[]));
         request
