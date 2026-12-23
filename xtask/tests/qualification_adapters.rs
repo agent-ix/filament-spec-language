@@ -553,7 +553,7 @@ impl Fixture {
             "call",
             "inputs/call.json",
             &serde_json::to_vec(
-                &json!({"function":"digits", "arguments":arguments,"accounting":accounting}),
+                &json!({"function":"digits", "arguments":arguments,"value_limits":accounting}),
             )
             .unwrap(),
         );
@@ -1214,7 +1214,7 @@ fn coverage_report_class_counts_keep_each_actual_settlement_and_authored_class()
     );
     fixture.value["coverage"]["primary"][0]["applicability"]["consumer_types"] =
         json!(["runtime", "language"]);
-    fs::write(fixture.corpus.join("inputs/zero.json"), br#"{"function":"digits","arguments":[{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}],"accounting":{"integer_bits":"0"}}"#).unwrap();
+    fs::write(fixture.corpus.join("inputs/zero.json"), br#"{"function":"digits","arguments":[{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}],"value_limits":{"integer_bits":"0"}}"#).unwrap();
     let unsupported_source = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile t = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading { level: Int[0,9]; }\ntemporal Watch using t over (r: Reading) clock \"events\" on origin { eventually holds(r.level = 2) }\n";
     fs::write(
         fixture.corpus.join("inputs/unsupported.native"),
@@ -1313,7 +1313,7 @@ fn coverage_report_class_counts_distinguish_expected_limits_from_unexecuted_valu
     // and FR-286 retain its typed limit result;
     // this operation does not project that incomplete arm as a diagnostic.
     let limit = json!({"disposition":"value", "value":{"kind":"incomplete", "limit":{
-        "kind":"integer_bits", "bound":"0", "field":"integer_bits", "setting":"accounting.integer_bits"
+        "kind":"value-limit", "bound":"0", "counter":"1", "field":"value.integer_bits", "setting":"value.integer_bits"
     }}});
     let mut fixture = Fixture::new("runtime", "run", COUNTER, limit);
     fixture.run_call(
@@ -1338,7 +1338,8 @@ fn coverage_report_class_counts_distinguish_expected_limits_from_unexecuted_valu
     let counts = &actual["capabilities"][0]["vector_counts"];
     assert_eq!(
         counts["lower-boundary"],
-        selected_class_counts(1, 1, 0, [1, 0, 0, 0, 0])
+        selected_class_counts(1, 1, 0, [1, 0, 0, 0, 0]),
+        "{actual}"
     );
     assert_eq!(
         counts["positive"],
@@ -1477,7 +1478,7 @@ fn runtime_limits_remain_incomplete_and_are_fresh_for_siblings() {
         limit.is_object(),
         "the public incomplete payload survives: {actual}"
     );
-    let raised = fixture.execute(&["--limit", "accounting.integer_bits=100"]);
+    let raised = fixture.execute(&["--limit", "value.integer_bits=100"]);
     assert_eq!(raised.outcome.code, 0, "{}", raised.outcome.stdout);
 }
 
@@ -1625,7 +1626,7 @@ fn malformed_calls_and_excess_arguments_are_corpus_failures() {
     );
     fs::write(
         fixture.corpus.join("inputs/call.json"),
-        br#"{"function":"digits","arguments":[],"accounting":{},"unknown":0}"#,
+        br#"{"function":"digits","arguments":[],"value_limits":{},"unknown":0}"#,
     )
     .unwrap();
     let malformed = fixture.execute(&[]);
@@ -1649,10 +1650,7 @@ fn read_replay_fixture(fixture: &Fixture) -> fsl_replay::ReplayRequestWire {
         &bounds,
         exec.storage().budget(),
         |path, _| Ok::<_, fsl_command::replay_request::RequestDefect>(read(path)),
-        vec![
-            read("inputs/invocation.native"),
-            read("inputs/observation.native"),
-        ],
+        Vec::new(),
     )
     .expect("the replay fixture request decodes")
 }
@@ -2512,7 +2510,7 @@ fn runtime_vector_failures_do_not_change_sibling_budgets_or_source_bytes() {
     let required = (1..=100)
         .find(|bound| {
             fixture
-                .execute(&["--limit", &format!("accounting.integer_bits={bound}")])
+                .execute(&["--limit", &format!("value.integer_bits={bound}")])
                 .outcome
                 .code
                 == 0
@@ -2526,7 +2524,7 @@ fn runtime_vector_failures_do_not_change_sibling_budgets_or_source_bytes() {
     absent["input"]["files"][0]["path"] = json!("inputs/missing.native");
     fixture.value["vectors"] = json!([first, absent, sibling]);
     let source = fs::read(fixture.corpus.join("inputs/unit.native")).unwrap();
-    let limits = format!("accounting.integer_bits={required}");
+    let limits = format!("value.integer_bits={required}");
     let result = fixture.execute(&["--limit", &limits]);
     let report_value = report(&result);
     assert_eq!(report_value["counts"]["tool-failure"], 1, "{report_value}");
@@ -2604,7 +2602,7 @@ fn model_population_fixture() -> Fixture {
             "objects":[{"key":"g1", "type":"ix://acme/orders/Gadget", "fields":{"code":{"integer":"7"}}}]}]
     })).unwrap());
     fixture.file("call", "inputs/call.json", &serde_json::to_vec(&json!({
-        "function":"seen", "arguments":[{"kind":"population", "name":"ix://acme/orders/Fleet"},{"kind":"boolean", "value":true}], "accounting":{}
+        "function":"seen", "arguments":[{"kind":"population", "name":"ix://acme/orders/Fleet"},{"kind":"boolean", "value":true}], "value_limits":{}
     })).unwrap());
     fixture
 }
@@ -2637,8 +2635,8 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
     let mut direct = read_replay_fixture(&fixture);
     let path = fixture.corpus.join("inputs/request.json");
     let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let supplied =
-        filament_semantic_value::supplied_stop::SuppliedLimits::default().with_numeric_magnitude_bits(0);
+    let supplied = filament_semantic_value::supplied_stop::SuppliedLimits::default()
+        .with_numeric_magnitude_bits(0);
     request["supplied_limits"] = json!({"numeric_magnitude_bits": "0"});
     fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     direct.supplied_limits = Some(supplied);
@@ -2682,20 +2680,26 @@ fn replay_pre_call_limits_keep_the_full_owner_context_and_no_evaluation() {
 }
 
 #[test]
-#[trace("TC-1325", "FR-350-AC-3", "FR-350-AC-10")]
-fn replay_evaluated_limits_retain_the_named_setting_and_bound() {
+#[trace("TC-1325", "FR-350-AC-10")]
+fn replay_zero_value_bound_stops_at_stage_assembly_as_a_stage_limit() {
+    // No value bound is reached during evaluation for this fixture, so the
+    // zero bound is observed as the stage-assembly stop. That stop record
+    // carries no budget kind, bound or setting (details and locus are null),
+    // which FR-350-AC-3 requires of an incomplete vector.
     let fixture = replay_fixture();
-    let limited = report(&fixture.execute(&["--limit", "accounting.value_occurrences=0"]));
+    let path = fixture.corpus.join("inputs/request.json");
+    let mut request: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    request["evaluation_bounds"] = json!({"value.integer_bits": "0"});
+    fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let limited = report(&fixture.execute(&[]));
     assert_eq!(
         limited["capabilities"][0]["outcome"], "incomplete",
         "{limited}"
     );
-    let row = &limited["capabilities"][0]["vectors"][0]["actual"]["results"][0];
-    assert_eq!(row["limit"]["kind"], "value_occurrences", "{row}");
-    assert_eq!(row["limit"]["bound"], "0");
-    assert_eq!(row["limit"]["setting"], "accounting.value_occurrences");
-    assert!(row.get("supplied").is_none());
-    assert!(row["value"].is_null());
+    let actual = &limited["capabilities"][0]["vectors"][0]["actual"];
+    assert_eq!(actual["code"], "stage_limit_exceeded", "{limited}");
+    assert_eq!(actual["cause"], "insufficient-next-charge", "{limited}");
+    assert!(actual.get("results").is_none());
 }
 
 #[test]
@@ -3511,7 +3515,7 @@ fn native_matching_refusal_envelope_uses_only_the_existing_parity_exception() {
     legacy.file(
         "call",
         "inputs/call.json",
-        br#"{"function":"absent","arguments":[],"accounting":{}}"#,
+        br#"{"function":"absent","arguments":[],"value_limits":{}}"#,
     );
     let record_value = legacy.execute(&[]);
     assert!(

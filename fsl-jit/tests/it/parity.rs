@@ -64,7 +64,7 @@ fn real_jit_compares_the_inc_corpus_vector() {
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n").unwrap();
     std::fs::write(
         dir.path().join("call.json"),
-        r#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"accounting":{}}"#,
+        r#"{"function":"inc","arguments":[{"kind":"integer","decimal":"4"}],"value_limits":{}}"#,
     )
     .unwrap();
     std::fs::write(dir.path().join("complete-v1.json"),

@@ -1227,6 +1227,15 @@ impl<'a, 'g, 'm> Compiler<'a, 'g, 'm> {
                         );
                         ty = result_ty;
                     }
+                    // A body whose emitted interval lies inside the declared
+                    // result interval is already that result in register form,
+                    // e.g. `if c then x else y` with Int[-9, 9] arms returned
+                    // as Int[-30, 30].
+                    (Ty::Int(low, high), Ty::Int(declared_low, declared_high))
+                        if declared_low <= low && high <= declared_high =>
+                    {
+                        ty = result_ty;
+                    }
                     _ => return Err(fault("jit-function-result-type-matches").into()),
                 }
             }

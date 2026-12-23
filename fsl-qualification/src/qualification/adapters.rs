@@ -1252,13 +1252,14 @@ fn run(
         }
     }
     let mut value_limits = limits.value;
-    for (name, value) in object(&call_input["accounting"], "/accounting")? {
+    for (name, value) in object(&call_input["value_limits"], "/value_limits")? {
         let setting_name = format!("value.{name}");
-        let setting = Setting::from_name(&setting_name)
-            .ok_or_else(|| Failure::decode(format!("/accounting/{name}"), "unknown value limit"))?;
-        if !value_limits.set_bound(setting, unsigned(value, &format!("/accounting/{name}"))?) {
+        let setting = Setting::from_name(&setting_name).ok_or_else(|| {
+            Failure::decode(format!("/value_limits/{name}"), "unknown value limit")
+        })?;
+        if !value_limits.set_bound(setting, unsigned(value, &format!("/value_limits/{name}"))?) {
             return Err(Failure::decode(
-                format!("/accounting/{name}"),
+                format!("/value_limits/{name}"),
                 "the setting is not a value limit",
             ));
         }

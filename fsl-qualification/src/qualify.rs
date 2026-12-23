@@ -339,7 +339,7 @@ fn parity_report_part(report: ParityReport) -> PartReport {
         .iter()
         .flat_map(|backend| {
             backend.findings.iter().map(move |finding| {
-                format!(
+                let mut line = format!(
                     "parity/{}: {:?}: unit={} entry={} arguments={:?} reference={:?} result={:?}",
                     format!("{:?}", backend.backend).to_ascii_lowercase(),
                     finding.kind,
@@ -348,7 +348,11 @@ fn parity_report_part(report: ParityReport) -> PartReport {
                     finding.arguments,
                     finding.reference,
                     finding.result,
-                )
+                );
+                if let Some(failure) = &finding.prepare_failure {
+                    line.push_str(&format!(" prepare_failure={failure:?}"));
+                }
+                line
             })
         })
         .collect::<Vec<_>>();
