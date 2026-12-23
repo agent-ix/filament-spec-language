@@ -874,7 +874,10 @@ mod tests {
         for &setting in Setting::ALL {
             if matches!(
                 setting,
-                Setting::S1Steps | Setting::S3Steps | Setting::EmitUseLocationSteps
+                Setting::S1Steps
+                    | Setting::S3Steps
+                    | Setting::EnvironmentSteps
+                    | Setting::EmitUseLocationSteps
             ) {
                 continue;
             }

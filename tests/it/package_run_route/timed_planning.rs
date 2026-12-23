@@ -1844,9 +1844,9 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
         type Lengths = Int[1,2];
         synthesis Reach using v grammar M::Machine domain Lengths satisfies { Reach.final.mark >= 1 };
     "#;
-    // Admit the first invocation, its goal and its objective. The second
-    // invocation requires another search charge after the winner is stored.
-    const AFTER_BEST: u64 = 3;
+    // Admit the initial state and the first plan state; the next state
+    // stored after the winner exceeds the state bound.
+    const AFTER_BEST: u64 = 2;
     const FULL_SEARCH: u64 = 100;
 
     let (directory, _, models, _) = timed_plan_request(MODEL, "holds(c.done)", "on origin", 1);
@@ -1866,7 +1866,7 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
                 "models": models,
                 "synthesis": {
                     "declaration": "Reach", "initial": "initial.json",
-                    "limits": {"max_steps": search_work},
+                    "limits": {"max_states": search_work},
                 },
             });
             request
@@ -1916,8 +1916,8 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
             assert_eq!(outcome["cause"], cause, "{outcome}");
         };
         let search_cutoff = json!({
-            "type": "limit-reached", "limit": "max_steps",
-            "setting": "plan_search.max_steps", "value": AFTER_BEST,
+            "type": "limit-reached", "limit": "max_states",
+            "setting": "plan_search.max_states", "value": AFTER_BEST,
         });
         assert_best(run(AFTER_BEST, &Cancel::new()), search_cutoff);
     }
