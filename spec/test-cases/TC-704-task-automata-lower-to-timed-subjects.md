@@ -69,9 +69,9 @@ a two-job preemption scenario, a mixed-criticality task with distinct
    `en-6`, replay its counterexample, then replay it with the stutter delay
    0, and replay the original record against the unguarded `OnceAgain` (`sporadic 1 ms`)
    variant. Analyze the `OnceLocked` variant and its FR-417 time-lock item.
-10. Rerun the FR-249-AC-9 claim of TC-3008 with
-    `temporal.limits.max_task_product_work` set to the full run's expansion
-    count at the miss node plus one (FR-249-AC-12).
+10. Rerun the FR-249-AC-9 claim of TC-3008 with the setting
+    `task_product.max_steps` set to 16, below the count at which the concrete
+    search reaches its refutation (FR-249-AC-12).
 11. Replay the FR-249-AC-9 counterexample with `loop` emptied through the
     `ModelTrace` entry (FR-237-AC-8).
 12. Check FR-249-AC-13's `mode` declarations over `C` and `MC` (FSpec
@@ -141,10 +141,10 @@ Tag step 19 with `#[trace("TC-704", "FR-237-AC-13")]`.
   `OnceAgain` refuses at `/loop/0/transition`. `OnceLocked` proves on the
   closed certificate with the miss node `locked`, and its time-lock item
   refutes.
-- Step 10: `incomplete`, `limit-reached{limit: max_task_product_work}`, with
-  `task_search` nodes that include the miss state and a frontier row of
-  reason `work-limit`, no `counterexamples`
-  entry, never `refuted`.
+- Step 10: `incomplete`, `limit-reached{limit: max_steps, setting:
+  task_product.max_steps}`, with `task_search` evidence naming that limit and
+  a frontier row of reason `work-limit`, no `counterexamples` entry, never
+  `refuted`.
 - Step 11: refused `malformed_wire` at `/loop` before any exploration; the
   admitted-endpoint arm is not run.
 - Step 12: the switch is recorded in source order beside the releases;

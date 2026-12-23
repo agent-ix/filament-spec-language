@@ -430,7 +430,7 @@ its row (FR-315 "Size limits").
 | `zone_check.max_automaton_states` | `max_automaton_states` | EN-6 zone search | `ZoneCheckLimits` max_automaton_states | 1048576 states | FR-239 |
 | `zone_check.max_zone_bytes` | `max_zone_bytes` | EN-6 zone search | `ZoneCheckLimits` max_zone_bytes | 1073741824 bytes | FR-239 |
 | `zone_check.max_check_work` | `max_check_work` | EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker | `ZoneCheckLimits` and `CertificateCheckLimits` discrete visit count | 100000 visits for task-product search and certificate checking | FR-239 |
-| `task_product.max_work` | `max_work` | EN-6 timed task-product search | `TaskProductSearchLimits` max_work | 100000 expansions | FR-249 |
+| `task_product.max_steps` | `max_steps` | EN-6 timed task-product search | the concrete search's expansion count on the route, read from `AnalyzeLimits.engines` | 100000 expansions | FR-249 |
 | `analysis.retained_bytes` | `retained_bytes` | analysis item retained exploration state | the item's retained-byte allowance, carried in `AnalyzeLimits.engines` | 4294967296 bytes | FR-255 |
 | `storage.checker_bytes` | `checker_bytes` | certificate checker retained and working bytes, including an analysis item's counterexample readmission replay | the checker's storage owner, built at the item from `AnalyzeLimits.engines` | 1073741824 bytes | FR-255 |
 | `certificate_check.max_certificate_edges` | `max_certificate_edges` | certificate checkers | `CertificateCheckLimits` max_certificate_edges | 16777216 edges | FR-245 |
@@ -512,6 +512,7 @@ items: `emit.output_bytes`, `expansion.max_candidates`,
 `simulation.max_steps`, all eleven `model_check.*` settings, all thirteen
 `exact_prob.*` settings, all four
 `statistical.*` settings, all five `zone_check.*` settings,
+`task_product.max_steps`,
 `analysis.retained_bytes`, `schedule.max_demand_points`, `hybrid.max_solver_steps`,
 `hybrid.max_solver_time`, `hybrid.max_boxes`, `hybrid.max_constraints`,
 `hybrid.max_witnesses`, `hybrid.max_coefficient_bits`,
