@@ -282,7 +282,7 @@ fn a_readmission_stop_keeps_the_index_native_limit_and_entered_stage() {
         let root = TestRoot::new();
         let mut exec = root.exec();
         readmitted_report(
-            RequestIndex::new(0),
+            RequestIndex::new(7),
             &product,
             &subject,
             &claim,
@@ -298,7 +298,7 @@ fn a_readmission_stop_keeps_the_index_native_limit_and_entered_stage() {
     };
     let pre_entry = || {
         let outcome = crate::zone_check::TaskProductSearchOutcome::Stopped {
-            cause: crate::zone_check::TaskProductSearchStop::UnresolvedChoice,
+            cause: crate::zone_check::TaskProductSearchStop::Stopped(Box::new(bound_stop())),
             frontier: Vec::new(),
             expanded: 0,
             transitions: 0,
