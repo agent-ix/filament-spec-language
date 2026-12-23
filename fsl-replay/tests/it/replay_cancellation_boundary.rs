@@ -20,7 +20,7 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function p using v(x: Int[0, 9]): Boolean pure { x > 3 }\n";
 
 /// TC-757: a handle cancelled before the call denies replay before evaluation.
-#[trace("TC-757", "FR-100-AC-18", "FR-071-AC-7", "FR-255-AC-8")]
+#[trace("TC-757", "FR-100-AC-18")]
 #[test]
 fn replay_denies_a_pre_cancelled_request_before_evaluation() {
     let source = SourceIdentity::new("agent-ix", "test:replay-cancellation");
