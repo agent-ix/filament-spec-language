@@ -584,8 +584,8 @@ request can execute: `s1.input_bytes`, `s1.tokens`, `s1.nodes`, `s1.work_units`,
 `admission.ancestor_steps`, `observation.input_bytes`, `observation.objects`,
 `observation.values`, `identity.input_bytes`, `i2.input_bytes`, `i2.nodes`,
 `i2.edges`, `i2.occurrences`, `i2.diagnostics`, `i2.work_units`,
-`i2.native_join_storage`, `i2.read_storage_bytes`, all `value.*` and
-`storage.*` settings, `evaluation.live_occurrences`,
+`i2.native_join_storage`, `i2.read_storage_bytes`, all `value.*` settings
+(carried in `evaluation_bounds`), `evaluation.live_occurrences`,
 `dependency.libraries`,
 `dependency.import_edges`, `dependency.source_bytes`, `library.definitions`,
 `library.dependency_edges`, `library.artifact_bytes`,
@@ -599,7 +599,10 @@ thirteen `exact_prob.*` checking settings, the four certificate-check settings
 `hybrid.max_boxes`, `hybrid.max_constraints`, `hybrid.max_witnesses` and
 `hybrid.max_coefficient_bits` when replay checks those certificates. It SHALL
 also accept `emit.output_bytes`, because replay's recompile emits the checked
-package (FR-263, FR-264). Replay does not execute
+package (FR-263, FR-264). A replay request's `stage_limits` accepts exactly the
+names FSpec FR-323 lists (FR-323-AC-8): the `storage.*` owner settings and
+`output.projected_nodes` are refused there, as is every other setting the
+replay does not execute. Replay does not execute
 `statistical.*`, `zone_check.*`, `schedule.max_demand_points`,
 `hybrid.max_solver_steps`, `hybrid.max_solver_time`, `smt_encoding.*`, `smt.*`
 or `plan_search.*`; it also does not consume

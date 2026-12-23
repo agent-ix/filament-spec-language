@@ -197,6 +197,17 @@ pub fn read_corpus_declared_domain(
     result.map_err(|error: LeafFailure| error.located(pointer))
 }
 
+/// Settings the compile requests take but a replay request's `stage_limits`
+/// refuses: the replay wire names exactly the settings it executes (FSpec
+/// FR-323-AC-8), never the owner storage or projected-node admission.
+pub(crate) const REFUSED_STAGE_LIMITS: [&str; 5] = [
+    "output.projected_nodes",
+    "storage.checker_bytes",
+    "storage.cache_bytes",
+    "storage.session_bytes",
+    "storage.builder_bytes",
+];
+
 /// FSpec FR-336's common top-level replay request members, in the order a
 /// missing member is reported. `invocation` and `observation` are conditional
 /// on a function target and are checked after the target is decoded.
@@ -683,6 +694,9 @@ fn decode<E>(
     for (setting, bound) in object(&value["stage_limits"], "/stage_limits")? {
         let pointer = format!("/stage_limits/{setting}");
         let bound = unsigned(bound, &pointer)?;
+        if REFUSED_STAGE_LIMITS.contains(&setting.as_str()) {
+            return Err(RequestDefect::new(&pointer, "not a replay stage limit").into());
+        }
         fsl_replay::StageLimits::default()
             .with_named(setting, bound)
             .map_err(|error| RequestDefect::new(&pointer, error.to_string()))?;

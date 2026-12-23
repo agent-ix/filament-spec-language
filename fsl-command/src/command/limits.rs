@@ -888,7 +888,8 @@ mod tests {
             let on_request_stage = fsl_replay::StageLimits::default()
                 .with_named(setting.name(), 1)
                 .is_ok()
-                && !VALUE_SETTINGS.contains(&setting);
+                && !VALUE_SETTINGS.contains(&setting)
+                && !crate::replay_request::REFUSED_STAGE_LIMITS.contains(&setting.name());
             let expected = on_request_stage
                 || matches!(
                     setting,

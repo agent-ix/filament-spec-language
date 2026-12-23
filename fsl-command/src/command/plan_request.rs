@@ -955,7 +955,8 @@ mod tests {
                 "occurrence_index": 2,
             })
         );
-        // A value-limit stop of the search keeps its own setting.
+        // A value-limit stop of the search names the scalar bound in the plan
+        // `accounting` namespace (FSpec FR-802-AC-2).
         assert_eq!(
             cause_member(
                 fsl_analyze::plan_search::PlanStopCause::LimitReached {
@@ -973,7 +974,7 @@ mod tests {
             .unwrap(),
             json!({
                 "type": "limit-reached",
-                "limit": "value-limit",
+                "limit": "integer_bits",
                 "value": 7,
                 "setting": "accounting.integer_bits",
             })

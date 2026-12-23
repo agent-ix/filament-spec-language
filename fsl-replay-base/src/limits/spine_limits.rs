@@ -408,11 +408,6 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::MonitorPreparationStorage
             | Setting::GenerateOutputBytes
             | Setting::GenerateSteps
-            | Setting::OutputProjectedNodes
-            | Setting::StorageCheckerBytes
-            | Setting::StorageCacheBytes
-            | Setting::StorageSessionBytes
-            | Setting::StorageBuilderBytes
     ) && !setting.is_item_engine_setting()
 }
 
