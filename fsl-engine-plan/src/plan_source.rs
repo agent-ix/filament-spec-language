@@ -337,6 +337,9 @@ pub trait PlanOperations<R> {
         ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<ObjectiveEvaluation, Self::Stop>;
+    /// Called before a reported plan is replayed: the replay runs under its
+    /// own allowance.
+    fn begin_replay(&self, rules: &mut R);
     /// Wrap an ordinary native invocation under the route's live context.
     fn wrap_transition(
         &self,

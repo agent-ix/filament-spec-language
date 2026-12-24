@@ -2777,12 +2777,14 @@ impl<'s, 'a, R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Reta
 
     /// Replay the plan of node `index`, or the substituted plan.
     ///
-    /// The replay runs on the search's own execution context and recomputes
-    /// the plan's objective; a value that differs from the one the search
+    /// The replay runs on the search's own execution context, under the
+    /// rules' replay allowance ([`PlanOperations::begin_replay`]), and
+    /// recomputes the plan's objective; a value that differs from the one the search
     /// found for the node is a method failure.
     #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
     #[implements("FSpec-FR-801-AC-3", "FR-1011-AC-2")]
     fn replayed(&mut self, index: usize) -> NativeReplayResult<O::Step, O::Stop> {
+        self.ops.begin_replay(self.rules);
         let lengths = self.request.lengths;
         let (plan, value) = match self.request.fault {
             Some(PlanFault::ReportPlan(operations)) => replay::substitute(

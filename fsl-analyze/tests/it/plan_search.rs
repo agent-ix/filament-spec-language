@@ -298,6 +298,9 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     ) -> Result<ObjectiveEvaluation, Self::Stop> {
         PlanRules::objective_evaluation(rules, &native_view(prefix), ctx)
     }
+    fn begin_replay(&self, rules: &mut R) {
+        PlanRules::begin_replay(rules)
+    }
     fn wrap_transition(
         &self,
         invocation: ModelTransition,
