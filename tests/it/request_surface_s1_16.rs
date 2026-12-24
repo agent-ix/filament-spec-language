@@ -5043,7 +5043,7 @@ fn package_window_adapter_controls(
             fixture.bounds(),
             filament_eval::StorageLimits::default(),
         );
-        replay::run_package_sampled(
+        fsl_replay_clause::spine::clause::run_package_sampled(
             &replay::PackageSampledRequest {
                 package: &bare,
                 sources,
@@ -5078,7 +5078,7 @@ fn package_window_adapter_controls(
         legacy_fixture.bounds(),
         filament_eval::StorageLimits::default(),
     );
-    let legacy = replay::run_package_sampled(
+    let legacy = fsl_replay_clause::spine::clause::run_package_sampled(
         &replay::PackageSampledRequest {
             package: &bare,
             sources: &sources,

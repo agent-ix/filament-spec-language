@@ -630,17 +630,63 @@ fn source_function_identity(key: &filament_exact::NodeKey) -> Option<String> {
     Some(format!("ix://{}/{}", key.package(), path.join("/")))
 }
 
-impl ClauseDisposition {
+/// The carried stop of a [`ClauseDisposition`], recorded through the route
+/// context that ran it. A trait outside the facade, so no `fsl_replay` public
+/// item names the evaluator context (FR-100-AC-8).
+pub trait CarriedStop {
     /// Consume a carried stop and record it through the route context.
     /// Other dispositions are released normally and return `None`.
+    fn into_stop(
+        self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>>;
+
+    /// Move a carried stop out as its portable record: a cancellation, or a
+    /// value, storage or deadline stop, the run carried as its refusal.
+    /// `None` for any other disposition, which is left in place.
+    fn take_stop(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>>;
+}
+
+impl CarriedStop for ClauseDisposition {
     #[implements("FR-356-AC-14")]
-    pub fn into_stop(
+    fn into_stop(
         mut self,
         ctx: &EvalContext<'_>,
     ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>> {
         self.take_stop(ctx)
     }
 
+    fn take_stop(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>> {
+        let Self::ArgumentRefusal(refusal) = self else {
+            return None;
+        };
+        if !matches!(
+            refusal.as_ref(),
+            RunRefusal::Cancelled(_) | RunRefusal::Stopped(_)
+        ) {
+            return None;
+        }
+        let taken = core::mem::replace(
+            refusal.as_mut(),
+            RunRefusal::Fault(InternalFault::new("clause", "taken-disposition")),
+        );
+        Some(match taken {
+            RunRefusal::Stopped(record) => Ok(record),
+            RunRefusal::Cancelled(cause) => ctx
+                .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
+                .map_err(|not_a_stop| Box::new(RunRefusal::KernelStop(not_a_stop.0))),
+            refusal => Err(Box::new(refusal)),
+        })
+    }
+}
+
+impl ClauseDisposition {
     /// Return the original allocation of a direct admission refusal, or
     /// return the unchanged disposition when it is a different result.
     #[implements("FR-356-AC-14")]
@@ -713,35 +759,6 @@ impl ClauseDisposition {
             }
             _ => None,
         }
-    }
-
-    /// Move a carried stop out as its portable record: a cancellation, or a
-    /// value, storage or deadline stop, the run carried as its refusal.
-    /// `None` for any other disposition, which is left in place.
-    pub fn take_stop(
-        &mut self,
-        ctx: &EvalContext<'_>,
-    ) -> Option<Result<Box<fsl_foundation::stop_record::StopRecord>, Box<RunRefusal>>> {
-        let Self::ArgumentRefusal(refusal) = self else {
-            return None;
-        };
-        if !matches!(
-            refusal.as_ref(),
-            RunRefusal::Cancelled(_) | RunRefusal::Stopped(_)
-        ) {
-            return None;
-        }
-        let taken = core::mem::replace(
-            refusal.as_mut(),
-            RunRefusal::Fault(InternalFault::new("clause", "taken-disposition")),
-        );
-        Some(match taken {
-            RunRefusal::Stopped(record) => Ok(record),
-            RunRefusal::Cancelled(cause) => ctx
-                .portable_stop(filament_exact::Stop::Cancelled { cause }, None)
-                .map_err(|not_a_stop| Box::new(RunRefusal::KernelStop(not_a_stop.0))),
-            refusal => Err(Box::new(refusal)),
-        })
     }
 
     /// Move an evaluation fault out before discarding this disposition.

@@ -7,10 +7,14 @@ pub mod protocol_structure;
 use filament_contract_model::CheckedPackageEvidence;
 use filament_exact::Cancel;
 #[cfg(feature = "filament-extraction")]
+use filament_exact::{Bounds, StorageBudget};
+#[cfg(feature = "filament-extraction")]
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::{diagnostic::Staged, SourceIdentity};
 use fsl_package::UseEmissionBudget;
 use fsl_package_base::{self as pkg, TemporalClockSelection};
+#[cfg(feature = "filament-extraction")]
+use fsl_replay_spine::route::route_ctx_with_owner;
 use fsl_replay_spine::spine::{
     self,
     call_requirements::{CallRequirements, RunWithRequirements},
@@ -203,9 +207,11 @@ pub fn call_site<S: CallSiteSelection>(
 pub fn check_fences(
     request: &FenceCheckRequest<'_>,
     limits: CheckLimits,
-    ctx: &mut fsl_eval::context::EvalContext<'_>,
+    bounds: &Bounds,
+    builder: &StorageBudget,
 ) -> Result<Staged<FenceReport>, StageFailure<FilamentFenceCheckCause>> {
-    spine::check_fences::<UseEmissionBudget>(request, limits, ctx)
+    let ctx = route_ctx_with_owner(bounds, builder.clone(), bounds.cancel());
+    spine::check_fences::<UseEmissionBudget>(request, limits, &ctx)
 }
 
 /// Run [`spine::check_native_fences`] with the package writer.
@@ -213,9 +219,11 @@ pub fn check_fences(
 pub fn check_native_fences(
     request: &NativeFenceRequest<'_>,
     limits: CheckLimits,
-    ctx: &mut fsl_eval::context::EvalContext<'_>,
+    bounds: &Bounds,
+    builder: &StorageBudget,
 ) -> Result<Staged<NativeFenceReport>, StageFailure<FenceCheckCause>> {
-    spine::check_native_fences::<UseEmissionBudget>(request, limits, ctx)
+    let ctx = route_ctx_with_owner(bounds, builder.clone(), bounds.cancel());
+    spine::check_native_fences::<UseEmissionBudget>(request, limits, &ctx)
 }
 
 /// Read the replay context from the same fixed-writer operation as the call.

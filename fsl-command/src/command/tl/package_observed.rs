@@ -279,7 +279,7 @@ fn trace(
     };
     // The valuation's route root: the request's value limits over the
     // caller's cancellation handle.
-    match fsl_replay::spine::run_package_valuation(&request, run.context) {
+    match fsl_replay_clause::spine::clause::run_package_valuation(&request, run.context) {
         Ok(positions) => Ok(Observation::Valued(Observed {
             positions: Some(positions),
             behaviours: None,

@@ -37,14 +37,16 @@ use fsl_foundation::stop_record::{
 use fsl_package::CheckedPackage;
 use fsl_package_base::number::ExactRational;
 use fsl_replay::spine::{
-    assertion_json, assertion_of, authenticate_emission, authenticate_package_trace,
+    assertion_json, assertion_of, authenticate_emission,
     pending_report, AdmittedPosition, AdmittedValue, ClauseDisposition, ClauseRefusal,
     ClauseTraceKind, NativeConstructionFailure, PackageAuthentication, ProgressLimitReached,
     ProgressLowerBoundary, ProgressRefusal, SpineLimits, TemporalVerdict, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
 };
 use fsl_replay_clause::spine::clause::ClauseRunReport;
-use fsl_replay_clause::spine::clause::{ClauseMark, ClauseOpen, ClauseProgress, ClauseState};
+use fsl_replay_clause::spine::clause::{
+    authenticate_package_trace, ClauseMark, ClauseOpen, ClauseProgress, ClauseState,
+};
 use fsl_replay_spine::spine::{read_ledger, write_ledger, TimestampedWindow, TraceInput};
 
 use fsl_semantics::model::intake::ModelPackageInput;
