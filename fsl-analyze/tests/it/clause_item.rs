@@ -1774,8 +1774,24 @@ fn closure_round_trip(formula: &str, stem: usize) {
             record.model_check.as_ref().map(|model| model.value()),
             record.over_reference
         );
-        assert_eq!(format!("{record:?}"), format!("{source:?}"));
+        assert_eq!(
+            without_live_storage(&format!("{record:?}")),
+            without_live_storage(&format!("{source:?}"))
+        );
     });
+}
+
+/// `debug` with each storage owner's live byte count blanked: the two routes
+/// run under their own owners, so that count is not part of the record.
+fn without_live_storage(debug: &str) -> String {
+    const COUNTER: &str = "live: Mutex { data: ";
+    let mut parts = debug.split(COUNTER);
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        text.push_str(COUNTER);
+        text.push_str(part.trim_start_matches(|digit: char| digit.is_ascii_digit()));
+    }
+    text
 }
 
 /// FR-128-AC-14, AC-15 with FR-1030-AC-6's mechanism (`StuckTwo`'s shape): the
