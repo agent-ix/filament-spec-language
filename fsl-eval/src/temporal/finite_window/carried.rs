@@ -264,6 +264,7 @@ impl WindowState {
             Anchors {
                 range: range.clone(),
                 guarded: whole.guarded,
+                every: whole.every,
             },
             self.seed.clone(),
         )?;

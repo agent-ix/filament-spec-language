@@ -404,7 +404,10 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                 result => return Ok(result),
             }
         }
-        Ok(if pending {
+        // A recorded prefix that is not a lasso says nothing of the
+        // activations later positions start (FR-642).
+        let more = loop_at.is_none() && matches!(clause.activation(), Activation::Each { .. });
+        Ok(if pending || more {
             TemporalOutcome::Pending
         } else {
             TemporalOutcome::Holds

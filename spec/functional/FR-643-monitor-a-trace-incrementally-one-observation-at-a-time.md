@@ -347,6 +347,12 @@ spine APIs rather than a first sketch, and are accepted as its contract:
     timed clause settles only at `finish`, because a later timed position
     can open an activation the recording has not yet covered; an unbounded
     timed `always` stays `pending` even then (FR-642-AC-2).
+  An `on each` clause reports `success` only under FR-501 "A whole `on each`
+  clause". Under event-position and fixed-sample the reading a step takes keeps
+  the scope open, so such a success settles only at `finish`, over a trace whose
+  scope is closed; a timestamped one settles at the call whose progress closes
+  the scope and covers its windows; a timed finite recording never reports it
+  (FR-642).
   Each of these is sound: a decided verdict holds for every extension of
   the trace, so settling never reports a verdict the batch run over a longer
   prefix contradicts. The rule is not complete: a clause whose verdict is
@@ -429,6 +435,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-13 | Feed FR-194-AC-17's timestamped observations one at a time, marking the aggregate atom absent with `{position: 18, atom: A}` on observation 18, then assert its closed progress complete through 300000. Each pending report equals the corresponding batch prefix with the same `missing` entries; the final report is `indeterminate` with `MissingValuation { position: 18, atom: A }`, never `invalid-value` or a quantile over the other values. A checkpoint immediately after observation 18, resumed before observation 19 and the progress assertion, gives the same reports and ledger as the uninterrupted session. With no missing entries, the same observations give FR-194-AC-13's violation. | Test |
 | FR-643-AC-14 | At next observation index 1, a missing entry whose position is 0 or 2, or whose atom is not a `holds` or aggregate node admitted by the selected clauses' batch run, refuses `invalid_runtime_input`/`invalid-value` naming `missing`. A nonempty missing slice on a `Finite`, `Progressed` or `Timed` session refuses likewise. Each refusal leaves checkpoint bytes and observation/count-call indices unchanged; the corrected observation is accepted at index 1. An empty slice is accepted wherever the same observation without absences is accepted. | Test |
 | FR-643-AC-15 | A finite deadline armed for `open` or `resume` that expires during admission or restoration returns `Cancelled{source: Deadline}` and produces no session. A finite deadline expiring during `step`, `assert_progress`, `assert_through` or `finish` returns the same cancellation cause, leaves any live session unchanged, and creates no clause verdict; settled reports remain unchanged. Each call uses the FR-255 finite default unless its caller supplies a shorter deadline, and no call accepts an unbounded deadline. | Test |
+| FR-643-AC-16 | An event-position `on each` clause whose activations are all satisfied stays `pending` at every step over a `Progressed` trace, including after progress with scope `closed`, and `finish` then reports `success`; the same records finished with scope `open` report `pending`. | Test |
 
 ## Dependencies
 

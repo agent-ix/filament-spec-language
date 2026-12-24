@@ -357,16 +357,19 @@ pub(super) fn anchors(
         (Activation::Origin, _) => Anchors {
             range: 0..1,
             guarded: false,
+            every: false,
         },
         // An anchored run is one instance's single activation: its guard is
         // the instance's, established when the instance was created.
         (Activation::Each { .. }, Some(anchor)) => Anchors {
             range: anchor..anchor.saturating_add(1),
             guarded: false,
+            every: false,
         },
         (Activation::Each { guarded }, None) => Anchors {
             range: 0..trace.observed,
             guarded,
+            every: true,
         },
     }
 }
@@ -377,6 +380,9 @@ pub(super) fn anchors(
 pub(super) struct Anchors {
     pub(super) range: std::ops::Range<usize>,
     pub(super) guarded: bool,
+    /// The run is a whole `on each` clause: its truth also covers the
+    /// activations that later positions start.
+    pub(super) every: bool,
 }
 
 /// The readings a run starts from: none for a batch run, those of the
@@ -1392,6 +1398,27 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
         Ok(support)
     }
 
+    /// Whether the trace is asserted complete through the last observation
+    /// and the clause's reach beyond it.
+    fn complete(&self) -> bool {
+        // The observations this run holds start at `base`; a carried state
+        // that dropped them all keeps the stamp of the last one.
+        let held = self.trace.observed.saturating_sub(self.base);
+        let last = self
+            .stamps
+            .iter()
+            .take(held)
+            .max()
+            .copied()
+            .or(self.trace.last_observed.map(i128::from));
+        last.is_some_and(|last| {
+            covers(
+                self.trace.asserted.completeness,
+                last.saturating_add(self.margin),
+            )
+        })
+    }
+
     /// Assemble the verdict and report from the activations `prior`
     /// summarizes, the activations that ended and what stopped the run. The
     /// result identity hashes `identity`'s frozen blocks, then a block for
@@ -1511,24 +1538,7 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
                             // instance exists, so the clause has no truth.
                             // A closed, complete scope is inactive; any other
                             // scope may still activate and is unknown.
-                            // The observations this run holds start at `base`;
-                            // a carried state that dropped them all keeps the
-                            // stamp of the last one.
-                            let held = self.trace.observed.saturating_sub(self.base);
-                            let last = self
-                                .stamps
-                                .iter()
-                                .take(held)
-                                .max()
-                                .copied()
-                                .or(self.trace.last_observed.map(i128::from));
-                            let complete = last.is_some_and(|last| {
-                                covers(
-                                    self.trace.asserted.completeness,
-                                    last.saturating_add(self.margin),
-                                )
-                            });
-                            if scope_closed && complete {
+                            if scope_closed && self.complete() {
                                 (WindowVerdict::Inactive, Basis::ClosedScope, Vec::new())
                             } else {
                                 (
@@ -1538,6 +1548,13 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
                                 )
                             }
                         }
+                        // Every activation seen holds, but a later position
+                        // may still start one that does not (FR-501).
+                        None if self.anchors.every && !(scope_closed && self.complete()) => (
+                            WindowVerdict::ActivationUnknown,
+                            Basis::Unsettled,
+                            Vec::new(),
+                        ),
                         None => {
                             // Every summarized activation is established.
                             let established = done.iter().all(|a| a.established);
