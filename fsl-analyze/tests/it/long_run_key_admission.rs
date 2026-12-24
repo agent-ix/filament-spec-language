@@ -330,7 +330,8 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
         matches!(equal_result, Err(ProbabilityDocumentError::Stopped(ref record))
         if record.cause == StopCause::ValueLimit
             && record.setting == Some("value.integer_bits")
-            && record.bound == Some(ceiling.scalar_bits))
+            && record.bound == Some(ceiling.scalar_bits)),
+        "equal-ceiling representation admission result: {equal_result:?}"
     );
 }
 

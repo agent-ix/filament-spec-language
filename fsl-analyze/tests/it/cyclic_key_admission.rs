@@ -163,9 +163,11 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     assert!(
         matches!(
             &pending_storage,
-            Err(ProbabilityDocumentError::Stopped(record))
-                if record.cause == StopCause::StorageLimit
-                    && record.setting == Some("storage.pending_bytes")
+            Err(ProbabilityDocumentError::Build(issue))
+                if matches!(&**issue, fsl_replay::ExactProbBuildIssue::Expansion(
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record)
+                ) if record.cause == StopCause::StorageLimit
+                    && record.setting == Some("storage.pending_bytes"))
         ),
         "pending storage admission result: {pending_storage:?}"
     );
