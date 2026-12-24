@@ -12,8 +12,8 @@ mod tests {
     #[trace("FR-226-AC-6", "FR-226-AC-16")]
     #[test]
     fn retained_model_record_storage_matches_current_layout() {
-        assert_eq!(model_record_storage_bytes::<ModelTransition>(), 752);
-        assert_eq!(model_record_storage_bytes::<ProtocolTransition>(), 752);
+        assert_eq!(model_record_storage_bytes::<ModelTransition>(), 736);
+        assert_eq!(model_record_storage_bytes::<ProtocolTransition>(), 736);
     }
 
     fn output_admission(_limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {
