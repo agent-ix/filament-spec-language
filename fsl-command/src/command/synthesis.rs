@@ -1184,18 +1184,18 @@ pub(super) fn run_bytes(
     deadline: &super::analyze::deadline::RouteDeadline<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
-    let mut document: Value = serde_json::from_slice(bytes).map_err(super::RunCause::Json)?;
-    if document.get("format").and_then(Value::as_str)
-        != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
-    {
+    let Some(mut document) =
+        super::wire::RequestMembers::read(bytes).map_err(super::RunCause::Json)?
+    else {
+        return Ok(None);
+    };
+    if !document.has_format(fsl_foundation::wire_format::WireFormat::RunRequest) {
         return Ok(None);
     }
-    let Some(body) = document.get_mut("request").and_then(Value::as_object_mut) else {
+    let Some(member) = document.request.remove("synthesis") else {
         return Ok(None);
     };
-    let Some(member) = body.remove("synthesis") else {
-        return Ok(None);
-    };
+    let member: Value = serde_json::from_str(member.get()).map_err(super::RunCause::Json)?;
     let request_bounds = fsl_replay_spine::route::route_bounds(
         <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
             fsl_replay_base::limits::default_value_limits(),
@@ -1209,7 +1209,7 @@ pub(super) fn run_bytes(
     );
     let request_context = route_ctx(&request_bounds);
     let requested = Requested::read(member, &request_context)?;
-    let request_bytes = serde_json::to_vec(&document).map_err(super::RunCause::Output)?;
+    let request_bytes = document.to_bytes().map_err(super::RunCause::Output)?;
     // The synthesis member is removed above, so this reads the rest of the
     // request, refusing clocks given by both before any file is read.
     let request: super::wire::Request = super::request_with_overrides(&request_bytes, overrides)?;

@@ -188,8 +188,8 @@ fn late_ack_settles_at_the_observation_and_keeps_the_batch_report() {
 #[test]
 #[trace("TC-2320", "FR-820-AC-3")]
 fn a_timed_snapshot_state_reads_back_its_report() {
-    use fsl_replay::spine::{CarriedClauseLimits, ClauseTraceKind, OverObject};
     use filament_exact::CancelCause::Deadline;
+    use fsl_replay::spine::{CarriedClauseLimits, ClauseTraceKind, OverObject};
     use fsl_replay_clause::spine::clause::ClauseOpen;
 
     let document = timed_world::document(&[], &[]);

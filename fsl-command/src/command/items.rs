@@ -66,6 +66,14 @@ pub(super) fn run_bytes(
     execution_backend: Option<filament_eval::ExecutionBackendChoice>,
     admitted_sources: &mut crate::Sources,
 ) -> Result<Option<RunResult>> {
+    // Only an items request is read as a tree: any other document may nest
+    // deeper than a tree reader admits (FR-650).
+    if !super::wire::RequestMembers::read(bytes)
+        .map_err(RunCause::Json)?
+        .is_some_and(|document| document.request.contains_key("items"))
+    {
+        return Ok(None);
+    }
     let mut request: Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
     let Some(body) = request.get_mut("request").and_then(Value::as_object_mut) else {
         return Ok(None);
