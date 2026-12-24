@@ -514,10 +514,16 @@ pub(crate) fn admission(
             ModelFinding::InvariantUndetermined {
                 clause, evaluation, ..
             } => {
+                // Only an interruption or the storage owner stops the route;
+                // a value limit leaves this invariant undetermined.
                 if let fsl_eval::simulation::model::ClauseOutcome::KernelStopped(stop) =
                     evaluation.as_ref()
                 {
-                    return Err(ExpansionFailure::Stopped(stop.clone()));
+                    if fsl_foundation::stop_record::is_interruption(stop)
+                        || stop.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    {
+                        return Err(ExpansionFailure::Stopped(stop.clone()));
+                    }
                 }
                 undetermined.get_or_insert(clause);
             }
