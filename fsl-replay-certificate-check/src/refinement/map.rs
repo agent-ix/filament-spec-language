@@ -175,7 +175,12 @@ impl From<Lifting> for LiftError {
 
 impl From<Stop> for LiftError {
     fn from(stop: Stop) -> Self {
-        Self::Stopped(ExpansionFailure::from_stop(stop))
+        match stop {
+            // A constructor that refuses the lifted parts, as a map does for
+            // two keys that lifted to one, is a fault of the lift.
+            Stop::Semantic(_) => Self::Lifting(Lifting::Fault),
+            stop => Self::Stopped(ExpansionFailure::from_stop(stop)),
+        }
     }
 }
 
