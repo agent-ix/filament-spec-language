@@ -11,7 +11,7 @@
 //! the answer "not an identity".
 
 use crate::node_wire::{discard_node_json, node_key_from_json, node_key_to_json};
-use alloc::{format, string::String, vec::Vec};
+use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 use filament_exact::{
     Bounds, EffectiveId, Integer, NodeKey, OriginalDeclarationKey, Stop, StorageBudget, UnitId,
     UniverseId, VariantId,
