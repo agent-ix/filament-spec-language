@@ -3392,6 +3392,7 @@ fn check_document_equalities(
                 }
                 let mut expected: Option<Rational> = None;
                 for (choice_index, choice) in state.choices.iter().enumerate() {
+                    meter.visit_edges(choice.len())?;
                     let sum = action_sum(
                         key,
                         choice_index,
@@ -4424,21 +4425,23 @@ mod tests {
             scheduler_actions: Default::default(),
         };
         let values = BTreeMap::from([(root.clone(), rational(1)), (target.clone(), rational(1))]);
-        let check = |limits: ProbabilityDocumentLimits| {
+        let named = BTreeSet::from([root.clone(), target.clone()]);
+        let check = |limits: ProbabilityDocumentLimits,
+                     values: &BTreeMap<ProbabilityProductKey, Rational>,
+                     named: &BTreeSet<ProbabilityProductKey>| {
             let cancel = Cancel::new();
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
             let control = super::super::reward::RewardControl::new(&cancel);
-            let named = BTreeSet::from([root.clone(), target.clone()]);
             let bound = Bound::AtLeast(rational(1));
             check_document_equalities(EqualityCheck {
                 graph: &graph,
-                values: &values,
+                values,
                 objective: ProbabilityObjective::Minimum,
                 bound: &bound,
                 relation: ValueRelation::Exact,
-                named: &named,
+                named,
                 reward: None,
                 limits,
                 cancel: &cancel,
@@ -4447,23 +4450,44 @@ mod tests {
             })
         };
         assert!(matches!(
-            check(limits()).unwrap(),
+            check(limits(), &values, &named).unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
         let mut work = limits();
         work.state_edge_visits = 0;
+        assert!(
+            matches!(
+                check(work, &values, &named),
+                Err(ProbabilityDocumentError::Stopped(record))
+                    if record.setting == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
+                        && record.bound == Some(0)
+            ),
+            "the equality stage's visit count must stop"
+        );
+        // A successor value beyond the inline integer range: copying it takes
+        // bytes from the check's storage owner. Only the root is named, so the
+        // copy is the first thing the pass does with that value.
+        let large = filament_exact::Rational::from_parts(
+            &fsl_replay_base::test_support::fixture_integer(
+                "1606938044258990275541962092341162602522202993782792835301376",
+            ),
+            &filament_exact::Integer::one(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture rational is admissible");
+        let large_values = BTreeMap::from([(root.clone(), rational(1)), (target.clone(), large)]);
         let mut storage = limits();
         storage.storage_bytes = 0;
-        for limits in [work, storage] {
-            assert!(
-                matches!(
-                    check(limits),
-                    Err(ProbabilityDocumentError::Stopped(_)
-                        | ProbabilityDocumentError::Limit { .. })
-                ),
-                "the shared arithmetic and visit bounds must stop"
-            );
-        }
+        assert!(
+            matches!(
+                check(storage, &large_values, &BTreeSet::from([root.clone()])),
+                Err(ProbabilityDocumentError::Stopped(record))
+                    if record.setting == Some("exact_prob.storage_bytes")
+                        && record.bound == Some(0)
+            ),
+            "the check's storage owner must stop"
+        );
     }
 
     #[trace("FR-201-AC-9")]
