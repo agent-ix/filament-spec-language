@@ -543,6 +543,7 @@ impl Unit {
                     .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
             ),
             named_populations: fsl_semantics::source::state_clause_named_reads(clause),
+            read_members: None,
         };
         admit_observations(
             self.graph().model_inputs(),

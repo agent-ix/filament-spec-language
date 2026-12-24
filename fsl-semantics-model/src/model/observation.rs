@@ -100,6 +100,11 @@ pub struct ClauseFacts {
     /// FR-106 requires each complete in that observation's snapshot.
     /// `check::CheckedStateClause::named_reads` gives them.
     pub named_populations: Vec<(String, filament_checked::model::observation::Observation)>,
+    /// The members the clause's body reads, when that is known: a member the
+    /// snapshot's object lacks and the clause never reads does not refuse the
+    /// run. `None` when the body calls something whose reads are not seen, so
+    /// every declared member is required.
+    pub read_members: Option<BTreeSet<String>>,
 }
 
 // ---------------------------------------------------------------------------
@@ -3533,6 +3538,7 @@ pub fn admit_observations<'a>(
                 as_context: $as_context,
                 ancestor_steps: model_limits.ancestor_steps,
                 named: &named.pre,
+                read_members: clause.read_members.as_ref(),
             }
         };
     }
@@ -3562,6 +3568,7 @@ pub fn admit_observations<'a>(
                 .as_ref()
                 .ok_or_else(|| fault("object-invariant-names-no-self"))?,
             &named.current,
+            clause.read_members.as_ref(),
             limits,
             model_limits.ancestor_steps,
             bounds,
@@ -3871,6 +3878,7 @@ fn admit_invariant(
     anchor: &SelectedAnchor,
     self_object: &SelectedObject,
     named: &[String],
+    read_members: Option<&BTreeSet<String>>,
     limits: ObservationLimits,
     ancestor_steps: u64,
     bounds: &Bounds,
@@ -3926,6 +3934,7 @@ fn admit_invariant(
         Some(self_object.population.as_str()),
         named,
         ancestor_steps,
+        read_members,
         bounds,
         storage,
     )?;
@@ -4557,6 +4566,8 @@ struct PreCallContext<'a> {
     /// The populations the clause names at `pre` (FR-391), required with
     /// the reference parameters'.
     named: &'a [String],
+    /// The members the clause reads; `None` requires every declared member.
+    read_members: Option<&'a BTreeSet<String>>,
 }
 
 /// FR-106 check 5: an invocation's `context` and `operation` against the
@@ -4761,7 +4772,7 @@ fn admit_pre_call(
         .receiver_invocation
         .cloned()
         .unwrap_or_else(|| input.pre.identity.clone());
-    let mut values = document::admit_population_values(
+    let mut values = document::admit_population_values_reading(
         context.views,
         context.types,
         snapshot,
@@ -4769,6 +4780,7 @@ fn admit_pre_call(
         state_machine.then_some(context.clause_context.clone()),
         PostStateRange::Refuse,
         context.ancestor_steps,
+        context.read_members,
         bounds,
         storage,
     )?;

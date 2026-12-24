@@ -66,6 +66,7 @@ fn observations(source: &CheckedPackage, models: &ModelPackageInput) -> Admitted
             operation: None,
             operations: Default::default(),
             named_populations: fsl_semantics::source::state_clause_named_reads(clause),
+            read_members: None,
         },
         models,
         Default::default(),

@@ -206,6 +206,7 @@ pub fn run_package_state_clause(
         operation,
         operations,
         named_populations: named_reads(projection),
+        read_members: None,
     };
     let mut models = ModelSelections::new(input.model_selections, input.source_packages);
     if let Some(table) = input.clock_declarations {

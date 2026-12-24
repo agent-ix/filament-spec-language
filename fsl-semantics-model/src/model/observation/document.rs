@@ -4622,6 +4622,38 @@ pub(super) fn admit_population_values<'t>(
         range,
         ancestor_steps,
         &[],
+        None,
+        bounds,
+        storage,
+    )
+}
+
+/// [`admit_population_values`] for a clause whose body reads only the members
+/// in `read_members`: an object that lacks a declared member the clause never
+/// reads is still admitted, without that member. `None` reads every member.
+#[implements("FR-106-AC-3")]
+pub(super) fn admit_population_values_reading<'t>(
+    views: &[ModelView],
+    types: &'t TypeEnvironment,
+    snapshot: &SnapshotDocument,
+    document: &DocumentRef,
+    read_machine: Option<filament_exact::EffectiveId>,
+    range: PostStateRange,
+    ancestor_steps: u64,
+    read_members: Option<&BTreeSet<String>>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<PopulationValues<'t>, AdmissionFailure> {
+    admit_population_values_with_clock_shapes(
+        views,
+        types,
+        snapshot,
+        document,
+        read_machine,
+        range,
+        ancestor_steps,
+        &[],
+        read_members,
         bounds,
         storage,
     )
@@ -4637,6 +4669,7 @@ fn admit_population_values_with_clock_shapes<'t>(
     range: PostStateRange,
     ancestor_steps: u64,
     clock_shapes: &[super::ClockSnapshotShape<'_>],
+    read_members: Option<&BTreeSet<String>>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<PopulationValues<'t>, AdmissionFailure> {
@@ -4806,11 +4839,21 @@ fn admit_population_values_with_clock_shapes<'t>(
                     selected_maps.push(name.as_str());
                 }
             }
+            // An optional member the clause never reads may be left out: the
+            // object is admitted with it absent.
+            let may_be_left_out = |name: &str| {
+                read_members.is_some_and(|read| !read.contains(name))
+                    && declared.iter().any(|attribute| {
+                        attribute.field().name() == name
+                            && attribute.field().presence() == filament_exact::Presence::Optional
+                    })
+            };
             let missing: Vec<&str> = declared
                 .iter()
                 .map(|attribute| attribute.field().name())
                 .chain(selected_maps)
                 .filter(|name| raw_field(&object.fields, name).is_none())
+                .filter(|name| !may_be_left_out(name))
                 .collect();
             if let Some(&name) = missing.first() {
                 return Err(refuse(
@@ -4902,8 +4945,15 @@ fn admit_population_values_with_clock_shapes<'t>(
                 let presence = attribute.field().presence();
                 // 6.4 above already confirmed every declared field has a
                 // raw value here.
-                let raw = raw_field(&object.fields, name)
-                    .ok_or_else(|| fault("declared-field-missing-after-check-6-4"))?;
+                let Some(raw) = raw_field(&object.fields, name) else {
+                    // Check 6.4 let this optional member go: the clause never
+                    // reads it.
+                    if may_be_left_out(name) {
+                        attributes.push((name, FieldValue::Absent));
+                        continue;
+                    }
+                    return Err(fault("declared-field-missing-after-check-6-4"));
+                };
                 if !object_field_kind_matches(raw.form(), value_type, presence) {
                     return Err(refuse(
                         admission_record(Code::InvalidRuntimeInput, "wrong-value-kind")
@@ -6098,10 +6148,11 @@ pub(super) fn admit_populations(
     self_population: Option<&str>,
     required: &[String],
     ancestor_steps: u64,
+    read_members: Option<&BTreeSet<String>>,
     bounds: &Bounds,
     storage: &StorageBudget,
 ) -> Result<AdmittedEnvironment, AdmissionFailure> {
-    let values = admit_population_values(
+    let values = admit_population_values_reading(
         views,
         types,
         snapshot,
@@ -6109,6 +6160,7 @@ pub(super) fn admit_populations(
         None,
         PostStateRange::Refuse,
         ancestor_steps,
+        read_members,
         bounds,
         storage,
     )?;
@@ -6212,6 +6264,7 @@ pub(super) fn admit_initial_populations(
         PostStateRange::Refuse,
         ancestor_steps,
         clock_shapes,
+        None,
         bounds,
         storage,
     )?;

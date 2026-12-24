@@ -4974,7 +4974,7 @@ fn admission_cause_fields(
     let fields: serde_json::Map<String, serde_json::Value> = record
         .fields
         .iter()
-        .map(|(name, value)| (name.clone(), serde_json::Value::String(value.clone())))
+        .map(|(name, value)| (name.to_string(), serde_json::Value::String(value.clone())))
         .collect();
     (!fields.is_empty()).then_some(serde_json::Value::Object(fields))
 }
