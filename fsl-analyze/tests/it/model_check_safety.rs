@@ -526,7 +526,10 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
     assert!(found.is_empty());
     let result = records.remove(0);
     let printed = format!("{:?}", result.value());
-    assert!(printed.contains("AnalysisRetainedBytes"), "{printed}");
+    assert!(
+        printed.contains(Setting::AnalysisRetainedBytes.name()),
+        "{printed}"
+    );
     let evaluations = letters.evaluation_counts();
     let total: usize = evaluations.values().sum();
     assert!(
