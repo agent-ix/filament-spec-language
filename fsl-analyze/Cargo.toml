@@ -79,7 +79,7 @@ sha2 = "0.10.9"
 smallvec = "1.16.0"
 toml = "0.8.23"
 # ADR-043: temporal lowering adapters and their trace evaluator.
-tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "06cda7776a3566ae90e223c3bc286c254618d39a", features = ["infinite-trace"] }
+tl-mltl = { git = "https://github.com/agent-ix/tl-mltl", rev = "a05e74aa6e798524332e6ff3ea5512ad019f4acc", features = ["infinite-trace"] }
 tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c868df605cb6e885291db95a948cd08829c", default-features = false, features = ["alloc", "serde"] }
 
 # `Por::visible` and `Por::candidate_seeded_by` let a test read the visibility
@@ -93,7 +93,7 @@ fsl-replay-base = { workspace = true, features = ["test-support"] }
 # Unit tests exercise the shared producer kernel's scripted test seam.
 fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }
 fsl-forms = { path = "../fsl-forms" }
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "f4d2c4c3c0b6954e17d096220a4e58abb3cfa22b" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "f0d6dc3915ac8c687e2abaeb26a38457ac8f0c6a" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"
 fsl-definitional-reference = { path = "../fsl-definitional-reference", features = ["test-support"] }
