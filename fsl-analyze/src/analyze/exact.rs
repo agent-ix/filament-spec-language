@@ -7201,6 +7201,8 @@ fn build_refusal(
         Err(ProductRefusal::WorkloadFreeDelays(refusal)) => {
             EngineReport::Refused(Refusal::Unsupported(refusal.code()))
         }
+        // A kernel stop keeps its record: it is never a broken invariant.
+        Err(ProductRefusal::Stopped(ProductStop::Record(record))) => stopped_with_record(&record),
         Err(_) => broken(),
     }
 }
