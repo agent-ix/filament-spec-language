@@ -89,10 +89,8 @@ pub(crate) mod operator_parity;
 pub(crate) mod parity_identity;
 pub(crate) use fsl_replay_certificate_check::execute::recompile;
 pub(crate) use fsl_replay_certificate_check::execute::recompile::{
-    recompile_under_published_limits, request_limits, Declaring, Recompiled,
+    recompile, request_limits, Declaring, Recompiled,
 };
-#[cfg(test)]
-pub(crate) use fsl_replay_certificate_check::execute::recompile::recompile;
 use fsl_replay_certificate_check::execute::recompile::{
     recompile_with_temporal_selections_and_counter, NoopParseCallCounter, ParseCallCounter,
 };

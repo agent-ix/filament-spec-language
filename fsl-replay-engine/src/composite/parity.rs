@@ -38,9 +38,7 @@ use crate::execute::parity_identity::{
 use crate::execute::refusal::fault;
 use crate::execute::scalar_site::operand_identities;
 use crate::execute::ScalarIdentityMismatch;
-use crate::execute::{
-    function_target, recompile_under_published_limits, request_limits, Recompiled, ReplayRefusal,
-};
+use crate::execute::{function_target, recompile, request_limits, Recompiled, ReplayRefusal};
 use crate::scalar::{
     scalar_agreement, CompositeEvidence, CompositeIdentity, CompositeParityClaim, EqualityOutcome,
     FalsifiedParity, NativeParityObservation, OperandIdentity, OperandRefusal, Refinement,
@@ -95,12 +93,8 @@ fn prepare(
         ctx,
         ctx.builder(),
     )?;
-    let compiled = recompile_under_published_limits::<fsl_package::UseEmissionBudget>(
-        &request,
-        packages,
-        &limits,
-        ctx.bounds().cancel(),
-    )?;
+    let compiled =
+        recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits, ctx.route())?;
     let site = locate(
         &compiled,
         function,
