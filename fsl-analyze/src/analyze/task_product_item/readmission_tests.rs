@@ -456,6 +456,38 @@ fn readmission_projection_names_the_stopped_setting_and_bound() {
     assert_stop_diagnostic(&wire);
 }
 
+#[trace("FR-237-AC-16", "FSpec-FR-272-AC-16")]
+#[test]
+fn readmission_projection_writes_a_storage_stop_as_a_physical_stop() {
+    let stop = StopRecord {
+        cause: StopCause::StorageLimit,
+        needed: Some(fsl_foundation::stop_record::StopNeeded {
+            amount: filament_exact::Needed::Exact(5),
+            unit: fsl_foundation::stop_record::StopUnit::Bytes,
+        }),
+        ..bound_stop()
+    };
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let diagnostic = readmission_diagnostic(&stop, &exec).unwrap();
+    let wire = serde_json::to_value(diagnostic).unwrap();
+    assert_eq!(wire["code"], "resource_exhausted");
+    assert!(wire.get("cause").is_none_or(serde_json::Value::is_null), "{wire}");
+    assert_eq!(
+        wire["details"],
+        serde_json::json!({
+            "stage": "value-evaluation",
+            "physical": {
+                "class": "storage",
+                "setting": STOP_SETTING,
+                "bound": 3,
+                "requested": 5,
+                "unit": "bytes",
+            },
+        })
+    );
+}
+
 #[trace("FR-237-AC-16")]
 #[test]
 fn readmission_keeps_a_native_semantic_refusal_after_accounting_settlement_changes() {
