@@ -1669,6 +1669,11 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
             binder: source.binder(),
         })
         .collect::<Vec<_>>();
+    // A stop is an outcome, never an admission failure: admission runs under
+    // the same value limits and storage owner, and the machine observes the
+    // caller's handle.
+    let admission_bounds =
+        filament_exact::Bounds::new(*ctx.bounds().limits(), filament_exact::Cancel::new());
     let host = BareHost {
         package,
         world: &world,
@@ -1676,7 +1681,7 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
             .iter()
             .map(|source| (source.binder().to_owned(), source.level()))
             .collect(),
-        bounds: ctx.bounds(),
+        bounds: &admission_bounds,
         storage: ctx.builder(),
     };
     let AdmittedSupply {

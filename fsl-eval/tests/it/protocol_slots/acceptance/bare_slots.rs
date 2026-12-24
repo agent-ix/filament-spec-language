@@ -1585,7 +1585,13 @@ fn registration_capture(package: &CheckedPackage) -> ProtocolSlot {
 /// same result, the bare host's population types and the bare
 /// environment equal the source's, and a model the package does not select
 /// refuses `wrong-model-selection` with no fields, also without a supply.
-#[trace("FR-533-AC-5", "FR-390-AC-21", "FR-531-AC-10", "TC-1333")]
+#[trace(
+    "FR-533-AC-2",
+    "FR-533-AC-5",
+    "FR-390-AC-21",
+    "FR-531-AC-10",
+    "TC-1333"
+)]
 #[test]
 fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
     let (package, view) = fixture_ep();
@@ -1682,6 +1688,21 @@ fn the_bare_observation_admission_equals_the_source_admission_on_e_p() {
         assert_eq!(without_location(&source), without_location(&bytes));
         if evaluates {
             assert_value_eq!(completed(bytes.unwrap()), int(5));
+            // FR-533-AC-2: a cancelled handle stops an observed slot on both
+            // routes alike.
+            let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+            let source = package.evaluate_protocol_slot(
+                &wanted,
+                &given(Some(on_source.as_ref().expect("the admission completes"))),
+                &mut route::root(&cancelled),
+            );
+            let bytes = bare.evaluate_protocol_slot(
+                &on_bytes,
+                &given(Some(on_bare.as_ref().expect("the admission completes"))),
+                &mut route::root(&cancelled),
+            );
+            assert_eq!(without_location(&source), without_location(&bytes));
+            assert_cancelled(bytes.unwrap(), filament_exact::CancelCause::Deadline);
         } else {
             assert!(bytes.is_err(), "the other states refuse");
         }
