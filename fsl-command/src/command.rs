@@ -2122,10 +2122,7 @@ fn recording_read_cause(error: &AnalyzeReadError) -> Option<&'static str> {
             if let fsl_replay::value_check::PackageSelection::Unread(failure) = error.as_ref() =>
         {
             failure.stop().map_or(Some("not-yet-implemented"), |stop| {
-                Some(
-                    fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop)
-                        .1,
-                )
+                Some(fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1)
             })
         }
         Read::SourceTarget(_) | Read::PackageTarget(_) => match recording_read_code(error) {
@@ -5202,6 +5199,7 @@ fn read_filament_clause(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
          model {alias} = {package:?};\n\
+         {tables}\
          invariant {name} using v on {alias}::{record_id} at current {{\n{body}\n}}\n",
         alias = inventory.alias,
         package = identity,
