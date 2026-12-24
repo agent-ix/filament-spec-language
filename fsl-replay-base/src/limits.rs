@@ -1183,10 +1183,13 @@ mod tests {
             else {
                 panic!("a declared maximum above the limit refuses");
             };
-            let fields = refusal.cause.catalog_fields().unwrap();
-            assert_eq!(fields["bound"], "3");
-            assert_eq!(fields["actual"], "4");
-            assert_eq!(fields["setting"], "model.sequence_maximum");
+            let record = refusal.cause.stop_record().unwrap();
+            assert_eq!(record.setting, Some("model.sequence_maximum"));
+            assert_eq!(record.bound, Some(3));
+            assert_eq!(
+                record.needed.map(|needed| needed.amount),
+                Some(filament_exact::Needed::Exact(4))
+            );
             assert!(parse(&package(3), intake).is_ok());
         }
         let widest = CallerLimits::from_operands(["model.sequence_maximum=4294967295"]).unwrap();

@@ -4157,7 +4157,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         .next()
         .expect("ConfigVersion is declared")
         .key();
-    let reference_type = ValueType::Reference(object_type);
+    let reference_type = ValueType::Reference(object_type.clone());
     let int = integer;
     let digit = ValueType::Int(
         IntegerInterval::construct(
@@ -4290,7 +4290,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
             Value::Reference(
                 ObjectReference::construct(
                     crate::fixture_ids::universe(2),
-                    crate::fixture_ids::effective(3),
+                    object_type,
                     ObjectId::construct("root".to_owned(), fixture.bounds(), fixture.storage())
                         .expect("fixture object id admits"),
                     fixture.bounds(),
@@ -4331,10 +4331,11 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         )),
     );
     let declared = encode_cause(&declared).unwrap();
-    assert!(matches!(
-        decode_cause(&declared, package),
-        Err(ValueWire(ValueWireError::Unresolved("unit")))
-    ));
+    let refused = decode_cause(&declared, package).map(|_| ());
+    assert!(
+        matches!(refused, Err(ValueWire(ValueWireError::Unresolved("unit")))),
+        "{refused:?}"
+    );
 
     // Slots of another shape than `Point`'s refuse (FSpec FR-351-AC-5):
     // absent and null for its two required fields, one slot too few, and a

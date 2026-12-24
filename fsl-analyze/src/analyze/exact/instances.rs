@@ -82,7 +82,7 @@ pub(super) fn run<'a>(
     let admitted = if delay_window {
         crate::exact_probabilistic::admit_in_scope(simulation, exec, cancel)
     } else {
-        ModelSystem::new(simulation, &mut exec.ctx_mut()).map_err(ProductRefusal::Admission)
+        ModelSystem::new(simulation, &mut exec.ctx_mut()).map_err(ProductRefusal::admission)
     };
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject, exec);
@@ -126,7 +126,7 @@ pub(super) fn run<'a>(
     let checker = match checker {
         Some(Ok(checker)) => checker,
         Some(Err(failure)) => {
-            return build_refusal(ProductRefusal::Admission(failure), subject, exec);
+            return build_refusal(ProductRefusal::admission(failure), subject, exec);
         }
         None => return broken(),
     };
@@ -721,7 +721,7 @@ fn on_each_window_document<'a>(
     };
     let instances = system
         .claim_bindings(value_type, exec.bounds(), exec.storage())
-        .map_err(|error| WindowDocumentFailure::Product(ProductRefusal::NotSimulated(error)))?
+        .map_err(|error| WindowDocumentFailure::Product(ProductRefusal::not_simulated(error)))?
         .into_instances()
         .into_iter()
         .map(|instance| {
@@ -746,7 +746,7 @@ fn on_each_window_document<'a>(
     let mut witness_roots = Vec::new();
     let initials = timed
         .initial(&mut exec.ctx_mut())
-        .map_err(|stop| WindowDocumentFailure::Product(ProductRefusal::Expansion(stop)))?;
+        .map_err(|stop| WindowDocumentFailure::Product(ProductRefusal::expansion(stop)))?;
     for (initial_index, initial) in initials.into_iter().enumerate() {
         let initial_index = u32::try_from(initial_index).map_err(|_| {
             WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Malformed)
@@ -903,7 +903,7 @@ pub(in crate::analyze) fn statistical(
             settled(ExactProbBuildIssue::Cancelled(cause), subject, exec)
         }
         OnEachRead::Admission(failure) => {
-            build_refusal(ProductRefusal::Admission(*failure), subject, exec)
+            build_refusal(ProductRefusal::admission(*failure), subject, exec)
         }
         OnEachRead::Document(error) => instance_failure(error, subject, exec),
     }

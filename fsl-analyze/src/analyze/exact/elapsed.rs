@@ -339,7 +339,7 @@ pub(super) fn run<'i>(
     let checker = match checker {
         Some(Ok(checker)) => checker,
         Some(Err(failure)) => {
-            return build_refusal(ProductRefusal::Admission(failure), subject, exec)
+            return build_refusal(ProductRefusal::admission(failure), subject, exec)
         }
         None => return broken(),
     };
@@ -797,7 +797,7 @@ fn route_configuration(
     match route {
         Some(super::timed_route::TimedRoute::Stopped(ProductStop::NativeConstruction(stop))) => {
             return Err(EngineReport::Refused(
-                crate::analyze::items::native_construction(stop),
+                crate::analyze::items::native_construction(*stop),
             ));
         }
         Some(super::timed_route::TimedRoute::Stopped(ProductStop::Limit { limit, value })) => {

@@ -332,7 +332,7 @@ fn check_limit_of(cause: &CheckCause) -> Option<StopRecord> {
                 u128::from(*required),
             ))
         }
-        CheckCause::ModelIncomplete(incomplete) => Some(incomplete.clone()),
+        CheckCause::ModelIncomplete(incomplete) => Some(incomplete.as_ref().clone()),
         CheckCause::TypeAdmission { limit, .. } => limit.as_deref().map(stop_from_limit),
         CheckCause::EmptyPackage { .. } => None,
         CheckCause::DuplicateClockDeclaration(_) => None,

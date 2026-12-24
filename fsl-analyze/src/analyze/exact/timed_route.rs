@@ -91,7 +91,7 @@ fn route_of(
             conditions
         }
         Ok(None) => return None,
-        Err(stop) => return Some(TimedRoute::Stopped(ProductStop::NativeConstruction(stop))),
+        Err(stop) => return Some(TimedRoute::Stopped(ProductStop::native_construction(stop))),
     };
     let lock = || match time_lock(timed, limits, exec, observe) {
         TimeLockFact::None => Ok(false),
@@ -138,7 +138,7 @@ pub(super) fn region_product_with_limits(
 ) -> Result<bool, ProductStop> {
     let strict = timed_region_route(timed, claim);
     let Some(conditions) =
-        conditions(system, timed, claim, exec).map_err(ProductStop::NativeConstruction)?
+        conditions(system, timed, claim, exec).map_err(ProductStop::native_construction)?
     else {
         return Ok(strict);
     };
@@ -219,7 +219,7 @@ fn time_lock(
     let stopped = |limit, value| TimeLockFact::Stopped(ProductStop::Limit { limit, value });
     match outcome {
         Err(ZoneCheckRefusal::NativeConstruction(stop)) => {
-            TimeLockFact::Stopped(ProductStop::NativeConstruction(stop))
+            TimeLockFact::Stopped(ProductStop::native_construction(stop))
         }
         Ok(
             ZoneCheckOutcome::Holds { .. }

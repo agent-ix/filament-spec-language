@@ -523,13 +523,16 @@ fn function_replay_refuses_without_source_observation(wire: ReplayRequestWire) -
         ReplayLimits::default(),
     )
     .expect_err("the source does not select an observation identity");
-    assert!(matches!(
-        &refusal,
-        ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
-            pointer: "/replay/observation",
-            cause: fsl_replay_base::request::InvocationIdentityCause::SourceUnavailable,
-        })
-    ));
+    assert!(
+        matches!(
+            &refusal,
+            ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
+                pointer: "/replay/observation",
+                cause: fsl_replay_base::request::InvocationIdentityCause::SourceUnavailable,
+            })
+        ),
+        "{refusal:?}"
+    );
     assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
     assert_eq!(refusal.cause(), Some("invalid-value"));
     assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
@@ -1764,10 +1767,6 @@ fn transitive_only_library_source_reaches_replay() {
         .iter()
         .any(|(_, identity, _)| identity == "test:c"));
     recompile_wire(wire).expect("transitive C reaches the recompiled package");
-    let compiled = spine(
-        &a,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-    );
     let mut wire = request(
         a.as_bytes(),
         &compiled,
@@ -1778,10 +1777,10 @@ fn transitive_only_library_source_reaches_replay() {
         entry("test/b", vec![source_ref("test:b")]),
         entry("test/c", vec![source_ref("test:c")]),
     ];
-    wire.byte_provision = vec![
+    wire.byte_provision.extend([
         (AUTHORITY.to_owned(), "test:b".to_owned(), b.as_bytes().to_vec()),
         (AUTHORITY.to_owned(), "test:c".to_owned(), c.as_bytes().to_vec()),
-    ];
+    ]);
     function_replay_refuses_without_source_observation(wire);
 }
 

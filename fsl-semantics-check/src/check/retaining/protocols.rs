@@ -529,7 +529,7 @@ fn admit_model_types(
                 )))]
             }
             model_conformance::StageDenial::Incomplete(incomplete) => {
-                vec![refusal(CheckCause::ModelIncomplete(incomplete))]
+                vec![refusal(CheckCause::ModelIncomplete(Box::new(incomplete)))]
             }
             model_conformance::StageDenial::Stopped(stop) => {
                 vec![refusal(CheckCause::Stopped(stop))]

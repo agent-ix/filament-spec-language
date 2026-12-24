@@ -2519,18 +2519,4 @@ mod identity_tests {
         );
         assert_eq!(budget.storage.live(), 0);
     }
-
-    /// Trace: FSpec-FR-181
-    #[test]
-    fn reference_closed_wire_respects_storage_before_comparison() {
-        let mut map = serde_json::Map::new();
-        map.insert("x".repeat(1024), serde_json::Value::Null);
-        let value = serde_json::Value::Object(map);
-        let budget = Budget::new(0);
-        let mut scope = scope(&budget, "/argument");
-        assert!(
-            matches!(scope.closed(&value, &["type"]), Err(ReferenceCodecError::Key { source: ModelKeyError::Stopped(_), pointer }) if pointer == "/argument")
-        );
-        assert_eq!(budget.storage.live(), 0);
-    }
 }

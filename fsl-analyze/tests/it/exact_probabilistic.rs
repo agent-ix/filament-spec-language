@@ -7220,9 +7220,10 @@ fn a_live_storage_bound_refuses_below_the_bytes_the_product_retains() {
                 assert_eq!(record.cause, StopCause::StorageLimit);
                 assert_eq!(record.bound, Some(bound));
             }
-            Err(BudgetedProductError::Key(
-                fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
-            )) => {
+            Err(BudgetedProductError::Key(error)) => {
+                let fsl_eval::simulation::model::ModelKeyError::Stopped(stop) = *error else {
+                    panic!("{bound}: expected a storage stop")
+                };
                 assert_eq!(stop.cause, StopCause::StorageLimit);
                 assert_eq!(stop.bound, Some(bound));
             }

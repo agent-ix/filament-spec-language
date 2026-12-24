@@ -59,7 +59,7 @@ pub enum CheckCause {
         origin: Option<Box<PlanParameterOrigin>>,
     },
     ModelConformance(Box<crate::check::model_conformance::ModelConformanceFailure>),
-    ModelIncomplete(fsl_foundation::stop_record::StopRecord),
+    ModelIncomplete(Box<fsl_foundation::stop_record::StopRecord>),
     TypeAdmission {
         code: Code,
         cause: &'static str,

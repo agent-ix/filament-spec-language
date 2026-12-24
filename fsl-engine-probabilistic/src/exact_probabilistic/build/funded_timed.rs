@@ -26,9 +26,10 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
     match timed {
         Ok(timed) => {
             if key_policy.is_some() {
-                return Err(
-                    ModelKeyError::Unsupported("untimed budgeted probabilistic product").into(),
-                );
+                return Err(Box::new(ModelKeyError::Unsupported(
+                    "untimed budgeted probabilistic product",
+                ))
+                .into());
             }
             return super::super::digital::build(
                 &system,
@@ -44,7 +45,7 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
         }
         Err(TimedSubjectRefusal::NoTimedModel { .. }) => {}
         Err(TimedSubjectRefusal::Construction(stop)) => {
-            return Err(ProductRefusal::Expansion(stop).into());
+            return Err(ProductRefusal::expansion(stop).into());
         }
         Err(TimedSubjectRefusal::Cancelled(source)) => {
             return Err(ProductRefusal::Stopped(
@@ -53,7 +54,7 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
             .into());
         }
         Err(TimedSubjectRefusal::NotSimulated(refusal)) => {
-            return Err(ProductRefusal::NotSimulated(refusal).into());
+            return Err(ProductRefusal::not_simulated(refusal).into());
         }
         Err(TimedSubjectRefusal::Unbounded { .. }) => {
             return Err(crate::exact_probabilistic::product_fault(
@@ -92,7 +93,7 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
             // so only the instances of a non-empty claim are read here.
             system
                 .claim_bindings(over.1, item.bounds(), item.storage())
-                .map_err(ProductRefusal::NotSimulated)?
+                .map_err(ProductRefusal::not_simulated)?
                 .into_instances()
                 .into_iter()
                 .map(|instance| {

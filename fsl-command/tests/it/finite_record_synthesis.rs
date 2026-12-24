@@ -34,6 +34,10 @@ fn agrees_from_source_and_package() {
             json!({"declaration": "Missing", "limits": {"max_candidates": 2}}),
             22,
         ),
+        (
+            json!({"declaration": "Best", "limits": {"max_candidates": 3}}),
+            0,
+        ),
     ];
     let mut results = Vec::new();
     for (selection, expected_exit) in &cases {

@@ -92,7 +92,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
             let live = self
                 .timed
                 .live_clocks(&state.model, &ctx)
-                .map_err(ProductRefusal::Expansion)?;
+                .map_err(ProductRefusal::expansion)?;
             let mut stale = live != u64::try_from(self.caps.len()).unwrap_or(u64::MAX);
             for place in self.timed.places() {
                 if stale {
@@ -101,7 +101,7 @@ impl<N: ProbabilityOperations> Builder<'_, '_, '_, '_, N> {
                 stale = !self
                     .timed
                     .live(place, &state.model, &ctx)
-                    .map_err(ProductRefusal::Expansion)?;
+                    .map_err(ProductRefusal::expansion)?;
             }
             stale
         };

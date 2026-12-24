@@ -55,18 +55,41 @@ pub(crate) fn settle_product_refusal(
         request @ ProductRefusal::ReferenceOutput(_) => return Err(request),
         request @ ProductRefusal::BuildIssue(_) => return Err(request),
         request @ ProductRefusal::Admission(_) => return Err(request),
-        request @ ProductRefusal::NotSimulated(
-            NotSimulated::RequiresBound(_)
+        ProductRefusal::NotSimulated(refusal) => match *refusal {
+            request @ (NotSimulated::RequiresBound(_)
             | NotSimulated::UnboundCapacity(_)
             | NotSimulated::ConflictingIdentity(_)
-            | NotSimulated::ProtocolInitial(_),
-        ) => return Err(request),
-        request @ ProductRefusal::NotSimulated(NotSimulated::KernelFailure(_)) => {
-            return Err(request)
-        }
-        ProductRefusal::NotSimulated(NotSimulated::Stopped(stop)) => {
-            return Err(ProductRefusal::Stopped(ProductStop::Record(Box::new(stop))));
-        }
+            | NotSimulated::ProtocolInitial(_)
+            | NotSimulated::KernelFailure(_)) => {
+                return Err(ProductRefusal::not_simulated(request))
+            }
+            NotSimulated::Stopped(stop) => {
+                return Err(ProductRefusal::Stopped(ProductStop::Record(Box::new(stop))));
+            }
+            NotSimulated::Extent(failure) => match classify_extent_failure(&failure) {
+                ExtentFailureDisposition::ResourceExhausted => {
+                    ExactProbBuildIssue::ResourceExhausted
+                }
+                ExtentFailureDisposition::Failed(code) => ExactProbBuildIssue::Failed(code),
+                ExtentFailureDisposition::Stopped(stop) => {
+                    return match item.stop_record(stop) {
+                        Ok(record) => Err(ProductRefusal::Stopped(ProductStop::Record(record))),
+                        Err(_) => Err(ProductRefusal::Internal(InternalFault::new(
+                            "exact-probability",
+                            "extent-stop-record-is-not-a-stop",
+                        ))),
+                    };
+                }
+            },
+            refusal @ (NotSimulated::GeneratorMismatch { .. }
+            | NotSimulated::EmptyInitial
+            | NotSimulated::KeyEncoding(_)) => {
+                ExactProbBuildIssue::Failed(refusal.catalog_code().unwrap_or(CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                )))
+            }
+        },
         // FR-204's digital product exposes these recognized unsupported
         // forms as typed EN-5 terminal causes.
         ProductRefusal::StrictClockConstraint { span } => {
@@ -116,32 +139,7 @@ pub(crate) fn settle_product_refusal(
         request @ ProductRefusal::ZeroWeightWindow { .. } => return Err(request),
         request @ ProductRefusal::WorkloadFreeDelays(_) => return Err(request),
         request @ ProductRefusal::Document(_) => return Err(request),
-        ProductRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
-            match classify_extent_failure(&failure) {
-                ExtentFailureDisposition::ResourceExhausted => {
-                    ExactProbBuildIssue::ResourceExhausted
-                }
-                ExtentFailureDisposition::Failed(code) => ExactProbBuildIssue::Failed(code),
-                ExtentFailureDisposition::Stopped(stop) => {
-                    return match item.stop_record(stop) {
-                        Ok(record) => Err(ProductRefusal::Stopped(ProductStop::Record(record))),
-                        Err(_) => Err(ProductRefusal::Internal(InternalFault::new(
-                            "exact-probability",
-                            "extent-stop-record-is-not-a-stop",
-                        ))),
-                    };
-                }
-            }
-        }
-        ProductRefusal::NotSimulated(
-            refusal @ (NotSimulated::GeneratorMismatch { .. }
-            | NotSimulated::EmptyInitial
-            | NotSimulated::KeyEncoding(_)),
-        ) => ExactProbBuildIssue::Failed(refusal.catalog_code().unwrap_or(CatalogCode::new(
-            "runtime_invariant",
-            "established-invariant-broken",
-        ))),
-        ProductRefusal::Expansion(stop) => ExactProbBuildIssue::Expansion(stop),
+        ProductRefusal::Expansion(stop) => ExactProbBuildIssue::Expansion(*stop),
         ProductRefusal::NotMarkov(cause) => ExactProbBuildIssue::NotMarkov(cause),
         ProductRefusal::UndecidedSuccessor(_) => ExactProbBuildIssue::UndecidedSuccessor,
         ProductRefusal::PredicateRefused(outcome) => ExactProbBuildIssue::Predicate(*outcome),
@@ -150,7 +148,7 @@ pub(crate) fn settle_product_refusal(
             ExactProbBuildIssue::BrokenInvariant
         }
         ProductRefusal::Stopped(ProductStop::NativeConstruction(stop)) => {
-            ExactProbBuildIssue::Expansion(stop)
+            ExactProbBuildIssue::Expansion(*stop)
         }
         ProductRefusal::Stopped(ProductStop::Limit { limit, value }) => {
             ExactProbBuildIssue::Limit { limit, value }
@@ -259,7 +257,7 @@ mod tests {
         ));
 
         let expansion = settle_product_refusal(
-            ProductRefusal::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(
+            ProductRefusal::expansion(fsl_eval::simulation::ExpansionFailure::Stopped(
                 fsl_foundation::stop_record::StopRecord {
                     cause: fsl_foundation::stop_record::StopCause::SearchLimit,
                     setting: Some(ModelCheckLimit::MaxCandidates.setting()),
@@ -293,7 +291,7 @@ mod tests {
             meter: item.bounds().limits(),
         };
         let record = settle_product_refusal(
-            ProductRefusal::NotSimulated(NotSimulated::Extent(
+            ProductRefusal::not_simulated(NotSimulated::Extent(
                 fsl_semantics::family::ClassifyFailure::Limit(
                     fsl_foundation::diagnostic::LimitExceeded::new(
                         fsl_foundation::setting::Setting::S3Nodes,
