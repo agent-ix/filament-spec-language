@@ -31,6 +31,7 @@ use self::statistical_wire::statistical_verdict_wire;
 use self::wire_values::StateGraphInstance;
 use fsl_foundation::budget::{DiagnosticReadContext, OutputAdmission};
 use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::node_wire::OwnedJson;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt as _;
 use fsl_replay_base::outcome::accounting;
@@ -5256,12 +5257,12 @@ fn pointer_member(pointer: &str) -> Option<String> {
 /// A completed call's value, in FR-650's run value form.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(transparent)]
-pub struct ResultValue(serde_json::Value);
+pub struct ResultValue(OwnedJson);
 
 impl ResultValue {
     /// The value's JSON form.
     pub fn form(&self) -> &serde_json::Value {
-        &self.0
+        self.0.as_json()
     }
 }
 
@@ -6189,6 +6190,14 @@ impl OutcomeDocument {
     /// Whether the original operation stored any result variant.
     pub fn has_result(&self) -> bool {
         self.result.is_some()
+    }
+    /// The completed call's value, when the result is one.
+    #[must_use]
+    pub fn completed_value(&self) -> Option<&serde_json::Value> {
+        match &self.result {
+            Some(OutcomeResult::Execute(ExecuteResult::Completed { value })) => Some(value.form()),
+            _ => None,
+        }
     }
     /// The document result's serializable data, when present.
     pub fn result_data(&self) -> Option<&impl Serialize> {
@@ -7126,7 +7135,7 @@ impl OutcomeDocument {
                     .form(wire.bounds, wire.storage)
                     .map_err(CauseCodecError::Stopped)?;
                 document.result = Some(OutcomeResult::Execute(ExecuteResult::Completed {
-                    value: ResultValue(form),
+                    value: ResultValue(OwnedJson::new(form)),
                 }));
             }
             CallOutcome::Undefined { reason, .. } => {

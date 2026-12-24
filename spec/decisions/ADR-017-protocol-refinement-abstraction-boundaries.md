@@ -399,9 +399,9 @@ file and the defect; the other pairs still run.
 
 **Case.** A case is one FR-109 `ClauseRunRequest` selection and its input
 (`Clause` with its snapshot or invocation, `Function` with its arguments and
-snapshot, or `Frame` with its invocation), and the four limit sets the
-request takes (`limits`, `observation_limits`, `model_limits`,
-`accounting`; a case that states none uses their published defaults). It is
+snapshot, or `Frame` with its invocation), and the three limit sets the
+request takes (`limits`, `observation_limits`, `model_limits`; a case that
+states none uses their published defaults). It is
 run through `fsl_replay::spine::run_clause` against each revision of its
 pair. A case is named in every report by the
 pair's two `RawSourceRef`s (O-12) and the selection. It is never named by a
@@ -544,8 +544,8 @@ does not read (the real corpus is under `tests/fixtures/refinement/`).
    (caught by the holding cases); `unsupported` classified as admitted
    (caught by a control whose superseding compile refuses
    `unsupported_construct`/`not-yet-implemented`); incomplete classified as
-   holds (caught by a control whose superseding run has a one-unit
-   `accounting` work limit). The comparison is a pure function of the two
+   holds (caught by a control whose superseding run exceeds a stated
+   bound). The comparison is a pure function of the two
    classes and the selection kind; a unit test over every class pair of the
    comparison table catches a tool failure hidden by "not applicable" and
    any row reordering, with no fault injected into a compile.

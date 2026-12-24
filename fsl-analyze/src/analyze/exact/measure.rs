@@ -47,7 +47,7 @@ pub(super) fn run<'item>(
     }
     let system = match admitted {
         Ok(system) => system,
-        Err(error) => return build_refusal(ProductRefusal::Admission(error), subject, exec),
+        Err(error) => return build_refusal(ProductRefusal::admission(error), subject, exec),
     };
     let Some(probabilistic) = simulation.input.source_probabilistic else {
         return not_yet(NOT_YET);
@@ -182,7 +182,7 @@ pub(super) fn run<'item>(
     }
     let checker = match checker {
         Some(Ok(checker)) => checker,
-        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject, exec),
+        Some(Err(error)) => return build_refusal(ProductRefusal::admission(error), subject, exec),
         None => return broken(),
     };
     let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {

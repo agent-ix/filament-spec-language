@@ -657,7 +657,7 @@ fn parse_with_declaration_recovery(
                         span.start,
                         span.end,
                         format!(
-                            "the diagnostic list was cut after {reported} syntax errors because s1.steps was reached; raise s1.steps to see the rest"
+                            "the diagnostic list was cut after {reported} syntax errors because s1.work_units was reached; raise s1.work_units to see the rest"
                         ),
                     ));
                     return Ok((None, tokens, diagnostics, recoveries));
@@ -2571,10 +2571,7 @@ impl<'a> Engine<'a> {
             cancel,
             tally: Tally {
                 steps: 0,
-                maximum_steps: tokens
-                    .len()
-                    .saturating_add(1)
-                    .saturating_mul(limits.steps),
+                maximum_steps: tokens.len().saturating_add(1).saturating_mul(limits.steps),
                 ledger: None,
             },
             farthest: 0,

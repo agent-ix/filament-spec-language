@@ -91,7 +91,7 @@ none of their exits.
 - The gate SHALL write byte-equal reports for two runs over one corpus.
 - If either side's class of a case is `incomplete`, then the report SHALL
   name, in that case's entry, the limit reached, its value and the case member that raises
-  it (`limits`, `observation_limits`, `model_limits` or `accounting`).
+  it (`limits`, `observation_limits` or `model_limits`).
 - The verdict SHALL be the highest-severity result present under FSpec
   FR-301's order, and the exit code FSpec FR-301's code for it:
 

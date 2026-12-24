@@ -264,6 +264,90 @@ pub fn discard_node_json(value: serde_json::Value) {
     }
 }
 
+/// A copy of `value`, built from an explicit stack so a value of any depth
+/// runs on a small native stack.
+#[must_use]
+#[implements("FR-356-AC-14")]
+pub fn clone_node_json(value: &serde_json::Value) -> serde_json::Value {
+    use alloc::vec::Vec;
+    use serde_json::{Map, Value};
+    /// What is left to copy: a source value, or the container to close.
+    enum Task<'a> {
+        Copy(&'a Value),
+        CloseArray(usize),
+        CloseObject(&'a Map<alloc::string::String, Value>),
+    }
+    let mut tasks = alloc::vec![Task::Copy(value)];
+    let mut done: Vec<Value> = Vec::new();
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Copy(Value::Array(items)) => {
+                tasks.push(Task::CloseArray(items.len()));
+                tasks.extend(items.iter().rev().map(Task::Copy));
+            }
+            Task::Copy(Value::Object(members)) => {
+                tasks.push(Task::CloseObject(members));
+                tasks.extend(members.values().rev().map(Task::Copy));
+            }
+            Task::Copy(scalar) => done.push(scalar.clone()),
+            Task::CloseArray(length) => {
+                let items = done.split_off(done.len() - length);
+                done.push(Value::Array(items));
+            }
+            Task::CloseObject(source) => {
+                let values = done.split_off(done.len() - source.len());
+                done.push(Value::Object(
+                    source.keys().cloned().zip(values).collect::<Map<_, _>>(),
+                ));
+            }
+        }
+    }
+    done.pop().unwrap_or(Value::Null)
+}
+
+/// A JSON value of any depth, cloned and dropped without recursion.
+///
+/// `Debug`, `PartialEq` and `Serialize` are serde_json's own and recurse.
+/// Encode a deep value with [`crate::canonical_json::encode_value`].
+#[derive(Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(transparent)]
+pub struct OwnedJson(serde_json::Value);
+
+impl OwnedJson {
+    /// Take ownership of `value`.
+    #[must_use]
+    pub const fn new(value: serde_json::Value) -> Self {
+        Self(value)
+    }
+
+    /// Give up ownership. The caller then releases the value without
+    /// recursion, with [`discard_node_json`].
+    #[must_use]
+    pub fn into_json(mut self) -> serde_json::Value {
+        self.0.take()
+    }
+
+    /// The owned value.
+    #[must_use]
+    pub const fn as_json(&self) -> &serde_json::Value {
+        &self.0
+    }
+}
+
+impl Clone for OwnedJson {
+    #[implements("FR-356-AC-14")]
+    fn clone(&self) -> Self {
+        Self(clone_node_json(&self.0))
+    }
+}
+
+impl Drop for OwnedJson {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        discard_node_json(self.0.take());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::node_key_from_view;

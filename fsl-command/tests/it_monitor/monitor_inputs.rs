@@ -653,7 +653,7 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
     let ValueType::Composite(key) = &subject else {
         panic!("Reading is a record");
     };
-    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let fixture = FixtureContext::new();
     let samples = vec![reading_sample(key, 1, &fixture)];
     let request = MonitorRequest {
         clauses: vec![record_clause("Gate")],

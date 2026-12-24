@@ -111,7 +111,7 @@ pub(super) fn admit<'a>(
             }
             .map_err(|error| {
                 Box::new(build_refusal(
-                    ProductRefusal::Expansion(error),
+                    ProductRefusal::expansion(error),
                     subject,
                     exec,
                 ))

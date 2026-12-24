@@ -34,12 +34,12 @@ impl SourceGraph {
         let item = admission.item();
         let live_clocks = timed
             .live_clocks(model, &item.ctx())
-            .map_err(ProductRefusal::Expansion)?;
+            .map_err(ProductRefusal::expansion)?;
         let mut all_live = true;
         for place in timed.places() {
             if !timed
                 .live(place, model, &item.ctx())
-                .map_err(ProductRefusal::Expansion)?
+                .map_err(ProductRefusal::expansion)?
             {
                 all_live = false;
                 break;

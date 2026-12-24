@@ -523,13 +523,16 @@ fn function_replay_refuses_without_source_observation(wire: ReplayRequestWire) -
         ReplayLimits::default(),
     )
     .expect_err("the source does not select an observation identity");
-    assert!(matches!(
-        &refusal,
-        ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
-            pointer: "/replay/observation",
-            cause: fsl_replay_base::request::InvocationIdentityCause::SourceUnavailable,
-        })
-    ));
+    assert!(
+        matches!(
+            &refusal,
+            ReplayRefusal::Request(ReplayRequestRefusal::ObservationIdentity {
+                pointer: "/replay/observation",
+                cause: fsl_replay_base::request::InvocationIdentityCause::SourceUnavailable,
+            })
+        ),
+        "{refusal:?}"
+    );
     assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
     assert_eq!(refusal.cause(), Some("invalid-value"));
     assert_eq!(refusal.pointer().as_deref(), Some("/replay/observation"));
@@ -1764,10 +1767,6 @@ fn transitive_only_library_source_reaches_replay() {
         .iter()
         .any(|(_, identity, _)| identity == "test:c"));
     recompile_wire(wire).expect("transitive C reaches the recompiled package");
-    let compiled = spine(
-        &a,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-    );
     let mut wire = request(
         a.as_bytes(),
         &compiled,
@@ -1778,10 +1777,10 @@ fn transitive_only_library_source_reaches_replay() {
         entry("test/b", vec![source_ref("test:b")]),
         entry("test/c", vec![source_ref("test:c")]),
     ];
-    wire.byte_provision = vec![
+    wire.byte_provision.extend([
         (AUTHORITY.to_owned(), "test:b".to_owned(), b.as_bytes().to_vec()),
         (AUTHORITY.to_owned(), "test:c".to_owned(), c.as_bytes().to_vec()),
-    ];
+    ]);
     function_replay_refuses_without_source_observation(wire);
 }
 
@@ -3749,7 +3748,8 @@ mod operator_arm {
         let make_claim = || claim_raw(fsl_replay_base::test_support::fixture_node(7), add(2, 1), completed(3));
         let above = fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES * 2;
         let first_claim = make_claim();
-        let mut first_wire = wire_for("add", &first_claim);
+        let (_, function) = site(&first_claim.operation);
+        let mut first_wire = wire_for(function, &first_claim);
         first_wire.stage_limits.insert("s1.input_bytes".to_owned(), above);
         let report = replay_operator_parity_with_input(first_wire, first_claim, ReplayLimits::default());
         assert!(matches!(
@@ -3759,7 +3759,7 @@ mod operator_arm {
         ));
         let raised = ReplayLimits::default().with_input_bytes(above);
         let second_claim = make_claim();
-        let mut second_wire = wire_for("add", &second_claim);
+        let mut second_wire = wire_for(function, &second_claim);
         second_wire.stage_limits.insert("s1.input_bytes".to_owned(), above);
         let report = replay_operator_parity_with_input(second_wire, second_claim, raised);
         assert!(matches!(

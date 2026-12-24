@@ -894,15 +894,22 @@ impl ItemAccounting {
         }
         self.result_only()?;
         bounds.poll().map_err(AccountingError::Stopped)?;
-        owner.admit_projected_nodes(1).map_err(AccountingError::OutputAdmission)?;
+        owner
+            .admit_projected_nodes(1)
+            .map_err(AccountingError::OutputAdmission)?;
         let warnings = self.warnings.get_or_insert_with(Vec::new);
         if warnings.len() == warnings.capacity() || self.warning_storage.0.is_none() {
-            let count = warnings.len().checked_add(1)
+            let count = warnings
+                .len()
+                .checked_add(1)
                 .ok_or(AccountingError::WarningStorageOverflow)?;
             let bytes = warning_storage_bytes(count.max(warnings.capacity()))?;
-            let lease = storage.reserve(filament_exact::length_amount(bytes))
+            let lease = storage
+                .reserve(filament_exact::length_amount(bytes))
                 .map_err(AccountingError::Stopped)?;
-            warnings.try_reserve_exact(1).map_err(|_| warning_allocation(bytes))?;
+            warnings
+                .try_reserve_exact(1)
+                .map_err(|_| warning_allocation(bytes))?;
             self.warning_storage.0 = Some(std::sync::Arc::new(lease));
         }
         warnings.push(warning);
@@ -940,7 +947,8 @@ impl ItemAccounting {
 }
 
 fn warning_storage_bytes(count: usize) -> Result<usize, AccountingError> {
-    count.checked_mul(std::mem::size_of::<crate::proof_result::RecordedWarning>())
+    count
+        .checked_mul(std::mem::size_of::<crate::proof_result::RecordedWarning>())
         .ok_or(AccountingError::WarningStorageOverflow)
 }
 
@@ -980,9 +988,11 @@ impl ItemAccountingExt for ItemAccounting {
         bounds.poll().map_err(AccountingError::Stopped)?;
         let bytes = usize::try_from(record.warning_copy_bytes())
             .map_err(|_| AccountingError::WarningStorageOverflow)?;
-        let lease = storage.reserve(filament_exact::length_amount(bytes))
+        let lease = storage
+            .reserve(filament_exact::length_amount(bytes))
             .map_err(AccountingError::Stopped)?;
-        owner.admit_projected_nodes(filament_exact::length_amount(count))
+        owner
+            .admit_projected_nodes(filament_exact::length_amount(count))
             .map_err(AccountingError::OutputAdmission)?;
         Ok(Some(lease))
     }
@@ -1005,7 +1015,9 @@ impl ItemAccountingExt for ItemAccounting {
                 if warning_storage.is_none() && retained_warning_count(record) != 0 {
                     return Err(AccountingError::OutputOwnerRequired);
                 }
-                warnings.try_reserve_exact(count).map_err(|_| warning_allocation(bytes))?;
+                warnings
+                    .try_reserve_exact(count)
+                    .map_err(|_| warning_allocation(bytes))?;
                 warnings.extend(record.warnings());
                 accounting.warnings = Some(warnings);
                 accounting.warning_storage.0 = warning_storage.map(std::sync::Arc::new);
@@ -1191,7 +1203,7 @@ mod tests {
     #[trace("FR-621-AC-37", "FR-621-AC-38")]
     #[test]
     fn strict_accounting_rejects_wrong_identity_and_disposition_metadata() {
-        let record = Record::read_native(json!({"request_index":3,"settled_by":"result","limits":{},"reached":[]})).expect("actual limit vocabulary");
+        let record = Record::read_native(json!({"request_index":3,"settled_by":"result","limits":{"max_states":7},"reached":["max_states"]})).expect("actual limit vocabulary");
         assert!(record
             .validate_identity(RequestIndex::new(3), AccountingSettlement::Result)
             .is_ok());

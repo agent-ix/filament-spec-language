@@ -135,7 +135,10 @@ fn expected_stop(setting: &'static str, bound: u64, needed: Option<u64>) -> Stat
 fn expected_cancel(cause: CancelCause) -> StatisticalStop {
     StatisticalStop::Stopped(fsl_foundation::stop_record::StopRecord {
         cause: fsl_foundation::stop_record::StopCause::from(cause),
-        setting: None,
+        setting: match cause {
+            CancelCause::Requested => None,
+            CancelCause::Deadline => Some("evaluation.deadline_ms"),
+        },
         bound: None,
         needed: None,
         location: None,

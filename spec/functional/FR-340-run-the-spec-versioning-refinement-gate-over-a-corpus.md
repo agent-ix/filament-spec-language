@@ -61,8 +61,9 @@ never settles `proved` for any claim.
   - `cases`: a non-empty list. Each case holds one FR-109 selection
     (`Clause`, `Function` or `Frame`, with the members FR-109 and FR-115
     give it), the snapshot and invocation files it reads (FR-106), and
-    optionally any of the four limit sets `run_clause` takes (`limits`,
-    `observation_limits`, `model_limits`, `accounting`).
+    optionally any of the three limit sets `run_clause` takes (`limits`,
+    which carries the `value.*` settings beside the stage settings,
+    `observation_limits`, `model_limits`).
 
   Every file is named by a path relative to the pair's directory, or by
   `repo:` followed by a path relative to the repository root, which names an
@@ -142,7 +143,7 @@ passed to FR-344's report.
 | FR-340-AC-1 | A corpus holding one well-formed ConfigVersion pair with two `Clause` cases runs each case against both revisions, and FR-344's report holds exactly two case results, each naming the pair's prior and superseding `RawSourceRef`s and its selection. | Test (TC-860) |
 | FR-340-AC-2 | In a corpus of one well-formed pair and eight malformed ones (a `pair.json` that is not JSON; one missing `superseding`; one with an extra member `expected`; one naming `../outside.fsl`; one naming an absolute path; one whose two sources differ in `identity`; one naming `repo:../outside`; one naming `repo:/etc/hostname`), each malformed pair yields exactly one tool-failure result naming its `pair.json` path and its defect, none of its cases runs, and the well-formed pair's cases still run. A corpus directory with no pair subdirectory yields one tool-failure result naming the corpus path; verdict tool failure, exit 30. A case naming a file that does not exist yields one tool-failure case result naming the case and the defect, and the pair's other case still runs. | Test (TC-860) |
 | FR-340-AC-3 | A pair whose `prior` unit admits a case and whose `superseding` unit refuses it is compared in that direction: the case is a regression; the same two units named the other way round give `not applicable`. | Test (TC-860) |
-| FR-340-AC-4 | A case stating no limit sets runs with each set's published default; the same case stating `accounting` with a work budget of one unit runs both revisions with that budget: both classes are `incomplete` and the case is `unresolved (incomplete)`. | Test (TC-860) |
+| FR-340-AC-4 | A case stating no limit sets runs with each set's published default; the same case stating in `limits` a `value.value_occurrences` bound of zero runs both revisions with that bound: both classes are `incomplete` and the case is `unresolved (incomplete)`. | Test (TC-860) |
 | FR-340-AC-5 | Copying a corpus to another directory and running the gate there gives a report byte-equal to the original's. | Test (TC-860) |
 | FR-340-AC-6 | `make refinement-versioning` generates the corpus into a temporary directory from the model file, runs the gate over it, and passes. | Test (TC-864) |
 | FR-340-AC-7 | Adding the seeded-regression pair of TC-864 to a copy of the generated corpus makes the gate fail. | Test (TC-864) |

@@ -156,7 +156,7 @@ engine limits and the typed inspection operation's limit have their own table
 | `temporal_evidence.valuations` | temporal evidence call | node count | `TemporalEvidenceLimits` valuation lookups | 1000000 lookups |
 | `temporal_evidence.captures` | temporal evidence call | node count | `TemporalEvidenceLimits` retained captures | 100000 captures |
 | `temporal_evidence.support` | temporal evidence call | node count | `TemporalEvidenceLimits` retained support | 1000000 pairs |
-| `temporal_evidence.history_span` | temporal evidence call | tick count | `TemporalEvidenceLimits` history span | 18446744073709551615 ticks |
+| `temporal_evidence.history_span` | temporal evidence call | tick count | `TemporalEvidenceLimits` history span | 1048576 ticks |
 | `temporal_evidence.evaluation_steps` | temporal evidence call | temporal-node visit count | `TemporalEvidenceLimits` temporal-node visits (`temporal.visit`) | 1000000 visits |
 | `temporal_evidence.lineage` | temporal evidence call | node count | `TemporalEvidenceLimits` result lineage | 1024 results |
 | `temporal_evidence.visited` | temporal evidence call | visit count | `TemporalEvidenceLimits` discrete visits | 2000000 visits |
@@ -582,8 +582,7 @@ lists (FR-323-AC-8): the `s1.*`, `s3.*`, `environment.*`, `model.*`,
 a zone certificate, `certificate_check.max_certificate_edges`,
 `certificate_check.max_certificate_bytes` and `zone_check.max_check_work`. This
 specification adds to that list `i2.read_storage_bytes`, the step counters of
-the work-budget interface (`s1.steps`, `s3.steps`, `environment.steps`,
-`model.steps`, `admission.steps`, `i2.steps`), `evaluation.deadline_ms`, `emit.use_location_steps`,
+the work-budget interface (`model.steps`, `admission.steps`, `i2.steps`), `evaluation.deadline_ms`, `emit.use_location_steps`,
 `emit.use_location_storage` and the `value.*` settings; a
 `value.*` entry replaces the request's value limit of that name (Behavior 10).
 The `storage.*` owner settings and `output.projected_nodes` are compile-request

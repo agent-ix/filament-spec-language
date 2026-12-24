@@ -58,6 +58,8 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "monitor.preparation_storage",
     "generate.output_bytes",
     "generate.steps",
+    "s3.steps",
+    "environment.steps",
     "exact_prob.max_states",
     "exact_prob.max_transitions",
     "exact_prob.max_automaton_states",

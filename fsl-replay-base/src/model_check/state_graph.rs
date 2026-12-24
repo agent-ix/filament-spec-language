@@ -606,7 +606,7 @@ mod shared_run_end_tests {
     #[test]
     #[trace("FR-169-AC-8", "FSpec-FR-331-AC-87")]
     fn shared_run_end_preserves_native_cause_identity_and_cumulative_admission() {
-        let bytes = u64::try_from(RunEnd::shared_stop_bytes()).unwrap();
+        let bytes = u64::try_from(RunEnd::shared_cause_bytes()).unwrap();
         let storage = StorageBudget::new(StorageClass::Builder, bytes);
         let cause = family_cause();
         let original = std::ptr::from_ref(cause.as_ref());
@@ -682,7 +682,7 @@ mod shared_run_end_tests {
                 class: StorageClass::Builder,
                 bound: 0,
                 requested: Needed::Exact(requested),
-            }) if requested == u64::try_from(RunEnd::shared_stop_bytes()).unwrap())
+            }) if requested == u64::try_from(RunEnd::shared_cause_bytes()).unwrap())
         );
         assert!(instance.over.is_none());
         assert_eq!(instance.sampled.as_ptr(), sampled_pointer);

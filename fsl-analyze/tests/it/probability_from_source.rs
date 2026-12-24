@@ -1694,10 +1694,10 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
             terminal.value(),
             TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
                 if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
-                    && stop.setting.as_deref() == Some("value.integer_bits")
+                    && stop.setting.as_deref() == Some("value.text_input_bytes")
                     && stop.bound == Some(0)
         ),
-        "expected a zero-bound integer ValueLimit; got {terminal:#?}"
+        "expected a zero-bound value ValueLimit; got {terminal:#?}"
     );
     assert!(stopped.probabilistic_counterexample.is_none());
 }

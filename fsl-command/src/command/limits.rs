@@ -282,7 +282,7 @@ const REPLAY_ONLY: &[Setting] = &[
 /// The step counters of the removed work-budget interface. The replay wire
 /// still names them, but no command lists or accepts them.
 const REMOVED_COUNTERS: &[Setting] = &[
-    Setting::S1Steps,
+    Setting::S1WorkUnits,
     Setting::S3Steps,
     Setting::EnvironmentSteps,
     Setting::ModelSteps,

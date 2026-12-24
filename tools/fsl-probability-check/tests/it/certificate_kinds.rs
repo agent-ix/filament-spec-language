@@ -490,11 +490,12 @@ pub(super) fn package_request(source: &str) -> Value {
 /// [`package_request`] for a source over `domain`.
 fn package_request_over(source: &str, domain: &str) -> Value {
     let request = certified_over(source, ExactProbLimits::default(), domain);
-    let (checked, _) = super::bounded::compile_source_with(source, domain.as_bytes());
+    let cancel = filament_exact::Cancel::new();
+    let (checked, _) = super::bounded::compile_source_under(source, domain.as_bytes(), &cancel);
     let emitted = fsl_replay::spine::package(
         &checked,
         fsl_replay::spine::PackageEmissionLimits::default(),
-        &filament_exact::Cancel::new(),
+        &cancel,
     )
     .unwrap_or_else(|failure| panic!("S4 emits the probabilistic unit: {failure:?}"))
     .into_value();

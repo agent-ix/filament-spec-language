@@ -134,16 +134,14 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
             | RunRoute::ExportEvidence
     ) {
         phases.push(Phase::Before);
-        // Only these requests reach a public cancellation boundary during
-        // work. The plain package call has no requirement items, the
-        // state-clause readers and call batch run with their own handles,
-        // and the finite synthesis and lowering requests use their own
-        // search budgets. Passing a token to those routes cannot trip it.
+        // Only these requests reach a negotiation boundary during work.
+        // FSL does not negotiate (FR-281), so a call or value-invariant run
+        // has none. The state-clause readers and call batch run with their own
+        // handles, and the finite synthesis and lowering requests use their
+        // own search budgets. Passing a token to those routes cannot trip it.
         if matches!(
             route,
-            RunRoute::Call
-                | RunRoute::ValueInvariants
-                | RunRoute::RefinementTransfer
+            RunRoute::RefinementTransfer
                 | RunRoute::VerificationPlan
                 | RunRoute::Analyze
                 | RunRoute::Monitor
@@ -152,7 +150,8 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
         }
     }
     // These fixtures stop before any higher-priority result settles.
-    let observes_cancel = phases.contains(&Phase::During);
+    let observes_cancel = phases.contains(&Phase::During)
+        || matches!(route, RunRoute::Call | RunRoute::ValueInvariants);
     let mut failures = Vec::new();
     for phase in phases {
         let label = match phase {

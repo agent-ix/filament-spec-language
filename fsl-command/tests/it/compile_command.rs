@@ -1750,7 +1750,15 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
 #[trace("TC-620", "NFR-011-M-5")]
 fn rational_literal_over_the_default_bit_ceiling_refuses_at_its_literal() {
     use fsl_replay_base::test_support::prelude::*;
-    let numerator = fixture_integer_power_of_two(65_536).fixture_to_string();
+    // The literal is 65,537 bits, one over the default the fixtures share.
+    let mut fixture_limits = scalar_limits();
+    fixture_limits.integer_bits = 65_537;
+    let fixture = FixtureContext::new().with_limits(fixture_limits);
+    let numerator = fixture_integer_power_of_two(65_536)
+        .to_decimal_text(fixture.bounds(), fixture.storage())
+        .expect("the fixture literal prints under its own bound")
+        .as_str()
+        .to_owned();
     let program = format!(
         "{SPINE_HEADER}function F using v(): Rational[0, 1; 1, 1] pure {{ rational({numerator}, {numerator}) }}\n"
     );

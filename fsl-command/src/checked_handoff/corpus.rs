@@ -1140,7 +1140,7 @@ mod tests {
     fn empty_selection() -> CheckedHandoffSelection {
         let limits = json!({
             "bytes": 0, "nodes": 0, "edges": 0,
-            "occurrences": 0, "diagnostics": 0, "work": 0,
+            "occurrences": 0, "diagnostics": 0,
         });
         let sidecar = json!({
             "format": SELECTION_FORMAT,

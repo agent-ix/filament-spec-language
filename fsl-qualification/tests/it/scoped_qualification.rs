@@ -365,7 +365,7 @@ fn i11_assembly_and_reference_override_share_the_resolved_selection() {
 #[trace("FR-563-AC-21", "FR-563-AC-19")]
 fn selected_native_mismatch_is_restored_in_both_qualification_parity_paths() {
     let mut fixture = Fixture::new();
-    fixture.file("native.json", br#"{"format":"native-run/1","request":{"program":{"source":{"file":"good.native","authority":"test","identity":"native","document":"Native","formal_revision":1}},"models":[],"call":{"function":"Keep","arguments":[],"accounting":{}}}}"#);
+    fixture.file("native.json", br#"{"format":"native-run/1","request":{"program":{"source":{"file":"good.native","authority":"test","identity":"native","document":"Native","formal_revision":1}},"models":[],"call":{"function":"Keep","arguments":[]}}}"#);
     fixture.replace_b(
         json!({"consumer_type":"runtime","operation":"run"}),
         json!([{"kind":"input","path":"native.json"},{"kind":"source","path":"good.native"}]),

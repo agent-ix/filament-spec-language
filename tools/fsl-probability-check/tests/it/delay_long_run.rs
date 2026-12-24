@@ -2,7 +2,7 @@
 //! Independently derived elapsed ratios checked from source in a fresh process.
 
 use super::bounded::{
-    check_request_document, compile_source_with, document, mutate, request_with_mode, run,
+    check_request_document, compile_source_under, document, mutate, request_with_mode, run,
     run_with,
 };
 use filament_exact::{Cancel, CancelCause};
@@ -160,11 +160,12 @@ fn timed_delay_long_run_half_passes_fresh_source_and_package_checkers() {
         assert_accepted(request);
 
         let source = request["source"]["content"].as_str().unwrap();
-        let (checked, _) = compile_source_with(source, &domain());
+        let cancel = Cancel::new();
+        let (checked, _) = compile_source_under(source, &domain(), &cancel);
         let emitted = fsl_replay::spine::package(
             &checked,
             fsl_replay::spine::PackageEmissionLimits::default(),
-            &Cancel::new(),
+            &cancel,
         )
         .unwrap()
         .into_value();

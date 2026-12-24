@@ -408,6 +408,9 @@ pub const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::MonitorPreparationStorage
             | Setting::GenerateOutputBytes
             | Setting::GenerateSteps
+            // No limits type applies these two work-budget counters.
+            | Setting::S3Steps
+            | Setting::EnvironmentSteps
     ) && !setting.is_item_engine_setting()
 }
 
@@ -503,7 +506,9 @@ impl StageLimitsExt for StageLimits {
         entries
             .into_iter()
             .try_fold(Self::default(), |limits, (name, bound)| {
-                if Setting::from_name(&name).is_some_and(|setting| REPLAY_REQUEST_REFUSED.contains(&setting)) {
+                if Setting::from_name(&name)
+                    .is_some_and(|setting| REPLAY_REQUEST_REFUSED.contains(&setting))
+                {
                     return Err(StageLimitNameRefusal { name });
                 }
                 if let Some(
@@ -560,9 +565,7 @@ mod tests {
         let mut limits = SpineLimits::default();
         assert_eq!(limits.imports.work, 16_777_216);
         assert_eq!(limits.imports.read_storage_bytes, 16_777_216);
-        assert!(limits
-            .bounds()
-            .contains(&(Setting::I2Steps, 16_777_216)));
+        assert!(limits.bounds().contains(&(Setting::I2Steps, 16_777_216)));
         assert_eq!(limits.imports.storage, 16_777_216);
         assert!(limits
             .bounds()

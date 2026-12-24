@@ -374,8 +374,8 @@ fn document_bag() -> serde_json::Value {
 #[test]
 fn records_with_option_and_collection_members_project_on_the_bytes_route() {
     let source = SOURCE.replace(
-        "capture target: M::Total = forward.total;",
-        "capture target: M::Total = forward.total;\n    \
+        "capture wanted: M::Total = forward.total;",
+        "capture wanted: M::Total = forward.total;\n    \
          capture held: M::Bag = forward.bag;",
     );
     let model_bytes = serde_json::to_vec(&document_bag()).unwrap();
@@ -611,8 +611,8 @@ fn original_model_field_keys_define_one_value_across_both_environments() {
         .extend([zebra, alpha]);
     let document = serde_json::to_vec(&document).expect("model bytes");
     let source = SOURCE.replace(
-        "capture target: M::Total = forward.total;",
-        "capture target: M::Total = forward.total;\n    capture held: M::Receipt = forward;",
+        "capture wanted: M::Total = forward.total;",
+        "capture wanted: M::Total = forward.total;\n    capture held: M::Receipt = forward;",
     );
     let package = fixture_from_document(&source, &document).0;
     let read = read_checked_package_with_model_document(&package, &document);
@@ -799,7 +799,7 @@ fn every_witness_refusal_of_the_call_is_at_the_package_locus() {
     let values = [
         ("earlier", attempt(&package, 0)),
         ("later", attempt(&package, 1)),
-        ("target", int(5)),
+        ("wanted", int(5)),
         ("activated", Value::Boolean(false)),
     ];
     let given = supply(
@@ -1217,7 +1217,7 @@ fn retry_call<'p>(
     let values = [
         ("earlier", attempt(package, 0)),
         ("later", attempt(package, 1)),
-        ("target", int(5)),
+        ("wanted", int(5)),
         ("activated", Value::Boolean(false)),
     ];
     let given = supply(
@@ -1308,10 +1308,10 @@ fn a_called_equality_body_requires_its_witness_at_the_actual_evaluation_entry() 
              function isZero using V(x: M::Total): Boolean pure { x = 0 }",
         )
         .replace(
-            "when { not trigger.ready and target >= 0 }",
-            "when { not trigger.ready and isZero(target) }",
+            "when { not trigger.ready and wanted >= 0 }",
+            "when { not trigger.ready and isZero(wanted) }",
         );
-    assert!(source.contains("isZero(target)"));
+    assert!(source.contains("isZero(wanted)"));
     let package = fixture_from_source(&source).0;
     let read = read_checked_package(&package);
     let v2 = read.admitted();
@@ -1332,7 +1332,7 @@ fn a_called_equality_body_requires_its_witness_at_the_actual_evaluation_entry() 
     let given = supply(
         &package,
         "Refunds",
-        vec![("trigger", flag(&package, false)), ("target", int(0))],
+        vec![("trigger", flag(&package, false)), ("wanted", int(0))],
         None,
     );
     let no_equality = BarePackage::new(v2)
@@ -2174,7 +2174,7 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
     let bare = routes.bare();
     let wanted = slot(&package, "Refunds", "Refund", "trigger.guard", None);
     let on_bytes = bytes_slot(routes.read.admitted(), "Refunds", "Refund", &wanted);
-    let values = vec![("trigger", flag(&package, false)), ("target", int(5))];
+    let values = vec![("trigger", flag(&package, false)), ("wanted", int(5))];
     let given = supply(&package, "Refunds", values, None);
     let source_meter_bounds = route::bounds();
     let mut source_meter = route::root(&source_meter_bounds);
@@ -2226,21 +2226,18 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
         "{from_bytes:?}"
     );
     // FR-533 "Observation admission": each route admits against its own type
-    // environment (the source route's `graph().scope().types()`, the bare
-    // world's), which the admitted population catalog holds. Their difference
-    // is asserted exactly; the rest of the result is the source route's,
-    // except the object type names (step 4, "Names of object types").
+    // environment. Their difference is asserted exactly; the rest of the
+    // result is the source route's, except the object type names (step 4,
+    // "Names of object types").
     let source_types = package.checked().scope().types();
     let bare_world = bare
         .world(&route::bounds(), &route::builder(route::STORAGE_BYTES))
         .expect("the bare world projects");
-    let bare_types = bare_world.types();
-    assert_route_type_environments(source_types, bare_types);
-    let (source_rest, source_held) = without_type_environment(&format!("{from_source:?}"));
-    let (bare_rest, bare_held) = without_type_environment(&format!("{from_bytes:?}"));
-    assert_eq!(source_held, vec![format!("{source_types:?}")]);
-    assert_eq!(bare_held, vec![format!("{bare_types:?}")]);
-    assert_eq!(bare_type_spelling(&source_rest), bare_rest);
+    assert_route_type_environments(source_types, bare_world.types());
+    assert_eq!(
+        bare_type_spelling(&format!("{from_source:?}")),
+        format!("{from_bytes:?}")
+    );
 }
 
 /// The bare route's spelling of the source route's object type names: the
@@ -2248,43 +2245,6 @@ fn an_unread_payload_free_variant_type_is_admitted_and_the_slots_that_ignore_it_
 /// object types").
 fn bare_type_spelling(text: &str) -> String {
     text.replace("\"M::", "\"ix://test/orders/")
-}
-
-/// `text` with each `types: Owned(..)` type environment replaced by a marker,
-/// and the environments' own `Debug` text in order.
-fn without_type_environment(text: &str) -> (String, Vec<String>) {
-    const HELD: &str = "types: Owned(";
-    let mut rest = String::new();
-    let mut held = Vec::new();
-    let mut tail = text;
-    while let Some(start) = tail.find(HELD) {
-        rest.push_str(&tail[..start]);
-        rest.push_str("types: <route type environment>");
-        let inner = &tail[start + HELD.len()..];
-        let (mut depth, mut quoted, mut escaped) = (1_usize, false, false);
-        let mut end = None;
-        for (index, c) in inner.char_indices() {
-            match (quoted, escaped, c) {
-                (true, true, _) => escaped = false,
-                (true, false, '\\') => escaped = true,
-                (_, false, '"') => quoted = !quoted,
-                (false, _, '(' | '[' | '{') => depth += 1,
-                (false, _, ')' | ']' | '}') => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = Some(index);
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        let end = end.expect("the held type environment closes");
-        held.push(inner[..end].to_owned());
-        tail = &inner[end + 1..];
-    }
-    rest.push_str(tail);
-    (rest, held)
 }
 
 /// FR-533's type environment table: the bare environment declares every
@@ -2318,13 +2278,26 @@ fn assert_route_type_environments(
             .collect::<std::collections::BTreeMap<_, _>>()
     };
     assert_eq!(composites(source, true), composites(bare, false));
+    // The kernel's `Debug` of an identity gives only its owner depth, so the
+    // identities are rendered in full here.
+    let identity = |key: &filament_exact::EffectiveId| {
+        key.to_debug_text(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+            .expect("the identity renders")
+            .as_str()
+            .to_owned()
+    };
     let objects = |types: &filament_semantic_value::declaration::TypeEnvironment, rename: bool| {
         types
             .object_types()
             .map(|object| {
-                let text = format!("{object:?}");
+                let supertypes = object
+                    .supertypes()
+                    .iter()
+                    .map(&identity)
+                    .collect::<Vec<_>>();
+                let text = format!("{object:?} {supertypes:?}");
                 (
-                    format!("{:?}", object.key()),
+                    identity(&object.key()),
                     if rename {
                         bare_type_spelling(&text)
                     } else {
@@ -2337,13 +2310,16 @@ fn assert_route_type_environments(
     let mut source_objects = objects(source, true);
     let native_clock =
         "EffectiveId([OriginalDeclarationKey { package: \"filament/native\", node: \"Clock\" }])";
-    assert_eq!(
-        source_objects.remove(native_clock).as_deref(),
-        Some(
-            "ObjectTypeDeclaration { key: EffectiveId([OriginalDeclarationKey { package: \"filament/native\", node: \"Clock\" }]), name: \"ClockReference\", attributes: [], supertypes: [] }"
-        ),
+    assert!(
+        source_objects.remove(native_clock).is_some(),
         "the source route declares the native Clock object type"
     );
+    let clock = source
+        .object_types()
+        .find(|object| identity(&object.key()) == native_clock)
+        .expect("the source route declares the native Clock object type");
+    assert_eq!(clock.name(), "ClockReference");
+    assert!(clock.attributes().is_empty() && clock.supertypes().is_empty());
     assert_eq!(source_objects, objects(bare, false));
     assert_eq!(
         format!("{:?}", source.units()),

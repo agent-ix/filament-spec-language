@@ -5,6 +5,7 @@ use super::{
     ArithmeticOp, CheckedFunctionRef, CompareOp, Exp, LogicOp, RangeRole, RecursiveCall,
     ResultKind, TermLocus, ValueRange,
 };
+use crate::hybrid_replay::check::{test_bounds, HybridCheck};
 use filament_exact::Rational;
 use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
@@ -28,14 +29,16 @@ fn copy_result(result: &ResultKind) -> ResultKind {
     }
 }
 
-fn recursive_call_copy(call: &RecursiveCall) -> RecursiveCall {
-    RecursiveCall {
-        function: call.function,
-        arguments: call.arguments.iter().map(recursive_copy).collect(),
-        measured: call.measured.clone(),
-        result: copy_result(&call.result),
-        locus: call.locus.clone(),
-    }
+fn copied(node: &Exp) -> Exp {
+    let (_, bounds) = test_bounds(u64::MAX);
+    node.copy(&HybridCheck::certificate(&bounds))
+        .expect("an unbounded check copies the expression")
+}
+
+fn copied_call(call: &RecursiveCall) -> RecursiveCall {
+    let (_, bounds) = test_bounds(u64::MAX);
+    call.copy(&HybridCheck::certificate(&bounds))
+        .expect("an unbounded check copies the call")
 }
 
 #[derive(Debug)]
@@ -125,49 +128,6 @@ fn derived(node: &Exp) -> Derived {
             locus: locus.clone(),
         },
         Exp::Recursive(call) => Derived::Recursive(old_call(call)),
-    }
-}
-
-fn recursive_copy(node: &Exp) -> Exp {
-    let child = |child: &Exp| Box::new(recursive_copy(child));
-    match node {
-        Exp::Variable(index) => Exp::Variable(*index),
-        Exp::Activation(index) => Exp::Activation(*index),
-        Exp::Capture(index) => Exp::Capture(*index),
-        Exp::Parameter(index) => Exp::Parameter(*index),
-        Exp::Number(value) => Exp::Number(value.fixture_copy()),
-        Exp::Boolean(value) => Exp::Boolean(*value),
-        Exp::Negate(value) => Exp::Negate(child(value)),
-        Exp::Not(value) => Exp::Not(child(value)),
-        Exp::Arithmetic(op, left, right, locus) => {
-            Exp::Arithmetic(*op, child(left), child(right), locus.clone())
-        }
-        Exp::Compare(op, left, right) => Exp::Compare(*op, child(left), child(right)),
-        Exp::Logic(op, left, right) => Exp::Logic(*op, child(left), child(right)),
-        Exp::Conditional(condition, then, otherwise, locus) => Exp::Conditional(
-            child(condition),
-            child(then),
-            child(otherwise),
-            locus.clone(),
-        ),
-        Exp::Ranged {
-            value,
-            range,
-            role,
-            locus,
-        } => Exp::Ranged {
-            value: child(value),
-            range: Box::new(copy_range(range)),
-            role: *role,
-            locus: locus.clone(),
-        },
-        Exp::Recursive(call) => Exp::Recursive(RecursiveCall {
-            function: call.function,
-            arguments: call.arguments.iter().map(recursive_copy).collect(),
-            measured: call.measured.clone(),
-            result: copy_result(&call.result),
-            locus: call.locus.clone(),
-        }),
     }
 }
 
@@ -303,7 +263,7 @@ fn expanded_owned_operations_match_the_prior_shallow_forms() {
         let expected = derived(&node);
         assert_eq!(
             format!("{:?}", derived(&node)),
-            format!("{:?}", derived(&recursive_copy(&node)))
+            format!("{:?}", derived(&copied(&node)))
         );
         assert_eq!(format!("{node:?}"), format!("{expected:?}"));
         assert_eq!(format!("{node:#?}"), format!("{expected:#?}"));
@@ -315,7 +275,7 @@ fn expanded_owned_operations_match_the_prior_shallow_forms() {
         if let Exp::Recursive(call) = &node {
             let expected = old_call(call);
             assert_eq!(
-                format!("{:?}", old_call(&recursive_call_copy(call))),
+                format!("{:?}", old_call(&copied_call(call))),
                 format!("{expected:?}")
             );
             assert_eq!(format!("{call:?}"), format!("{expected:?}"));
@@ -337,13 +297,13 @@ fn expanded_and_recursive_call_deep_clone_on_a_small_stack() {
         .spawn(|| {
             const DEPTH: usize = 100_000;
             let mut original = mixed(DEPTH);
-            let mut copy = recursive_copy(&original);
+            let mut copy = copied(&original);
             assert_eq!(*target(&mut original, DEPTH), 17);
             assert_eq!(*target(&mut copy, DEPTH), 17);
             *target(&mut copy, DEPTH) = 18;
             assert_eq!(*target(&mut original, DEPTH), 17);
             let mut original_call = call(vec![copy]);
-            let mut copy_call = recursive_call_copy(&original_call);
+            let mut copy_call = copied_call(&original_call);
             assert_eq!(*target(&mut copy_call.arguments[0], DEPTH), 18);
             *target(&mut copy_call.arguments[0], DEPTH) = 19;
             assert_eq!(*target(&mut original_call.arguments[0], DEPTH), 18);

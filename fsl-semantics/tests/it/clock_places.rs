@@ -4865,13 +4865,12 @@ fn an_option_clock_map_value_is_refused_at_intake() {
 /// `not-yet-implemented` at the selector, and a data read there is refused as
 /// not a timed place. In a function body a clock selector refuses
 /// `unsupported-feature`, while a bounded ordinary data read remains valid.
-#[trace("TC-685", "FR-1040-AC-6", "FR-230-AC-21")]
+#[trace("TC-685", "FR-1040-AC-6", "FR-230-AC-21", "FR-230-AC-69")]
 #[test]
 fn a_selector_outside_a_ref_is_not_checked_yet() {
     use fsl_semantics::check::{CheckCause, TemporalCause};
     let document = timer_sequence_and_map();
     for clause in [
-        "pre Read using v on Config::Call::reply { self.ts[0].x >= 1 ms }",
         "post Keyed using v on Config::Call::send { self.m[\"k\"].x = 0 ms }",
         "pre Data using v on Config::Call::reply { \
          size(self.ts) >= 1 and self.ts[0].n = 1 }",
@@ -4898,6 +4897,23 @@ fn a_selector_outside_a_ref_is_not_checked_yet() {
             &text[span.start..span.end]
         );
     }
+
+    // FR-230-AC-69: a literal selector read in a precondition is checked, and
+    // refuses `unproved-presence` with no size conjunct.
+    let body = format!(
+        "{UNITS}{DENSE}pre Read using v on Config::Call::reply {{ self.ts[0].x >= 1 ms }}\n"
+    );
+    let refusals = check(&document, &body).expect_err("the slot is unproved");
+    let [refusal] = refusals.as_slice() else {
+        panic!("one refusal expected: {refusals:?}");
+    };
+    let CheckCause::Temporal(cause) = refusal.cause.as_ref() else {
+        panic!("{refusal:?}");
+    };
+    assert!(
+        matches!(**cause, TemporalCause::UnprovedPresence { .. }),
+        "{cause:?}"
+    );
 
     // FR-230-AC-21: a reset of the element a literal selector names is
     // checked, and refuses `unproved-presence` at the selector unless a

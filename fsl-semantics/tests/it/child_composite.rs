@@ -392,7 +392,7 @@ fn records_are_model_owned_nodes_without_supertypes() {
 
 /// FR-359-AC-3, event half: a package whose unit takes an event-typed
 /// parameter holds the event as one `model`/`event_type` node owned by its
-/// declaring package and node, beside the record nodes, with no
+/// declaring package and node, beside the record nodes, and neither is a
 /// `composite_type`. The unit needs no read of the
 /// event's Timestamp field, whose lowering waits on PR #789.
 #[trace("FR-359-AC-3", "TC-998")]
@@ -427,8 +427,22 @@ fn an_event_type_is_one_model_owned_event_type_node_in_a_package() {
                 && preimage["owner"]["node"] == fixture::id("OrderPlaced")),
         "the record sits beside the event"
     );
-    for node in graph.semantic_graph().nodes() {
-        assert_ne!(node.node_tag(), NodeTag::CompositeType);
+    // The records' optional and collection fields are the only composite types,
+    // and no declaration lowers as one.
+    for node in graph
+        .semantic_graph()
+        .nodes()
+        .filter(|node| node.node_tag() == NodeTag::CompositeType)
+    {
+        assert!(node.declaration().is_none(), "a declared composite_type");
+        assert!(
+            matches!(
+                node.semantic_form(),
+                "option" | "sequence" | "set" | "bag" | "ordered_set"
+            ),
+            "a composite_type of form {}",
+            node.semantic_form()
+        );
     }
 }
 

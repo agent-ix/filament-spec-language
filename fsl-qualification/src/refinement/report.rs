@@ -163,18 +163,16 @@ pub enum LimitMember {
     /// `model_limits`.
     #[serde(rename = "model_limits")]
     ModelLimits,
-    /// `accounting`.
-    #[serde(rename = "accounting")]
-    Accounting,
 }
 
 impl LimitMember {
-    /// The member that raises `limit`: an accounting counter has no stage
-    /// setting; the three observation settings belong to `observation_limits`
-    /// and the model normalization settings to `model_limits`.
+    /// The member that raises `limit`: the three observation settings belong
+    /// to `observation_limits`, the model normalization settings to
+    /// `model_limits`, and every other stop, with or without a setting, to
+    /// `limits`.
     pub fn of(limit: &StopRecord) -> Self {
         let Some(setting) = limit.setting.and_then(Setting::from_name) else {
-            return Self::Accounting;
+            return Self::Limits;
         };
         let observation = matches!(
             setting,

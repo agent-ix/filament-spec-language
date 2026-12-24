@@ -942,7 +942,7 @@ pub(super) fn build_product<'i>(
             }
             Err(BudgetedProductError::Key(error)) => {
                 return stop(document_failure_at_claim(
-                    key_refusal(&exec.ctx(), error),
+                    key_refusal(&exec.ctx(), *error),
                     subject,
                     claim,
                     exec,

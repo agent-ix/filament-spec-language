@@ -293,8 +293,8 @@ fn limit_of_leaf(
                 SyntaxLimit::Tokens { bound } => (Setting::S1Tokens, bound, bound + 1),
                 SyntaxLimit::Nodes { bound } => (Setting::S1Nodes, bound, bound + 1),
                 // Bound and counter are both in parser steps: the unit's total
-                // step budget, which `s1.steps` sets per token.
-                SyntaxLimit::Steps { bound } => (Setting::S1Steps, bound, bound + 1),
+                // step budget, which `s1.work_units` sets per token.
+                SyntaxLimit::Steps { bound } => (Setting::S1WorkUnits, bound, bound + 1),
             };
             let limit = LimitExceeded::new(
                 setting,

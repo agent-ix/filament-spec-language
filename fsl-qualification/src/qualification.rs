@@ -1006,11 +1006,15 @@ fn execute_prepared(
         if !selection.contains(&vector.id) {
             continue;
         }
-        if let Some(cause) = cancel.cause() {
+        // Both dispatch boundaries poll, so the handle records that the run
+        // saw its cancellation.
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
             return Err(Error::Cancelled(cause));
         }
         let (report, bytes) = run_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
-        if let Some(cause) = cancel.cause() {
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
             return Err(Error::Cancelled(cause));
         }
         vector_counts

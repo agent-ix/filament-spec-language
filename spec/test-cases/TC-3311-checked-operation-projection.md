@@ -28,8 +28,7 @@ Compare the expression identities in the writer catalog and admitted examples
 with the reader's live dispatch list in both directions
 (`writer_operations_have_reader_projections`). Exclude declarations, claims,
 temporal, protocol and state control operators handled outside expression
-frames. Exclude `filament.op.collection.index` only while IR-1491 prevents
-admission. Remove a dispatch table and keep a sibling call that reaches an
+frames. Remove a dispatch table and keep a sibling call that reaches an
 equality only in its guard or body. Try absent, foreign and missing-row
 equality supplies on each reader path, then select a clause that reaches only
 the missing table.

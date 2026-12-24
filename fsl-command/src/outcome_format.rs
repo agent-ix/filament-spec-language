@@ -28,7 +28,10 @@ pub(crate) fn settled_run_bytes(
 pub fn outcome_document_bytes(
     document: &fsl_replay::OutcomeDocument,
 ) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
-    fsl_foundation::canonical_json::encode(&OutcomeDocumentWriter(document))
+    let value = outcome_document_value(document)?;
+    let bytes = fsl_foundation::canonical_json::encode_value(&value);
+    fsl_foundation::node_wire::discard_node_json(value);
+    bytes
 }
 
 /// Project an outcome document to the edge's JSON value representation.
@@ -46,7 +49,13 @@ pub fn outcome_document_bytes(
 pub(crate) fn outcome_document_value(
     document: &fsl_replay::OutcomeDocument,
 ) -> Result<serde_json::Value, serde_json::Error> {
-    serde_json::to_value(OutcomeDocumentWriter(document))
+    let mut value = serde_json::to_value(OutcomeDocumentWriter(document))?;
+    // The writer leaves a completed value null: serde would recurse once per
+    // level of it.
+    if let Some(form) = document.completed_value() {
+        value["result"]["value"] = fsl_foundation::node_wire::clone_node_json(form);
+    }
+    Ok(value)
 }
 
 struct OutcomeDocumentWriter<'a>(&'a fsl_replay::OutcomeDocument);
@@ -100,7 +109,14 @@ impl Serialize for OutcomeDocumentWriter<'_> {
 
         output.serialize_field("diagnostics", document.diagnostics())?;
         output.serialize_field("artifacts", &[(); 0])?;
-        output.serialize_field("result", &document.result_data())?;
+        if document.completed_value().is_some() {
+            output.serialize_field(
+                "result",
+                &serde_json::json!({"kind": "completed", "value": null}),
+            )?;
+        } else {
+            output.serialize_field("result", &document.result_data())?;
+        }
         if generated_items.is_some() {
             let (Some(registry), Some(aggregate)) = (
                 document.generate_registry_data(),

@@ -2954,7 +2954,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::S1InputBytes
             | Setting::S1Tokens
             | Setting::S1Nodes
-            | Setting::S1Steps
+            | Setting::S1WorkUnits
             | Setting::S1Diagnostics
             | Setting::S3DecimalScale
             | Setting::DependencyLibraries
@@ -3381,7 +3381,7 @@ pub enum CheckCause {
     /// A completed model conformance stage retains every axis failure.
     ModelConformance(Box<super::model_conformance::ModelConformanceFailure>),
     /// An unfinished model stage's common bounded-execution stop record.
-    ModelIncomplete(fsl_foundation::stop_record::StopRecord),
+    ModelIncomplete(Box<fsl_foundation::stop_record::StopRecord>),
     /// Completing the staged type admission after a conformance stage that
     /// found nothing refused, or reading it while pending, reached a type
     /// environment refusal or ceiling.

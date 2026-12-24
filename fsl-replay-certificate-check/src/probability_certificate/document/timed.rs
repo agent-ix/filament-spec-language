@@ -9693,15 +9693,21 @@ pub(super) fn state_key_error(
     }
 }
 
-/// A refused timed subject: a placement stop or cancellation is the check's
-/// stop record; any other refusal is an unsupported subject.
+/// A refused timed subject: a stop or cancellation, during placement or the
+/// bound check before it, stays one; a construction fault or failed allocation
+/// is a build failure; any other refusal is an unsupported subject.
+#[implements("FR-281-AC-6")]
 pub(super) fn timed_refusal(
     meter: &ProbabilityCheck<'_>,
     refusal: fsl_eval::simulation::model::TimedSubjectRefusal,
 ) -> ProbabilityDocumentError {
     use fsl_eval::simulation::model::TimedSubjectRefusal;
+    use fsl_eval::simulation::NotSimulated;
     match refusal {
         TimedSubjectRefusal::Construction(stop) => expansion_stop(meter, stop),
+        TimedSubjectRefusal::NotSimulated(NotSimulated::Stopped(record)) => {
+            meter.stop_record_error(record)
+        }
         TimedSubjectRefusal::Cancelled(cause) => {
             meter.stop_error(filament_exact::Stop::Cancelled { cause })
         }
