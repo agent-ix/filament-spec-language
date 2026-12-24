@@ -220,6 +220,10 @@ fn tick_monitor_steps_nested_temporal_operators_on_a_small_stack() {
 struct Fixed(BTreeMap<usize, bool>);
 
 impl TemporalLetters for Fixed {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,

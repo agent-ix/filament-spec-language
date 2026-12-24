@@ -188,6 +188,7 @@ impl World {
             },
             retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
             retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
+            spine: fsl_replay::spine::SpineLimits::default(),
         };
         with_eval_context(accounting, cancel, |context| {
             fsl_analyze::monitor::monitor_with_evaluator(
@@ -526,6 +527,7 @@ fn a_defective_trace_document_is_refused_at_its_first_defect() {
         },
         retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
+        spine: fsl_replay::spine::SpineLimits::default(),
     };
     limits.clause.observation.document_bytes = u64::try_from(bytes.len()).expect("small") - 1;
     let request = MonitorRequest {

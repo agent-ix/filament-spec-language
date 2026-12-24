@@ -112,6 +112,10 @@ struct Samples<'a> {
 }
 
 impl TemporalLetters for Samples<'_> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,
@@ -390,6 +394,10 @@ struct Varied<'a> {
 }
 
 impl TemporalLetters for Varied<'_> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,

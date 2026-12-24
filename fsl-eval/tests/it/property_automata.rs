@@ -124,6 +124,10 @@ impl WordLetters<'_> {
 }
 
 impl TemporalLetters for WordLetters<'_> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         node: FormulaNodeId,

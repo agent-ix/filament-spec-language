@@ -12,7 +12,8 @@ use filament_checked::model::temporal::{Activation, CaptureSite, FormulaNodeId, 
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::stop_record::StopRecord;
 
-use super::identity::{Block, IdentityStream};
+use super::identity::{Block, IdentityStream, Reading};
+use super::lift::{cell_key, CellKey};
 use super::lift::{Candidate, Cell, Lifter, Part, Poss, ScanFrame, Variant};
 use super::outcome::{
     Assessment, Basis, IndeterminateReason, Premises, SupportPair, Valuation, WindowEvaluation,
@@ -225,8 +226,8 @@ impl Prior {
 /// summarized activation.
 #[derive(Clone, Debug)]
 pub(super) enum Entry {
-    Cell((usize, usize), Option<Cell>),
-    Undefined((usize, usize), Option<UndefinedCause>),
+    Cell(CellKey, Option<Cell>),
+    Undefined(CellKey, Option<UndefinedCause>),
 }
 
 /// What ended the activations early, if anything did.
@@ -262,17 +263,21 @@ pub(super) struct Run<'a, 'c, L: TemporalLetters> {
     ctx: &'a mut EvalContext<'c>,
     /// The caller's own visit admission, when it has one.
     units: Option<&'a mut dyn WindowVisitAdmission>,
-    visited: HashSet<(usize, usize)>,
+    /// The visits made, by node, position and, for an atom that reads a
+    /// capture, the activation.
+    visited: HashSet<(usize, usize, Option<usize>)>,
+    /// Which atom classes read a capture (FR-860).
+    captured: Vec<bool>,
     /// The atom each node stands for: nodes whose conditions are the same
     /// atom share one valuation at a position (FSpec FR-160).
     classes: Vec<usize>,
-    /// The valuations read, by (position, atom class).
-    cells: HashMap<(usize, usize), Cell>,
-    undefined: BTreeMap<(usize, usize), UndefinedCause>,
+    /// The valuations read.
+    cells: HashMap<CellKey, Cell>,
+    undefined: BTreeMap<CellKey, UndefinedCause>,
     /// The aggregate valuations whose window is not asserted complete
     /// (FR-194-AC-16): each is a missing valuation with reason
     /// `IncompleteInput`, never read.
-    incomplete: HashSet<(usize, usize)>,
+    incomplete: HashSet<CellKey>,
     frames: HashMap<(usize, usize), ScanFrame>,
     /// The `temporal.visit` visits admitted so far.
     visits: u64,
@@ -352,16 +357,19 @@ pub(super) fn anchors(
         (Activation::Origin, _) => Anchors {
             range: 0..1,
             guarded: false,
+            every: false,
         },
         // An anchored run is one instance's single activation: its guard is
         // the instance's, established when the instance was created.
         (Activation::Each { .. }, Some(anchor)) => Anchors {
             range: anchor..anchor.saturating_add(1),
             guarded: false,
+            every: false,
         },
         (Activation::Each { guarded }, None) => Anchors {
             range: 0..trace.observed,
             guarded,
+            every: true,
         },
     }
 }
@@ -372,14 +380,17 @@ pub(super) fn anchors(
 pub(super) struct Anchors {
     pub(super) range: std::ops::Range<usize>,
     pub(super) guarded: bool,
+    /// The run is a whole `on each` clause: its truth also covers the
+    /// activations that later positions start.
+    pub(super) every: bool,
 }
 
 /// The readings a run starts from: none for a batch run, those of the
 /// summarized activations for a carried state (FR-820).
 #[derive(Clone, Debug, Default)]
 pub(super) struct Seed {
-    pub(super) cells: HashMap<(usize, usize), Cell>,
-    pub(super) undefined: BTreeMap<(usize, usize), UndefinedCause>,
+    pub(super) cells: HashMap<CellKey, Cell>,
+    pub(super) undefined: BTreeMap<CellKey, UndefinedCause>,
 }
 
 impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
@@ -422,8 +433,18 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
                     _ => index,
                 }
             })
+            .collect::<Vec<usize>>();
+        let captured = (0..plan.nodes.len())
+            .map(|index| {
+                matches!(plan.nodes.get(index), Some(Node::Atom))
+                    && clause
+                        .formula()
+                        .node_id(index)
+                        .is_some_and(|id| letters.reads_captures(id))
+            })
             .collect();
         Ok(Run {
+            captured,
             clause,
             trace,
             base: trace.base,
@@ -479,8 +500,8 @@ impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
                 // refused position precedes this refusal. `read_atom` can retain
                 // lower-class valuations outside the activation's closure, so
                 // position alone cannot establish precedence for guards/captures.
-                if let Some(((position, class), cause)) =
-                    self.undefined.iter().find(|((position, class), _)| {
+                if let Some(((position, class, _), cause)) =
+                    self.undefined.iter().find(|((position, class, _), _)| {
                         *position < refused
                             || (*position == refused
                                 && atom_class.is_some_and(|refused_class| *class < refused_class))
@@ -655,8 +676,13 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
         self.base.saturating_add(self.stamps.len())
     }
 
+    /// The key of `class` at `position` for the activation being evaluated.
+    fn key(&self, position: usize, class: usize) -> CellKey {
+        cell_key(&self.captured, position, class, self.current)
+    }
+
     /// Set the valuation of `key`, journaling the one it replaces.
-    fn set_cell(&mut self, key: (usize, usize), cell: Cell) {
+    fn set_cell(&mut self, key: CellKey, cell: Cell) {
         let prior = self.cells.insert(key, cell);
         self.journal.push(Entry::Cell(key, prior));
     }
@@ -738,14 +764,20 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
                 {
                     return Err(Stop::Undefined(UndefinedEvaluation { at, cause }, None));
                 }
+                // FR-860: the atoms this activation reads see its captures.
+                if self.captured.contains(&true) {
+                    self.letters
+                        .select_activation(at)
+                        .map_err(|stop| Stop::at(stop, at, None))?;
+                }
             }
             let closure = self.demand(anchor)?;
             let undefined = self.undefined.iter().find(|(key, _)| {
-                closure
-                    .iter()
-                    .any(|(node, at)| *at == key.0 && self.class(*node) == key.1)
+                closure.iter().any(|(node, at)| {
+                    cell_key(&self.captured, *at, self.class(*node), anchor) == **key
+                })
             });
-            if let Some((&(position, class), cause)) = undefined {
+            if let Some((&(position, class, _), cause)) = undefined {
                 let undefined = UndefinedEvaluation {
                     at: position_of(position)?,
                     cause: cause.clone(),
@@ -795,7 +827,8 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
             match slot(&self.plan.nodes, node)? {
                 Node::Constant(_) => {}
                 Node::Atom => {
-                    if self.visited.insert((node, position)) {
+                    let (_, _, own) = self.key(position, self.class(node));
+                    if self.visited.insert((node, position, own)) {
                         self.read_atom(node, position)?;
                     }
                 }
@@ -805,7 +838,7 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
                     next.push((right, position));
                 }
                 Node::Scan(scan) => {
-                    if self.visited.insert((node, position)) {
+                    if self.visited.insert((node, position, None)) {
                         let frame = self.scan(node, position)?;
                         self.frames.insert((node, position), frame);
                     }
@@ -834,7 +867,8 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
     /// Read the valuation of the atom class `class` at the admitted position
     /// `member`, unless it was read.
     fn read_cell(&mut self, member: usize, class: usize) -> Result<(), Stop> {
-        if self.cells.contains_key(&(member, class)) {
+        let key = self.key(member, class);
+        if self.cells.contains_key(&key) {
             return Ok(());
         }
         let id = self
@@ -884,19 +918,19 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
             | Valuation::Undefined(UndefinedCause::InsufficientData(_))
                 if unfinished =>
             {
-                self.incomplete.insert((member, class));
+                self.incomplete.insert(key);
                 Valuation::Missing
             }
             other => other,
         };
         match valuation {
-            Valuation::True => self.set_cell((member, class), Cell::True),
-            Valuation::False => self.set_cell((member, class), Cell::False),
-            Valuation::Missing => self.set_cell((member, class), Cell::Missing),
+            Valuation::True => self.set_cell(key, Cell::True),
+            Valuation::False => self.set_cell(key, Cell::False),
+            Valuation::Missing => self.set_cell(key, Cell::Missing),
             Valuation::Undefined(cause) => {
-                self.set_cell((member, class), Cell::Missing);
-                let prior = self.undefined.insert((member, class), cause);
-                self.journal.push(Entry::Undefined((member, class), prior));
+                self.set_cell(key, Cell::Missing);
+                let prior = self.undefined.insert(key, cause);
+                self.journal.push(Entry::Undefined(key, prior));
             }
         }
         Ok(())
@@ -937,20 +971,19 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
                 self.read_cell(*member, *other)?;
             }
         }
-        let held = |cell: Option<&Cell>, want: Cell| cell == Some(&want);
-        let differ = group
+        let keys: Vec<CellKey> = group
             .iter()
-            .any(|member| held(self.cells.get(&(*member, class)), Cell::True))
-            && group
+            .map(|member| self.key(*member, class))
+            .collect();
+        let held = |cell: Option<&Cell>, want: Cell| cell == Some(&want);
+        let differ = keys.iter().any(|key| held(self.cells.get(key), Cell::True))
+            && keys
                 .iter()
-                .any(|member| held(self.cells.get(&(*member, class)), Cell::False));
+                .any(|key| held(self.cells.get(key), Cell::False));
         if differ {
-            for member in &group {
-                if let Some(cell @ (Cell::True | Cell::False)) =
-                    self.cells.get(&(*member, class)).copied()
-                {
-                    self.cells.insert((*member, class), Cell::Conflicting);
-                    self.journal.push(Entry::Cell((*member, class), Some(cell)));
+            for key in keys {
+                if matches!(self.cells.get(&key), Some(Cell::True | Cell::False)) {
+                    self.set_cell(key, Cell::Conflicting);
                 }
             }
         }
@@ -1098,11 +1131,13 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
         Ok(())
     }
 
-    fn lifter(&self) -> Lifter<'_> {
+    fn lifter(&self, anchor: usize) -> Lifter<'_> {
         Lifter {
             plan: &self.plan,
             classes: &self.classes,
             cells: &self.cells,
+            captured: &self.captured,
+            anchor,
             frames: &self.frames,
         }
     }
@@ -1111,7 +1146,7 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
     fn classify(&self, anchor: usize, closure: Vec<(usize, usize)>) -> Result<Finished, Stop> {
         let root = (self.plan.root, anchor);
         let poss = self
-            .lifter()
+            .lifter(anchor)
             .exact(&closure, root, &Variant::default())
             .ok_or_else(|| fault("root-lifts"))?;
         let tick = self.stamp(anchor)?;
@@ -1161,7 +1196,8 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
         closure: &[(usize, usize)],
         root: (usize, usize),
     ) -> Result<IndeterminateReason, InternalFault> {
-        let lifter = self.lifter();
+        let anchor = root.1;
+        let lifter = self.lifter(anchor);
         let settles = |variant: &Variant| {
             lifter
                 .exact(closure, root, variant)
@@ -1192,7 +1228,12 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
             .filter(|(node, _)| matches!(self.plan.nodes.get(*node), Some(Node::Atom)))
             .filter_map(|(node, position)| {
                 self.cells
-                    .get(&(*position, self.class(*node)))
+                    .get(&cell_key(
+                        &self.captured,
+                        *position,
+                        self.class(*node),
+                        anchor,
+                    ))
                     .filter(|cell| cell.ambiguous())
                     .map(|cell| (*position, self.class(*node), *cell))
             })
@@ -1215,7 +1256,10 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
         // Completeness before a valuation (FR-501 "Verdicts"): an aggregate
         // whose window is not asserted complete comes first.
         let unfinished = |position: usize, source: Option<(usize, Cell)>| {
-            source.is_some_and(|(node, _)| self.incomplete.contains(&(position, node)))
+            source.is_some_and(|(node, _)| {
+                self.incomplete
+                    .contains(&cell_key(&self.captured, position, node, anchor))
+            })
         };
         sources.sort_by_key(|(position, source)| {
             (
@@ -1236,7 +1280,11 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
                     atom,
                 })
             }
-            Some((node, _)) if self.incomplete.contains(&(position, node)) => {
+            Some((node, _))
+                if self
+                    .incomplete
+                    .contains(&cell_key(&self.captured, position, node, anchor)) =>
+            {
                 Ok(IndeterminateReason::IncompleteInput)
             }
             Some((node, _)) => {
@@ -1288,7 +1336,7 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
     /// whose single valuation, flipped or settled, or whose position, other
     /// than the anchor, removed, changes the lifted result of the activation.
     pub(super) fn support(&self, activation: &Finished) -> Result<Vec<SupportPair>, InternalFault> {
-        let lifter = self.lifter();
+        let lifter = self.lifter(activation.anchor);
         let root = (self.plan.root, activation.anchor);
         let closure = &activation.closure;
         let definite = activation.poss.is_singleton();
@@ -1306,7 +1354,13 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
         atoms.dedup();
         let mut pairs: Vec<(usize, usize)> = Vec::new();
         for &(position, node) in &atoms {
-            let Some(cell) = self.cells.get(&(position, self.class(node))) else {
+            let key = cell_key(
+                &self.captured,
+                position,
+                self.class(node),
+                activation.anchor,
+            );
+            let Some(cell) = self.cells.get(&key) else {
                 continue;
             };
             let perturbed: &[Poss] = match cell {
@@ -1342,6 +1396,28 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
             });
         }
         Ok(support)
+    }
+
+    /// Whether the trace is asserted complete through the last observation
+    /// and the clause's reach beyond it.
+    fn complete(&self) -> bool {
+        // The observations this run holds start at `base`; a carried state
+        // that dropped them all keeps the stamp of the last one.
+        let held = self.trace.observed.saturating_sub(self.base);
+        let last = self
+            .stamps
+            .iter()
+            .take(held)
+            .max()
+            .copied()
+            .or(self.trace.last_observed.map(i128::from));
+        let reach = self.reach.get(self.plan.root).copied();
+        last.zip(reach).is_some_and(|(last, reach)| {
+            covers(
+                self.trace.asserted.completeness,
+                last.saturating_add(reach).saturating_add(self.margin),
+            )
+        })
     }
 
     /// Assemble the verdict and report from the activations `prior`
@@ -1463,24 +1539,7 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
                             // instance exists, so the clause has no truth.
                             // A closed, complete scope is inactive; any other
                             // scope may still activate and is unknown.
-                            // The observations this run holds start at `base`;
-                            // a carried state that dropped them all keeps the
-                            // stamp of the last one.
-                            let held = self.trace.observed.saturating_sub(self.base);
-                            let last = self
-                                .stamps
-                                .iter()
-                                .take(held)
-                                .max()
-                                .copied()
-                                .or(self.trace.last_observed.map(i128::from));
-                            let complete = last.is_some_and(|last| {
-                                covers(
-                                    self.trace.asserted.completeness,
-                                    last.saturating_add(self.margin),
-                                )
-                            });
-                            if scope_closed && complete {
+                            if scope_closed && self.complete() {
                                 (WindowVerdict::Inactive, Basis::ClosedScope, Vec::new())
                             } else {
                                 (
@@ -1490,6 +1549,13 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
                                 )
                             }
                         }
+                        // Every activation seen holds, but a later position
+                        // may still start one that does not (FR-501).
+                        None if self.anchors.every && !(scope_closed && self.complete()) => (
+                            WindowVerdict::ActivationUnknown,
+                            Basis::Unsettled,
+                            Vec::new(),
+                        ),
                         None => {
                             // Every summarized activation is established.
                             let established = done.iter().all(|a| a.established);
@@ -1558,14 +1624,17 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
     }
 
     /// Every valuation the run holds, by position, each position's in atom
-    /// class order.
-    pub(super) fn readings(&self) -> BTreeMap<usize, Vec<(usize, Cell)>> {
-        let mut readings: BTreeMap<usize, Vec<(usize, Cell)>> = BTreeMap::new();
-        for ((position, class), cell) in &self.cells {
-            readings.entry(*position).or_default().push((*class, *cell));
+    /// class order and then activation order.
+    pub(super) fn readings(&self) -> BTreeMap<usize, Vec<Reading>> {
+        let mut readings: BTreeMap<usize, Vec<Reading>> = BTreeMap::new();
+        for ((position, class, anchor), cell) in &self.cells {
+            readings
+                .entry(*position)
+                .or_default()
+                .push((*class, *anchor, *cell));
         }
         for cells in readings.values_mut() {
-            cells.sort_unstable_by_key(|(class, _)| *class);
+            cells.sort_unstable_by_key(|(class, anchor, _)| (*class, *anchor));
         }
         readings
     }
@@ -1574,7 +1643,7 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
     /// `readings`.
     pub(super) fn blocks<'r>(
         &'r self,
-        readings: &'r BTreeMap<usize, Vec<(usize, Cell)>>,
+        readings: &'r BTreeMap<usize, Vec<Reading>>,
         range: std::ops::Range<usize>,
     ) -> Result<Vec<Block<'r>>, InternalFault> {
         range

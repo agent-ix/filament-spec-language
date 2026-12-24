@@ -681,6 +681,10 @@ struct Letters<'b, L> {
 }
 
 impl<L: ModelLetters> TemporalLetters for Letters<'_, L> {
+    fn reads_captures(&self, _atom: filament_checked::model::temporal::FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: filament_checked::model::temporal::FormulaNodeId,

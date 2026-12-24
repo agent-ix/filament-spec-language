@@ -255,6 +255,7 @@ fn limits(max_window_values: u64) -> MonitorLimits {
         },
         retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
+        spine: fsl_replay::spine::SpineLimits::default(),
     }
 }
 
@@ -1604,6 +1605,33 @@ fn a_missing_library_domain_package_is_refused_at_the_closure_stage() {
             ])
         )
     );
+}
+
+/// FR-283-AC-20: the batch `monitor` reads its emission back under the
+/// caller's `i2.*` ceilings, and a reached one is the limit failure.
+#[trace("FR-283-AC-20")]
+#[test]
+fn a_batch_read_back_ceiling_is_a_limit_failure() {
+    let mut world = world();
+    let unit = compile_with(&world.documents, window_unit(), &DependencyInput::default());
+    let refs = world.refs("b", &[0, 2, 0]);
+    let trace = window(refs, &[0, 2, 5], 5, binding("model-steps"));
+    let request = MonitorRequest {
+        clauses: vec![model_clause("Window")],
+        trace: MonitorTrace::Typed(&trace),
+        snapshots: &world.documents.snapshots,
+        packages: &world.documents.packages,
+        sources: &unit.sources,
+        temporal_selections: &unit.selections,
+    };
+    let mut lowered = limits(1 << 20);
+    lowered.spine.imports = lowered.spine.imports.with_nodes(1);
+    match monitor(unit.unit.package(), &request, &lowered, &Cancel::new()) {
+        Err(StageFailure::Limit(limit)) => {
+            assert_eq!(limit.setting(), fsl_foundation::Setting::I2Nodes);
+        }
+        other => panic!("expected the node ceiling, got {other:?}"),
+    }
 }
 
 /// FR-283-AC-13: over FR-501-AC-7's trace (stamps 0, 1, 1, no order keys) as a

@@ -476,19 +476,21 @@ impl CommandLimits {
     ///
     /// [`SettingUnavailable`] naming the first such setting.
     pub fn require_no_routed_only(&self) -> Result<(), SettingUnavailable> {
-        self.require_no_routed_only_with_target(false)
+        self.require_no_routed_only_with_target(false, false)
     }
 
     /// As [`Self::require_no_routed_only`], permitting activation capacity
-    /// only when a monitor request carries `target`.
+    /// only when a monitor request carries `target`, and the emission limits
+    /// only when its trace kind `authenticates` against an emitted package.
     #[implements("FR-255-AC-49")]
     pub(super) fn require_no_routed_only_with_target(
         &self,
         has_target: bool,
+        authenticates: bool,
     ) -> Result<(), SettingUnavailable> {
         for setting in self.stage.keys() {
             if ENGINE_SETTINGS.contains(setting)
-                || setting.is_emission_limit()
+                || (setting.is_emission_limit() && !authenticates)
                 || (*setting == Setting::MonitorMaxActivations && !has_target)
             {
                 return Err(SettingUnavailable {
@@ -607,6 +609,7 @@ impl CommandLimits {
                 Setting::MonitorRetainedIdentities,
                 DEFAULT_RETAINED_IDENTITIES,
             ),
+            spine: caller.spine,
         }
     }
 
@@ -1091,7 +1094,9 @@ mod tests {
             .iter()
             .any(|(setting, bound)| *setting == Setting::MonitorMaxActivations && *bound == 8));
         assert!(limits.require_no_routed_only().is_err());
-        assert!(limits.require_no_routed_only_with_target(true).is_ok());
+        assert!(limits
+            .require_no_routed_only_with_target(true, false)
+            .is_ok());
 
         let without = monitor();
         assert_eq!(without.monitor_max_activations(), None);

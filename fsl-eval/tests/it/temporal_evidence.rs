@@ -1026,6 +1026,10 @@ fn a_tick_sum_that_overflows_u64_stops_at_history_span() {
 struct AlwaysTrue;
 
 impl TemporalLetters for AlwaysTrue {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         _atom: FormulaNodeId,

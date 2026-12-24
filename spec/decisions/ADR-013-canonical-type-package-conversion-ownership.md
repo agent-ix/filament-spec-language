@@ -115,8 +115,11 @@ digest of a value's canonical content bytes, encoded by the single RFC 8785
 encoder below. It says only whether content held at an identity has changed
 since it was first seen, so it cannot be compared in place of an identity,
 cited, or used as a key. The temporal evaluator's content fingerprint of a
-covered record sample (FR-993) is the one integrity fingerprint FSL defines.
-A record-sample position is identified by its index, and its fingerprint
+covered record sample (FR-993) is one integrity fingerprint FSL defines. The
+other is the monitor checkpoint's (FR-643): a SHA-256 digest of the text of
+each source the package was checked from, the libraries it imports included,
+and of the canonical bytes of each domain package document, kept in the
+`integrity` member of the state, apart from its identities. A record-sample position is identified by its index, and its fingerprint
 lets FR-502 refuse a changed sample at that index. The fingerprint may
 appear as an integrity member of a ledger's covered entry, which batch and
 carried evaluation write and check the same way, and in carried state bytes

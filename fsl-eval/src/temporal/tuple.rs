@@ -194,6 +194,10 @@ impl<L> Lockstep<'_, L> {
 }
 
 impl<L: TupleLetters> TemporalLetters for Lockstep<'_, L> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,
@@ -359,6 +363,10 @@ struct Projected<'a, L> {
 }
 
 impl<L: TupleLetters> TemporalLetters for Projected<'_, L> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,
@@ -437,6 +445,10 @@ struct ClosedLockstep<'a, L> {
 }
 
 impl<L: TupleLetters> TemporalLetters for ClosedLockstep<'_, L> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,

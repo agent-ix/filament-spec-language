@@ -929,6 +929,7 @@ fn run_monitor(
         },
         retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
+        spine: defaults,
     };
     let bounds = fsl_replay_spine::route::route_bounds(parameters.accounting, cancel);
     let mut context =

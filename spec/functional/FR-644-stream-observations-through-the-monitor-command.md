@@ -78,7 +78,7 @@ The request file, a closed JSON envelope `{"format": "native-monitor/1",
 - `trace`: `{"kind": "finite"|"progressed"|"timestamped"|"timed", "lower_boundary":
   B, "binding": T, "cover": C}`, the members FR-641 gives that kind (no positions);
 - `ledger`: optional, an FR-641 ledger file;
-- `state`: optional, the path of a `filament.monitor-state/1` checkpoint to resume
+- `state`: optional, the path of a `filament.monitor-state/2` checkpoint to resume
   from (FR-643);
 - `target`: optional, a closed object with the `MonitorTarget` inputs of
   FR-251: `counter`, `unit`, `width_bits`, `uncertainty`, `max_event_rate` and

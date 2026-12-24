@@ -705,8 +705,18 @@ fn a_reach_past_the_work_budget_is_incomplete_without_materializing_samples() {
 #[trace("TC-1299", "FR-504-AC-1", "FR-504-AC-3")]
 #[test]
 fn silent_samples_anchor_no_on_each_activation() {
-    let holds = Progressed::new(Unit::FixedEach, &[1, 1], 5, complete(5)).run();
+    let holds = Progressed::new(Unit::FixedEach, &[1, 1], 5, complete(5))
+        .scope(CLOSED)
+        .run();
     assert!(matches!(outcome(&holds), TemporalVerdict::Holds));
+    // Under an open scope a later sample may still anchor an activation.
+    let open = Progressed::new(Unit::FixedEach, &[1, 1], 5, complete(5)).run();
+    assert!(
+        !matches!(outcome(&open), TemporalVerdict::Holds),
+        "{:?}",
+        open.disposition
+    );
+    assert_eq!(open.disposition.truth(), None);
     // The control: the observed anchors still decide. The last observation
     // reads `p` false with a silent false sample after it.
     let violated = Progressed::new(Unit::FixedEach, &[1, 0], 5, complete(5)).run();

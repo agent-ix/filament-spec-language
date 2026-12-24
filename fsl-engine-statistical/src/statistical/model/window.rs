@@ -88,6 +88,10 @@ struct FormulaLetters<F>(F);
 impl<F: FnMut(EvaluatorFormulaNodeId, usize, &mut EvalContext<'_>) -> AtomReading> TemporalLetters
     for FormulaLetters<F>
 {
+    fn reads_captures(&self, _atom: filament_checked::model::temporal::FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: EvaluatorFormulaNodeId,
