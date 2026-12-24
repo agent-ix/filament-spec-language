@@ -1848,7 +1848,7 @@ fn run_compiling(
             &evidence,
             request.limits.imports,
             emitted.emission().artifact_identity(),
-            &ctx,
+            &compile_ctx,
         ) {
             Ok(package) => Some(package),
             Err(disposition) => return Ok(report(*disposition)),
@@ -2539,7 +2539,8 @@ fn run_compiled_value_invariants(
     let bare = supply
         .bare(&read, &bounds, &join)
         .map_err(ValueInvariantsBatchFailure::Join)?;
-    let model = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let model =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     run_bare_value_invariants(
         &bare,
         &compiled.packages,
@@ -2830,7 +2831,9 @@ fn compile_program_parts(
         ) {
             Ok(evidence) => evidence,
             Err(refusal) => {
-                return Err(Box::new(report(checked_admission::evidence_failure(*refusal))));
+                return Err(Box::new(report(checked_admission::evidence_failure(
+                    *refusal,
+                ))));
             }
         };
         match checked_admission::read(

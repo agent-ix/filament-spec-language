@@ -88,11 +88,11 @@ pub(crate) mod composite_site;
 pub(crate) mod operator_parity;
 pub(crate) mod parity_identity;
 pub(crate) use fsl_replay_certificate_check::execute::recompile;
+#[cfg(test)]
+pub(crate) use fsl_replay_certificate_check::execute::recompile::recompile;
 pub(crate) use fsl_replay_certificate_check::execute::recompile::{
     recompile_under_published_limits, request_limits, Declaring, Recompiled,
 };
-#[cfg(test)]
-pub(crate) use fsl_replay_certificate_check::execute::recompile::recompile;
 use fsl_replay_certificate_check::execute::recompile::{
     recompile_with_temporal_selections_and_counter, NoopParseCallCounter, ParseCallCounter,
 };
@@ -887,13 +887,9 @@ fn replay_from_checked_package(
             ctx.bounds(),
             &join,
         )?;
-    let root_identities = fsl_package::ReadIdentityRows::read(
-        supply.identities,
-        &admitted,
-        ctx.bounds(),
-        &join,
-    )
-    .map_err(|refusal| on_join(producer_handoff_identities_refusal(refusal, ctx)))?;
+    let root_identities =
+        fsl_package::ReadIdentityRows::read(supply.identities, &admitted, ctx.bounds(), &join)
+            .map_err(|refusal| on_join(producer_handoff_identities_refusal(refusal, ctx)))?;
     let root_equality = supply
         .equality
         .map(|bytes| fsl_package::ReadEqualityRows::read(bytes, &admitted, ctx.bounds(), &join))
@@ -1279,6 +1275,7 @@ fn replay_with_temporal_selections_and_counter<C: ParseCallCounter>(
     {
         admit_function_source_observation(&request, caller.observation, ctx, job.storage)?;
     }
+    let published = preparation_bounds(ctx);
     let compiled =
         recompile_with_temporal_selections_and_counter::<fsl_package::UseEmissionBudget, _>(
             &request,
@@ -1286,7 +1283,7 @@ fn replay_with_temporal_selections_and_counter<C: ParseCallCounter>(
             &caller,
             temporal_selections,
             parse_calls,
-            ctx.route(),
+            &fsl_replay_spine::route::route_exec(&published),
         )?;
     if let ReplaySource::ObservedTemporal(_) = request.source() {
         return replay_observed_temporal(request, compiled, caller, ctx);
@@ -1508,17 +1505,19 @@ fn replay_function(
     let replay_target = request
         .replay_target()
         .ok_or(ReplayRefusal::WrongModelGraphEntry)?;
-    let claim = function_claim(declaring, function, replay_target, ctx)?;
-    let call = select(declaring, function, claim.kind(), ctx)?;
+    let published = preparation_bounds(ctx);
+    let preparation = preparation_ctx(&published);
+    let claim = function_claim(declaring, function, replay_target, &preparation)?;
+    let call = select(declaring, function, claim.kind(), &preparation)?;
     // FR-098 step 1, after the join and before any conversion.
     if request.object_environment().is_some()
         && !object_environment::holds_reference(
             package.checked().scope().types(),
             &call.types,
-            ctx.bounds(),
-            ctx.builder(),
+            preparation.bounds(),
+            preparation.builder(),
         )
-        .map_err(|stop| stop_refusal(ctx, stop))?
+        .map_err(|stop| stop_refusal(&preparation, stop))?
     {
         return Err(ReplayRefusal::UnusedObjectEnvironment);
     }
@@ -1582,13 +1581,14 @@ where
         &EvalContext<'_>,
     ) -> Result<Vec<fsl_foundation::source::provenance::SourceRegion>, ReplayRefusal>,
 {
+    let published = preparation_bounds(ctx);
     let joined = arguments_for_parameters(
         &call.parameters,
         &call.types,
         request.source(),
         request.obligation_identity(),
         claim.unread_roots(),
-        ctx,
+        &preparation_ctx(&published),
     )?;
     let mut run = SuppliedRun::new(
         request.supplied_limits(),
@@ -2429,6 +2429,22 @@ pub(crate) fn lookup<'a>(
         });
     }
     Ok((segment, callable))
+}
+
+/// The bounds of a replay's work before an argument is converted: the published
+/// value limits under the route's cancel handle. The request's `value_limits`
+/// bound conversion, environment admission and the call.
+#[implements("FR-098-AC-9")]
+pub(crate) fn preparation_bounds(ctx: &EvalContext<'_>) -> filament_exact::Bounds {
+    fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        ctx.bounds().cancel(),
+    )
+}
+
+/// The context of that work, over [`preparation_bounds`].
+pub(crate) fn preparation_ctx(bounds: &filament_exact::Bounds) -> EvalContext<'_> {
+    fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default())
 }
 
 /// OQ-5: resolve `name` by name lookup in the recompiled package's

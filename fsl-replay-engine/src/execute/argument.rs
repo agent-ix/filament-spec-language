@@ -28,9 +28,9 @@
 use filament_exact::{
     admit_text, form, from_admitted_slots, Bounds, CollectionKind, CollectionType,
     ConstructionRefusal, Decimal, EffectiveId, EnumMember, FieldValue, IeeeValue, IeeeWidth,
-    Integer, NodeKey, NumericMembershipFailure, ObjectId, ObjectReference, OptionValue, Outcome,
-    Presence, Quantity, Rational, SemanticStop, Stop, StorageBudget, TextPayload, Timestamp,
-    UnionMember, UnionValue, UniverseId, Uuid, Value, ValueType,
+    Integer, LimitKind, Needed, NodeKey, NumericMembershipFailure, ObjectId, ObjectReference,
+    OptionValue, Outcome, Presence, Quantity, Rational, SemanticStop, Stop, StorageBudget,
+    TextPayload, Timestamp, UnionMember, UnionValue, UniverseId, Uuid, Value, ValueType,
 };
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
@@ -70,7 +70,44 @@ impl From<ReplayRefusal> for Stopped {
     }
 }
 
+/// A kernel stop of the conversion phase. A value limit is the phase's pre-call
+/// limit (FR-098-AC-9); [`Converter::located`] adds the argument it stopped at.
+/// Storage and cancellation are carried as the stops they are.
 fn kernel_stop(stop: Stop) -> Stopped {
+    if let Stop::ValueLimit {
+        limit,
+        bound,
+        needed,
+    } = stop
+    {
+        let (next_charge, counter) = match needed {
+            Needed::Exact(amount) | Needed::AtLeast(amount) => {
+                (amount, AttemptedCount::Count(amount))
+            }
+            Needed::Unrepresentable => (u64::MAX, AttemptedCount::Overflow),
+        };
+        return Box::new(SuppliedStop {
+            context: SuppliedContext {
+                phase: SuppliedPhase::Conversion,
+                parameter: None,
+                event: None,
+                locus: None,
+                consumed: 0,
+            },
+            cause: SuppliedCause::Limit(SuppliedLimit {
+                limit_kind: match limit {
+                    LimitKind::ValueOccurrences => SuppliedLimitKind::ValueOccurrences,
+                    LimitKind::ScaleExpansion => SuppliedLimitKind::ScaleExpansion,
+                    kind => SuppliedLimitKind::Value(kind),
+                },
+                limit: bound,
+                next_charge,
+                counter,
+                operand: None,
+            }),
+        })
+        .into();
+    }
     match fsl_foundation::stop_record::StopRecord::from_kernel(
         stop,
         fsl_replay_spine::route::BUILDER_BYTES_SETTING,
@@ -462,8 +499,13 @@ pub(super) fn convert_arguments_in(
     for (parameter, (value, declared)) in values.iter().zip(declared).enumerate() {
         converter.position = 0;
         converter.argument_nodes = 0;
-        let value = converter.convert(parameter, value, declared)?;
-        converter.check_occurrences(parameter, &value)?;
+        let value = converter
+            .convert(parameter, value, declared)
+            .and_then(|value| {
+                converter.check_occurrences(parameter, &value)?;
+                Ok(value)
+            })
+            .map_err(|stopped| converter.located(parameter, stopped))?;
         converted.push(value);
     }
     Ok(Converted {
@@ -561,6 +603,32 @@ impl<'a> Converter<'a, '_> {
             },
         })
         .into()
+    }
+
+    /// A kernel value limit of argument `parameter` with the event and the node
+    /// it stopped at. Every other stop already carries its own context.
+    #[implements("FR-098-AC-9")]
+    fn located(&self, parameter: usize, stopped: Stopped) -> Stopped {
+        let Stopped::Supplied(SuppliedFailure::Stop(mut stop)) = stopped else {
+            return stopped;
+        };
+        if stop.context.parameter.is_none() {
+            let occurrences = stop
+                .limit()
+                .is_some_and(|limit| limit.limit_kind == SuppliedLimitKind::ValueOccurrences);
+            stop.context.parameter = Some(parameter);
+            if occurrences {
+                stop.context.event = Some(SuppliedEvent::ValueOccurrence);
+            } else {
+                stop.context.event = Some(self.last_event);
+                stop.context.locus = Some(SuppliedLocus::Witness {
+                    argument: parameter,
+                    position: self.position,
+                });
+                stop.context.consumed = self.run.conversion_spent();
+            }
+        }
+        stop.into()
     }
 
     /// Charge one conversion event to H before its work.

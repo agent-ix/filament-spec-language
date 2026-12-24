@@ -386,11 +386,13 @@ fn settle(
         request.value_limits(),
         replay_limits,
     )?;
+    let published = super::preparation_bounds(ctx);
+    let preparation = super::preparation_ctx(&published);
     crate::execute::admit_function_source_observation(
         request,
         limits.observation,
-        ctx,
-        ctx.builder(),
+        &preparation,
+        preparation.builder(),
     )?;
     let compiled = recompile_under_published_limits::<fsl_package::UseEmissionBudget>(
         request,
@@ -440,7 +442,7 @@ fn settle(
             },
         )));
     }
-    check_node_operands(node, &claim.node, &claim.operation, ctx)?;
-    verify_obligation(claim, request.obligation_identity(), ctx)?;
+    check_node_operands(node, &claim.node, &claim.operation, &preparation)?;
+    verify_obligation(claim, request.obligation_identity(), &preparation)?;
     compare(claim, ctx)
 }

@@ -89,11 +89,13 @@ fn prepare(
         request.value_limits(),
         replay_limits,
     )?;
+    let published = crate::execute::preparation_bounds(ctx);
+    let mut preparation = crate::execute::preparation_ctx(&published);
     crate::execute::admit_function_source_observation(
         &request,
         limits.observation,
-        ctx,
-        ctx.builder(),
+        &preparation,
+        preparation.builder(),
     )?;
     let compiled = recompile_under_published_limits::<fsl_package::UseEmissionBudget>(
         &request,
@@ -107,15 +109,15 @@ fn prepare(
         &claim.node,
         &claim.occurrence,
         claim.operator,
-        ctx,
+        &mut preparation,
     )?;
     let package = compiled.checked.package();
     let parameters = distinct_parameters(&site);
     let limit = limits.spine.checking.nodes();
-    let mut positions = derive(&parameters, package, limit, ctx)?;
+    let mut positions = derive(&parameters, package, limit, &preparation)?;
     positions.declare(request.declared_domains())?;
     let harness = positions.harness(&claim.harness_bounds)?;
-    identity_tie(&request, &compiled, &site, claim, ctx)?;
+    identity_tie(&request, &compiled, &site, claim, &preparation)?;
     let covered = positions.covered(&harness);
     Ok(Prepared {
         request,
