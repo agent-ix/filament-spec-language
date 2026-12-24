@@ -3,6 +3,7 @@
 
 use super::super::{RequirementResults, RunCause, RunResult};
 use super::{spine_location, spine_locus, types, NativeResult, NativeResultDocument, RunEcho};
+use fsl_foundation::node_wire::OwnedJson;
 use fsl_replay::spine::NativeRunResultError;
 use ix_trace_rs::implements;
 
@@ -70,12 +71,20 @@ pub(super) fn spine_run_document(
             )
         }
     };
+    // A completed value is inserted after serialization: serde would recurse
+    // once per level of it.
+    let mut completed = None;
     let outcome = match outcome {
-        CallOutcome::Completed(value) => types::SpineOutcome::Completed {
-            value: value
-                .form(exec.bounds(), exec.storage().budget())
-                .map_err(RunCause::NativeStop)?,
-        },
+        CallOutcome::Completed(value) => {
+            completed = Some(OwnedJson::new(
+                value
+                    .form(exec.bounds(), exec.storage().budget())
+                    .map_err(RunCause::NativeStop)?,
+            ));
+            types::SpineOutcome::Completed {
+                value: serde_json::Value::Null,
+            }
+        }
         CallOutcome::Refused(CallRefusal::Record {
             code,
             fields,
@@ -162,14 +171,13 @@ pub(super) fn spine_run_document(
         requirements,
         registry,
     };
+    let mut document = serde_json::to_value(document).map_err(RunCause::Output)?;
+    if let Some(form) = completed {
+        document["outcome"]["value"] = form.into_json();
+    }
     Ok(RunResult {
         exit_code,
-        value: NativeResult(
-            NativeResultDocument::Ordinary(
-                serde_json::to_value(document).map_err(RunCause::Output)?,
-            ),
-            None,
-        ),
+        value: NativeResult(NativeResultDocument::Ordinary(document), None),
         outcome: Some(lifecycle),
         requirements: results,
         sources: crate::Sources::default(),

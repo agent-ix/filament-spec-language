@@ -452,7 +452,9 @@ fn text_outcome_renders_execute_results_and_indeterminate_exit_code() {
     use fsl_replay::spine::{CallIncomplete, CallOutcome, CallValue};
 
     let completed = OutcomeDocument::from_call(
-        &mut CallOutcome::Completed(CallValue::Written(serde_json::json!({"integer": "7"}))),
+        &mut CallOutcome::Completed(CallValue::Written(
+            fsl_foundation::node_wire::OwnedJson::new(serde_json::json!({"integer": "7"})),
+        )),
         None,
     )
     .expect("non-semantic outcome serializes");

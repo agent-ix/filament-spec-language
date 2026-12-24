@@ -21,6 +21,7 @@ use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::exec::Exec;
+use fsl_foundation::node_wire::clone_node_json;
 use fsl_package_base::SourceEnumCatalogError;
 use fsl_package_read::source_enum_catalog::{EnumScope, SourceEnumCatalog};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -1922,11 +1923,23 @@ fn source_enum_refusal(error: SourceEnumCatalogError) -> Box<super::RunRefusal> 
 /// A Reference result in the identity-reference form: the returned
 /// reference's own universe, most-specific type and object identity.
 pub(crate) fn reference_form(reference: &ObjectReference) -> Json {
-    json!({"reference": {
-        "universe": identity_form::universe_form(reference.universe()),
-        "type": identity_form::effective_form(reference.object_type()),
-        "object_identity": reference.object().as_str(),
-    }})
+    single(
+        "reference",
+        pair([
+            (
+                "universe",
+                identity_form::universe_form(reference.universe()),
+            ),
+            (
+                "type",
+                identity_form::effective_form(reference.object_type()),
+            ),
+            (
+                "object_identity",
+                Json::String(reference.object().as_str().to_owned()),
+            ),
+        ]),
+    )
 }
 
 /// `{name: value}`, moving `value` in: `json!` would serialize it again, once
@@ -2008,7 +2021,7 @@ fn pollable_stable_sort_by<T>(
 }
 
 /// An object of `members`, moved in rather than serialized (see [`single`]).
-fn pair<const N: usize>(members: [(&str, Json); N]) -> Json {
+pub(super) fn pair<const N: usize>(members: [(&str, Json); N]) -> Json {
     Json::Object(
         members
             .into_iter()
@@ -2018,48 +2031,11 @@ fn pair<const N: usize>(members: [(&str, Json); N]) -> Json {
 }
 
 fn order_key(form: &Json) -> Vec<u8> {
-    let mut normalized = clone_form(form);
+    let mut normalized = clone_node_json(form);
     normalize_decimals(&mut normalized);
     let text = print_form(&normalized);
     fsl_foundation::node_wire::discard_node_json(normalized);
     text.into_bytes()
-}
-
-/// A copy of `form`, built from an explicit stack so a form of any depth
-/// runs on a small native stack.
-fn clone_form(form: &Json) -> Json {
-    /// What is left to copy: a source value, or the container to close.
-    enum Task<'a> {
-        Copy(&'a Json),
-        CloseArray(usize),
-        CloseObject(&'a Map<String, Json>),
-    }
-    let mut tasks = vec![Task::Copy(form)];
-    let mut done: Vec<Json> = Vec::new();
-    while let Some(task) = tasks.pop() {
-        match task {
-            Task::Copy(Json::Array(items)) => {
-                tasks.push(Task::CloseArray(items.len()));
-                tasks.extend(items.iter().rev().map(Task::Copy));
-            }
-            Task::Copy(Json::Object(members)) => {
-                tasks.push(Task::CloseObject(members));
-                tasks.extend(members.values().rev().map(Task::Copy));
-            }
-            Task::Copy(scalar) => done.push(scalar.clone()),
-            Task::CloseArray(length) => {
-                let items = done.split_off(done.len() - length);
-                done.push(Json::Array(items));
-            }
-            Task::CloseObject(source) => {
-                let values = done.split_off(done.len() - source.len());
-                done.push(Json::Object(
-                    source.keys().cloned().zip(values).collect::<Map<_, _>>(),
-                ));
-            }
-        }
-    }
-    done.pop().unwrap_or(Json::Null)
 }
 
 /// `form` as compact JSON text, written from an explicit stack.
@@ -2695,17 +2671,8 @@ fn integer_text(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_foundation::node_wire::OwnedJson;
     use ix_trace_rs::trace;
-
-    /// A deep form that is dropped without recursion, also while a failed
-    /// assertion unwinds.
-    struct DeepForm(Json);
-
-    impl Drop for DeepForm {
-        fn drop(&mut self) {
-            fsl_foundation::node_wire::discard_node_json(self.0.take());
-        }
-    }
 
     fn forms() -> Forms<'static> {
         // An empty environment: the types below name no declaration.
@@ -2860,18 +2827,18 @@ mod tests {
                     crate::route::DEFAULT_BUILDER_BYTES,
                 );
                 let mut value_type = ValueType::Boolean;
-                let mut form = DeepForm(serde_json::json!({"boolean": true}));
+                let mut form = OwnedJson::new(serde_json::json!({"boolean": true}));
                 for _ in 0..100_000 {
                     value_type = ValueType::option(value_type, &bounds, &storage)
                         .expect("option descriptor is admitted");
-                    form.0 = single("present", form.0.take());
+                    form = OwnedJson::new(single("present", form.into_json()));
                 }
                 assert!(forms.has_form(&value_type).unwrap());
-                let value = forms.read(&form.0, &value_type).expect("deep form reads");
-                let mut written =
-                    DeepForm(forms.write(&value).expect("the deep value is writable"));
-                normalize_decimals(&mut written.0);
-                assert!(order_key(&written.0).len() > 100_000);
+                let value = forms.read(form.as_json(), &value_type).expect("deep form reads");
+                let mut written = forms.write(&value).expect("the deep value is writable");
+                normalize_decimals(&mut written);
+                let written = OwnedJson::new(written);
+                assert!(order_key(written.as_json()).len() > 100_000);
             })
             .expect("the thread starts")
             .join()
