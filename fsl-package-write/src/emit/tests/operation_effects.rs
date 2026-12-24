@@ -150,15 +150,11 @@ fn emitted_model_aliases_copy_and_cancel() {
     let (measured, _) = measured.expect("the real alias emits");
     let binding = [(String::from("M"), String::from(fixture::PACKAGE))];
     assert_eq!(emission_model_aliases(&measured), &binding);
-    // The alias visit is the next poll; it carries the caller's stop whole.
-    let Err(EmitRefusal::Stopped(stop)) = run(EmitLimits::fixture(), true) else {
-        panic!("a cancellation at assembly stops the emission");
-    };
     assert!(matches!(
-        *stop,
-        filament_exact::Stop::Cancelled {
+        run(EmitLimits::fixture(), true),
+        Err(EmitRefusal::Cancelled {
             cause: filament_exact::CancelCause::Requested
-        }
+        })
     ));
 }
 

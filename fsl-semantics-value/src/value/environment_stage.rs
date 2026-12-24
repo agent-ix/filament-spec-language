@@ -173,15 +173,13 @@ mod tests {
     /// FR-082-AC-10: a registry denial keeps the exact requested bytes.
     #[test]
     fn allocation_refusal_keeps_exact_amount() {
+        let StageFailure::Refused(cause) = stage_failure(allocation(6)) else {
+            panic!("allocator denial must remain a refusal")
+        };
+        assert_eq!(cause.storage_catalog_code(), Some(ALLOCATION_FAILED));
         assert_eq!(
-            stage_failure(allocation(6)),
-            StageFailure::Stopped(Stop::Physical(PhysicalStop::Allocation {
-                requested_bytes: 6
-            }))
-        );
-        assert_eq!(
-            membership_failure_cause(&allocation(6)),
-            Some(ALLOCATION_FAILED.cause())
+            cause.storage_catalog_fields(),
+            Some(BTreeMap::from([("requested", "bytes:6".to_owned())]))
         );
     }
 
@@ -189,15 +187,12 @@ mod tests {
     /// allocator denial.
     #[test]
     fn capacity_refusal_is_distinct_from_allocation() {
+        let StageFailure::Refused(cause) = stage_failure(capacity()) else {
+            panic!("reservation-size overflow must remain a refusal")
+        };
         assert_eq!(
-            stage_failure(capacity()),
-            StageFailure::Stopped(Stop::Physical(PhysicalStop::Capacity {
-                requested: Needed::Unrepresentable,
-            }))
-        );
-        assert_eq!(
-            membership_failure_cause(&capacity()),
-            Some(RESERVATION_SIZE_OVERFLOW.cause())
+            cause.storage_catalog_code(),
+            Some(RESERVATION_SIZE_OVERFLOW)
         );
     }
 

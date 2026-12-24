@@ -3237,8 +3237,7 @@ fn aggregate_cache_preserves_an_already_undefined_reading() {
 }
 
 /// FR-643-AC-12 (TC-2628): over `always holds(level <= 1)` and levels 0, 1, 1,
-/// every incremental report equals the batch report for the same prefix and
-/// the final violation settles at the third position.
+/// every incremental report equals the batch report for the same prefix.
 #[test]
 #[trace("TC-2628", "FR-643-AC-12")]
 fn each_call_preserves_batch_report_and_session_order() {
