@@ -268,7 +268,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             Some(name),
             registry,
             named.as_ref(),
-            selection.options.as_ref().unwrap_or(&published_options),
+            &published_options,
             selection.prove_pointer_index,
         ) {
             return refused.with_settlement_kind(kind);

@@ -3259,7 +3259,7 @@ impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
             Some(name),
             self.registry,
             named.as_ref(),
-            selection.options.as_ref().unwrap_or(&published_options),
+            &published_options,
             selection.prove_pointer_index,
         ) {
             return Ok(Resolution::Settled(refused));
