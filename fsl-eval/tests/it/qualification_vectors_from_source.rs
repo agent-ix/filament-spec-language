@@ -1061,9 +1061,9 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                 u64,
                 u64,
             ) = if vector.id == "D20" {
-                ((15, 1), (2, 0), 6, 5, 1, 6)
+                ((15, 1), (2, 0), 4, 3, 1, 4)
             } else {
-                ((100, 2), (2, 0), 9, 8, 2, 9)
+                ((100, 2), (2, 0), 7, 6, 2, 7)
             };
             let operands = || vec![exact(left.0, left.1), exact(right.0, right.1)];
             let source_scale = if vector.id == "D20" { 1 } else { 2 };
@@ -1087,11 +1087,41 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                 "a < b",
                 operands(),
                 tuple(low_bits, if vector.id == "D20" { 2 } else { 3 }, full_scale),
-                Expected::Stopped {
+                Expected::ArgumentStopped {
                     limit_kind: LimitKind::IntegerBits,
                     bound: low_bits,
                     needed: Needed::Exact(expected_low),
                 }));
+            // D21 alone has a digit bound below its operand's digits; the digits
+            // are measured by the comparison, not by argument admission.
+            if vector.id == "D21" {
+                cases.push(limited_function_with(
+                    "Boolean",
+                    "a: Decimal[0, 100; 0, 2; exact], b: Decimal[0, 100; 0, 2; exact]",
+                    "a < b",
+                    operands(),
+                    tuple(full_bits, 2, full_scale),
+                    Expected::Stopped {
+                        limit_kind: LimitKind::DecimalDigits,
+                        bound: 2,
+                        needed: Needed::Exact(3),
+                    },
+                ));
+            }
+            cases.push(limited_function_with(
+                "Boolean",
+                &format!(
+                    "a: Decimal[0, 100; 0, {source_scale}; exact], b: Decimal[0, 100; 0, {source_scale}; exact]"
+                ),
+                "a < b",
+                operands(),
+                tuple(full_bits, if vector.id == "D20" { 2 } else { 3 }, full_scale - 1),
+                Expected::Stopped {
+                    limit_kind: LimitKind::ScaleExpansion,
+                    bound: full_scale - 1,
+                    needed: Needed::Exact(full_scale),
+                },
+            ));
             cases
         }
         "D22" => {
@@ -1103,7 +1133,7 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                 params,
                 "a * b",
                 operands(),
-                tuple(3323, 1001, 1000),
+                tuple(3322, 1001, 1000),
                 Expected::Decimal {
                     value: normalized(1_i64, 0),
                     losses: Vec::new(),
@@ -1114,11 +1144,11 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                 params,
                 "a * b",
                 operands(),
-                tuple(3322, 1001, 1000),
+                tuple(3321, 1001, 1000),
                 Expected::Stopped {
                     limit_kind: LimitKind::IntegerBits,
-                    bound: 3322,
-                    needed: Needed::Exact(3323),
+                    bound: 3321,
+                    needed: Needed::Exact(3322),
                 },
             ));
             cases.push(limited_function_with(
@@ -1126,7 +1156,7 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                 params,
                 "a * b",
                 operands(),
-                tuple(3323, 1001, 999),
+                tuple(3322, 1001, 999),
                 Expected::Stopped {
                     limit_kind: LimitKind::ScaleExpansion,
                     bound: 999,
@@ -2381,10 +2411,19 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>",
                 "convert<Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>>(1 inch)",
-                unit_limits(15, 5, 1, 1, 1),
+                unit_limits(13, 5, 2, 1, 1),
                 Expected::Refused {
                     code: "inexact_conversion".to_owned(),
                     cause: Some("inexact-conversion".to_owned()),
+                }),
+            accounting_unit_case(
+                "Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>",
+                "convert<Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>>(1 inch)",
+                unit_limits(12, 5, 2, 1, 1),
+                Expected::Stopped {
+                    limit_kind: LimitKind::IntegerBits,
+                    bound: 12,
+                    needed: Needed::Exact(13),
                 }),
         ],
         "U17" => vec![
@@ -2474,29 +2513,34 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
                 "q: Quantity<m ^ 2>",
                 "convert<Quantity<m2>>(q)",
                 4,
-                unit_limits(17, 0, 0, 1, 1),
+                unit_limits(16, 0, 0, 1, 1),
                 quantity_expected(4, 1, quantity)),
             accounting_unit_case_with_quantity_parameter(
                 "Quantity<cm2>",
                 "q: Quantity<m ^ 2>",
                 "convert<Quantity<cm2>>(q)",
                 4,
-                unit_limits(17, 0, 0, 1, 1),
+                unit_limits(16, 0, 0, 1, 1),
                 quantity_expected(40000, 1, quantity)),
             accounting_unit_case_with_quantity_parameter(
                 "Quantity<cm2>",
                 "q: Quantity<m ^ 2>",
                 "convert<Quantity<cm2>>(q)",
                 4,
-                unit_limits(16, 0, 0, 1, 1),
-                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 16, needed: Needed::Exact(17) }),
+                unit_limits(15, 0, 0, 1, 1),
+                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 15, needed: Needed::Exact(16) }),
         ],
         "U23" => vec![
             accounting_unit_case(
                 "Boolean",
                 "1 degC < 2 degC",
-                unit_limits(15, 0, 0, 2, 2),
+                unit_limits(13, 0, 0, 2, 2),
                 Expected::Boolean(true)),
+            accounting_unit_case(
+                "Boolean",
+                "1 degC < 2 degC",
+                unit_limits(12, 0, 0, 2, 2),
+                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 12, needed: Needed::Exact(13) }),
             accounting_unit_case(
                 "Boolean",
                 "1 rev < 2 rev",
@@ -2588,18 +2632,18 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<m ^ 2>",
                 "1 cm * 1 inch",
-                unit_limits(20, u64::MAX, u64::MAX, 2, 2),
+                unit_limits(19, u64::MAX, u64::MAX, 2, 2),
                 quantity_expected(127, 500000, compound)),
             accounting_unit_case(
                 "Quantity<m ^ 2>",
                 "1 cm * 1 inch",
-                unit_limits(13, u64::MAX, u64::MAX, 2, 2),
-                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 13, needed: Needed::Exact(14) }),
+                unit_limits(18, u64::MAX, u64::MAX, 2, 2),
+                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 18, needed: Needed::Exact(19) }),
             accounting_unit_case(
                 "Quantity<m ^ 2>",
                 "1 cm * 1 inch",
-                unit_limits(19, u64::MAX, u64::MAX, 2, 2),
-                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 19, needed: Needed::Exact(20) }),
+                unit_limits(12, u64::MAX, u64::MAX, 2, 2),
+                Expected::Stopped { limit_kind: LimitKind::IntegerBits, bound: 12, needed: Needed::Exact(13) }),
         ],
         "U29" => vec![
             accounting_unit_case(

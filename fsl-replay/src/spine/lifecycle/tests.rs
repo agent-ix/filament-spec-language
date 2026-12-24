@@ -4130,7 +4130,7 @@ fn parse_names_the_source_limit_field_it_reached() {
         }
     };
     assert_field_with(
-        Setting::S1Steps,
+        Setting::S1WorkUnits,
         FoundationKind::StepBudget,
         256,
         |value| value * scale,

@@ -14,8 +14,7 @@ use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::ExplorationLimits as ExploreLimits;
 use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
 use fsl_foundation::{
-    value_limit_field, Setting, SettingLimits, UsageCause, UsageRefusal,
-    VALUE_SETTINGS,
+    value_limit_field, Setting, SettingLimits, UsageCause, UsageRefusal, VALUE_SETTINGS,
 };
 use fsl_semantics::library::bundle::ResolvedPackageLimits as LibraryLimits;
 use fsl_semantics::model::observation::ObservationLimits;
@@ -392,7 +391,10 @@ impl SettingLimits for EngineLimits {
             (Setting::SmtMaxSolverSteps, self.smt.max_solver_steps),
             (Setting::SmtMaxSolverTime, self.smt.max_solver_time),
             (Setting::PlanSearchMaxStates, self.plan_search[0]),
-            (Setting::PlanSearchMaxCertificateEntries, self.plan_search[1]),
+            (
+                Setting::PlanSearchMaxCertificateEntries,
+                self.plan_search[1],
+            ),
             (Setting::PlanSearchMaxStateKeyBytes, self.plan_search[2]),
         ]);
         bounds.extend(STORAGE_SETTINGS.into_iter().zip(self.storage));
@@ -753,8 +755,8 @@ mod tests {
     const OUTSIDE_CALLER_LIMITS: [Setting; 16] = [
         Setting::EvaluationDeadlineMs,
         Setting::S3Steps,
+        Setting::EnvironmentSteps,
         Setting::I2Steps,
-        Setting::S1Steps,
         Setting::ExtractionSourceBytes,
         Setting::ExtractionLines,
         Setting::GenerateOutputBytes,
@@ -933,6 +935,24 @@ mod tests {
             ..CallerLimits::default()
         };
         assert_eq!(by_builder(built), mapped.bounds());
+    }
+
+    /// `for_request` applies every entry a request can carry but
+    /// `evaluation.deadline_ms`, which replay admits and does not apply.
+    #[trace("TC-721", "FR-255-AC-24")]
+    #[test]
+    fn every_setting_the_replay_wire_carries_is_applied() {
+        for setting in Setting::ALL {
+            if !spine_limits::is_replay_wire_stage_setting(*setting)
+                || *setting == Setting::EvaluationDeadlineMs
+            {
+                continue;
+            }
+            assert!(
+                CallerLimits::default().set_bound(*setting, 7),
+                "{setting} is admitted and then dropped"
+            );
+        }
     }
 
     /// FR-255-AC-4's entry points: the settings operation takes every
@@ -1155,9 +1175,8 @@ mod tests {
                 .model
                 .intake;
         let (bounds, storage) = crate::shared_wire::serde_context();
-        let parse = |bytes: &[u8], intake| {
-            fsl_model_intake::parse_document(bytes, intake, bounds, storage)
-        };
+        let parse =
+            |bytes: &[u8], intake| fsl_model_intake::parse_document(bytes, intake, bounds, storage);
         for intake in [by_builder, by_operand, by_request] {
             assert_eq!(intake.sequence_maximum, 3);
             let Err(fsl_model_intake::ReadFailure::Refused(refusal)) = parse(&package(4), intake)
