@@ -40,12 +40,11 @@ pub use fsl_foundation::default_value_limits;
 
 /// Step counters the settings operation does not take: an operand naming one is
 /// refused as unavailable rather than accepted without effect on a check.
-const REMOVED_COUNTERS: [Setting; 5] = [
+const REMOVED_COUNTERS: [Setting; 4] = [
     Setting::S3Steps,
     Setting::EnvironmentSteps,
     Setting::I2Steps,
     Setting::EmitUseLocationSteps,
-    Setting::PrepareCompileSteps,
 ];
 
 /// The setting that raises `kind`'s bound (FR-255), or `None` for the
@@ -762,7 +761,7 @@ mod tests {
     use super::spine_limits::StageLimits;
     use super::*;
 
-    const OUTSIDE_CALLER_LIMITS: [Setting; 16] = [
+    const OUTSIDE_CALLER_LIMITS: [Setting; 15] = [
         Setting::EvaluationDeadlineMs,
         Setting::S3Steps,
         Setting::EnvironmentSteps,
@@ -778,7 +777,6 @@ mod tests {
         Setting::MonitorMaxActivations,
         Setting::MonitorPreparationSteps,
         Setting::MonitorPreparationStorage,
-        Setting::PrepareCompileSteps,
     ];
 
     /// FR-255-AC-3: the session occurrence counter is deliberately not a

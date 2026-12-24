@@ -746,8 +746,13 @@ pub(super) fn run_bytes(
                     )))
                 }
                 (fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result), None) => {
-                    use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
+                    use fsl_replay::spine::ValueInvariantsBatchFailure::{Funding, Read};
                     let result = result.map_err(|failure| *failure);
+                    // FR-940 "A refused read of the compiled package": the
+                    // refusal is the run's outcome and no item runs.
+                    if let Err(Read(refusal)) = &result {
+                        return Err(super::settle::read_refusal_cause(refusal));
+                    }
                     // The table read is item work, so its denied charge is the
                     // item's result. A cancelled request stops as a whole.
                     if let Err(Funding(fsl_package::BareFundingFailure::Budget(
