@@ -101,6 +101,10 @@ pub struct InventoryPackage {
 pub struct InventoryArtifact {
     /// Frontmatter `id`.
     pub id: String,
+    /// The FSL identifier the artifact's type is declared and addressed by: the
+    /// `id` when it is one, else the type's display name, else the `id` with each
+    /// character an identifier cannot hold replaced.
+    pub name: String,
     /// Frontmatter `object`, absent for composed or non-object documents.
     pub object: Option<String>,
     /// Whether one of the supplied module manifests declares this object type.
@@ -137,7 +141,7 @@ pub fn package_input_from_inventory(
         .map_err(InventoryPackageFailure::Bundle)?;
     check_inventory_cancel(cancel)?;
     let package_identity = inventory_bundle.package().identity();
-    let artifacts = inventory_bundle
+    let artifacts: BTreeMap<String, InventoryArtifact> = inventory_bundle
         .documents()
         .iter()
         .map(|document| {
@@ -145,6 +149,7 @@ pub fn package_input_from_inventory(
                 document.path().to_owned(),
                 InventoryArtifact {
                     id: document.id().to_owned(),
+                    name: document.id().to_owned(),
                     object: document.object().map(str::to_owned),
                     object_type_available: document
                         .object()
@@ -203,8 +208,19 @@ pub fn package_input_from_inventory(
     check_inventory_cancel(cancel)?;
     let document = validate(document).map_err(InventoryPackageFailure::Validation)?;
     check_inventory_cancel(cancel)?;
-    let bytes =
-        with_transition_rows(document.bytes()).map_err(InventoryPackageFailure::Assemble)?;
+    let ids: Vec<&str> = artifacts
+        .values()
+        .map(|artifact| artifact.id.as_str())
+        .collect();
+    let (bytes, names) =
+        with_fsl_names(document.bytes(), &ids).map_err(InventoryPackageFailure::Assemble)?;
+    let bytes = with_transition_rows(&bytes).map_err(InventoryPackageFailure::Assemble)?;
+    let mut artifacts = artifacts;
+    for artifact in artifacts.values_mut() {
+        if let Some(name) = names.get(&artifact.id) {
+            artifact.name.clone_from(name);
+        }
+    }
     let input =
         super::package_input([bytes.as_slice()], bounds, storage).map_err(
             |failure| match failure {
@@ -459,4 +475,96 @@ fn check_inventory_cancel(cancel: &Cancel) -> Result<(), InventoryPackageFailure
         }
     }
     Ok(())
+}
+
+/// Whether `text` is shaped as an FSL identifier.
+fn identifier_shaped(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|next| next.is_ascii_alphanumeric() || next == '_')
+}
+
+/// `id` with each character an identifier cannot hold replaced by `_`.
+fn sanitized(id: &str) -> String {
+    let mut name: String = id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    if !name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    {
+        name.insert(0, '_');
+    }
+    name
+}
+
+/// Replace the identity prefix `old` with `new` in every string of `value`
+/// that is `old` or continues it with `/`.
+fn rename_identity(value: &mut serde_json::Value, old: &str, new: &str) {
+    match value {
+        serde_json::Value::String(text) => {
+            if text == old {
+                *text = new.to_owned();
+            } else if let Some(rest) = text.strip_prefix(old).filter(|rest| rest.starts_with('/')) {
+                *text = format!("{new}{rest}");
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                rename_identity(item, old, new);
+            }
+        }
+        serde_json::Value::Object(members) => {
+            for (_, member) in members.iter_mut() {
+                rename_identity(member, old, new);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Declare each artifact whose id is not an FSL identifier (a hyphenated
+/// `SM-ORDER-LIFECYCLE`) under an identifier a rule can name: the type's display
+/// name when that is one, else the id sanitized. Every identity under the type
+/// is renamed with it. Returns the document and each renamed id's new name.
+fn with_fsl_names(
+    bytes: &[u8],
+    ids: &[&str],
+) -> Result<(Vec<u8>, BTreeMap<String, String>), serde_json::Error> {
+    let mut document: serde_json::Value = serde_json::from_slice(bytes)?;
+    let package = document["package"]["identity"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let mut names = BTreeMap::new();
+    for id in ids.iter().copied().filter(|id| !identifier_shaped(id)) {
+        let types = document["types"].as_array().cloned().unwrap_or_default();
+        let Some(declared) = types
+            .iter()
+            .find(|declared| declared["identity"].as_str().map(last_segment) == Some(id))
+        else {
+            continue;
+        };
+        let display = declared["displayName"].as_str().unwrap_or_default();
+        let name = if identifier_shaped(display) {
+            display.to_owned()
+        } else {
+            sanitized(id)
+        };
+        let old = format!("ix://{package}/{id}");
+        let new = format!("ix://{package}/{name}");
+        if types
+            .iter()
+            .any(|other| other["identity"].as_str() == Some(new.as_str()))
+        {
+            continue;
+        }
+        rename_identity(&mut document, &old, &new);
+        names.insert(id.to_owned(), name);
+    }
+    Ok((serde_json::to_vec(&document)?, names))
 }
