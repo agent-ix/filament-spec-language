@@ -2021,6 +2021,7 @@ impl<'a> Run<'_, 'a> {
     /// and the index each hold it (FR-255 "Retained bytes").
     #[implements("FR-255-AC-43")]
     fn admit(&self, key_len: usize) -> Result<(), CatalogCode> {
+        fsl_foundation::search_progress::note_state();
         let bytes = widen(key_len)
             .saturating_mul(2)
             .saturating_add(EN1_STATE_OVERHEAD_BYTES);

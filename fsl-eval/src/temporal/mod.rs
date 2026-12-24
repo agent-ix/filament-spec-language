@@ -121,7 +121,7 @@ pub use tick_monitor::{
 };
 pub use tick_shape::{operator_parts, temporal_leaves, NodeShape, TickShape};
 pub use timed::{
-    evaluate_timed_at, evaluate_timed_at_carried, evaluate_timed_formula_at, TimedCarry,
+    evaluate_timed_at, evaluate_timed_at_carried, evaluate_timed_formula_at, BreachMode, TimedCarry,
     TimedCarryMark, TimedTrace,
 };
 pub(crate) use timed_clause::evaluate_timed_clause;

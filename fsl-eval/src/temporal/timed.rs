@@ -57,7 +57,7 @@ use super::position::{PositionRefusal, TemporalPosition};
 mod carry;
 mod prepare;
 
-pub use carry::{TimedCarry, TimedCarryMark};
+pub use carry::{BreachMode, TimedCarry, TimedCarryMark};
 use carry::Derived;
 
 /// A finite timed trace (FR-231 "Inputs"): the time stamp of each position,
@@ -857,8 +857,25 @@ pub fn evaluate_timed_at_carried<L: TemporalLetters>(
     }
     // An atom that reads a capture reads the capture of the activation it is
     // valued for, so the values of one activation are not the next one's.
+    if let Some(BreachMode {
+        each: true,
+        floor: Some(floor),
+    }) = carry.mode()
+    {
+        if position.index() <= floor {
+            return Ok(TemporalOutcome::Holds);
+        }
+    }
     if !clause.captures().is_empty() {
-        return evaluate_timed_at(clause, trace, position, letters, ctx);
+        return evaluate_formula_at(
+            clause.formula(),
+            trace,
+            position,
+            letters,
+            ctx,
+            false,
+            carry.mode(),
+        );
     }
     carry.evaluate(clause.formula(), trace, position, letters, ctx)
 }
@@ -878,7 +895,7 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
     letters: &mut L,
     ctx: &mut EvalContext<'_>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
-    evaluate_formula_at(formula, trace, position, letters, ctx, false)
+    evaluate_formula_at(formula, trace, position, letters, ctx, false, None)
 }
 
 /// Read an activation's actual entry in the shared unrolled table, preserving
@@ -896,7 +913,7 @@ pub(super) fn evaluate_activation_at<L: TemporalLetters>(
             profile: clause.profile(),
         });
     }
-    evaluate_formula_at(clause.formula(), trace, position, letters, ctx, true)
+    evaluate_formula_at(clause.formula(), trace, position, letters, ctx, true, None)
 }
 
 /// Enumerate the prefix, every transient loop copy and one settled loop copy.
@@ -925,6 +942,7 @@ fn evaluate_formula_at<L: TemporalLetters>(
     letters: &mut L,
     ctx: &mut EvalContext<'_>,
     activation: bool,
+    mode: Option<BreachMode>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     let represented = trace.stamps.len();
     let unrolled = match &trace.looping {
@@ -981,16 +999,109 @@ fn evaluate_formula_at<L: TemporalLetters>(
         at,
         represented,
         loop_start,
-    ) {
-        Ok((value, read)) => Ok(match (value, read.undefined, read.insufficient) {
+    )
+    .and_then(|(value, read)| {
+        if read.undefined.is_none() && read.insufficient.is_none() && trace.looping.is_none() {
+            let from = 0;
+            if let Some(scan) = breach_scan(formula, &mut evaluator, at, mode, from)? {
+                return Ok((None, scan.outcome(), read));
+            }
+        }
+        Ok((Some(value), TemporalOutcome::Pending, read))
+    }) {
+        Ok((Some(value), _, read)) => Ok(match (value, read.undefined, read.insufficient) {
             (_, Some(undefined), _) => TemporalOutcome::Undefined(undefined),
             (Tri::False, None, None) => TemporalOutcome::Violated { at: position },
             (_, None, Some(insufficient)) => TemporalOutcome::InsufficientData(insufficient),
             (Tri::True, None, None) => TemporalOutcome::Holds,
             (Tri::Unknown, None, None) => TemporalOutcome::Pending,
         }),
+        Ok((None, outcome, _)) => Ok(outcome),
         Err(stop) => outcome_of(stop),
     }
+}
+
+/// What a scan for the next breach of an origin-activated `always` found.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum BreachScan {
+    /// The least position past the floor at which the operand is false.
+    Found(usize),
+    /// No breach yet: every position before this one is checked, and the
+    /// operand's value here is not known yet.
+    Open(usize),
+    /// The root's window has ended with no later breach.
+    Closed,
+}
+
+impl BreachScan {
+    /// The outcome the scan is.
+    pub(super) fn outcome(self) -> TemporalOutcome {
+        match self {
+            Self::Found(at) => TemporalOutcome::Violated {
+                at: TemporalPosition::new(u64::try_from(at).unwrap_or(u64::MAX)),
+            },
+            Self::Open(_) => TemporalOutcome::Pending,
+            Self::Closed => TemporalOutcome::Holds,
+        }
+    }
+
+    /// The position below which a later scan need not look, over `len`
+    /// positions.
+    pub(super) fn cursor(self, len: usize) -> usize {
+        match self {
+            Self::Found(at) => at.saturating_add(1),
+            Self::Open(at) => at,
+            Self::Closed => len,
+        }
+    }
+}
+
+/// The next breach of an `on origin` clause whose root is an `always`, when
+/// `mode` asks for one: the least position past the mode's floor and `cursor`
+/// inside the root's window at which the operand is false. `None` when the
+/// mode, the clause or the trace does not call for a scan.
+fn breach_scan(
+    formula: &CheckedFormula,
+    evaluator: &mut Evaluator<'_, '_>,
+    at: usize,
+    mode: Option<BreachMode>,
+    cursor: usize,
+) -> Result<Option<BreachScan>, Stop> {
+    let Some(BreachMode { each: false, floor }) = mode else {
+        return Ok(None);
+    };
+    if evaluator.tail.is_some() {
+        return Ok(None);
+    }
+    let Some(FormulaNode::Unary {
+        operator: UnaryTemporal::Always,
+        interval,
+        operand,
+    }) = formula.nodes().get(formula.root().index())
+    else {
+        return Ok(None);
+    };
+    let window = Window::of(interval.as_ref())?;
+    let after = floor
+        .and_then(|floor| usize::try_from(floor).ok())
+        .map_or(0, |floor| floor.saturating_add(1));
+    let from = after.max(cursor).max(at);
+    let here = evaluator.stamp(at)?;
+    for position in from..evaluator.stamps.len() {
+        evaluator.dispatch()?;
+        let offset = evaluator.difference(position, here, true)?;
+        if !evaluator.reaches(window, &offset)? {
+            return Ok(Some(BreachScan::Closed));
+        }
+        if evaluator.within_lower(window, &offset)? {
+            match evaluator.value(operand.index(), position)? {
+                Tri::False => return Ok(Some(BreachScan::Found(position))),
+                Tri::Unknown => return Ok(Some(BreachScan::Open(position))),
+                Tri::True => {}
+            }
+        }
+    }
+    Ok(Some(BreachScan::Open(evaluator.stamps.len())))
 }
 
 /// The outcome a stop of the evaluation is.

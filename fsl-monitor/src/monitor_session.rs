@@ -1519,7 +1519,12 @@ impl<'a> MonitorSession<'a> {
                     .as_ref()
                     .and_then(|settlement| settlement.reading.as_ref())
                     .and_then(|reading| reading.position);
-                state.next_breach(floor)
+                match &advanced.report.disposition {
+                    ClauseDisposition::Temporal(
+                        TemporalVerdict::Violated { at } | TemporalVerdict::Undefined { at, .. },
+                    ) if floor.is_none_or(|floor| *at > floor) => Some(*at),
+                    _ => None,
+                }
             } else {
                 None
             };
@@ -1550,14 +1555,10 @@ impl<'a> MonitorSession<'a> {
             let decided = advanced.decided.as_ref().filter(|_| !rearmed);
             let settled = if let Some(decided) = decided.or_else(|| breach.map(|_| &advanced.report)) {
                 let previous = slot.decided_state.take();
-                if rearmed {
-                    prior_decided(priors.last_mut(), previous);
-                } else {
-                    prior_decided(priors.last_mut(), None);
-                    slot.decided_state = Some(state.to_bytes(context).map_err(|refusal| {
-                        clause_failure(refusal, context)
-                    })?);
-                }
+                prior_decided(priors.last_mut(), previous);
+                slot.decided_state = Some(state.to_bytes(context).map_err(|refusal| {
+                    clause_failure(refusal, context)
+                })?);
                 let mut reading = reading_of(decided, horizon);
                 if self.request.kind == MonitorTraceKind::Timed {
                     let through = self.through.filter(|_| position.is_none());
@@ -1565,8 +1566,13 @@ impl<'a> MonitorSession<'a> {
                         reading.horizon = MonitorStamp::Exact(horizon);
                         reading.through = through;
                     }
-                    if let Some(at) = breach.or_else(|| state.next_breach(None)) {
-                        reading.position = Some(at);
+                    let armed = state
+                        .arm_breaches(reading.position, context)
+                        .map_err(|refusal| clause_failure(refusal, context))?;
+                    if let Some(at) = armed {
+                        if !rearmed {
+                            reading.position = Some(at);
+                        }
                         keep_state = true;
                     }
                 }
@@ -2265,35 +2271,6 @@ impl<'a> MonitorSession<'a> {
                         step: step.ok_or_else(state_mismatch)?,
                         trigger: SettleTrigger::Limit,
                         reading: None,
-                    });
-                }
-                Some("decided") if saved["decided_state"].is_null() => {
-                    // A clause re-armed after a later breach keeps no state
-                    // of the deciding call: its live state reports.
-                    let bytes = saved["state"].as_str().ok_or_else(state_mismatch)?;
-                    let live = ClauseState::from_bytes(
-                        package,
-                        node,
-                        &open,
-                        bytes.as_bytes(),
-                        context,
-                    )
-                    .map_err(|refusal| clause_failure(refusal, context))?;
-                    let reading = reading_from(&saved["reading"], session.request.kind)?;
-                    if !timed || live.next_breach(None).is_none() {
-                        return Err(state_mismatch());
-                    }
-                    slot.record = record_of(
-                        package,
-                        session.request.sources,
-                        &clause.name,
-                        live.report(),
-                    )?;
-                    slot.state = Some(live);
-                    slot.settlement = Some(MonitorSettlement {
-                        step: step.ok_or_else(state_mismatch)?,
-                        trigger: SettleTrigger::Decided,
-                        reading: Some(reading),
                     });
                 }
                 Some("decided") => {

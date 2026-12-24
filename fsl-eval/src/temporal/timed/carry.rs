@@ -87,6 +87,19 @@ pub struct TimedCarry {
     stamps: Vec<Rational>,
     /// The stamps checked to be non-negative and in order.
     validated: usize,
+    /// Breach reporting, when armed.
+    mode: Option<BreachMode>,
+}
+
+/// How a re-armed clause reads its trace (FR-643 "Re-arming").
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BreachMode {
+    /// The clause is activated at each position: an activation at or below
+    /// `floor` is skipped. Otherwise the clause is activated at the origin and
+    /// its breaches are the positions its `always` root's operand is false at.
+    pub each: bool,
+    /// The position of the last breach reported.
+    pub floor: Option<u64>,
 }
 
 #[derive(Debug, Default)]
@@ -112,9 +125,6 @@ struct Carried {
     atoms: usize,
     /// Per node, its last known values over the stable prefix.
     lasts: Vec<Last>,
-    /// The operand of an unbounded `always` root, whose `False` positions are
-    /// the clause's breaches, and the position the root is activated at.
-    breach: Option<(usize, usize)>,
     /// The positions below it hold no breach not yet handed out.
     breach_cursor: usize,
 }
@@ -127,7 +137,6 @@ impl Carried {
             stable: 0,
             atoms: 0,
             lasts: vec![Last::default(); nodes],
-            breach: None,
             breach_cursor: 0,
         }
     }
@@ -148,6 +157,12 @@ enum Mark {
         lasts: Vec<Last>,
         breach_cursor: usize,
     },
+}
+
+/// What a carried call read at the root.
+enum Valued {
+    Breach(super::BreachScan),
+    Value(Tri),
 }
 
 enum Exit {
@@ -219,38 +234,16 @@ impl TimedCarry {
         };
     }
 
-    /// The next breach of an unbounded `always` root after `floor`: the least
-    /// position past `floor` (or past the activation) at which the root's
-    /// operand is `False`, once every position before it has a value. A
-    /// `False` is final, so the breach never moves. `None` when the root is
-    /// not such an `always`, or no breach is known yet.
-    #[implements("FR-643-AC-16")]
-    pub fn next_breach(&mut self, floor: Option<u64>) -> Option<u64> {
-        let State::Active(carried) = &mut self.state else {
-            return None;
-        };
-        let (operand, origin) = carried.breach?;
-        let row = carried.rows.get(operand)?;
-        let from = floor
-            .and_then(|floor| usize::try_from(floor).ok())
-            .map_or(origin, |floor| floor.saturating_add(1))
-            .max(origin)
-            .max(carried.breach_cursor);
-        for (position, value) in row.iter().enumerate().take(carried.len).skip(from) {
-            match value {
-                Tri::False => {
-                    carried.breach_cursor = position + 1;
-                    return u64::try_from(position).ok();
-                }
-                Tri::Unknown => {
-                    carried.breach_cursor = position;
-                    return None;
-                }
-                Tri::True => {}
-            }
-        }
-        carried.breach_cursor = carried.len.max(carried.breach_cursor);
-        None
+    /// The breach mode the carry is armed with.
+    pub fn mode(&self) -> Option<BreachMode> {
+        self.mode
+    }
+
+    /// Arm or disarm breach reporting (FR-643 "Re-arming"): with a mode set,
+    /// the carry reports the next breach after the mode's floor instead of the
+    /// clause's first.
+    pub fn arm(&mut self, mode: Option<BreachMode>) {
+        self.mode = mode;
     }
 
     /// Whether the carry can serve `trace`: a finite prefix.
@@ -321,7 +314,9 @@ impl TimedCarry {
         ctx: &mut EvalContext<'_>,
     ) -> Result<TemporalOutcome, TemporalRefusal> {
         if !self.serves(trace) {
-            return super::evaluate_formula_at(formula, trace, position, letters, ctx, false);
+            return super::evaluate_formula_at(
+                formula, trace, position, letters, ctx, false, self.mode,
+            );
         }
         let len = trace.stamps.len();
         let at = usize::try_from(position.index())
@@ -341,7 +336,15 @@ impl TimedCarry {
         if carried.rows.len() != formula.nodes().len() {
             carried = Box::new(Carried::new(formula.nodes().len()));
         }
-        match Self::evaluate_carried(&mut carried, formula, trace, (position, at), letters, ctx) {
+        match Self::evaluate_carried(
+            &mut carried,
+            formula,
+            trace,
+            (position, at),
+            self.mode,
+            letters,
+            ctx,
+        ) {
             Exit::Done(outcome) => {
                 self.state = State::Active(carried);
                 outcome
@@ -350,7 +353,9 @@ impl TimedCarry {
                 // The full evaluation reserves its own table.
                 drop(storage);
                 self.state = State::Disabled;
-                super::evaluate_formula_at(formula, trace, position, letters, ctx, false)
+                super::evaluate_formula_at(
+                    formula, trace, position, letters, ctx, false, self.mode,
+                )
             }
         }
     }
@@ -360,6 +365,7 @@ impl TimedCarry {
         formula: &CheckedFormula,
         trace: &TimedTrace,
         (position, at): (TemporalPosition, usize),
+        mode: Option<BreachMode>,
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
     ) -> Exit {
@@ -376,14 +382,6 @@ impl TimedCarry {
             row.resize(len, Tri::Unknown);
         }
         carried.len = len;
-        carried.breach = match formula.nodes().get(formula.root().index()) {
-            Some(FormulaNode::Unary {
-                operator: UnaryTemporal::Always,
-                interval: None,
-                operand,
-            }) => Some((operand.index(), at)),
-            _ => None,
-        };
         match Self::read_new_atoms(carried, formula, len, letters, ctx) {
             Ok(true) => {}
             Ok(false) => return Exit::Unsupported,
@@ -399,17 +397,26 @@ impl TimedCarry {
             values: std::mem::take(&mut carried.rows),
             derived,
         };
-        let solved = Self::solve(formula, &mut evaluator, &carried.lasts, from)
-            .and_then(|()| evaluator.value(formula.root().index(), at));
+        let cursor = carried.breach_cursor;
+        let solved = Self::solve(formula, &mut evaluator, &carried.lasts, from).and_then(|()| {
+            match super::breach_scan(formula, &mut evaluator, at, mode, cursor)? {
+                Some(scan) => Ok(Valued::Breach(scan)),
+                None => Ok(Valued::Value(evaluator.value(formula.root().index(), at)?)),
+            }
+        });
         carried.rows = std::mem::take(&mut evaluator.values);
         let derived = std::mem::take(&mut evaluator.derived);
         match solved {
-            Ok(value) => {
+            Ok(valued) => {
                 Self::advance_stable(carried, formula, &derived, len);
-                Exit::Done(Ok(match value {
-                    Tri::False => TemporalOutcome::Violated { at: position },
-                    Tri::True => TemporalOutcome::Holds,
-                    Tri::Unknown => TemporalOutcome::Pending,
+                Exit::Done(Ok(match valued {
+                    Valued::Breach(scan) => {
+                        carried.breach_cursor = scan.cursor(len);
+                        scan.outcome()
+                    }
+                    Valued::Value(Tri::False) => TemporalOutcome::Violated { at: position },
+                    Valued::Value(Tri::True) => TemporalOutcome::Holds,
+                    Valued::Value(Tri::Unknown) => TemporalOutcome::Pending,
                 }))
             }
             Err(stop) => Exit::Done(outcome_of(stop)),

@@ -352,27 +352,42 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   prefix contradicts. The rule is not complete: a clause whose verdict is
   already fixed but which its evaluator does not detect as decided, such as
   a window atom that is true over every trace, stays `Pending`.
-- **Re-arming.** A `Timed` clause activated `on origin` whose formula is an
-  unbounded `always` has one breach at each position at which the `always`
-  operand is false. When such a clause settles `violation` and the carried
-  state of FR-820 "Timed values" holds the operand's values, the session SHALL
-  keep the clause's state and its `Settled` status, and SHALL settle it again
-  at the first call at which a later breach (a false position after the
-  previous breach, every position before it valued) is known. Each breach is
-  its own `Settled` status, changing the clause's report to the batch report
-  over the prefix that decided that breach, with its own `Settlement`: the
-  `position` of a re-armed clause's `Settlement` is the breach's position (for
-  `always (req implies eventually[0 ms, 200 ms] ack)`, the position of the
-  `req` whose deadline passed, not the activation's position 0) and its
-  `horizon` the stamp that decided it. The report's own `where` stays the
-  activation, as FR-330 reports it. A checkpoint of a re-armed clause holds its
-  live state, and a session resumed from it reports the clause's batch report
-  over the checkpoint's prefix until the next breach. A clause of any other
-  shape (`on each`, a bounded `always`, `eventually`, a capture, an atom with
-  no value) settles at its first breach and stays settled. A re-armed clause
-  that reaches `monitor.retained_positions` or `monitor.retained_identities`
-  settles `incomplete` as "Retained state" says, and the session drops its
-  state.
+- **Re-arming.** A `Timed` clause read from record samples that settles
+  `violation` (or settles on an undefined evaluation of an `on each`
+  activation) SHALL keep its state and its `Settled` status when it can have
+  another breach, and SHALL settle again at the first call at which a later
+  breach is known. A breach is:
+  - for a clause activated `on each`, an activation after the previous
+    breach whose formula is violated (a guarded activation counts when its
+    guard holds); its position is the activation;
+  - for a clause activated `on origin` whose formula is an `always`, bounded
+    or not, a position after the previous breach, inside the `always`
+    window, at which the operand is false, with every earlier position in the
+    window valued; its position is that position (for `always (req implies
+    eventually[0 ms, 200 ms] ack)`, the `req` whose deadline passed, not the
+    activation's position 0). A clause with captures, or whose carried values
+    are unavailable, is read by the full evaluation to the same result.
+
+  Each breach is its own `Settled` status with its own `Settlement`: `position`
+  the breach's position and `horizon` the stamp that decided it, and its
+  report the batch report of FR-330 over the prefix that decided it, except that
+  after the first breach the report's `where` is the breach and not the
+  activation. A checkpoint of a re-armed clause holds its live state and its
+  breach floor and the state of the call that decided its latest breach, so a
+  resumed session reports the deciding prefix; writing that state costs one
+  serialization of the clause state per breach and nothing per step without a
+  breach. The clause that has no later breach settles at its first and stays
+  settled, each for a stated reason:
+  - an `on origin` clause whose formula is not an `always` has one activation
+    and one breach;
+  - an `on origin` clause settled on an undefined evaluation: the evaluation
+    values no position after the undefined atom, so no later breach is
+    defined;
+  - a clause read from snapshots rather than record samples, whose state is not
+    carried by values.
+  A re-armed clause that reaches `monitor.retained_positions` or
+  `monitor.retained_identities` settles `incomplete` as "Retained state" says,
+  and the session drops its state.
 - **Settling at finish.** The session SHALL settle, at `finish`, every
   clause that has not settled before it.
 - **Through.** The session SHALL accept `assert_through(X)` on a `Timed`
@@ -450,7 +465,7 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-13 | Feed FR-194-AC-17's timestamped observations one at a time, marking the aggregate atom absent with `{position: 18, atom: A}` on observation 18, then assert its closed progress complete through 300000. Each pending report equals the corresponding batch prefix with the same `missing` entries; the final report is `indeterminate` with `MissingValuation { position: 18, atom: A }`, never `invalid-value` or a quantile over the other values. A checkpoint immediately after observation 18, resumed before observation 19 and the progress assertion, gives the same reports and ledger as the uninterrupted session. With no missing entries, the same observations give FR-194-AC-13's violation. | Test |
 | FR-643-AC-14 | At next observation index 1, a missing entry whose position is 0 or 2, or whose atom is not a `holds` or aggregate node admitted by the selected clauses' batch run, refuses `invalid_runtime_input`/`invalid-value` naming `missing`. A nonempty missing slice on a `Finite`, `Progressed` or `Timed` session refuses likewise. Each refusal leaves checkpoint bytes and observation/count-call indices unchanged; the corrected observation is accepted at index 1. An empty slice is accepted wherever the same observation without absences is accepted. | Test |
 | FR-643-AC-15 | A finite deadline armed for `open` or `resume` that expires during admission or restoration returns `Cancelled{source: Deadline}` and produces no session. A finite deadline expiring during `step`, `assert_progress`, `assert_through` or `finish` returns the same cancellation cause, leaves any live session unchanged, and creates no clause verdict; settled reports remain unchanged. Each call uses the FR-255 finite default unless its caller supplies a shorter deadline, and no call accepts an unbounded deadline. | Test |
-| FR-643-AC-16 | A `Timed` session over `always (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))` `on origin` fed `req`, no ack at stamps 0, 100, then (`req` false) at 250 settles `violation` at the stamp 250 call with settlement `position` 0 and `horizon` 250; a later `req` at 300, then a record at 600 with no ack, settles `violation` again with `position` 3 and `horizon` 600, a new event for the clause, and `finish` reports the second breach's settlement; the same session over `always holds(s.open_calls <= 5)` with breaches at positions 2 and 4 reports each, `position` 2 and `position` 4; a step refused after a breach leaves the breach count unchanged. | Test (TC-1666) |
+| FR-643-AC-16 | A `Timed` session over `always (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))` `on origin` fed `req` at 0, nothing at 100 and 250, `req` at 300, nothing at 600 and 700 settles `violation` at the stamp 250 call with settlement `position` 0 and `horizon` 250, and again at the stamp 600 call with `position` 3 and `horizon` 600, each a changed status for the clause; `always holds(s.open_calls <= 5)` reports each violating position; `on each (x) { holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack) }` reports each activation that misses its deadline with its own position and horizon; `always[0 ms, 300 ms] holds(r.req = false)` reports the breaches at stamps 100 and 200 and none after 300; a session resumed from a checkpoint taken after a later breach reports the same report and settlement and the same later breaches as the uninterrupted one; a step refused after a breach leaves `checkpoint()` unchanged and the next breach is still reported. | Test (TC-1666) |
 
 ## Dependencies
 

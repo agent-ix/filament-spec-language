@@ -89,6 +89,18 @@ struct TimedCheckpoint<Stamps> {
     stamps: Stamps,
     #[serde(deserialize_with = "Option::deserialize")]
     through: Option<ExactRational>,
+    #[serde(deserialize_with = "Option::deserialize")]
+    rearm: Option<RearmCheckpoint>,
+}
+
+/// A re-armed clause's breach mode as its checkpoint member (FR-643
+/// "Re-arming").
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RearmCheckpoint {
+    each: bool,
+    #[serde(deserialize_with = "Option::deserialize")]
+    floor: Option<u64>,
 }
 
 /// The kind of trace a carried clause state reads (FR-641).
@@ -333,6 +345,9 @@ pub struct ClauseState<'a> {
     open_admission: RefCell<CarriedAdmission>,
     /// FR-820: what the report's runs valued of a timed clause's trace.
     timed: RefCell<fsl_eval::temporal::TimedCarry>,
+    /// FR-643 "Re-arming": how the report's runs read a clause that settled
+    /// on a breach and keeps reporting later ones.
+    rearm: Option<fsl_eval::temporal::BreachMode>,
     /// FR-820: what FR-504's open-scope runs valued of a timed clause's trace.
     open_timed: RefCell<fsl_eval::temporal::TimedCarry>,
     /// FR-820: the trace the report's runs read, listed once per position.
@@ -380,6 +395,7 @@ pub struct ClauseMark {
     admission: AdmissionMark,
     open_admission: AdmissionMark,
     timed: fsl_eval::temporal::TimedCarryMark,
+    rearm: Option<fsl_eval::temporal::BreachMode>,
     open_timed: fsl_eval::temporal::TimedCarryMark,
 }
 
@@ -718,6 +734,7 @@ impl<'a> ClauseState<'a> {
             admission: RefCell::new(CarriedAdmission::default()),
             open_admission: RefCell::new(CarriedAdmission::default()),
             timed: RefCell::new(fsl_eval::temporal::TimedCarry::default()),
+            rearm: None,
             open_timed: RefCell::new(fsl_eval::temporal::TimedCarry::default()),
             trace: RefCell::new(None),
             open_trace: RefCell::new(None),
@@ -792,6 +809,7 @@ impl<'a> ClauseState<'a> {
             admission: self.admission.borrow().mark(),
             open_admission: self.open_admission.borrow().mark(),
             timed: self.timed.borrow().mark(),
+            rearm: self.rearm,
             open_timed: self.open_timed.borrow().mark(),
         })
     }
@@ -838,6 +856,7 @@ impl<'a> ClauseState<'a> {
         self.admission.get_mut().restore(mark.admission);
         self.open_admission.get_mut().restore(mark.open_admission);
         self.timed.get_mut().restore(mark.timed);
+        self.rearm = mark.rearm;
         self.open_timed.get_mut().restore(mark.open_timed);
         truncate_listing(&mut self.trace, self.seen.len());
         truncate_listing(&mut self.open_trace, self.seen.len());
@@ -1701,6 +1720,7 @@ impl<'a> ClauseState<'a> {
         let timed = if open {
             &self.open_timed
         } else {
+            self.timed.borrow_mut().arm(self.rearm);
             &self.timed
         };
         if self.reading == Reading::Snapshot {
@@ -2352,21 +2372,65 @@ impl<'a> ClauseState<'a> {
             .then(|| (self.timed_stamps.last().copied(), self.through))
     }
 
-    /// The next breach past `floor` of a timed clause activated at the origin
-    /// whose formula is an unbounded `always`: the position at which its
-    /// operand is false. `None` for any other clause or when no breach is
-    /// known yet.
+    /// FR-643 "Re-arming": make the clause keep reporting breaches after
+    /// `reported`, the position the report that settled it names. Returns
+    /// the position of the breach, which for the first breach of an origin
+    /// `always` is found by reading the trace again in breach mode, and
+    /// `reported` otherwise; `None` when the clause cannot be
+    /// re-armed: it is not a timed clause read from record samples, or it is
+    /// activated at the origin with a root that is not an `always`, so it has
+    /// one breach.
+    ///
+    /// # Errors
+    ///
+    /// What reading the trace again refuses.
     #[implements("FR-643-AC-16")]
-    pub fn next_breach(&self, floor: Option<u64>) -> Option<u64> {
-        if self.open.kind != ClauseTraceKind::Timed
-            || !matches!(
-                self.node.clause().activation(),
-                filament_checked::model::temporal::Activation::Origin
+    pub fn arm_breaches(
+        &mut self,
+        reported: Option<u64>,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<u64>, ClauseRefusal> {
+        use filament_checked::model::temporal::{Activation, FormulaNode, UnaryTemporal};
+        if self.open.kind != ClauseTraceKind::Timed || self.reading != Reading::Observed {
+            return Ok(None);
+        }
+        let each = matches!(self.node.clause().activation(), Activation::Each { .. });
+        let formula = self.node.clause().formula();
+        if !each
+            && !matches!(
+                formula.nodes().get(formula.root().index()),
+                Some(FormulaNode::Unary {
+                    operator: UnaryTemporal::Always,
+                    ..
+                })
             )
         {
-            return None;
+            return Ok(None);
         }
-        self.timed.borrow_mut().next_breach(floor)
+        if each || self.rearm.is_some() {
+            self.rearm = Some(fsl_eval::temporal::BreachMode {
+                each,
+                floor: reported,
+            });
+            return Ok(reported);
+        }
+        // The first breach of an origin `always` is read by running the
+        // clause once in breach mode, keeping the report the call made.
+        self.rearm = Some(fsl_eval::temporal::BreachMode { each, floor: None });
+        let seen = self.seen.len();
+        let at = {
+            let trace = self.trace_of(seen, Self::open_assertion(), ctx)?;
+            let report = self.run(&trace, seen, false, ctx);
+            match &report.disposition {
+                ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => Some(*at),
+                _ => None,
+            }
+        };
+        self.rearm = at.map(|at| fsl_eval::temporal::BreachMode {
+            each,
+            floor: Some(at),
+        });
+        Ok(at)
     }
 
     /// FR-820: the number of admitted positions the state holds by value.
@@ -2497,6 +2561,10 @@ impl<'a> ClauseState<'a> {
             document["timed"] = serde_json::to_value(TimedCheckpoint {
                 stamps: self.timed_stamps.as_slice(),
                 through: self.through,
+                rearm: self.rearm.map(|mode| RearmCheckpoint {
+                    each: mode.each,
+                    floor: mode.floor,
+                }),
             })
             .map_err(|_| refusal::fault("timed-state-serializes"))?;
         }
@@ -2555,6 +2623,10 @@ impl<'a> ClauseState<'a> {
                 serde_json::from_value(object["timed"].clone()).map_err(|_| mismatch())?;
             state.timed_stamps = timing.stamps;
             state.through = timing.through;
+            state.rearm = timing.rearm.map(|mode| fsl_eval::temporal::BreachMode {
+                each: mode.each,
+                floor: mode.floor,
+            });
             if state.timed_stamps.iter().any(|stamp| stamp.numerator() < 0)
                 || !state
                     .timed_stamps

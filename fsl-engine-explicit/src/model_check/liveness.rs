@@ -4524,6 +4524,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     return Ok(phase);
                 }
                 *states_left -= 1;
+                fsl_foundation::search_progress::note_state();
                 frontier.insert((entry.depth, nodes.len()));
                 nodes.push(DeadNode {
                     model: entry.model.clone(),
@@ -4698,6 +4699,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                         return Ok(phase);
                     }
                     *states_left -= 1;
+                    fsl_foundation::search_progress::note_state();
                     let undefined = match run.product.reading_at_with_key(
                         &next,
                         false,

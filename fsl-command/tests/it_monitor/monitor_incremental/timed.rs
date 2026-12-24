@@ -1018,3 +1018,141 @@ fn an_always_clause_reports_each_violating_position() {
     let positions: Vec<_> = found.iter().map(|(position, _)| *position).collect();
     assert_eq!(positions, vec![Some(2), Some(4)], "{found:?}");
 }
+
+const SHAPES: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t = "filament.temporal.timed/v1";
+dimension Time;
+unit ms : Time = rational(1, 1);
+record Reading { req: Boolean; ack: Boolean; }
+temporal Each using t over (r: Reading) clock "plant" on each (x: Reading) {
+    holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack)
+}
+temporal Window using t over (r: Reading) clock "plant" on origin {
+    always[0 ms, 300 ms] holds(r.req = false)
+}
+"#;
+
+/// FR-643-AC-16: an `on each` clause reports each violated activation with
+/// its own position and horizon.
+#[test]
+#[trace("FR-643-AC-16")]
+fn an_on_each_clause_reports_each_violated_activation() {
+    let steps = [
+        (sample(true, false), stamp(0, 1)),
+        (sample(false, false), stamp(100, 1)),
+        (sample(false, false), stamp(250, 1)),
+        (sample(true, false), stamp(300, 1)),
+        (sample(false, false), stamp(600, 1)),
+    ];
+    assert_eq!(
+        breaches(SHAPES, "Each", &steps),
+        vec![
+            (Some(0), MonitorStamp::Exact(stamp(250, 1))),
+            (Some(3), MonitorStamp::Exact(stamp(600, 1))),
+        ]
+    );
+}
+
+/// FR-643-AC-16: a bounded `always` clause reports each breach inside its
+/// window and none after it.
+#[test]
+#[trace("FR-643-AC-16")]
+fn a_bounded_always_clause_reports_each_breach_inside_its_window() {
+    let steps = [
+        (sample(false, false), stamp(0, 1)),
+        (sample(true, false), stamp(100, 1)),
+        (sample(true, false), stamp(200, 1)),
+        (sample(false, false), stamp(400, 1)),
+        (sample(true, false), stamp(500, 1)),
+    ];
+    let found = breaches(SHAPES, "Window", &steps);
+    let positions: Vec<_> = found.iter().map(|(position, _)| *position).collect();
+    assert_eq!(positions, vec![Some(1), Some(2)], "{found:?}");
+}
+
+/// The report members of a step's first clause.
+fn first_members(step: &fsl_analyze::monitor_session::MonitorStep) -> String {
+    members(step.statuses[0].1.record().report())
+}
+
+/// FR-643-AC-16: a session resumed from a checkpoint taken after a later
+/// breach reports that breach's deciding prefix and then every breach the
+/// uninterrupted session reports.
+#[test]
+#[trace("FR-643-AC-16", "FR-643-AC-4")]
+fn a_checkpoint_after_a_later_breach_resumes_with_the_deciding_report() {
+    let world = world_source(SOURCE);
+    let limit = fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS;
+    let mut session = world
+        .open(&["Ack"], MonitorTraceKind::Timed, None, limit)
+        .unwrap();
+    let head = [
+        (true, false, 0),
+        (false, false, 100),
+        (false, false, 250),
+        (true, false, 300),
+        (false, false, 600),
+        (false, false, 700),
+    ];
+    for (req, ack, at) in head {
+        feed(&mut session, req, ack, stamp(at, 1)).unwrap();
+    }
+    let saved = session.checkpoint().unwrap();
+    let open = MonitorOpen {
+        clauses: clauses(&["Ack"]),
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let mut resumed = MonitorSession::resume(
+        world.unit.package(),
+        &saved,
+        open,
+        &limits(limit),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(resumed.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+    let tail = [(true, false, 800), (false, false, 1100)];
+    for (req, ack, at) in tail {
+        let kept = feed(&mut session, req, ack, stamp(at, 1)).unwrap();
+        let again = feed(&mut resumed, req, ack, stamp(at, 1)).unwrap();
+        assert_eq!(first_members(&kept), first_members(&again));
+        assert_eq!(
+            kept.statuses[0].1.settlement().map(|s| s.reading.clone()),
+            again.statuses[0].1.settlement().map(|s| s.reading.clone())
+        );
+    }
+}
+
+/// FR-643-AC-16: a refused step after a breach leaves the session as it was,
+/// and the next breach is still reported.
+#[test]
+#[trace("FR-643-AC-16", "FR-643-AC-11")]
+fn a_refused_step_after_a_breach_leaves_the_rearmed_session_unchanged() {
+    let world = world_source(SOURCE);
+    let mut session = world
+        .open(
+            &["Ack"],
+            MonitorTraceKind::Timed,
+            None,
+            fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
+        )
+        .unwrap();
+    for (req, ack, at) in [(true, false, 0), (false, false, 100), (false, false, 250)] {
+        feed(&mut session, req, ack, stamp(at, 1)).unwrap();
+    }
+    let saved = session.checkpoint().unwrap();
+    assert!(feed(&mut session, true, false, stamp(10, 1)).is_err());
+    assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+    feed(&mut session, true, false, stamp(300, 1)).unwrap();
+    let step = feed(&mut session, false, false, stamp(600, 1)).unwrap();
+    let reading = step.statuses[0].1.settlement().unwrap().reading.clone().unwrap();
+    assert_eq!(reading.position, Some(3));
+}
