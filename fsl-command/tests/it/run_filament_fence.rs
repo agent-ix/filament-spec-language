@@ -50,9 +50,8 @@ fn population_of(package: &Path) -> String {
         .to_owned()
 }
 
-/// `check --fences --output package.json` over the bundle, returning the
-/// population its lowering declares.
-fn check_into_package(root: &Path) -> String {
+/// `check --fences --output package.json` over `artifacts` in `root`.
+fn check_document(root: &Path, artifacts: &[&str]) -> (u8, String) {
     let check = root.join("check.json");
     let mut argv = vec![
         "check".to_owned(),
@@ -66,10 +65,22 @@ fn check_into_package(root: &Path) -> String {
         "--output".to_owned(),
         "package.json".to_owned(),
     ];
-    argv.extend(ARTIFACTS.iter().map(|path| (*path).to_owned()));
+    argv.extend(artifacts.iter().map(|path| (*path).to_owned()));
     std::fs::write(&check, json!({"argv": argv}).to_string()).unwrap();
     let (code, document) = run(&check).unwrap_or_else(|error| panic!("{error}"));
+    (code, document.to_string())
+}
+
+/// [`check_document`] that must succeed.
+fn check_artifacts(root: &Path, artifacts: &[&str]) {
+    let (code, document) = check_document(root, artifacts);
     assert_eq!(code, 0, "{document}");
+}
+
+/// The check of the bundle `write_bundle` writes, returning the population its
+/// lowering declares.
+fn check_into_package(root: &Path) -> String {
+    check_artifacts(root, &ARTIFACTS);
     population_of(&root.join("package.json"))
 }
 
@@ -641,9 +652,11 @@ fn a_fence_clause_names_the_missing_fact() {
 }
 
 /// QSL-4967: a machine context that lacks a fact the clause reads is incomplete
-/// and names the machine and the fact, as an object of a population does.
+/// and names the machine and the fact, as an object of a population does. Side
+/// `post` admits the `pre` snapshot and then the `post` one, so a fact either
+/// lacks is incomplete, and the cause and its locus name the same document.
 #[test]
-#[trace("FR-285-AC-13")]
+#[trace("FR-285-AC-13", "FR-285-AC-14")]
 fn a_state_machine_clause_names_a_missing_context_fact() {
     let directory = tempfile::tempdir().unwrap();
     write_bundle(directory.path());
@@ -652,27 +665,199 @@ fn a_state_machine_clause_names_a_missing_context_fact() {
         LIFECYCLE,
     )
     .unwrap();
-    write_invocation(
-        directory.path(),
-        "ix://fixture/domain/lifecycle",
-        true,
-        true,
-    );
-    for file in ["pre.json", "post.json"] {
-        let path = directory.path().join(file);
-        let mut side: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        side["contexts"][0]["fields"] = json!({});
-        std::fs::write(&path, side.to_string()).unwrap();
+    let cases: [(&str, &[&str], Option<&str>); 5] = [
+        ("post", &["pre"], Some("pre")),
+        ("post", &["post"], Some("post")),
+        ("post", &["pre", "post"], Some("pre")),
+        ("pre", &["pre"], Some("pre")),
+        ("pre", &["post"], None),
+    ];
+    for (side, lacking, named) in cases {
+        write_invocation(
+            directory.path(),
+            "ix://fixture/domain/lifecycle",
+            true,
+            true,
+        );
+        for name in lacking {
+            let path = directory.path().join(format!("{name}.json"));
+            let mut snapshot: Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            snapshot["contexts"][0]["fields"] = json!({});
+            std::fs::write(&path, snapshot.to_string()).unwrap();
+        }
+        let path = lifecycle_request(directory.path(), lifecycle_inventory(), side);
+        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+        let text = document.to_string();
+        let case = format!("side {side} lacking {lacking:?}: {text}");
+        let Some(named) = named else {
+            assert_eq!(code, 0, "{case}");
+            continue;
+        };
+        assert_eq!(code, 22, "{case}");
+        assert!(text.contains("\"member\":\"ready\""), "{case}");
+        assert!(
+            text.contains("\"machine\":\"ix://fixture/domain/lifecycle\""),
+            "{case}"
+        );
+        let other = if named == "pre" { "post" } else { "pre" };
+        assert!(text.contains(&format!("t:lifecycle:{named}")), "{case}");
+        assert!(!text.contains(&format!("t:lifecycle:{other}")), "{case}");
     }
-    let path = lifecycle_request(directory.path(), lifecycle_inventory(), "post");
-    let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(code, 22, "{document}");
-    let text = document.to_string();
-    assert!(text.contains("\"member\":\"ready\""), "{text}");
+}
+
+/// An enumeration record and a state machine record whose state field is of
+/// it, both under hyphenated ids.
+const STATE_ENUMERATION: &str = "---\nid: ENUM-LIFE-STATE\ntitle: LifeState\nobject: enumeration\ntype: enumeration\n---\n# LifeState\n\n## Values\n\n| Value | Description |\n|-------|-------------|\n| Open | Open |\n| Closed | Closed |\n";
+const STATE_FIELD_MACHINE: &str = "---\nid: SM-LIFE\ntitle: Lifecycle\nobject: state_machine\ntype: state_machine\n---\n# Lifecycle\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| current_state | LifeState | 1 | |\n\n## State Field\n\n`current_state`\n\n## Invariants\n\n### StillOpen\n\n```filament\nself.current_state = LifeState::Open\n```\n\n## Operations\n\n### finish\n\nFinish the lifecycle.\n\nPost: StillOpen\n\n## States\n\n| State | Description |\n|-------|-------------|\n| Open | Open |\n| Closed | Closed |\n\n## Transitions\n\n| From | To | Trigger | Guard | Emits |\n|------|----|---------|-------|-------|\n| Open | Closed | finish | | |\n";
+
+/// QSL-4967: an enumeration under a hyphenated id keeps its values when it is
+/// renamed, so the bundle checks and the clause that reads them runs.
+#[test]
+#[trace("FR-355-AC-19")]
+fn a_hyphenated_enumeration_state_field_checks_and_runs() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    write_bundle(root);
+    std::fs::write(root.join("spec/functional/state.md"), STATE_ENUMERATION).unwrap();
+    std::fs::write(
+        root.join("spec/functional/lifecycle.md"),
+        STATE_FIELD_MACHINE,
+    )
+    .unwrap();
+    let artifacts = [
+        "spec/spec.md",
+        "spec/functional/account.md",
+        "spec/functional/accounts.md",
+        "spec/functional/state.md",
+        "spec/functional/lifecycle.md",
+    ];
+    check_artifacts(root, &artifacts);
+    let inventory = json!({
+        "root": ".", "alias": "Accounts", "module_roots": [MODULE], "artifacts": artifacts
+    });
+    for (case, exit) in [("Open", 0), ("Closed", 10)] {
+        write_invocation(root, "ix://fixture/domain/Lifecycle", true, true);
+        for file in ["pre.json", "post.json"] {
+            let path = root.join(file);
+            let mut side: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            side["contexts"][0]["fields"] = json!({"current_state": {
+                "variant": {"type": "ix://fixture/domain/LifeState", "case": case}
+            }});
+            std::fs::write(&path, side.to_string()).unwrap();
+        }
+        let path = lifecycle_request(root, inventory.clone(), "post");
+        let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        request["request"]["program"]["clauses"][0]["clause"] = json!("StillOpen");
+        request["request"]["program"]["extraction"]["body"]["document"] = json!("StillOpen");
+        request["request"]["clause"]["selection"]["context"]["name"] = json!("StillOpen");
+        std::fs::write(&path, request.to_string()).unwrap();
+        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(code, exit, "{case}: {document}");
+    }
+}
+
+/// QSL-4967: a relationship identity names its owner and its target, so both
+/// follow a renamed record.
+#[test]
+#[trace("FR-355-AC-19")]
+fn a_relationship_follows_its_renamed_owner_and_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    write_bundle(root);
+    std::fs::write(
+        root.join("spec/functional/account.md"),
+        ACCOUNT.replace("id: account", "id: ACC-MAIN"),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("spec/functional/shop.md"),
+        "---\nid: DOM-SHOP\ntitle: Shop\nobject: domain\ntype: domain\nrelationships:\n  - target: ix://fixture/domain/ACC-MAIN\n    type: contains\n---\n# Shop\n\n## Bounded Context\n\nThe shop.\n",
+    )
+    .unwrap();
+    let artifacts = [
+        "spec/spec.md",
+        "spec/functional/account.md",
+        "spec/functional/accounts.md",
+        "spec/functional/shop.md",
+    ];
+    check_artifacts(root, &artifacts);
+    let package = std::fs::read_to_string(root.join("package.json")).unwrap();
     assert!(
-        text.contains("\"machine\":\"ix://fixture/domain/lifecycle\""),
-        "{text}"
+        package.contains("ix://fixture/domain/relationship/Shop-contains-Account"),
+        "{package}"
     );
+}
+
+/// QSL-4967: a display name another declaration holds is not taken: the record
+/// is declared under its sanitized id, and when that is held too the bundle is
+/// refused naming both records.
+#[test]
+#[trace("FR-355-AC-19")]
+fn a_taken_display_name_falls_back_to_the_sanitized_id() {
+    let entity = |id: &str, title: &str| {
+        ACCOUNT
+            .replace("id: account", &format!("id: {id}"))
+            .replace("title: Account", &format!("title: {title}"))
+            .replace("name: Account", &format!("name: {title}"))
+    };
+    for held_by in ["population", "entity"] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        write_bundle(root);
+        std::fs::write(
+            root.join("spec/functional/account.md"),
+            entity("ACC-MAIN", "Account"),
+        )
+        .unwrap();
+        let mut artifacts = ARTIFACTS.to_vec();
+        if held_by == "population" {
+            let path = root.join("spec/functional/accounts.md");
+            let population = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, population.replace("id: accounts", "id: Account")).unwrap();
+        } else {
+            std::fs::write(
+                root.join("spec/functional/other.md"),
+                entity("Account", "Other"),
+            )
+            .unwrap();
+            artifacts.push("spec/functional/other.md");
+        }
+        check_artifacts(root, &artifacts);
+        let population = population_of(&root.join("package.json"));
+        std::fs::write(
+            root.join("snapshot.json"),
+            snapshot(&population, 5).replace("domain/account\"", "domain/ACC_MAIN\""),
+        )
+        .unwrap();
+        let inventory = json!({
+            "root": ".", "alias": "Accounts", "module_roots": [MODULE], "artifacts": artifacts
+        });
+        let path = request(root, &population, inventory);
+        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(code, 0, "{held_by}: {document}");
+
+        std::fs::write(
+            root.join("spec/functional/held.md"),
+            entity("Account", "Other"),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("spec/functional/held_too.md"),
+            entity("ACC_MAIN", "Third"),
+        )
+        .unwrap();
+        if held_by == "population" {
+            artifacts.push("spec/functional/held.md");
+        }
+        artifacts.push("spec/functional/held_too.md");
+        let (code, document) = check_document(root, &artifacts);
+        assert_eq!(code, 20, "{held_by}: {document}");
+        assert!(
+            document.contains("record `ACC-MAIN` needs the FSL identifier `ACC_MAIN`"),
+            "{held_by}: {document}"
+        );
+    }
 }
 
 /// QSL-4967: a record whose id is not an FSL identifier (a hyphenated id)

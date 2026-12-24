@@ -3771,8 +3771,9 @@ fn admission_category(
 
 /// The snapshot documents a selection reads an object from: the one snapshot
 /// of a `Current` or `PreCall` selection, and the `pre` and `post` snapshots
-/// an `invocation` document names. A `Context` selection reads the machine's
-/// context from the one side it names.
+/// an `invocation` document names. A `Context` selection of side `pre` reads
+/// the machine's context from that snapshot; one of side `post` admits the
+/// `pre` snapshot and then the `post` one (FR-106-AC-43), so reads both.
 pub(crate) fn selection_snapshots<'a>(
     input: &ClauseSelectionInput,
     snapshots: &'a BTreeMap<DocumentRef, Vec<u8>>,
@@ -3799,10 +3800,6 @@ pub(crate) fn selection_snapshots<'a>(
                     side: ContextSide::Pre,
                     ..
                 } => &["pre"],
-                ClauseSelectionInput::Context {
-                    side: ContextSide::Post,
-                    ..
-                } => &["post"],
                 _ => &["pre", "post"],
             };
             sides
@@ -3898,9 +3895,11 @@ pub(crate) fn absent_member_snapshot(
     if matches!(input, ClauseSelectionInput::Current { .. }) {
         return None;
     }
+    let named = record.fields.get("document");
     selection_snapshots(input, snapshots, invocations)
         .into_iter()
-        .find(|(_, bytes)| snapshot_lacks_member(bytes, record))
+        .filter(|(_, bytes)| snapshot_lacks_member(bytes, record))
+        .find(|(reference, _)| named.is_none_or(|named| reference.identity == named.as_str()))
         .map(|(reference, _)| reference)
 }
 
