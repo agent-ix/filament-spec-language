@@ -6,7 +6,7 @@
 
 use super::population_bound;
 use super::population_bound::document;
-use super::reachability::{applications, lower_over, node_of, Lowered};
+use super::reachability::{applications, lower_over, lower_package, node_of, Lowered};
 use super::*;
 
 /// The `acme/orders` document of TC-1054 with a second population `archive`
@@ -330,8 +330,10 @@ fn an_operation_clause_body_and_frame_share_one_population_bound() {
     let document =
         crate::emit::tests::wire_bytes(&super::receiver_frames::fixture::document(&["noop"], &[]))
             .unwrap();
-    let lowered = lower_over(
+    let lowered = lower_package(
         document,
+        ("test/orders", "1.0.0"),
+        "",
         "bound CountersBound on M::counters [3]\n\
          pre ReadsCounters using v on M::Counter::noop { \
          forall(c in allInstances<M::Counter>(M::counters) : true) }\n",

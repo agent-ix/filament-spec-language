@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 use filament_contract_model::CheckedOccurrenceRole;
 use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;

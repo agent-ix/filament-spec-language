@@ -808,6 +808,11 @@ fn examples_acceptance_recipe_selects_one_named_case_per_command() {
         ),
         (
             "",
+            "it",
+            "cli_contract::analyze::rover_staged_vote_probability_missed_reports_not_markov",
+        ),
+        (
+            "",
             "it_run",
             "temporal_capture_run::the_canonical_false_guard_capture_example_is_inactive",
         ),

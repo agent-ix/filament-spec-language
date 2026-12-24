@@ -17,6 +17,6 @@
 //!
 //! ```compile_fail,E0603
 //! fn private_relation_helper_is_not_a_consumer_api() {
-//!     let _ = fsl_package::protocol_view::relation_over;
+//!     let _ = fsl_package::protocol_view::relation_over_impl;
 //! }
 //! ```
