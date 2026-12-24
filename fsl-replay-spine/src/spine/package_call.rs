@@ -17,6 +17,7 @@ use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::SuppliedBackends;
 use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::node_wire::OwnedJson;
 use fsl_foundation::QualifiedName;
 use fsl_package_read::{
     reader_protocol_projection::UnsupportedReason, BarePackage, BareSelectionFailure,
@@ -396,7 +397,9 @@ fn run_package_resolving(
             } else {
                 forms.write(value)
             } {
-                Ok(form) => Ok(CallOutcome::Completed(CallValue::Written(form))),
+                Ok(form) => Ok(CallOutcome::Completed(CallValue::Written(OwnedJson::new(
+                    form,
+                )))),
                 Err(WriteStop::NoForm) => Err(Box::new(RunRefusal::UnsupportedResult {
                     function: call.function.clone(),
                     reason: UnsupportedResultReason::NoRunValueForm,

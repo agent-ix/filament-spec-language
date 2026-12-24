@@ -301,9 +301,7 @@ fn render_outcome_observed(
     match form {
         RenderForm::Json => writer.try_unit(|| {
             let projection = outcome_document_projection(document)?;
-            let bytes = fsl_foundation::canonical_json::encode(&projection)
-                .map_err(|_| fault("outcome JSON serialization failed"))?;
-            String::from_utf8(bytes).map_err(|_| fault("outcome JSON is not UTF-8"))
+            outcome_document_json(&projection, document.completed_value())
         })?,
         RenderForm::Text => outcome_text(&mut writer, document, None, sources)?,
         RenderForm::Dot => return Err(unsupported("outcome", form)),
@@ -708,12 +706,14 @@ fn outcome_text(
             .cloned()
             .ok_or_else(|| fault("outcome result is not an object"))?;
         members.remove("kind");
-        let value_text = match (kind, members.len(), members.get("value")) {
-            ("completed", 1, Some(value)) => result_value_text::value_text(value),
-            _ => None,
-        };
-        let suffix = if let Some(text) = value_text {
-            format!(" {text}")
+        // A completed value is read from the typed document: the parsed
+        // projection above holds `null` in its place.
+        let completed = document.completed_value();
+        let suffix = if let Some(value) = completed {
+            match result_value_text::value_text(value) {
+                Some(text) => format!(" {text}"),
+                None => format!(" {{\"value\":{}}}", canonical_text(value)?),
+            }
         } else if members.is_empty() {
             String::new()
         } else {
@@ -722,6 +722,33 @@ fn outcome_text(
         writer.unit(|| format!("result: {kind}{suffix}\n"))?;
     }
     Ok(())
+}
+
+/// The `result` member of a completed call before its value is placed.
+const COMPLETED_WITHOUT_VALUE: &str = r#"{"kind":"completed","value":null}"#;
+
+/// The canonical text of `value`, written without recursion.
+fn canonical_text(value: &serde_json::Value) -> Result<String, Failure> {
+    let bytes = fsl_foundation::canonical_json::encode_value(value)
+        .map_err(|_| fault("outcome JSON serialization failed"))?;
+    String::from_utf8(bytes).map_err(|_| fault("outcome JSON is not UTF-8"))
+}
+
+/// The canonical JSON document of `projection`, with `completed` as its
+/// completed value. The value is copied, encoded and dropped without
+/// recursion.
+fn outcome_document_json(
+    projection: &OutcomeDocumentProjection,
+    completed: Option<&serde_json::Value>,
+) -> Result<String, Failure> {
+    let mut document =
+        serde_json::to_value(projection).map_err(|_| fault("outcome JSON serialization failed"))?;
+    if let (Some(value), Some(slot)) = (completed, document.pointer_mut("/result/value")) {
+        *slot = fsl_foundation::node_wire::clone_node_json(value);
+    }
+    let text = canonical_text(&document);
+    fsl_foundation::node_wire::discard_node_json(document);
+    text
 }
 
 /// Project plain replay outcome data into the inspection edge's ordered JSON shape.
@@ -749,8 +776,14 @@ fn outcome_document_projection(
     .map_err(|_| fault("outcome JSON serialization failed"))?;
     let diagnostics = serde_json::value::to_raw_value(document.diagnostics())
         .map_err(|_| fault("outcome JSON serialization failed"))?;
-    let result = serde_json::value::to_raw_value(&document.result_data())
-        .map_err(|_| fault("outcome JSON serialization failed"))?;
+    // A completed value has no depth limit and the typed serializer
+    // recurses, so its writer places the value itself.
+    let result = if document.completed_value().is_some() {
+        serde_json::value::RawValue::from_string(String::from(COMPLETED_WITHOUT_VALUE))
+    } else {
+        serde_json::value::to_raw_value(&document.result_data())
+    }
+    .map_err(|_| fault("outcome JSON serialization failed"))?;
     let (registry, aggregate) = if let Some((_, registry)) = document.requirement_items() {
         (Some(serde_json::value::to_raw_value(registry)), None)
     } else if let Some(registry) = document.generate_registry_data() {
@@ -790,6 +823,22 @@ fn outcome_document_projection(
         registry,
         aggregate,
     })
+}
+
+/// The projection a view embeds, its completed value written in place.
+fn outcome_view_projection(
+    document: &OutcomeDocument,
+) -> Result<OutcomeDocumentProjection, Failure> {
+    let mut projection = outcome_document_projection(document)?;
+    if let Some(value) = document.completed_value() {
+        // A raw value is checked and written without recursion.
+        projection.result = serde_json::value::RawValue::from_string(format!(
+            r#"{{"kind":"completed","value":{}}}"#,
+            canonical_text(value)?
+        ))
+        .map_err(|_| fault("outcome JSON serialization failed"))?;
+    }
+    Ok(projection)
 }
 
 #[cfg(feature = "filament-extraction")]
@@ -1381,7 +1430,7 @@ where
                 .collect::<Result<_, _>>()?,
         }),
         View::Outcome(outcome) => JsonViewBody::Outcome(OutcomeJson {
-            document: outcome_document_projection(outcome.document)?,
+            document: outcome_view_projection(outcome.document)?,
             loci: outcome
                 .loci
                 .iter()

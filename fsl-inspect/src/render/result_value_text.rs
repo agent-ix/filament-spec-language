@@ -6,6 +6,7 @@
 
 use alloc::{borrow::ToOwned, format, string::String, vec::Vec};
 use filament_checked::key::DeclarationKey;
+use fsl_foundation::canonical_json::encode_value;
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::Value;
@@ -178,7 +179,7 @@ pub(crate) fn value_text(value: &Value) -> Option<String> {
                 }
                 push_list(&mut pieces, String::from("{"), items, "}");
             }
-            _ => out.push_str(&value.to_string()),
+            _ => out.push_str(&String::from_utf8(encode_value(value).ok()?).ok()?),
         }
     }
     Some(out)

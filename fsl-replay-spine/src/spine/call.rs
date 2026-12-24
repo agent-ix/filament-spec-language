@@ -38,6 +38,7 @@ use fsl_eval::execution::{
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::diagnostic::{Locus, RefusalRecord};
 use fsl_foundation::exec::Exec;
+use fsl_foundation::node_wire::{clone_node_json, OwnedJson};
 use fsl_foundation::source::Source;
 use fsl_foundation::Code;
 use fsl_package_base::CheckedPackage;
@@ -195,7 +196,7 @@ pub enum CallValue {
     /// An admitted model reference, retaining its exact identity triple.
     Reference(filament_exact::ObjectReference),
     /// Any other kind, in FR-650's run value form.
-    Written(serde_json::Value),
+    Written(OwnedJson),
 }
 
 impl CallValue {
@@ -213,7 +214,7 @@ impl CallValue {
                 serde_json::json!({"integer": value.to_decimal_text(bounds, storage)?.as_str()})
             }
             Self::Reference(reference) => super::run_value::reference_form(reference),
-            Self::Written(form) => form.clone(),
+            Self::Written(form) => clone_node_json(form.as_json()),
         })
     }
 }
@@ -1565,7 +1566,9 @@ fn run_compiled_with_emission(
                     } else {
                         forms.write(value)
                     } {
-                        Ok(form) => CallOutcome::Completed(CallValue::Written(form)),
+                        Ok(form) => {
+                            CallOutcome::Completed(CallValue::Written(OwnedJson::new(form)))
+                        }
                         Err(super::run_value::WriteStop::NoForm) => {
                             return Err(Box::new(RunRefusal::UnsupportedResult {
                                 function: call.function.clone(),

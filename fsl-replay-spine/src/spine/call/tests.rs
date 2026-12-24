@@ -3152,7 +3152,7 @@ fn a_unit_bound_path_is_spelled_in_the_canonical_form_the_caller_wrote() {
     else {
         panic!("a written quantity");
     };
-    let unit = given["unit"].clone();
+    let unit = given.as_json()["unit"].clone();
     let quantity = |magnitude: &str| {
         serde_json::json!({"type": "rational", "numerator": magnitude, "denominator": "1",
             "unit": unit})
