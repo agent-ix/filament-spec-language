@@ -3613,7 +3613,8 @@ pub(crate) fn check_clause_admitted(
         Err(failure) => {
             let failure = absent_member_incomplete(
                 match &selection.input {
-                    ClauseSelectionInput::Current { snapshot, .. } => {
+                    ClauseSelectionInput::Current { snapshot, .. }
+                    | ClauseSelectionInput::PreCall { snapshot, .. } => {
                         run.provisions.snapshots.get(snapshot).map(Vec::as_slice)
                     }
                     _ => None,

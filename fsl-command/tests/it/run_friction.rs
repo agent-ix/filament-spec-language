@@ -17,6 +17,7 @@ const MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
       last_push_at: Integer;\n\
       closed_at: Integer?;\n\
       rate: String?;\n\
+      operation touch(n: Integer) modifies self.last_push_at;\n\
     }\n\
     population changes: Change;\n";
 
@@ -31,6 +32,9 @@ const RULES: &str = "language \"ix:native\" edition \"1-draft\";\n\
     }\n\
     invariant ClosedPushIsPositive using P on M::Change at current {\n\
       self.closed implies self.last_push_at >= 0\n\
+    }\n\
+    pre PushBefore using P on M::Change::touch {\n\
+      self.last_push_at >= 0\n\
     }\n\
     invariant RateIsSet using P on M::Change at current {\n\
       present(self.rate)\n\
@@ -215,6 +219,33 @@ fn a_present_but_malformed_value_is_a_refusal_not_a_missing_fact() {
     let (exit, _, outcome) = run_text(&path);
     assert_eq!(exit, Category::Refusal.exit_code(), "{outcome}");
     assert_eq!(outcome["items"][0]["category"], "refusal", "{outcome}");
+}
+
+/// QSL-4972: a precondition over a `pre` snapshot whose object lacks a
+/// declared member is incomplete like a state clause over a current one.
+#[test]
+#[trace("FR-285-AC-14")]
+fn a_precondition_over_a_pre_snapshot_missing_a_member_is_incomplete() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut results = Vec::new();
+    for fields in [
+        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)}),
+        json!({"merged": boolean(true), "closed": boolean(true)}),
+    ] {
+        let path = write_request(
+            directory.path(),
+            snapshot(&[("c", fields)]).replace("\"current\"", "\"pre\""),
+            "clause",
+            json!({"selection": {"clause": {
+                "name": "PushBefore", "observation": "pre",
+                "parameters": {"n": integer(4)},
+                "self": {"population": "ix://t/b/changes", "key": "c"}}},
+                "observations": {"pre": "snap.json"}}),
+        );
+        results.push(run_text(&path).2);
+    }
+    assert_eq!(results[0]["category"], "success", "{}", results[0]);
+    assert_eq!(results[1]["category"], "incomplete", "{}", results[1]);
 }
 
 /// QSL-4970: every member the clause reads and the object lacks is named, not
