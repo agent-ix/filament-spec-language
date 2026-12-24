@@ -22,15 +22,31 @@ pub(crate) fn stream(
     records: &[String],
 ) -> (u8, Value) {
     let directory = tempfile::tempdir().expect("a private working directory");
-    std::fs::write(directory.path().join("unit.fsl"), source).expect("the source is written");
-    let request = json!({"format": "native-monitor/1", "request": {
+    stream_in(directory.path(), source, name, clocks, trace, None, records)
+}
+
+/// [`stream`] in `directory`, resuming from the checkpoint file `state` there.
+fn stream_in(
+    directory: &std::path::Path,
+    source: &str,
+    name: &str,
+    clocks: Value,
+    trace: Value,
+    state: Option<&str>,
+    records: &[String],
+) -> (u8, Value) {
+    std::fs::write(directory.join("unit.fsl"), source).expect("the source is written");
+    let mut request = json!({"format": "native-monitor/1", "request": {
         "models": [],
         "program": {"source": {"file": "unit.fsl", "authority": "test",
             "identity": "verdicts", "document": "Verdicts", "formal_revision": 1}},
         "clocks": clocks,
         "clauses": [{"name": name}],
         "trace": trace}});
-    let path = directory.path().join("monitor.json");
+    if let Some(state) = state {
+        request["request"]["state"] = json!(state);
+    }
+    let path = directory.join("monitor.json");
     std::fs::write(&path, request.to_string()).expect("the request is written");
     let mut lines = records.join("\n");
     lines.push_str("\n{\"end\":true}\n");
@@ -229,4 +245,63 @@ fn a_timed_recording_never_reports_success_for_an_on_each_rule() {
     );
     let late = run(&[sample(true, false, "0"), sample(false, true, "250")]);
     assert_eq!(late["clauses"][0]["category"], "violation", "{late}");
+}
+
+/// An `on each` rule that reads two helper functions.
+fn helped(first: &str, second: &str, bound: u8) -> String {
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         profile e = \"{EVENTS}\";\n\
+         record R {{ start: Int[0, 9]; done: Int[0, 9]; stop: Boolean; }}\n\
+         function Started using v(x: Int[0, 9]): Boolean pure {{ {first} }}\n\
+         function Done using v(x: Int[0, 9]): Boolean pure {{ {second} }}\n\
+         temporal Helped using e over (o: R) clock \"c\" on each (a: R) when (Started(a.start)) {{\n  \
+           eventually[0,{bound}] holds(Done(o.done))\n}}\n"
+    )
+}
+
+/// FR-643-AC-17: a saved state resumes only over the content it was saved
+/// from, whatever names that content keeps.
+#[trace("FR-643-AC-17")]
+#[test]
+fn a_saved_state_refuses_changed_content_under_unchanged_names() {
+    let directory = tempfile::tempdir().expect("a private working directory");
+    let run = |source: &str, state: Option<&str>, records: &[String]| {
+        stream_in(
+            directory.path(),
+            source,
+            "Helped",
+            json!({"c": {"kind": "event_position", "sequence_authority": "c"}}),
+            json!({"kind": "progressed", "lower_boundary": "authoritative-origin",
+                "binding": {"profile": EVENTS, "clock": "c",
+                    "parameters": {"kind": "event_position", "sequence_authority": "c"}}}),
+            state,
+            records,
+        )
+    };
+    let original = helped("x > 0", "x = 1", 5);
+    let (_, saved) = run(
+        &original,
+        None,
+        &[
+            record(1, 0, false, None),
+            json!({"checkpoint": "saved.json"}).to_string(),
+        ],
+    );
+    assert_eq!(saved["refused"], 0, "{saved}");
+    let next = [record(0, 1, false, None), progress(1, "closed")];
+    let (exit, resumed) = run(&original, Some("saved.json"), &next);
+    assert_eq!(exit, 0, "{resumed}");
+    for changed in [
+        helped("x > 0", "x = 2", 5),
+        helped("x = 1", "x > 0", 5),
+        helped("x > 0", "x = 1", 4),
+    ] {
+        let (_, refused) = run(&changed, Some("saved.json"), &next);
+        assert!(
+            refused.to_string().contains("monitor-state-mismatch"),
+            "{refused}"
+        );
+    }
 }
