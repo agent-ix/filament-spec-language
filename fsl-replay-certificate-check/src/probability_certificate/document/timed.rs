@@ -11215,8 +11215,12 @@ pub(in crate::probability_certificate) fn is_timed_witness_claim(
     let document_limits = ProbabilityDocumentLimits::for_exact(limits);
     let own_bounds = ProbabilityBounds::new(&document_limits, cancel);
     ProbabilityCheck::within(work, &own_bounds, |meter| {
+        // A budget or cancellation that ends the reading is the caller's
+        // outcome: read as "not timed" it would settle not-yet-implemented.
         let stopped = |error: ProbabilityDocumentError| match error {
             error @ (ProbabilityDocumentError::Stopped(_)
+            | ProbabilityDocumentError::Limit { .. }
+            | ProbabilityDocumentError::Cancelled(_)
             | ProbabilityDocumentError::Kernel(_)
             | ProbabilityDocumentError::Build(_)) => Err(error.into()),
             _ => Ok(false),
