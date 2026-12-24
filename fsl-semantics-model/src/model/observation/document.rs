@@ -4806,42 +4806,39 @@ fn admit_population_values_with_clock_shapes<'t>(
                     selected_maps.push(name.as_str());
                 }
             }
-            for name in declared
+            let missing: Vec<&str> = declared
                 .iter()
                 .map(|attribute| attribute.field().name())
                 .chain(selected_maps)
-            {
-                if raw_field(&object.fields, name).is_none() {
-                    return Err(refuse(
-                        admission_record(Code::InvalidRuntimeInput, "missing-member")
-                            .with("object", object.key.clone())
-                            .with("population", entry.population.clone())
-                            .with("member", name.to_owned())
-                            .with("field", name.to_owned())
-                            .with(
-                                "path",
-                                snapshot_field_path(population_index, object_index, name),
-                            )
-                            .at(vec![
-                                filament_semantic_value::admission::PathStep::Field(
-                                    "populations".to_owned(),
-                                ),
-                                filament_semantic_value::admission::PathStep::Index(
-                                    population_index,
-                                ),
-                                filament_semantic_value::admission::PathStep::Field(
-                                    "objects".to_owned(),
-                                ),
-                                filament_semantic_value::admission::PathStep::Index(object_index),
-                                filament_semantic_value::admission::PathStep::Field(
-                                    "fields".to_owned(),
-                                ),
-                                filament_semantic_value::admission::PathStep::Field(
-                                    name.to_owned(),
-                                ),
-                            ]),
-                    ));
-                }
+                .filter(|name| raw_field(&object.fields, name).is_none())
+                .collect();
+            if let Some(&name) = missing.first() {
+                return Err(refuse(
+                    admission_record(Code::InvalidRuntimeInput, "missing-member")
+                        .with("object", object.key.clone())
+                        .with("population", entry.population.clone())
+                        .with("member", name.to_owned())
+                        .with("field", name.to_owned())
+                        .with("missing", missing.join(", "))
+                        .with(
+                            "path",
+                            snapshot_field_path(population_index, object_index, name),
+                        )
+                        .at(vec![
+                            filament_semantic_value::admission::PathStep::Field(
+                                "populations".to_owned(),
+                            ),
+                            filament_semantic_value::admission::PathStep::Index(population_index),
+                            filament_semantic_value::admission::PathStep::Field(
+                                "objects".to_owned(),
+                            ),
+                            filament_semantic_value::admission::PathStep::Index(object_index),
+                            filament_semantic_value::admission::PathStep::Field(
+                                "fields".to_owned(),
+                            ),
+                            filament_semantic_value::admission::PathStep::Field(name.to_owned()),
+                        ]),
+                ));
             }
             for (name, _) in &object.fields {
                 if !declared

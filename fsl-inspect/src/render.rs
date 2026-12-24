@@ -431,6 +431,27 @@ fn packaged_result_lines(result: &serde_json::Value) -> Result<Vec<String>, Fail
     Ok(lines)
 }
 
+/// The line that says where a refused snapshot is wrong: the population,
+/// object key and member the cause's `fields` name, and every member missing
+/// from that object.
+fn cause_fields_line(cause: &serde_json::Value) -> Option<String> {
+    let fields = cause.get("fields")?.as_object()?;
+    let text = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
+    let mut places = Vec::new();
+    if let Some(population) = text("population") {
+        places.push(format!("population {population}"));
+    }
+    if let Some(object) = text("object") {
+        places.push(format!("object {object}"));
+    }
+    match (text("missing"), text("member")) {
+        (Some(missing), _) => places.push(format!("missing {missing}")),
+        (None, Some(member)) => places.push(format!("member {member}")),
+        (None, None) => {}
+    }
+    (!places.is_empty()).then(|| format!("  at: {}", places.join(", ")))
+}
+
 #[ix_trace_rs::string_edge]
 #[implements("FR-865-AC-2")]
 fn outcome_text(
@@ -617,6 +638,9 @@ fn outcome_text(
             let rendered =
                 detail.map_or_else(|| kind.to_owned(), |detail| format!("{kind} ({detail})"));
             writer.unit(|| format!("  cause: {rendered}\n"))?;
+            if let Some(line) = cause_fields_line(cause) {
+                writer.unit(|| format!("{line}\n"))?;
+            }
         }
         for key in ["counterexample", "trace"] {
             if let Some(value) = item_wire.get(key).filter(|value| !value.is_null()) {

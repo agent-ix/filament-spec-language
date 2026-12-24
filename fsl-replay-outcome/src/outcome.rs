@@ -4893,6 +4893,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
         } => Some(ItemCause {
             kind: Some(record.catalog.cause()),
             code: Some(record.catalog.code().to_owned()),
+            fields: admission_cause_fields(record),
             locus: snapshot_admission_locus(record, document, path.as_deref())
                 .map(ItemLocus::Outcome),
             ..ItemCause::kind("")
@@ -4963,6 +4964,19 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
         }
         _ => classified_cause(report),
     }
+}
+
+/// The members of a refused snapshot that name where the refusal is (the
+/// population, object key and member), as the item cause's `fields`.
+fn admission_cause_fields(
+    record: &filament_semantic_value::admission::AdmissionRecord,
+) -> Option<serde_json::Value> {
+    let fields: serde_json::Map<String, serde_json::Value> = record
+        .fields
+        .iter()
+        .map(|(name, value)| (name.clone(), serde_json::Value::String(value.clone())))
+        .collect();
+    (!fields.is_empty()).then_some(serde_json::Value::Object(fields))
 }
 
 /// Project the checker refusal's retained kernel stop before its catalog
