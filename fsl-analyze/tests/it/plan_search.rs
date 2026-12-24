@@ -5603,7 +5603,9 @@ fn native_plan_invocation_keeps_the_operation_identity_refusal() {
     use fsl_eval::simulation::model::{
         ModelKeyError, NativeCandidateControl, NativeCandidateError,
     };
-    let operation = "choose".repeat(128);
+    // Long enough that the operation's identity text outgrows this state's
+    // key, so one allowance admits the key and refuses the operation.
+    let operation = "choose".repeat(512);
     let domain = format!(
         "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; \
          object Counter {{ number: Int[0,1]; operation {operation}() modifies self.number; }} \
