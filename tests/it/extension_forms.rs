@@ -1018,6 +1018,7 @@ fn the_package_reads_back_under_admission_evidence_and_not_without_the_definitio
         &emitted,
         SpineLimits::default().imports,
         fsl_package::EmitLimits::fixture(),
+        &filament_exact::Cancel::new(),
     )
     .expect("the admission evidence assembles");
     let read = read_checked_package(bytes, CheckedPackageReadLimits::bounded(), &evidence);
