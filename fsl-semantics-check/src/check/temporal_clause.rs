@@ -2952,8 +2952,15 @@ mod package_property_budget_tests {
     #[test]
     fn property_denial_precedes_allocation() {
         let form = nested();
+        // Budgets and bounds are built before arming: `StorageBudget::new`
+        // allocates infallibly, so only the product's own requests are denied.
+        let budget = |bound| {
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, bound)
+        };
+        let bounds = crate::check::test_exact::bounds();
+        let empty = budget(0);
         fsv_failing_allocator::arm(0);
-        let refusal = property_with_storage(&form, 0);
+        let refusal = form.property_form_bounded(bounds, &empty);
         let denied_allocation = fsv_failing_allocator::disarm();
         assert_eq!(denied_allocation, None);
         assert!(matches!(
@@ -2961,8 +2968,9 @@ mod package_property_budget_tests {
             Err(PackagePropertyRefusal::Storage { .. })
         ));
 
+        let roomy = budget(crate::check::test_exact::storage().bound());
         fsv_failing_allocator::arm(0);
-        let refusal = property(&form);
+        let refusal = form.property_form_bounded(bounds, &roomy);
         let denied_allocation = fsv_failing_allocator::disarm();
         assert!(denied_allocation.is_some());
         assert!(matches!(
