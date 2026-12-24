@@ -49,7 +49,7 @@ use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::written_operation::OperationIdentities;
 use fsl_eval::context::EvalContext;
-use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::stop_record::{is_interruption, StopRecord};
 use fsl_package_base::PackageProvision;
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
@@ -720,7 +720,11 @@ fn state_graph_truth<S>(
         })?;
         match (verdict, decision) {
             (ZoneCertificateVerdict::Stopped(crate::IncompleteCause::Stopped { stop }), _) => {
-                return Err(ReplayRefusal::Stopped(stop));
+                // A cancel or deadline refuses the replay; a bound settles it.
+                if is_interruption(&stop) {
+                    return Err(ReplayRefusal::Stopped(stop));
+                }
+                Some(Err(*stop))
             }
             (_, Some(StateGraphCertificateDecision::Holds)) => Some(Ok(true)),
             (_, Some(StateGraphCertificateDecision::Violated)) => Some(Ok(false)),
