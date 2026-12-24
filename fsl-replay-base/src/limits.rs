@@ -937,25 +937,14 @@ mod tests {
         assert_eq!(by_builder(built), mapped.bounds());
     }
 
-    /// FR-255-AC-4's entry points: the settings operation takes every
-    /// setting of the table, and a replay request's `stage_limits` entry
-    /// takes each setting but `replay.input_bytes` and `format.output_bytes`,
-    /// which a request does not carry and which `for_request` leaves at their
-    /// defaults however the entries were built. The stage-driven half, an input that reached
-    /// a limit and passes once it is raised, is
-    /// `a_reached_limit_is_raised_by_the_settings_operation_and_by_a_request`.
-    /// `for_request` drops no entry a request can carry: each is applied by
-    /// a limits type here, or is read from the request's own entries by the
-    /// deadline and emit owners.
+    /// `for_request` applies every entry a request can carry but
+    /// `evaluation.deadline_ms`, which replay admits and does not apply.
     #[trace("TC-721", "FR-255-AC-24")]
     #[test]
     fn every_setting_the_replay_wire_carries_is_applied() {
         for setting in Setting::ALL {
             if !spine_limits::is_replay_wire_stage_setting(*setting)
-                || matches!(
-                    setting,
-                    Setting::EvaluationDeadlineMs | Setting::EmitUseLocationSteps
-                )
+                || *setting == Setting::EvaluationDeadlineMs
             {
                 continue;
             }
@@ -966,6 +955,13 @@ mod tests {
         }
     }
 
+    /// FR-255-AC-4's entry points: the settings operation takes every
+    /// setting of the table, and a replay request's `stage_limits` entry
+    /// takes each setting but `replay.input_bytes` and `format.output_bytes`,
+    /// which a request does not carry and which `for_request` leaves at their
+    /// defaults however the entries were built. The stage-driven half, an input that reached
+    /// a limit and passes once it is raised, is
+    /// `a_reached_limit_is_raised_by_the_settings_operation_and_by_a_request`.
     #[trace("TC-721", "FR-255-AC-4", "FR-255-AC-12", "FR-255-AC-13")]
     #[test]
     fn the_settings_operation_and_a_request_take_every_setting() {
