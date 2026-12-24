@@ -117,10 +117,24 @@ pub(crate) fn derive_state_clause_witness(
         bounds,
         ctx,
     )?;
+    let range_violations = prepared
+        .check
+        .observations
+        .as_ref()
+        .and_then(|observations| observations.post.as_ref())
+        .map(|post| post.out_of_range.clone())
+        .unwrap_or_default();
     // A stop the check carried is the derivation's refusal, never a
-    // witness or its absence.
+    // witness or its absence, except a bound reached after admission found a
+    // range violation: that violation is reported first (FR-269-AC-8).
     if let Some(stop) = prepared.check.report.disposition.take_stop(&ctx) {
         return Err(match stop {
+            Ok(record)
+                if !range_violations.is_empty()
+                    && !fsl_foundation::stop_record::is_interruption(&record) =>
+            {
+                DerivationRefusal::RangeViolation(range_violations)
+            }
             Ok(record) => DerivationRefusal::Replay(ReplayRefusal::Stopped(record)),
             Err(refusal) => match *refusal {
                 fsl_replay_spine::spine::RunRefusal::Fault(fault) => {
@@ -132,13 +146,6 @@ pub(crate) fn derive_state_clause_witness(
             },
         });
     }
-    let range_violations = prepared
-        .check
-        .observations
-        .as_ref()
-        .and_then(|observations| observations.post.as_ref())
-        .map(|post| post.out_of_range.clone())
-        .unwrap_or_default();
     let check = prepared.check;
     classify_with_range_violations(
         range_violations,

@@ -3221,6 +3221,9 @@ pub(crate) fn settle_items(
                                 NotAdmitted::Stopped(stop) => Some(stop),
                                 NotAdmitted::Other(Some(refusal)) => match *refusal {
                                     fsl_package_base::EmitRefusal::Stopped(stop) => Some(*stop),
+                                    fsl_package_base::EmitRefusal::Cancelled { cause } => {
+                                        Some(filament_exact::Stop::Cancelled { cause })
+                                    }
                                     _ => None,
                                 },
                                 NotAdmitted::Other(None) | NotAdmitted::Refused(_) => None,

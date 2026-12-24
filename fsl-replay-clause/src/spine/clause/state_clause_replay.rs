@@ -165,9 +165,10 @@ impl StateClauseReplayResult {
 /// Admission and the domain package re-normalization run under the request's
 /// `stage_limits` entries for their settings, or their published defaults.
 /// The request's value limits and `cancel` bound the run. A stop the evaluator
-/// reaches settles with its record; a value or storage stop outside it, a
-/// deadline or a cancellation is carried as [`ReplayRefusal::Stopped`], never
-/// as a verdict, unless a range violation was already found.
+/// reaches settles with its record. A value or storage stop outside it is
+/// carried as [`ReplayRefusal::Stopped`] unless a range violation was already
+/// found. A deadline or a cancellation outside it is always
+/// [`ReplayRefusal::Stopped`], never a verdict.
 #[implements("FR-122-AC-1", "FR-122-AC-2", "FR-122-AC-7")]
 pub(crate) fn replay_state_clause(
     request: ReplayRequest,

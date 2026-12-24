@@ -345,6 +345,10 @@ impl SettingLimits for EngineLimits {
             (Setting::ExactProbMaxClocks, exact.max_clocks),
             (Setting::ExactProbMaxClockScale, exact.max_clock_scale),
             (Setting::ExactProbMaxClockCap, exact.max_clock_cap),
+            (
+                Setting::ExactProbMaxStateEdgeVisits,
+                exact.max_state_edge_visits,
+            ),
             (Setting::StatisticalMaxSamples, self.statistical.max_samples),
             (Setting::StatisticalMaxDraws, self.statistical.max_draws),
             (
@@ -444,6 +448,7 @@ impl SettingLimits for EngineLimits {
             Setting::ExactProbMaxClocks => exact.max_clocks = bound,
             Setting::ExactProbMaxClockScale => exact.max_clock_scale = bound,
             Setting::ExactProbMaxClockCap => exact.max_clock_cap = bound,
+            Setting::ExactProbMaxStateEdgeVisits => exact.max_state_edge_visits = bound,
             Setting::StatisticalMaxSamples => self.statistical.max_samples = bound,
             Setting::StatisticalMaxDraws => self.statistical.max_draws = bound,
             Setting::StatisticalMaxCycleSteps => self.statistical.max_cycle_steps = bound,

@@ -1144,7 +1144,10 @@ pub enum RunCause {
     )]
     NativeStop(filament_exact::Stop),
     /// The independent strict package-read storage owner stopped admission.
-    #[error("the strict package read reached its storage bound: {stop:?}")]
+    #[error(
+        "the strict package read reached its storage bound: {}",
+        fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop).1
+    )]
     PackageReadStopped {
         /// The original bounded reader stop.
         stop: filament_exact::Stop,
@@ -8712,18 +8715,19 @@ mod tests {
     #[trace("FSpec-FR-805-AC-13")]
     #[test]
     fn a_reader_limit_refuses_only_for_a_plan_request() {
-        let cause = |plan_request| RunCause::PackageReadLimit {
+        let cause = |setting, plan_request| RunCause::PackageReadLimit {
             limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::I2ReadStorageBytes,
-                0,
-                64,
+                setting, 0, 64,
             )),
             pointer: None,
             message: String::new(),
             plan_request,
         };
-        assert_eq!(cause(true).category().exit_code(), 20);
-        assert_eq!(cause(false).category().exit_code(), 22);
+        let work = fsl_foundation::Setting::I2Steps;
+        let storage = fsl_foundation::Setting::I2ReadStorageBytes;
+        assert_eq!(cause(work, true).category().exit_code(), 20);
+        assert_eq!(cause(work, false).category().exit_code(), 22);
+        assert_eq!(cause(storage, true).category().exit_code(), 22);
     }
 
     #[trace("NFR-141-AC-5", "NFR-141-AC-30")]
