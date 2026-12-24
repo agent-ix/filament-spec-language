@@ -601,7 +601,7 @@ fn recovery_stops_at_the_work_budget() {
     assert!(!parsed.is_admissible());
     let last = parsed.diagnostics().last().expect("diagnostics");
     assert_eq!(last.cause.as_str(), "diagnostic-list-cut");
-    assert!(last.message.contains("s1.steps"), "{}", last.message);
+    assert!(last.message.contains("s1.work_units"), "{}", last.message);
     // The cut is located at the token at which the budget ran out: one whole
     // token of the unit, after the first recorded error.
     let span = last.byte_span().expect("the cut is located");

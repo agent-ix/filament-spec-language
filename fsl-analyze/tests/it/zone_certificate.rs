@@ -1250,7 +1250,13 @@ fn a_cycle_that_leaves_a_clock_unreset_is_accepted() {
             ))
             .expect("the original certificate check returns a verdict")),
             &(ZoneCertificateVerdict::Stopped(IncompleteCause::Stopped {
-                stop: Box::new(ModelCheckLimit::CertificateMaxEdges.stop_record(listed, None)),
+                stop: Box::new(ModelCheckLimit::CertificateMaxEdges.stop_record(
+                    listed,
+                    Some(fsl_foundation::stop_record::StopNeeded {
+                        amount: filament_exact::Needed::Exact(listed + 1),
+                        unit: fsl_foundation::stop_record::StopUnit::Count,
+                    })
+                )),
             })),
         );
     }

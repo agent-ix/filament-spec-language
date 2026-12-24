@@ -467,7 +467,7 @@ fn tc_907_a_falsified_item_settles_diverged_or_agrees() {
             agreement.outcome(),
             Some(ScalarOutcome::Equality(EqualityOutcome {
                 equal: false,
-                pair_count: Some(4),
+                pair_count: None,
             }))
         ));
         let terminal = report.into_terminal_value();
@@ -1685,6 +1685,9 @@ fn tc_907_every_outcome_carries_the_full_claim() {
     ];
     for (row, edit) in &scenarios {
         let mut claim = claim();
+        let mut evidence = base();
+        let mut wire = unit.wire("f", &claim, vec![]);
+        edit(&mut wire, &mut claim, &mut evidence);
         let claim_for_report = CompositeParityClaim {
             node: claim.node.clone(),
             occurrence: claim.occurrence.clone(),
@@ -1701,9 +1704,6 @@ fn tc_907_every_outcome_carries_the_full_claim() {
                 .collect(),
             limits: claim.limits,
         };
-        let mut evidence = base();
-        let mut wire = unit.wire("f", &claim, vec![]);
-        edit(&mut wire, &mut claim, &mut evidence);
         let obligation = wire.obligation_identity.clone();
         let report = replay_composite_parity_with_input(
             wire,

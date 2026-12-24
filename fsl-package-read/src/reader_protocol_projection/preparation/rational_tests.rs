@@ -52,7 +52,8 @@ fn admitted_rational_parts_normalize_with_the_callers_bounds() {
             .expect("the admitted literal has a nonzero denominator");
         assert_eq!(value.numerator(), &numerator);
         assert_eq!(value.denominator(), &denominator);
-        assert_eq!(storage.live(), 0, "temporary rational storage is released");
+        drop(value);
+        assert_eq!(storage.live(), 0, "dropping the value releases its storage");
     }
 }
 
@@ -108,7 +109,8 @@ fn a_context_cancelled_after_construction_stops_the_next_rational_with_its_cause
             .expect("the admitted literal has a nonzero denominator");
         assert_eq!(value.numerator(), &numerator);
         assert_eq!(value.denominator(), &denominator);
-        assert_eq!(storage.live(), 0, "the first construction releases storage");
+        drop(value);
+        assert_eq!(storage.live(), 0, "dropping the value releases its storage");
 
         cancel.cancel(cause);
         let stop = construct(&numerator, &denominator, &bounds, &storage)

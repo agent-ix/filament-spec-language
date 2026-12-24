@@ -863,11 +863,9 @@ mod persisted_analyze {
                             target,
                             std::num::NonZeroU64::new(1000).unwrap(),
                             &mut exec,
-                        )
-                        .expect("the fixture native value check completes")
-                        {
-                            ValueOutcome::Proved { .. } => ProviderVerdict::Proved,
-                            ValueOutcome::Refuted(found) => ProviderVerdict::Refuted {
+                        ) {
+                            Ok(ValueOutcome::Proved { .. }) => ProviderVerdict::Proved,
+                            Ok(ValueOutcome::Refuted(found)) => ProviderVerdict::Refuted {
                                 counterexample: found
                                     .assignment()
                                     .iter()
@@ -878,7 +876,12 @@ mod persisted_analyze {
                                     })
                                     .collect(),
                             },
-                            _ => ProviderVerdict::Unknown,
+                            // An unbounded item is refused RequiresBound, which
+                            // this provider answers as unknown.
+                            Ok(_) | Err(fsl_analyze::value_check::ValueRefusal::RequiresBound) => {
+                                ProviderVerdict::Unknown
+                            }
+                            Err(refusal) => panic!("the fixture value check: {refusal:?}"),
                         };
                         fsl_analyze::provider::ProviderAnswer::new(
                             item.index(),

@@ -146,7 +146,7 @@ impl CompileRefusal {
                             let (setting, bound) = match limit {
                                 SyntaxLimit::Tokens { bound } => (Setting::S1Tokens, bound),
                                 SyntaxLimit::Nodes { bound } => (Setting::S1Nodes, bound),
-                                SyntaxLimit::Steps { bound } => (Setting::S1Steps, bound),
+                                SyntaxLimit::Steps { bound } => (Setting::S1WorkUnits, bound),
                                 SyntaxLimit::SourceBytes { bound } => {
                                     (Setting::S1InputBytes, bound)
                                 }
@@ -332,7 +332,7 @@ fn check_limit_of(cause: &CheckCause) -> Option<StopRecord> {
                 u128::from(*required),
             ))
         }
-        CheckCause::ModelIncomplete(incomplete) => Some(incomplete.clone()),
+        CheckCause::ModelIncomplete(incomplete) => Some(incomplete.as_ref().clone()),
         CheckCause::TypeAdmission { limit, .. } => limit.as_deref().map(stop_from_limit),
         CheckCause::EmptyPackage { .. } => None,
         CheckCause::DuplicateClockDeclaration(_) => None,

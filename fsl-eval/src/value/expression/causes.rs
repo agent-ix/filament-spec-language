@@ -747,21 +747,27 @@ mod tests {
         for cause in samples {
             let code = cause.catalog_code();
             // The two incomplete-evidence codes are incomplete (FR-106,
-            // ADR-012's admission table); every other cause is a refusal.
-            let expected =
-                if ["incomplete_population", "unavailable_observation"].contains(&code.code()) {
-                    Category::Incomplete
-                } else {
-                    Category::Refusal
-                };
+            // ADR-012's admission table), as is a reached stage limit; every
+            // other cause is a refusal.
+            let expected = if [
+                "incomplete_population",
+                "unavailable_observation",
+                "stage_limit_exceeded",
+            ]
+            .contains(&code.code())
+            {
+                Category::Incomplete
+            } else {
+                Category::Refusal
+            };
             assert_eq!(category_of(&code), Some(expected), "{cause:?} -> {code}");
             // The catalog code is a native code spelling, and the cause tag
-            // is the cause's own, except that a walk ceiling is a denied
-            // charge (FSpec FR-150-AC-11).
+            // is the cause's own, except that a walk ceiling is a reached
+            // stage limit on the edges walked.
             assert!(Code::from_code(code.code()).is_some(), "{code}");
             let tag = match cause {
                 ModelRefusalCause::AncestorSteps { .. } | ModelRefusalCause::FamilySteps { .. } => {
-                    "insufficient-next-charge"
+                    "edge-count-exceeded"
                 }
                 _ => cause.as_str(),
             };

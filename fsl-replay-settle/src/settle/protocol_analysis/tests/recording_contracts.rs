@@ -63,8 +63,27 @@ fn raw(contradictory: bool) -> Arc<RecordingConformanceOutput> {
 
 fn check_publication(mode: Publication) {
     for incremental in [false, true] {
-        both_routes_with(
+        let preparation = fsl_replay_base::test_support::FixtureContext::new();
+        let preparation_eval = fsl_eval::context::EvalContext::route_root(
+            preparation.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
+        let original = (
+            Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+                preparation_eval.bounds(),
+                preparation_eval.builder(),
+            )),
+            filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: 8_000_000,
+            },
+        );
+        both_routes_budgeted(
             RECORDING_PROTOCOL,
+            Some(&original),
             |route, _package, mut subject, object| {
                 let cancel = Cancel::new();
                 let fixture = fsl_replay_base::test_support::FixtureContext::new()
@@ -75,15 +94,6 @@ fn check_publication(mode: Publication) {
                     fsl_eval::context::StorageSettings {
                         builder: "storage.builder_bytes",
                         pending: "storage.pending_bytes",
-                    },
-                );
-                let original = (
-                    Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
-                        eval.bounds(),
-                        eval.builder(),
-                    )),
-                    filament_semantic_value::identity_limits::IdentityLimits {
-                        input_bytes: 8_000_000,
                     },
                 );
                 subject.model.simulation.input = subject

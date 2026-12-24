@@ -59,14 +59,23 @@ fn admitted_inherited_and_missing_operations_use_the_callers_bounds() {
                 assert_eq!(frame.facts().context, &selected);
             }
 
+            // Only a found operation retains storage: an absent name completes
+            // under an empty owner, having allocated nothing.
             let outcome = model.operation_frame(&selected, operation, &bounds, &route::builder(0));
-            let Err(PendingPackageForm::Preparation(stop)) = outcome else {
-                panic!("{operation}: an empty owner stops the lookup");
-            };
-            assert!(
-                matches!(stop.stop(), Some(Stop::Physical(_))),
-                "{operation}: {stop:?}"
-            );
+            if present {
+                let Err(PendingPackageForm::Preparation(stop)) = outcome else {
+                    panic!("{operation}: an empty owner stops the lookup");
+                };
+                assert!(
+                    matches!(stop.stop(), Some(Stop::Physical(_))),
+                    "{operation}: {stop:?}"
+                );
+            } else {
+                assert!(
+                    matches!(outcome, Ok(None)),
+                    "{operation}: nothing to retain"
+                );
+            }
 
             let cancelled = route::cancelled(CancelCause::Deadline);
             let outcome = model.operation_frame(

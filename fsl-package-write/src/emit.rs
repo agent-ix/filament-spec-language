@@ -4636,6 +4636,7 @@ fn checked_term_data(
     canonical_keys: &[NodeKey],
     use_source_keys: &[NodeKey],
     timed_substitutions: &[(NodeKey, NodeKey)],
+    omitted_nodes: &HashSet<NodeKey>,
     omitted_use_keys: &[&NodeKey],
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     meter: &mut OutputSteps,
@@ -4683,6 +4684,7 @@ fn checked_term_data(
         producer_node_ids,
         nodes,
         canonical_keys,
+        omitted_nodes,
         &mut term_data,
     )?;
     meter.charge(&term_data.clause_population_bounds)?;
@@ -4727,6 +4729,7 @@ fn retain_clause_population_rows(
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     nodes: &[CheckedSemanticNodeV2],
     canonical_keys: &[NodeKey],
+    omitted: &HashSet<NodeKey>,
     data: &mut filament_contract_model::CheckedTermDataV2,
 ) -> Result<(), EmitRefusal> {
     use filament_contract_model::{
@@ -4739,17 +4742,38 @@ fn retain_clause_population_rows(
         .zip(canonical_keys)
         .map(|(node, key)| (&node.node_id, key))
         .collect();
+    // FR-322 clause population rows name populations of selected model
+    // documents only. A unit's own source package (FR-569) is not one.
+    let source_models: BTreeSet<&str> = graph
+        .source_packages()
+        .iter()
+        .map(|package| package.model_selection.identity.as_str())
+        .collect();
     let mut rows = Vec::new();
     for (authority, census, populations, census_populations) in graph.clause_populations() {
         let (key, origin) = authority.ok_or_else(invariant)?;
+        // A clause the package omits has no occurrence to carry a group.
+        if omitted.contains(key) {
+            continue;
+        }
         let clause = emitted.get(key).ok_or_else(invariant)?;
         let occurrence = checked_occurrence(origin).ok_or_else(invariant)?;
         let mut domains = Vec::new();
         let mut finite = Vec::new();
+        // FR-569: a skipped population must not take an authored bound with it.
+        if let Some(entry) = populations.iter().chain(census_populations).find(|entry| {
+            entry.bound.is_some() && source_models.contains(entry.declaration.package.as_str())
+        }) {
+            return Err(
+                fsl_package_base::EmitRefusal::SourcePopulationBoundNotEmitted {
+                    population: entry.declaration.node.as_str().into(),
+                },
+            );
+        }
         for entry in census_populations {
             let model = entry.declaration.package.as_str();
             let population = entry.declaration.node.as_str();
-            if census {
+            if census && !source_models.contains(model) {
                 domains.push(CheckedClausePopulationDomain {
                     model: model.into(),
                     population: population.into(),
@@ -9176,6 +9200,7 @@ fn emit_package_nodes_with(
         &canonical_keys,
         &use_source_keys,
         &timed_substitutions,
+        &omitted_keys,
         &omitted_use_keys,
         &regions,
         &mut meter,

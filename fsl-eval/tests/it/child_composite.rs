@@ -524,14 +524,19 @@ fn a_child_is_read_through_a_record_field_an_option_and_a_sequence_element() {
         vec![("promised_by", 19)],
     );
     let plain = order_placed(&package, "OrderPlaced", 7, 8, vec![]);
-    let many = crate::admitted(
-        filament_exact::CollectionType::new(
+    // The caller-grouped route: exact element typing would refuse the children.
+    let many = filament_exact::form_grouped(
+        &filament_exact::CollectionType::new(
             filament_exact::CollectionKind::Sequence,
             filament_exact::ValueType::Composite(declaration(&package, "OrderPlaced")),
             Some(filament_exact::CardinalityBound::new(0, 8).unwrap()),
         ),
         vec![rush.route_copy(), express.route_copy(), plain],
-    );
+        &crate::support::route::bounds(),
+        &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
+    )
+    .completed()
+    .expect("the fixture sequence is formed");
     let holder = record(
         &package,
         "Holder",

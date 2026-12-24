@@ -1707,6 +1707,7 @@ fn provider_wire_storage_bound(
     package: PackageBytes<'_>,
     dependencies: &[fsl_replay::HybridProcessDependency],
     items: &[RequirementItem],
+    compositions: usize,
     bounds: &filament_exact::Bounds,
 ) -> Result<u64, filament_exact::Stop> {
     fn add(total: &mut u64, amount: u64) -> Result<(), filament_exact::Stop> {
@@ -1722,6 +1723,14 @@ fn provider_wire_storage_bound(
             .ok_or_else(provider_capacity_stop)
     }
 
+    // One node id as the request writes it: the package name, escaped, and
+    // its path, with the sizing `WireGraph::wire_value_bounded` uses.
+    fn node_id(node: &NodeKey) -> Result<u64, filament_exact::Stop> {
+        let mut total = scaled(node.package().len(), 6)?;
+        add(&mut total, scaled(node.view().path().count(), 64)?)?;
+        add(&mut total, 128)?;
+        Ok(total)
+    }
     let mut total = scaled(package.bytes().len(), 2)?;
     add(&mut total, 256)?;
     for dependency in dependencies {
@@ -1737,21 +1746,46 @@ fn provider_wire_storage_bound(
         .text_input_bytes
         .checked_mul(6)
         .ok_or_else(provider_capacity_stop)?;
-    for item in items {
-        add(&mut total, 4096)?;
+    // A composition item also writes its components' premises and
+    // assumptions, whose size is not read from the item.
+    for _ in 0..compositions {
         add(&mut total, text_json)?;
         add(&mut total, integer_text)?;
-        let candidate_count = match item.candidates() {
-            CandidateOutcome::Candidates(set) => set.candidates().len(),
-            CandidateOutcome::UnknownBackend(_) => 1,
-        };
+    }
+    for item in items {
+        // The fixed member names, numbers and kind.
+        add(&mut total, 4096)?;
+        add(&mut total, node_id(item.node())?)?;
         add(
             &mut total,
-            u64::try_from(candidate_count)
-                .map_err(|_| provider_capacity_stop())?
-                .checked_mul(128)
-                .ok_or_else(provider_capacity_stop)?,
+            scaled(item.occurrence().origin().role().as_str().len(), 6)?,
         )?;
+        for (domain, _) in item.unbounded() {
+            let bytes = match domain {
+                DomainKey::Node { node, path } => {
+                    let mut bytes = node_id(node)?;
+                    add(&mut bytes, scaled(path.len(), 64)?)?;
+                    bytes
+                }
+                DomainKey::Population { member_type, .. } => node_id(member_type)?,
+            };
+            add(&mut total, bytes)?;
+            add(&mut total, 128)?;
+        }
+        let named = match item.candidates() {
+            CandidateOutcome::Candidates(set) => {
+                for candidate in set.candidates() {
+                    add(&mut total, scaled(candidate.id().as_str().len(), 6)?)?;
+                    add(&mut total, 8)?;
+                }
+                set.requested_backend()
+            }
+            CandidateOutcome::UnknownBackend(backend) => Some(backend),
+        };
+        // A named backend is written twice: in `candidates` and in `backend`.
+        if let Some(named) = named {
+            add(&mut total, scaled(named.as_str().len(), 12)?)?;
+        }
         for (key, value) in item.options() {
             add(&mut total, scaled(key.len(), 6)?)?;
             add(&mut total, scaled(value.len(), 6)?)?;
@@ -3262,21 +3296,30 @@ pub(crate) fn settle_items(
             }
         };
         let limits = engines.options().provider_limits;
-        let wire_storage =
-            match provider_wire_storage_bound(bytes, &dependencies, &routed, exec.bounds())
-                .and_then(|bytes| exec.builder().reserve(bytes))
-            {
-                Ok(lease) => lease,
-                Err(stop) => {
-                    for index in indices {
-                        settled.insert(
-                            index,
-                            Err(Refusal::Incomplete(incomplete_stop(stop.clone()))),
-                        );
-                    }
-                    continue;
+        let compositions = targets
+            .iter()
+            .filter(|target| matches!(target, ProviderTarget::Composition(_)))
+            .count();
+        let wire_storage = match provider_wire_storage_bound(
+            bytes,
+            &dependencies,
+            &routed,
+            compositions,
+            exec.bounds(),
+        )
+        .and_then(|bytes| exec.builder().reserve(bytes))
+        {
+            Ok(lease) => lease,
+            Err(stop) => {
+                for index in indices {
+                    settled.insert(
+                        index,
+                        Err(Refusal::Incomplete(incomplete_stop(stop.clone()))),
+                    );
                 }
-            };
+                continue;
+            }
+        };
         let wire = match provider_request_wire(
             bytes,
             &dependencies,
@@ -4087,4 +4130,87 @@ fn component_premises(
             Ok(premise)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod request_storage_tests {
+    use super::*;
+    use fsl_route::request::RequirementItemParts;
+    use ix_trace_rs::trace;
+
+    /// A hundred items naming `backend`, with no text of their own.
+    fn bare_items(
+        exec: &fsl_eval::context::EvalContext<'_>,
+        backend: &str,
+    ) -> Vec<RequirementItem> {
+        let role =
+            filament_exact::Role::construct("claim".to_owned(), exec.bounds(), exec.builder())
+                .expect("a bounded claim role");
+        let origin = filament_exact::Origin::construct(role, 0, exec.bounds(), exec.builder())
+            .expect("a bounded claim origin");
+        (0..100)
+            .map(|index| {
+                RequirementItem::from_parts(
+                    RequirementItemParts {
+                        index: RequestIndex::new(index),
+                        occurrence: OccurrenceKey::new(
+                            crate::test_ids::node_key(b"claim"),
+                            origin.clone(),
+                        ),
+                        kind: Capability::ValueValidity,
+                        hybrid_dynamics: false,
+                        task_product: false,
+                        extent: ExtentClassification::Bounded,
+                        unbounded: Vec::new(),
+                        proof_bounds: Vec::new(),
+                        subject_proof_bounds: Vec::new(),
+                        model_subject: false,
+                        result_bound: crate::test_ids::node_key(b"result"),
+                        conversion_context: None,
+                        path_condition: Vec::new(),
+                        unsupported: None,
+                        evidence: None,
+                        options: BTreeMap::new(),
+                    },
+                    CandidateOutcome::UnknownBackend(BackendId::new(backend)),
+                )
+            })
+            .collect()
+    }
+
+    /// The reservation for a batch of bare items covers the text each item
+    /// writes and fits the default builder storage.
+    #[test]
+    #[trace("FR-255-AC-8")]
+    fn a_hundred_bare_items_reserve_their_text_and_fit_builder_storage() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let package = PackageBytes {
+            bytes: &[0; 4096],
+            name: "p",
+        };
+        let reserve = |backend: &str| {
+            let items = bare_items(&exec, backend);
+            provider_wire_storage_bound(package, &[], &items, 0, exec.bounds())
+                .expect("a representable bound")
+        };
+        let short = reserve("z3");
+        let long = "z".repeat(1002);
+        let reserved = reserve(&long);
+        // Each item writes its backend twice.
+        assert!(
+            reserved - short >= 100 * 2 * 1000,
+            "{short} then {reserved}"
+        );
+        let claim = crate::test_ids::node_key(b"claim");
+        let written = 100 * (claim.package().len() + 2 * long.len());
+        assert!(
+            u64::try_from(written).is_ok_and(|written| reserved >= written),
+            "{reserved} bytes reserved, {written} written"
+        );
+        assert!(
+            short <= fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+            "100 items reserve {short} bytes"
+        );
+    }
 }

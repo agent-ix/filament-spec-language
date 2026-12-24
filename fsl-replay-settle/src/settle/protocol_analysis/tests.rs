@@ -219,6 +219,16 @@ fn both_routes(check: impl FnMut(&str, &CheckedPackageV2, ProtocolSubject<'_>, &
 
 fn both_routes_with(
     protocol: &str,
+    check: impl FnMut(&str, &CheckedPackageV2, ProtocolSubject<'_>, &ObjectReference),
+) {
+    both_routes_budgeted(protocol, None, check);
+}
+
+/// [`both_routes_with`], whose package owner holds `original` as its
+/// preparation allowance.
+fn both_routes_budgeted(
+    protocol: &str,
+    original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
     mut check: impl FnMut(&str, &CheckedPackageV2, ProtocolSubject<'_>, &ObjectReference),
 ) {
     let document = counter::document(false);
@@ -303,6 +313,12 @@ fn both_routes_with(
         storage,
     )
     .expect("the actual admitted protocol world prepares in ordinary mode");
+    let package_input = match original {
+        Some((budget, identity)) => {
+            package_input.with_reference_budget(std::sync::Arc::clone(budget), *identity)
+        }
+        None => package_input,
+    };
     check(
         "package",
         read.admitted(),

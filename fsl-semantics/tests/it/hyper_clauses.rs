@@ -1055,7 +1055,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
     let declaration = format!(
         "{DET} abstraction A using v {{ \
          operation V::ConfigVersion::step to \"vault::step\" \
-         receiver \"self\" (i to \"input\"); }}"
+         receiver \"self\" (i to \"input\" means Int[0, 1000]); }}"
     );
     let (_, bound_package) =
         assemble_under("filament.model.complete/v1", &["V"], INFINITE, &declaration);

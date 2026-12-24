@@ -5279,7 +5279,9 @@ pub(super) fn stopped(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> Ana
 
 /// Retain a stop that reached analyze as its portable record; an
 /// interruption keeps its kernel stop.
-fn stopped_record(record: Box<fsl_foundation::stop_record::StopRecord>) -> AnalyzeDocumentError {
+pub(super) fn stopped_record(
+    record: Box<fsl_foundation::stop_record::StopRecord>,
+) -> AnalyzeDocumentError {
     use fsl_foundation::stop_record::StopCause;
     let cause = match record.cause {
         StopCause::Deadline => Some(filament_exact::CancelCause::Deadline),
@@ -6314,6 +6316,9 @@ fn with_settlement<'a, R>(
                             return Err(AnalyzeDocumentError::from(
                                 super::AnalyzeRefusal::Binding(failure),
                             ));
+                        }
+                        Err(super::simulation_item::SimulationFault::AdmissionStopped(error)) => {
+                            return Err(*error);
                         }
                         Err(super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
                             return Err(AnalyzeDocumentError::ReferenceOutput(cause));

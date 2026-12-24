@@ -272,7 +272,7 @@ fn timed_objective_error(
         }
         ProductRefusal::Stopped(ProductStop::NativeConstruction(stop))
         | ProductRefusal::Expansion(stop) => {
-            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(stop)))
+            ProbabilityDocumentError::Build(Box::new(ExactProbBuildIssue::Expansion(*stop)))
         }
         ProductRefusal::Document(error) => *error,
         ProductRefusal::Internal(_) => {
@@ -388,21 +388,25 @@ fn parse(
     identity: IdentityLimits,
     budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
 ) -> Result<filament_canonical::Document, ProbabilityDocumentError> {
-    filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut DocumentReservation(budget))
-        .map_err(|error| match error {
-            filament_canonical::ReadError::ReservationDenied { .. } => budget.borrow_mut().denied(),
-            filament_canonical::ReadError::Allocation { requested } => {
-                ProbabilityDocumentError::KeyEncoding(EncodingRefusal::Allocation { requested })
-            }
-            filament_canonical::ReadError::Limit(limit) => ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::Bytes,
-                bound: identity.input_bytes,
-                actual: limit.required,
-            },
-            other => ProbabilityDocumentError::KeyEncoding(EncodingRefusal::NoEncoding(
-                other.to_string(),
-            )),
-        })
+    filament_canonical::read_with_reservation(
+        bytes,
+        identity.input_bytes,
+        &mut DocumentReservation(budget),
+    )
+    .map_err(|error| match error {
+        filament_canonical::ReadError::ReservationDenied { .. } => budget.borrow_mut().denied(),
+        filament_canonical::ReadError::Allocation { requested } => {
+            ProbabilityDocumentError::KeyEncoding(EncodingRefusal::Allocation { requested })
+        }
+        filament_canonical::ReadError::Limit(limit) => ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::Bytes,
+            bound: identity.input_bytes,
+            actual: limit.required,
+        },
+        other => {
+            ProbabilityDocumentError::KeyEncoding(EncodingRefusal::NoEncoding(other.to_string()))
+        }
+    })
 }
 
 fn encode(
@@ -410,17 +414,20 @@ fn encode(
     identity: IdentityLimits,
     budget: &RefCell<&mut NativeProbabilityAdmission<'_, '_>>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-    super::keys::encode_reserved(value, identity.input_bytes, &mut DocumentReservation(budget)).map_err(
-        |error| match error {
-            filament_canonical::Error::ReservationDenied { .. } => budget.borrow_mut().denied(),
-            filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::Bytes,
-                bound: limit.bound,
-                actual: limit.required,
-            },
-            other => ProbabilityDocumentError::KeyEncoding(EncodingRefusal::of(&other, identity)),
-        },
+    super::keys::encode_reserved(
+        value,
+        identity.input_bytes,
+        &mut DocumentReservation(budget),
     )
+    .map_err(|error| match error {
+        filament_canonical::Error::ReservationDenied { .. } => budget.borrow_mut().denied(),
+        filament_canonical::Error::Limit(limit) => ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::Bytes,
+            bound: limit.bound,
+            actual: limit.required,
+        },
+        other => ProbabilityDocumentError::KeyEncoding(EncodingRefusal::of(&other, identity)),
+    })
 }
 
 test_support_public!(pub(super),
@@ -600,9 +607,7 @@ mod tests {
             },
             &Accumulator::Steps {
                 activated: true,
-                amount: Amount::Exact(
-                    fsl_replay_base::test_support::fixture_boxed_rational(1, 1),
-                ),
+                amount: Amount::Exact(fsl_replay_base::test_support::fixture_boxed_rational(1, 1)),
             },
         )
         .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -639,9 +644,7 @@ mod tests {
         let exec = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
         let steps = Accumulator::Steps {
             activated: false,
-            amount: Amount::Exact(
-                fsl_replay_base::test_support::fixture_boxed_rational(0, 1),
-            ),
+            amount: Amount::Exact(fsl_replay_base::test_support::fixture_boxed_rational(0, 1)),
         };
         let spaced = br#"{ "bounds":[]}"#;
         match measure_product_key(

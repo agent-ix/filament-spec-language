@@ -180,7 +180,11 @@ pub(super) fn run<'item: 'exec, 'exec>(
                 return build_refusal(error, subject, exec)
             }
             Err(BudgetedProductError::Key(error)) => {
-                return document_failure(candidate::key_refusal(&exec.ctx(), error), subject, exec);
+                return document_failure(
+                    candidate::key_refusal(&exec.ctx(), *error),
+                    subject,
+                    exec,
+                );
             }
             Err(BudgetedProductError::Undefined(_)) => {
                 let undefined_request = ProductRequest {

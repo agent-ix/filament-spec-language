@@ -674,6 +674,15 @@ fn renumbered(
         }
         rows.sort_by_key(|row| row["occurrence"].as_u64());
     }
+    for member in ["clause_population_bounds", "clause_population_domains"] {
+        let rows = wire["checked_term_data"][member]
+            .as_array_mut()
+            .expect("the emitted twins retain population groups");
+        for row in rows.iter_mut() {
+            row["occurrence"]["ordinal"] = renumber(&row["occurrence"]["ordinal"]);
+        }
+        rows.sort_by_key(|row| row["occurrence"]["ordinal"].as_u64());
+    }
     // Only the owning claim ordinals change; expression occurrences and
     // captured source facts retain their original associations.
     let uses = wire["checked_term_data"]["use_locations"]

@@ -2877,8 +2877,11 @@ mod tests {
                             &mut output_owner
                         ),
                         Ok(super::super::EngineReport::Refused(
-                            super::super::Refusal::RequiresBound
-                        ))
+                            super::super::Refusal::OperationContractRequiresBound {
+                                finite_bound_available: named,
+                                ..
+                            }
+                        )) if named == finite_bound_available
                     ));
                 } else {
                     // Another target's refusal keeps its own disposition.

@@ -11,7 +11,7 @@ use filament_exact::{
 use fsl_foundation::diagnostic::Code;
 use serde_json::{json, Map, Value as Json};
 
-use super::run_value::{defect, defect_below, wrong_kind, wrong_kind_at, Path, ReadStop};
+use super::run_value::{defect, defect_below, pair, wrong_kind, wrong_kind_at, Path, ReadStop};
 use crate::identity::{exact_members, read_effective_chain, EffectiveChainError, FormDefectKind};
 
 /// The universe as `{"package", "path", "ordinal"}`: the node id of the
@@ -68,10 +68,14 @@ fn node_form(node: NodeKeyView<'_>) -> Json {
 pub fn effective_form(id: &EffectiveId) -> Json {
     let mut form = Json::Null;
     for original in id.owner_chain() {
-        form = json!({
-            "owner_effective_type": form,
-            "original": {"package": original.package(), "node": original.node()},
-        });
+        // `json!` would serialize the whole owner chain again at each level.
+        form = pair([
+            ("owner_effective_type", form),
+            (
+                "original",
+                json!({"package": original.package(), "node": original.node()}),
+            ),
+        ]);
     }
     form
 }

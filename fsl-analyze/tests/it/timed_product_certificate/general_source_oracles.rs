@@ -2257,7 +2257,8 @@ fn general_losing_race_post_does_not_observe_an_undefined_predicate() {
     "FR-202-AC-26",
     "FR-196-AC-6",
     "FR-196-AC-30",
-    "FSpec-FR-725-AC-16"
+    "FSpec-FR-725-AC-16",
+    "FR-281-AC-6"
 )]
 #[test]
 fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
@@ -2335,6 +2336,21 @@ fn general_actual_race_post_preserves_the_undefined_predicate_refutation() {
         ),
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
+    for bytes in [0_u64, 64, 1024] {
+        let mut low = ExactProbLimits::default();
+        low.document.storage_bytes = bytes;
+        let replayed = checker.replay_undefined(
+            &undefined.path.item,
+            undefined,
+            &low,
+            fixture_bounds().cancel(),
+        );
+        assert!(
+            matches!(replayed, Err(fsl_replay::ProbabilityWitnessError::Stopped(_))),
+            "storage {bytes}: the stop is kept: {:?}",
+            replayed.as_ref().err()
+        );
+    }
     for corruption in 0..4 {
         let mut changed = copy_undefined_witness(&system, undefined);
         match corruption {

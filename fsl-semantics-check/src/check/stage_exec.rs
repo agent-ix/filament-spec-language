@@ -167,6 +167,6 @@ pub(crate) fn model_stop_refusal(
 ) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: location.clone(),
-        cause: Box::new(CheckCause::ModelIncomplete(stop.clone())),
+        cause: Box::new(CheckCause::ModelIncomplete(Box::new(stop.clone()))),
     }
 }

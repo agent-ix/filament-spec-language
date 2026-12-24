@@ -143,7 +143,7 @@ fn product_or_stop<T>(
     match result {
         Ok(value) => value,
         Err(fsl_analyze::exact_probabilistic::ProductRefusal::Expansion(expansion)) => {
-            if let fsl_eval::simulation::ExpansionFailure::Stopped(record) = expansion {
+            if let fsl_eval::simulation::ExpansionFailure::Stopped(record) = *expansion {
                 std::panic::panic_any(record);
             }
             panic!("{context}: expansion stopped");

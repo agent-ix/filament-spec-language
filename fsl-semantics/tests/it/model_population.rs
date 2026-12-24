@@ -3393,7 +3393,7 @@ fn binding_admission_walks_member_types_under_the_callers_ancestor_steps() {
     );
     match admit(0) {
         AdmissionOutcome::Refused(refusal) => {
-            assert_eq!(refusal.code, Code::ResourceExhausted);
+            assert_eq!(refusal.code, Code::StageLimitExceeded);
             assert_eq!(
                 refusal.cause,
                 ModelRefusalCause::ancestor_steps(
@@ -3465,7 +3465,7 @@ fn l12_admission_ancestor_and_member_visit_bounds_stop_in_order() {
     }) else {
         panic!("a zero ancestor_steps limit must deny the first followed edge");
     };
-    assert_eq!(refusal.code, Code::ResourceExhausted);
+    assert_eq!(refusal.code, Code::StageLimitExceeded);
     let denial = refusal
         .cause
         .stop_record()

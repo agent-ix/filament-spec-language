@@ -4130,7 +4130,7 @@ fn parse_names_the_source_limit_field_it_reached() {
         }
     };
     assert_field_with(
-        Setting::S1Steps,
+        Setting::S1WorkUnits,
         FoundationKind::StepBudget,
         256,
         |value| value * scale,
@@ -4875,9 +4875,9 @@ fn a_limit_or_fault_inside_a_type_invariant_is_read_through_its_wrapper() {
     assert!(super::fault_of(&fault).is_some());
 
     let named = type_invariant_check_refusal(CheckCause::NonBooleanRoot);
-    let retained = format!("{named:?}");
-    assert!(retained.contains("ix://acme/orders/Widget/Stable"));
-    assert!(retained.contains("TypeDefinition.clauses[1]"));
+    let fields = named.fields().expect("the refusal names its clause");
+    assert_eq!(fields["clause"], "ix://acme/orders/Widget/Stable");
+    assert_eq!(fields["member"], "TypeDefinition.clauses[1]");
     assert!(named.to_string().contains("TypeDefinition.clauses[1]"));
 }
 

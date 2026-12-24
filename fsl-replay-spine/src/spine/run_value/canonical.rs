@@ -122,7 +122,7 @@ impl<'a> Conversion<'a> {
                 Json::Null | Json::Bool(_) | Json::Number(_) => {}
             }
         }
-        Ok(clone_form(value))
+        Ok(clone_node_json(value))
     }
 }
 
@@ -600,7 +600,7 @@ impl Forms<'_> {
                         "variant",
                         pair([
                             ("type", Json::String(name.to_owned())),
-                            ("case", clone_form(&object["member"])),
+                            ("case", clone_node_json(&object["member"])),
                         ]),
                     ))
                 }
@@ -630,8 +630,8 @@ impl Forms<'_> {
                             "magnitude",
                             pair([
                                 ("kind", Json::String("rational".into())),
-                                ("numerator", clone_form(&object["numerator"])),
-                                ("denominator", clone_form(&object["denominator"])),
+                                ("numerator", clone_node_json(&object["numerator"])),
+                                ("denominator", clone_node_json(&object["denominator"])),
                             ]),
                         ),
                     ]))

@@ -351,7 +351,9 @@ fn multiple_over_bindings_remain_unsupported() {
     assert!(admit(&World::new(&model)).is_ok());
     assert!(matches!(
         admit(&World::with_objects(&model, &["m", "n"])),
-        Err(fsl_replay::ProbabilityDocumentError::Unsupported)
+        Err(fsl_replay::ProbabilityDocumentError::Graph(
+            ExactProbabilityGraphError::UnsupportedBinding
+        ))
     ));
 }
 

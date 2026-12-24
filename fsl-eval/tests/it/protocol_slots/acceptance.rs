@@ -1643,7 +1643,11 @@ fn both_templates_and_the_remaining_run_slots_evaluate_their_own_expressions() {
             )
         };
         let forward = name("forward");
-        let target = name("wanted");
+        let target = if prefix.is_empty() {
+            "wanted".to_owned()
+        } else {
+            "partialTarget".to_owned()
+        };
         let trigger = name("trigger");
         let activated = name("activated");
         let earlier = name("earlier");
@@ -3405,8 +3409,8 @@ fn bare_and_explicit_dereference_reads_complete_through_the_reader() {
 #[trace("TC-1070", "FR-390-AC-18")]
 fn reader_backed_projection_preserves_nested_option_and_collection_value_types() {
     let source = SOURCE.replace(
-        "capture target: M::Total = forward.total;",
-        "capture target: M::Total = forward.total;\n    \
+        "capture wanted: M::Total = forward.total;",
+        "capture wanted: M::Total = forward.total;\n    \
          capture nested: M::PeerBundle = forward.bundle;",
     );
     let model_bytes = serde_json::to_vec(&document_ep()).unwrap();

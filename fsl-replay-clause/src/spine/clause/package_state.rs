@@ -595,8 +595,9 @@ pub fn package_function_claim_report(
         Ok(CallOutcome::Completed(CallValue::Written(form))) => {
             // A canonical package call writes a Boolean as a typed canonical
             // value; a function claim reads it as the Boolean it is.
-            let boolean = (form.get("type").and_then(serde_json::Value::as_str) == Some("boolean"))
-                .then(|| form.get("value").and_then(serde_json::Value::as_bool))
+            let held = form.as_json();
+            let boolean = (held.get("type").and_then(serde_json::Value::as_str) == Some("boolean"))
+                .then(|| held.get("value").and_then(serde_json::Value::as_bool))
                 .flatten();
             ClauseDisposition::Evaluate(CallOutcome::Completed(match boolean {
                 Some(held) => CallValue::Boolean(held),
