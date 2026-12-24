@@ -20,6 +20,9 @@ pub fn with_observed_counterexample(
 > {
     let needed = matches!(verdict, Some(TemporalVerdict::Violated { .. }))
         || undefined_violation_at(verdict).is_some();
+    if !needed {
+        return Ok(None);
+    }
     match counterexample_of(clause, trace, verdict, undefined) {
         Some(counterexample) => Ok(Some(counterexample)),
         None if needed => Err(filament_semantic_value::catalog::InternalFault::new(

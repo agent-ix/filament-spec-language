@@ -203,16 +203,16 @@ pub fn evaluate_observed_at(
 }
 
 /// The shape of a timed trace of `stamps`, looping from `loop_start`.
-fn timed_shape(stamps: &[Rational], loop_start: Option<&(u64, Rational)>) -> TemporalTrace {
+fn timed_shape(count: usize, loop_start: Option<&(u64, Rational)>) -> TemporalTrace {
     match loop_start {
         Some((start, _)) => TemporalTrace::Lasso {
             prefix: *start,
-            loop_len: u64::try_from(stamps.len())
+            loop_len: u64::try_from(count)
                 .unwrap_or(u64::MAX)
                 .saturating_sub(*start),
         },
         None => TemporalTrace::Finite {
-            len: u64::try_from(stamps.len()).unwrap_or(u64::MAX),
+            len: u64::try_from(count).unwrap_or(u64::MAX),
         },
     }
 }
@@ -239,7 +239,6 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
     ctx: &mut EvalContext<'_>,
     mut carry: Option<&mut super::TimedCarry>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
-    let represented = stamps.len();
     let loop_at = loop_start.as_ref().map(|(start, _)| *start);
     let trace = match (loop_start, through) {
         (Some((start, delay)), None) => super::TimedTrace::lasso(stamps, start, delay, &*ctx),
@@ -257,6 +256,8 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
         },
     };
     trace.and_then(|trace| {
+        let represented = trace.stamps.len();
+        let result = (|| {
         let activation_positions: Vec<usize> = match (clause.activation(), loop_at) {
             (Activation::Origin, _) => vec![0],
             (Activation::Each { .. }, Some(start)) => (0..usize::try_from(start)
@@ -408,6 +409,11 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
         } else {
             TemporalOutcome::Holds
         })
+        })();
+        if let Some(carry) = carry.as_deref_mut() {
+            carry.take_back(trace);
+        }
+        result
     })
 }
 
@@ -424,7 +430,8 @@ pub fn evaluate_observed_timed(
     ctx: &mut EvalContext<'_>,
     carry: Option<&mut super::TimedCarry>,
 ) -> ObservedRun {
-    let shape = timed_shape(&stamps, loop_start.as_ref());
+    let held = carry.as_ref().map_or(0, |carry| carry.stamp_count());
+    let shape = timed_shape(held + stamps.len(), loop_start.as_ref());
     let mut letters = ObservedLetters::over(package, clause, positions, shape);
     let evaluator_clause = clause.clause();
     let closed = loop_start.is_some() || through.is_some();

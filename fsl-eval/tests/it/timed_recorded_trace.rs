@@ -463,7 +463,8 @@ fn a_carried_timed_evaluation_equals_the_full_one_at_every_prefix() {
             };
             let mut carry = TimedCarry::default();
             let mut carried = |carry: &mut TimedCarry, prefix: usize| {
-                let listed: Vec<Rational> = stamps[..prefix].iter().map(|s| ms(*s)).collect();
+                let held = carry.stamp_count().min(prefix);
+                let listed: Vec<Rational> = stamps[held..prefix].iter().map(|s| ms(*s)).collect();
                 let trace = match throughs[prefix - 1] {
                     Some(through) => {
                         TimedTrace::through_carried(listed, ms(through), carry, &crate::ctx())
@@ -471,7 +472,9 @@ fn a_carried_timed_evaluation_equals_the_full_one_at_every_prefix() {
                     None => TimedTrace::new_carried(listed, carry, &crate::ctx()),
                 }
                 .unwrap();
-                run(&trace, &samples[..prefix], Some(carry))
+                let outcome = run(&trace, &samples[..prefix], Some(&mut *carry));
+                carry.take_back(trace);
+                outcome
             };
             for prefix in 1..=len {
                 if prefix < len && case % 2 == 1 {

@@ -165,8 +165,9 @@ impl TimedTrace {
         Ok(trace)
     }
 
-    /// [`Self::new`] for the growing trace `carry` follows: only the stamps
-    /// after the ones `carry` has checked are checked.
+    /// [`Self::new`] for the growing trace `carry` follows: `stamps` are the
+    /// stamps after the ones `carry` holds, and only they are checked. The
+    /// trace holds every stamp until `carry` takes them back.
     ///
     /// # Errors
     ///
@@ -177,7 +178,7 @@ impl TimedTrace {
         carry: &mut TimedCarry,
         ctx: &EvalContext<'_>,
     ) -> Result<Self, TemporalRefusal> {
-        carry.validate(&stamps, ctx)?;
+        let stamps = carry.check_out(stamps, ctx)?;
         Ok(Self {
             stamps,
             through: None,
@@ -197,13 +198,22 @@ impl TimedTrace {
         carry: &mut TimedCarry,
         ctx: &EvalContext<'_>,
     ) -> Result<Self, TemporalRefusal> {
+        let held = carry.stamp_count();
         let mut trace = Self::new_carried(stamps, carry, ctx)?;
         if let Some(last) = trace.stamps.last() {
             let before = Numbers::of(ctx)
                 .holds(OrderingOperator::Less, &through, last)
-                .map_err(|stop| super::visit::refusal(ctx, stop))?;
-            if before {
-                return Err(TemporalRefusal::ThroughBeforeLastStamp);
+                .map_err(|stop| super::visit::refusal(ctx, stop));
+            match before {
+                Ok(false) => {}
+                Ok(true) => {
+                    carry.take_back_to(std::mem::take(&mut trace.stamps), held);
+                    return Err(TemporalRefusal::ThroughBeforeLastStamp);
+                }
+                Err(refusal) => {
+                    carry.take_back_to(std::mem::take(&mut trace.stamps), held);
+                    return Err(refusal);
+                }
             }
         }
         trace.through = Some(through);

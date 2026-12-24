@@ -21,6 +21,8 @@ use ix_trace_rs::implements;
 use super::{
     atom_indices, broken, outcome_of, validate_stamps_from, Evaluator, Stop, TimedTrace, Tri,
 };
+use filament_exact::Rational;
+
 use crate::context::EvalContext;
 use crate::temporal::letters::{AtomReading, LetterStop, TemporalLetters};
 use crate::temporal::numbers::Numbers;
@@ -80,6 +82,9 @@ impl Derived {
 #[derive(Debug, Default)]
 pub struct TimedCarry {
     state: State,
+    /// The stamps of the trace, kept between calls so a call copies only the
+    /// stamps it is given after them.
+    stamps: Vec<Rational>,
     /// The stamps checked to be non-negative and in order.
     validated: usize,
 }
@@ -123,7 +128,7 @@ impl Carried {
 
 /// What [`TimedCarry::restore`] puts back.
 #[derive(Debug)]
-pub struct TimedCarryMark(Mark, usize);
+pub struct TimedCarryMark(Mark, usize, usize);
 
 #[derive(Debug)]
 enum Mark {
@@ -159,13 +164,26 @@ impl TimedCarry {
                 },
             },
             self.validated,
+            self.stamps.len(),
         )
+    }
+
+    /// The stamps the carry holds: the next call is given the stamps after
+    /// them.
+    pub fn stamp_count(&self) -> usize {
+        self.stamps.len()
+    }
+
+    /// Forget every stamp and value: the trace the carry followed is gone.
+    pub fn reset(&mut self) {
+        *self = Self::default();
     }
 
     /// Put back the state `mark` was taken of. A value computed since is
     /// dropped: it may rest on positions the restored trace no longer has.
     pub fn restore(&mut self, mark: TimedCarryMark) {
         self.validated = mark.1;
+        self.stamps.truncate(mark.2);
         self.state = match (mark.0, std::mem::take(&mut self.state)) {
             (Mark::Disabled, _) => State::Disabled,
             (
@@ -195,20 +213,55 @@ impl TimedCarry {
         trace.looping.is_none() && trace.locked.is_none() && !matches!(self.state, State::Disabled)
     }
 
-    /// Check the stamps after the ones already checked, and count them.
-    pub(super) fn validate(
+    /// Add `new` to the stamps held, check the ones not checked yet, and hand
+    /// the stamps to the trace of this call; [`Self::take_back`] returns them.
+    /// A refusal leaves the stamps as they were.
+    pub(super) fn check_out(
         &mut self,
-        stamps: &[filament_exact::Rational],
+        new: Vec<Rational>,
         ctx: &EvalContext<'_>,
-    ) -> Result<(), TemporalRefusal> {
+    ) -> Result<Vec<Rational>, TemporalRefusal> {
+        let before = self.stamps.len();
+        let allocation = |count: usize| {
+            TemporalRefusal::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested: count.saturating_mul(std::mem::size_of::<Rational>()),
+            })
+        };
+        self.stamps
+            .try_reserve(new.len())
+            .map_err(|_| allocation(new.len()))?;
+        self.stamps.extend(new);
         let numbers = Numbers::of(ctx);
-        if let Some(refusal) = validate_stamps_from(stamps, self.validated, &numbers)
-            .map_err(|stop| crate::temporal::visit::refusal(ctx, stop))?
-        {
-            return Err(refusal);
+        let checked = validate_stamps_from(&self.stamps, self.validated, &numbers)
+            .map_err(|stop| crate::temporal::visit::refusal(ctx, stop));
+        match checked {
+            Ok(None) => {
+                self.validated = self.stamps.len();
+                Ok(std::mem::take(&mut self.stamps))
+            }
+            Ok(Some(refusal)) => {
+                self.stamps.truncate(before);
+                Err(refusal)
+            }
+            Err(refusal) => {
+                self.stamps.truncate(before);
+                Err(refusal)
+            }
         }
-        self.validated = stamps.len();
-        Ok(())
+    }
+
+    /// Take the stamps of a finished call's trace back, so the next call is
+    /// given only the stamps after them.
+    pub fn take_back(&mut self, trace: TimedTrace) {
+        self.stamps = trace.stamps;
+    }
+
+    /// Take the stamps of a refused call's trace back, keeping the first
+    /// `count`.
+    pub(super) fn take_back_to(&mut self, mut stamps: Vec<Rational>, count: usize) {
+        stamps.truncate(count);
+        self.validated = self.validated.min(count);
+        self.stamps = stamps;
     }
 
     /// [`super::evaluate_formula_at`] over a finite trace, reading and valuing
@@ -230,6 +283,12 @@ impl TimedCarry {
             .ok()
             .filter(|at| *at < len)
             .ok_or(PositionRefusal::OutsideTrace { position })?;
+        // The call is charged for the whole table it reads from, though the rows
+        // of the settled prefix are kept and not valued again.
+        let _storage = match super::prepare::reserve_table(formula.nodes().len(), len, ctx) {
+            Ok(leases) => leases,
+            Err(stop) => return outcome_of(stop),
+        };
         let mut carried = match std::mem::take(&mut self.state) {
             State::Active(carried) if carried.len <= len => carried,
             _ => Box::new(Carried::new(formula.nodes().len())),
@@ -259,6 +318,14 @@ impl TimedCarry {
     ) -> Exit {
         let len = trace.stamps.len();
         for row in &mut carried.rows {
+            let more = len.saturating_sub(row.len());
+            if row.try_reserve(more).is_err() {
+                return Exit::Done(Err(TemporalRefusal::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                        requested: more.saturating_mul(std::mem::size_of::<Tri>()),
+                    },
+                )));
+            }
             row.resize(len, Tri::Unknown);
         }
         carried.len = len;

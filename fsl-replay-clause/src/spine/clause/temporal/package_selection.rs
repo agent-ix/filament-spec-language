@@ -409,7 +409,7 @@ fn evaluate_snapshots(
     {
         let evaluator_clause = clause;
         let timing =
-            match super::timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), ctx) {
+            match super::timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), 0, ctx) {
                 Ok(timing) => timing,
                 Err(stop) => {
                     return Ok(finished(
