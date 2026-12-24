@@ -943,6 +943,13 @@ mod tests {
             Some(S3_CONSTRUCTOR.receiver),
             "check_retaining_protocols_with_execution",
         ),
+        // S3: the strict check, which turns refused protocols into the
+        // unit's refusal list.
+        (
+            S3_CONSTRUCTOR.file,
+            Some(S3_CONSTRUCTOR.receiver),
+            "check_strict_with_execution",
+        ),
         // S3: the source-use-budget entry under the caller's bounds and
         // storage, and the private step it shares with
         // `check_with_source_use_budget`; neither builds a graph itself.

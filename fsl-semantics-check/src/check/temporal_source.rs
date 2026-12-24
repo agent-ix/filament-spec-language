@@ -268,15 +268,7 @@ impl PackageDeclarations {
                 execution,
             )
         } else {
-            self.check_retaining_protocols_with_execution(
-                mode,
-                limits,
-                cancel,
-                evaluator,
-                ProtocolRefusals::StopAfterRefinements,
-                &mut Vec::new(),
-                execution,
-            )
+            self.check_strict_with_execution(mode, limits, evaluator, cancel, execution)
         }
         .map_err(SourcePreparedCheckRefusal::Check)
     }
