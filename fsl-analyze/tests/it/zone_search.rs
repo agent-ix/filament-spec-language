@@ -1713,6 +1713,10 @@ impl Lasso<'_> {
 }
 
 impl TemporalLetters for Lasso<'_> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,

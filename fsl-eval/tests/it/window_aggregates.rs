@@ -587,6 +587,10 @@ impl<'a, S: WindowSource> Derived<'a, S> {
 }
 
 impl<S: WindowSource> TemporalLetters for Derived<'_, S> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         _: FormulaNodeId,

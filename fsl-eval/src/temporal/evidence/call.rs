@@ -1224,6 +1224,10 @@ impl EvidenceLetters<'_> {
 }
 
 impl<'a> TemporalLetters for EvidenceLetters<'a> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,

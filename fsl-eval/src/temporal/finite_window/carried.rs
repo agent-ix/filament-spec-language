@@ -327,14 +327,17 @@ impl WindowState {
         };
         let mut identity = self.identity.clone();
         let readings = {
-            let mut readings: BTreeMap<usize, Vec<(usize, super::lift::Cell)>> = BTreeMap::new();
-            for ((position, class), cell) in &seed.cells {
+            let mut readings: BTreeMap<usize, Vec<super::identity::Reading>> = BTreeMap::new();
+            for ((position, class, anchor), cell) in &seed.cells {
                 if *position < frontier {
-                    readings.entry(*position).or_default().push((*class, *cell));
+                    readings
+                        .entry(*position)
+                        .or_default()
+                        .push((*class, *anchor, *cell));
                 }
             }
             for cells in readings.values_mut() {
-                cells.sort_unstable_by_key(|(class, _)| *class);
+                cells.sort_unstable_by_key(|(class, anchor, _)| (*class, *anchor));
             }
             readings
         };
@@ -350,9 +353,10 @@ impl WindowState {
             .iter()
             .next()
             .map(|(key, cause)| (*key, cause.clone()));
-        seed.cells.retain(|(position, _), _| *position >= frontier);
+        seed.cells
+            .retain(|(position, _, _), _| *position >= frontier);
         seed.undefined
-            .retain(|(position, _), _| *position >= frontier);
+            .retain(|(position, _, _), _| *position >= frontier);
         if let Some((key, cause)) = first_undefined {
             seed.undefined.insert(key, cause);
         }

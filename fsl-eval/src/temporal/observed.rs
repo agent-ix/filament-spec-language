@@ -3062,6 +3062,14 @@ impl TemporalLetters for PackageWindowLetters<'_> {
     ) -> Result<CaptureReading, LetterStop> {
         self.inner.captures(position, ctx)
     }
+
+    fn reads_captures(&self, atom: FormulaNodeId) -> bool {
+        self.inner.reads_captures(atom)
+    }
+
+    fn select_activation(&mut self, activation: TemporalPosition) -> Result<(), LetterStop> {
+        self.inner.select_activation(activation)
+    }
 }
 
 /// [`observed_valuation`] for a clause a checked package carries: its `holds`

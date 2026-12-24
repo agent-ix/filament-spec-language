@@ -5435,6 +5435,10 @@ impl<'b, L> BehaviourLetters<'b, L> {
 impl<L: crate::model_subject::ModelLetters> crate::temporal::TemporalLetters
     for BehaviourLetters<'_, L>
 {
+    fn reads_captures(&self, _atom: filament_checked::model::temporal::FormulaNodeId) -> bool {
+        false
+    }
+
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,

@@ -108,6 +108,10 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
 }
 
 impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
+    fn reads_captures(&self, _atom: filament_checked::model::temporal::FormulaNodeId) -> bool {
+        false
+    }
+
     fn begin_position(
         &mut self,
         position: TemporalPosition,
