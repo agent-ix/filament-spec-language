@@ -444,6 +444,9 @@ fn cause_fields_line(cause: &serde_json::Value) -> Option<String> {
     if let Some(object) = text("object") {
         places.push(format!("object {object}"));
     }
+    if let Some(machine) = text("machine") {
+        places.push(format!("machine {machine}"));
+    }
     match (text("missing"), text("member")) {
         (Some(missing), _) => places.push(format!("missing {missing}")),
         (None, Some(member)) => places.push(format!("member {member}")),

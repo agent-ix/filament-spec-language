@@ -5271,18 +5271,21 @@ fn admit_contexts<'t>(
                 entry,
             ));
         }
-        for attribute in declared {
-            let name = attribute.field().name();
-            if raw_field(&context.fields, name).is_none() {
-                return Err(named(
-                    admission_record(Code::InvalidRuntimeInput, "missing-member")
-                        .with("machine", machine.to_owned())
-                        .with("member", name.to_owned())
-                        .with("field", name.to_owned())
-                        .with("path", context_field_path(entry, name)),
-                    entry,
-                ));
-            }
+        let missing: Vec<&str> = declared
+            .iter()
+            .map(|attribute| attribute.field().name())
+            .filter(|name| raw_field(&context.fields, name).is_none())
+            .collect();
+        if let Some(&name) = missing.first() {
+            return Err(named(
+                admission_record(Code::InvalidRuntimeInput, "missing-member")
+                    .with("machine", machine.to_owned())
+                    .with("member", name.to_owned())
+                    .with("field", name.to_owned())
+                    .with("missing", missing.join(", "))
+                    .with("path", context_field_path(entry, name)),
+                entry,
+            ));
         }
         for (name, _) in &context.fields {
             if !declared
