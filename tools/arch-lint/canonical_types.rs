@@ -2206,7 +2206,7 @@ mod tests {
     fn normalization_incomplete_is_reported_until_renamed() {
         renamed_namesake_is_reported_then_cleared(
             "Incomplete",
-            "NormalizationStepLimit",
+            "NormalizationVisitFailure",
             "fsl-semantics-model/src/model/accounting.rs",
         );
     }

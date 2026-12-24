@@ -106,7 +106,7 @@ FR-273-AC-n.
 | 3 | same | `fsl_foundation::diagnostic::stage::LimitKind` | a `stage_limit_exceeded` cause (ADR-013 T-4) | rename `StageLimitKind` |
 | 4 | same | root `command::LimitKind` | a command intake ceiling on selected files | rename `IntakeLimitKind` |
 | 5 | `filament_exact::accounting::ChargePoint` | `fsl_semantics::model::accounting::ChargePoint` | a model-normalization charge-point record | delete; removed with QSL-4937 |
-| 6 | `filament_exact::accounting::Incomplete` | `fsl_semantics::model::accounting::Incomplete` | the model-normalization incomplete result | rename `NormalizationIncomplete`; move to the model-normalization result module |
+| 6 | `filament_exact::accounting::Incomplete` | `fsl_semantics::model::accounting::Incomplete` | the model-normalization incomplete result | rename `NormalizationVisitFailure` |
 | 7 | same | root `temporal::result::Incomplete` | a required temporal input that was absent | delete; removed with M-6c (ADR-011 §7.3) |
 | 8 | `filament_exact::accounting::Meter` | `fsl_semantics::model::accounting::Meter` | the removed model normalization meter; stage-local visit counts use their own configured bounds | delete; removed with QSL-4937 |
 | 9 | same | root `package::intake::Meter` | the package-intake pass budget | delete; removed with M-6c (ADR-011 §7.3) |
@@ -184,7 +184,7 @@ Row n is checked by FR-273-AC-n.
 | FR-273-AC-3 | The item that was `fsl_foundation::diagnostic::stage::LimitKind` is named `StageLimitKind` in its definition and every use, and the canonical-types gate over the FSL workspace reports no `identifier` finding for `LimitKind` at it. | Test (TC-748) |
 | FR-273-AC-4 | The item that was root `command::LimitKind` is named `IntakeLimitKind` in its definition and every use, and the canonical-types gate over the FSL workspace reports no `identifier` finding for `LimitKind` at it. | Test (TC-748) |
 | FR-273-AC-5 | No module-level item at `fsl_semantics::model::accounting::ChargePoint` exists in the FSL workspace, and no model-normalization request or result carries a kernel charge-point member. The canonical-types gate reports no `identifier` finding for `ChargePoint` at the former path. | Test (TC-748) |
-| FR-273-AC-6 | The model-normalization incomplete result is `NormalizationIncomplete` in its definition and every use, outside the former `model::accounting` module; the canonical-types gate reports no `identifier` finding for `Incomplete` at it. | Test (TC-748) |
+| FR-273-AC-6 | The model-normalization incomplete result is `NormalizationVisitFailure` in its definition and every use; the canonical-types gate reports no `identifier` finding for `Incomplete` at it. | Test (TC-748) |
 | FR-273-AC-7 | No module-level item at root `temporal::result::Incomplete` exists in the FSL workspace, and the canonical-types gate reports no `identifier` finding for `Incomplete` at its former path. | Test (TC-748) |
 | FR-273-AC-8 | No module-level item at `fsl_semantics::model::accounting::Meter` exists in the FSL workspace; model-normalization discrete visits are bounded by their stage-local caller settings, not by a meter. The canonical-types gate reports no `identifier` finding for `Meter` at the former path. | Test (TC-748) |
 | FR-273-AC-9 | No module-level item at root `package::intake::Meter` exists in the FSL workspace, and the canonical-types gate reports no `identifier` finding for `Meter` at its former path. | Test (TC-748) |
