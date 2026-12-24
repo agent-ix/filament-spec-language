@@ -27,7 +27,7 @@ use super::helpers::object_reference;
 use super::relationships::{first_link_change, LinkFinding, RawEntry};
 use super::{
     fault, refuse, view_of, AdmissionFailure, AdmissionRecord, DocumentRef, FrameChange,
-    FrameVerdict, FrameWitness, LinkDifference, ModelView, PopulationKey, SelectedObject,
+    FrameVerdict, FrameWitness, LinkDifference, ModelView, PopulationKey, RawForm, SelectedObject,
     SnapshotValue,
 };
 use crate::model::accounting::{
@@ -186,8 +186,8 @@ fn wire_fields<'a>(
         };
         let Some(value) = raw_field(values, name) else {
             // An optional member admission let the object leave out has no
-            // value to compare; the frame sees it as the same absence on both
-            // sides, or as a change when only one side carries it.
+            // value to compare; it compares equal to an explicit `absent` and
+            // to the same omission, and differs from a present value.
             if attribute.field().presence() == filament_exact::Presence::Optional {
                 continue;
             }
@@ -786,6 +786,10 @@ fn typed_values_equal<'t>(
             bounds,
             storage,
         ),
-        _ => Ok(false),
+        // A left-out optional member and an explicit `{"absent": {}}` admit as
+        // the same Absent value, so they are equal; a present value is not.
+        (Some(only), None) | (None, Some(only)) => {
+            Ok(matches!(only.value.form(), RawForm::Absent))
+        }
     }
 }

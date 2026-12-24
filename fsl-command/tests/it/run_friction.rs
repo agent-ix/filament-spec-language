@@ -392,3 +392,43 @@ pub(crate) fn snapshot(objects: &[(&str, Value)]) -> String {
     })
     .to_string()
 }
+
+/// QSL-4967: the frame compares a left-out optional member and an explicit
+/// `absent` as the same value, in either order; a present value that becomes
+/// either is still an unauthorized change.
+#[test]
+#[trace("FR-106-AC-40")]
+fn a_left_out_optional_member_equals_an_explicit_absent_in_the_frame() {
+    let with_rate = |value: Option<Value>| {
+        let mut fields = change(true);
+        if let Some(value) = value {
+            fields
+                .as_object_mut()
+                .unwrap()
+                .insert("rate".to_owned(), value);
+        }
+        fields
+    };
+    let absent = || Some(json!({"absent": {}}));
+    let present = || Some(json!({"present": {"kind": "string", "text": "x"}}));
+    for (name, pre, post, unchanged) in [
+        ("both omitted", None, None, true),
+        ("both absent", absent(), absent(), true),
+        ("absent then omitted", absent(), None, true),
+        ("omitted then absent", None, absent(), true),
+        ("both present", present(), present(), true),
+        ("present then omitted", present(), None, false),
+        ("omitted then present", None, present(), false),
+        ("present then absent", present(), absent(), false),
+    ] {
+        let outcome = run_invocation("PushAfter", with_rate(pre), with_rate(post));
+        if unchanged {
+            assert_eq!(outcome["category"], "success", "{name}: {outcome}");
+        } else {
+            assert!(
+                outcome.to_string().contains("unauthorized-change"),
+                "{name}: {outcome}"
+            );
+        }
+    }
+}
