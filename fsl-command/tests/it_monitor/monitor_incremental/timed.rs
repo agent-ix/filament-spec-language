@@ -943,3 +943,78 @@ fn a_timed_step_costs_the_same_after_four_thousand_records_as_after_one_thousand
         "1,000 records: {short:?}, 4,000 records: {long:?}"
     );
 }
+
+/// The settlement `(position, horizon)` of each step at which the first
+/// clause changed and was settled, over `samples` fed one at a time.
+fn breaches(
+    source: &str,
+    clause: &str,
+    samples: &[(String, ExactRational)],
+) -> Vec<(Option<u64>, MonitorStamp)> {
+    let world = world_source(source);
+    let mut session = world
+        .open(
+            &[clause],
+            MonitorTraceKind::Timed,
+            None,
+            fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
+        )
+        .unwrap();
+    let mut found = Vec::new();
+    for (text, at) in samples {
+        let step = session
+            .step(
+                MonitorObservation {
+                    position: MonitorPosition::Sample(text),
+                    stamp: Some(MonitorStamp::Exact(*at)),
+                    order_key: None,
+                    missing: &[],
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+        if step.changed.iter().any(|name| name == clause) {
+            if let Some(settlement) = step.statuses[0].1.settlement() {
+                let reading = settlement.reading.as_ref().unwrap();
+                found.push((reading.position, reading.horizon.clone()));
+            }
+        }
+    }
+    found
+}
+
+/// FR-643-AC-16: a deadline clause reports each later breach with the
+/// position of the request that missed its deadline.
+#[test]
+#[trace("FR-643-AC-16")]
+fn a_deadline_clause_reports_each_breach_at_its_request_position() {
+    let steps = [
+        (sample(true, false), stamp(0, 1)),
+        (sample(false, false), stamp(100, 1)),
+        (sample(false, false), stamp(250, 1)),
+        (sample(true, false), stamp(300, 1)),
+        (sample(false, false), stamp(600, 1)),
+        (sample(false, false), stamp(700, 1)),
+    ];
+    assert_eq!(
+        breaches(SOURCE, "Ack", &steps),
+        vec![
+            (Some(0), MonitorStamp::Exact(stamp(250, 1))),
+            (Some(3), MonitorStamp::Exact(stamp(600, 1))),
+        ]
+    );
+}
+
+/// FR-643-AC-16: an `always holds` clause reports each violating position.
+#[test]
+#[trace("FR-643-AC-16")]
+fn an_always_clause_reports_each_violating_position() {
+    let steps: Vec<_> = [0, 0, 6, 0, 7, 0, 0]
+        .iter()
+        .enumerate()
+        .map(|(index, calls)| (step_sample(*calls), stamp(index as i64 * 1000, 1)))
+        .collect();
+    let found = breaches(BOUNDED, "Bounded", &steps);
+    let positions: Vec<_> = found.iter().map(|(position, _)| *position).collect();
+    assert_eq!(positions, vec![Some(2), Some(4)], "{found:?}");
+}
