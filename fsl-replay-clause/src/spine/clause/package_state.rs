@@ -348,7 +348,19 @@ pub fn run_package_state_clause(
                         path: request.snapshot_path.map(str::to_owned),
                     }
                 }
-                _ => ClauseDisposition::Admit(failure),
+                _ => match super::absent_member_snapshot(
+                    &selection.input,
+                    request.snapshots,
+                    request.invocations,
+                    &failure,
+                ) {
+                    Some(document) => ClauseDisposition::SnapshotAdmission {
+                        failure,
+                        document,
+                        path: None,
+                    },
+                    None => ClauseDisposition::Admit(failure),
+                },
             },
         )),
     };

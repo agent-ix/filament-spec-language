@@ -36,6 +36,9 @@ const RULES: &str = "language \"ix:native\" edition \"1-draft\";\n\
     pre PushBefore using P on M::Change::touch {\n\
       self.last_push_at >= 0\n\
     }\n\
+    post PushAfter using P on M::Change::touch {\n\
+      self.last_push_at >= 0\n\
+    }\n\
     invariant RateIsSet using P on M::Change at current {\n\
       present(self.rate)\n\
     }\n\
@@ -221,8 +224,20 @@ fn a_present_but_malformed_value_is_a_refusal_not_a_missing_fact() {
     assert_eq!(outcome["items"][0]["category"], "refusal", "{outcome}");
 }
 
+/// The cause an incomplete clause run names: the population, the object, the
+/// first missing member and every missing member.
+fn assert_names_missing_member(outcome: &Value, member: &str) {
+    assert_eq!(outcome["category"], "incomplete", "{outcome}");
+    let fields = &outcome["items"][0]["cause"]["fields"];
+    assert_eq!(fields["population"], "ix://t/b/changes", "{outcome}");
+    assert_eq!(fields["object"], "c", "{outcome}");
+    assert_eq!(fields["member"], member, "{outcome}");
+    assert_eq!(fields["missing"], member, "{outcome}");
+}
+
 /// QSL-4972: a precondition over a `pre` snapshot whose object lacks a
-/// declared member is incomplete like a state clause over a current one.
+/// declared member is incomplete like a state clause over a current one, and
+/// names the member and the object.
 #[test]
 #[trace("FR-285-AC-14")]
 fn a_precondition_over_a_pre_snapshot_missing_a_member_is_incomplete() {
@@ -245,15 +260,12 @@ fn a_precondition_over_a_pre_snapshot_missing_a_member_is_incomplete() {
         results.push(run_text(&path).2);
     }
     assert_eq!(results[0]["category"], "success", "{}", results[0]);
-    assert_eq!(results[1]["category"], "incomplete", "{}", results[1]);
+    assert_names_missing_member(&results[1], "last_push_at");
 }
 
-/// QSL-4972: a precondition selected by an `invocation` document reads its
-/// pre snapshot, and an object there that lacks a declared member is incomplete
-/// too.
-#[test]
-#[trace("FR-285-AC-14")]
-fn a_precondition_selected_by_an_invocation_missing_a_member_is_incomplete() {
+/// Runs the pre or post condition `clause` selected by an `invocation`
+/// document over objects `c` carrying `pre` and `post` fields.
+fn run_invocation(clause: &str, pre: Value, post: Value) -> Value {
     let directory = tempfile::tempdir().unwrap();
     let identity = |name: &str| json!({"authority": "t", "identity": format!("t:{name}")});
     let side = |name: &str, fields: Value| {
@@ -275,37 +287,54 @@ fn a_precondition_selected_by_an_invocation_missing_a_member_is_incomplete() {
         "created": [],
         "deleted": [],
     });
-    let present =
-        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)});
-    let absent = json!({"merged": boolean(true), "closed": boolean(true)});
-    let mut categories = Vec::new();
-    for pre in [present.clone(), absent] {
-        std::fs::write(
-            directory.path().join("invocation.json"),
-            invocation.to_string(),
-        )
-        .unwrap();
-        std::fs::write(directory.path().join("pre.json"), side("pre", pre)).unwrap();
-        std::fs::write(
-            directory.path().join("post.json"),
-            side("post", present.clone()),
-        )
-        .unwrap();
-        let path = write_request(
-            directory.path(),
-            String::new(),
-            "clause",
-            json!({"selection": {"clause": {"name": "PushBefore", "observation": "i"}},
-                   "observations": {"i": "invocation.json", "pre": "pre.json", "post": "post.json"}}),
-        );
-        let outcome = run_text(&path).2;
-        categories.push(outcome["category"].clone());
-    }
-    assert_eq!(
-        categories,
-        [json!("success"), json!("incomplete")],
-        "{categories:?}"
+    std::fs::write(
+        directory.path().join("invocation.json"),
+        invocation.to_string(),
+    )
+    .unwrap();
+    std::fs::write(directory.path().join("pre.json"), side("pre", pre)).unwrap();
+    std::fs::write(directory.path().join("post.json"), side("post", post)).unwrap();
+    let path = write_request(
+        directory.path(),
+        String::new(),
+        "clause",
+        json!({"selection": {"clause": {"name": clause, "observation": "i"}},
+               "observations": {"i": "invocation.json", "pre": "pre.json", "post": "post.json"}}),
     );
+    run_text(&path).2
+}
+
+fn change(with_last_push: bool) -> Value {
+    let mut fields =
+        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)});
+    if !with_last_push {
+        fields.as_object_mut().unwrap().remove("last_push_at");
+    }
+    fields
+}
+
+/// QSL-4972: a precondition selected by an `invocation` document reads its
+/// pre snapshot, and an object there that lacks a declared member is incomplete
+/// too, naming the member and the object.
+#[test]
+#[trace("FR-285-AC-14")]
+fn a_precondition_selected_by_an_invocation_missing_a_member_is_incomplete() {
+    let held = run_invocation("PushBefore", change(true), change(true));
+    assert_eq!(held["category"], "success", "{held}");
+    let missing = run_invocation("PushBefore", change(false), change(true));
+    assert_names_missing_member(&missing, "last_push_at");
+}
+
+/// QSL-4972: a postcondition reads its post snapshot: a required member the
+/// object lacks is incomplete and named, and an optional member the clause
+/// never reads may be left out (FR-285-AC-15).
+#[test]
+#[trace("FR-285-AC-14", "FR-285-AC-15")]
+fn a_postcondition_missing_a_member_is_incomplete_unless_it_is_optional_and_unread() {
+    let held = run_invocation("PushAfter", change(true), change(true));
+    assert_eq!(held["category"], "success", "{held}");
+    let missing = run_invocation("PushAfter", change(true), change(false));
+    assert_names_missing_member(&missing, "last_push_at");
 }
 
 /// QSL-4970: every member the clause reads and the object lacks is named, not

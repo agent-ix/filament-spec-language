@@ -184,7 +184,15 @@ fn wire_fields<'a>(
             package: owner.package.clone(),
             node: format!("{}/{name}", owner.node),
         };
-        let value = raw_field(values, name).ok_or_else(|| fault("frame-declared-field-missing"))?;
+        let Some(value) = raw_field(values, name) else {
+            // An optional member admission let the object leave out has no
+            // value to compare; the frame sees it as the same absence on both
+            // sides, or as a change when only one side carries it.
+            if attribute.field().presence() == filament_exact::Presence::Optional {
+                continue;
+            }
+            return Err(fault("frame-declared-field-missing"));
+        };
         fields.insert(
             key.clone(),
             TypedRaw {
