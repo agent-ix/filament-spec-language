@@ -349,7 +349,68 @@ pub fn run_package_state_clause(
         &declaration.identity,
         &declaration.claim,
     )));
+    if report.disposition.truth() == Some(false) {
+        report.member_reads = refuted_member_reads(projection, request);
+    }
     Ok(Box::new(report))
+}
+
+/// The members of the selected object that the clause body reads, each with
+/// its typed value in the selected snapshot, in body order and once each. A
+/// member the snapshot's object does not carry, or an object the selection
+/// does not name, contributes nothing.
+fn refuted_member_reads(
+    projection: &fsl_package::ReaderProtocolProjection,
+    request: &PackageStateClauseRequest<'_, '_>,
+) -> Vec<(String, serde_json::Value)> {
+    let ClauseSelectionInput::Current {
+        snapshot,
+        self_object: Some(object),
+        ..
+    } = &request.selection.input
+    else {
+        return Vec::new();
+    };
+    let Some(bytes) = request.snapshots.get(snapshot) else {
+        return Vec::new();
+    };
+    let Ok(document) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Vec::new();
+    };
+    let fields = document
+        .get("populations")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|population| {
+            population
+                .get("population")
+                .and_then(serde_json::Value::as_str)
+                == Some(object.population.as_str())
+        })
+        .filter_map(|population| population.get("objects")?.as_array())
+        .flatten()
+        .find(|candidate| {
+            candidate.get("key").and_then(serde_json::Value::as_str) == Some(object.key.as_str())
+        })
+        .and_then(|candidate| candidate.get("fields"));
+    let Some(fields) = fields else {
+        return Vec::new();
+    };
+    let mut reads: Vec<(String, serde_json::Value)> = Vec::new();
+    let mut stack = vec![projection.root()];
+    while let Some(node) = stack.pop() {
+        if let Some(NodeKind::Attribute { field, .. }) = projection.kind(node) {
+            let name = field.name.as_str();
+            if !reads.iter().any(|(read, _)| read == name) {
+                if let Some(value) = fields.get(name) {
+                    reads.push((name.to_owned(), value.clone()));
+                }
+            }
+        }
+        stack.extend(projection.children(node).unwrap_or_default().iter().rev());
+    }
+    reads
 }
 
 /// FR-391 "Evaluation": each domain-package population the clause body names,

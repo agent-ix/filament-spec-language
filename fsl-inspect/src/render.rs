@@ -792,6 +792,28 @@ fn native_fence_locus_prefix(locus: Option<&fsl_replay::OutcomeLocus>) -> String
     }
 }
 
+/// The witness line of a refuted clause with no separating comparison: each
+/// member the clause read with its observed value.
+fn member_reads_line(members: &[serde_json::Value]) -> Option<String> {
+    let rendered: Vec<String> = members
+        .iter()
+        .filter_map(|read| {
+            let member = read.get("member")?.as_str()?;
+            let value = read.get("value")?;
+            let typed = value
+                .as_object()
+                .filter(|object| object.len() == 1)
+                .and_then(|object| object.values().next())
+                .unwrap_or(value);
+            let text = typed
+                .as_str()
+                .map_or_else(|| canonical_json(typed), str::to_owned);
+            Some(format!("self.{member} = {text}"))
+        })
+        .collect();
+    (!rendered.is_empty()).then(|| format!("  witness: {}", rendered.join(", ")))
+}
+
 /// The witness line of a refuted item: each operand value beside the source
 /// spelling of the expression that produced it. A witness without ordered
 /// operands (a quantifier witness) gets no line.
@@ -800,6 +822,9 @@ fn witness_line(
     sources: &RenderSources,
     wire: &WireLimits<'_>,
 ) -> Result<Option<String>, Stop> {
+    if let Some(members) = witness.get("members").and_then(serde_json::Value::as_array) {
+        return Ok(member_reads_line(members));
+    }
     let Some(operands) = witness
         .get("operands")
         .and_then(serde_json::Value::as_array)

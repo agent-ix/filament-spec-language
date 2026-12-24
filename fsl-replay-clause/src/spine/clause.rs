@@ -1122,6 +1122,9 @@ pub struct ClauseRunReport {
     /// The admitted before/after field slots for an unauthorized frame write,
     /// retained for the FR-286 outcome item's frame witness.
     pub frame_field_values: Option<(String, String)>,
+    /// The members of the selected object a refuted state clause reads, with
+    /// the typed value each has in the observed snapshot, in body order.
+    pub member_reads: Vec<(String, serde_json::Value)>,
     /// Per-implication consequent observations from a completed native
     /// Boolean clause evaluation, in checked expression order.
     pub consequent_source_events: ConsequentSourceEvents,
@@ -1670,6 +1673,7 @@ fn run_compiling(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         disposition,
         usage: ClauseRunUsage::default(),
         consequent_source_events: ConsequentSourceEvents::Unavailable,
@@ -2706,6 +2710,7 @@ fn compile_program_parts(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         disposition,
         usage: ClauseRunUsage::default(),
         consequent_source_events: ConsequentSourceEvents::Unavailable,
@@ -2872,6 +2877,7 @@ fn evaluate_compiled_selection(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         disposition,
         usage: ClauseRunUsage::default(),
         consequent_source_events: ConsequentSourceEvents::Unavailable,
@@ -3066,6 +3072,7 @@ fn undecided_report(disposition: ClauseDisposition) -> ClauseRunReport {
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         disposition,
         usage: ClauseRunUsage::default(),
         consequent_source_events: ConsequentSourceEvents::Unavailable,
@@ -4330,6 +4337,7 @@ fn run_function(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         disposition,
         usage: ClauseRunUsage::default(),
         consequent_source_events: ConsequentSourceEvents::Unavailable,

@@ -1147,6 +1147,7 @@ pub fn disposition_report(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         consequent_source_events: if disposition.truth().is_some() {
             ConsequentSourceEvents::Refused(ConsequentEventRefusal::Temporal)
         } else {
@@ -1788,6 +1789,7 @@ pub(crate) fn streamed_sample_report(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         consequent_source_events: if disposition.truth().is_some() {
             ConsequentSourceEvents::Refused(ConsequentEventRefusal::Temporal)
         } else {
@@ -1928,6 +1930,7 @@ pub(super) fn run_temporal(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         // A completed temporal verdict names no consequent events: it
         // refuses typed rather than reporting an empty list.
         consequent_source_events: if disposition.truth().is_some() {

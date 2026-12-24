@@ -45,6 +45,7 @@ mod route_monitor;
 mod route_plan_lowering;
 mod route_temp025;
 mod run_friction;
+mod run_witness_members;
 mod run_items;
 mod run_value_spellings;
 mod run_values;

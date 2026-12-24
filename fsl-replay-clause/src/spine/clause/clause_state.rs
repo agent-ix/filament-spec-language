@@ -388,6 +388,7 @@ pub fn pending_report() -> ClauseRunReport {
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         consequent_source_events: ConsequentSourceEvents::Unavailable,
         ledger: None,
         finite_window: None,
