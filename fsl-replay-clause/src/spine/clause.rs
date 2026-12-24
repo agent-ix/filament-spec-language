@@ -29,7 +29,7 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_current_snapshot, admit_frame_invocation, admit_observations, population_universe_for,
     AdmissionFailure, AdmissionRecord, AdmittedInvocation, AdmittedObservations, ClauseFacts,
-    ClauseSelection, ClauseSelectionInput, DocumentRef, FrameFacts, FrameWitness,
+    ClauseSelection, ClauseSelectionInput, ContextSide, DocumentRef, FrameFacts, FrameWitness,
     ObservationLimits, OperationFacts, Provisions,
 };
 use ix_trace_rs::implements;
@@ -3771,8 +3771,8 @@ fn admission_category(
 
 /// The snapshot documents a selection reads an object from: the one snapshot
 /// of a `Current` or `PreCall` selection, and the `pre` and `post` snapshots
-/// an `invocation` document names. A `Context` selection names a machine, not
-/// an object, so it has none.
+/// an `invocation` document names. A `Context` selection reads the machine's
+/// context from the one side it names.
 pub(crate) fn selection_snapshots<'a>(
     input: &ClauseSelectionInput,
     snapshots: &'a BTreeMap<DocumentRef, Vec<u8>>,
@@ -3786,15 +3786,28 @@ pub(crate) fn selection_snapshots<'a>(
     match input {
         ClauseSelectionInput::Current { snapshot, .. }
         | ClauseSelectionInput::PreCall { snapshot, .. } => named(snapshot).into_iter().collect(),
-        ClauseSelectionInput::Invocation { invocation } => {
+        ClauseSelectionInput::Invocation { invocation }
+        | ClauseSelectionInput::Context { invocation, .. } => {
             let Some(document) = invocations
                 .get(invocation)
                 .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
             else {
                 return Vec::new();
             };
-            ["pre", "post"]
-                .into_iter()
+            let sides: &[&str] = match input {
+                ClauseSelectionInput::Context {
+                    side: ContextSide::Pre,
+                    ..
+                } => &["pre"],
+                ClauseSelectionInput::Context {
+                    side: ContextSide::Post,
+                    ..
+                } => &["post"],
+                _ => &["pre", "post"],
+            };
+            sides
+                .iter()
+                .copied()
                 .filter_map(|side| {
                     let identity = &document[side]["identity"];
                     named(&DocumentRef {
@@ -3804,7 +3817,6 @@ pub(crate) fn selection_snapshots<'a>(
                 })
                 .collect()
         }
-        ClauseSelectionInput::Context { .. } => Vec::new(),
     }
 }
 
@@ -3814,25 +3826,34 @@ fn snapshot_lacks_member(
     snapshot: &[u8],
     record: &filament_semantic_value::admission::AdmissionRecord,
 ) -> bool {
-    let (Some(population), Some(object), Some(member)) = (
-        record.fields.get("population"),
-        record.fields.get("object"),
-        record.fields.get("member"),
-    ) else {
+    let Some(member) = record.fields.get("member") else {
         return false;
     };
-    serde_json::from_slice::<serde_json::Value>(snapshot)
-        .ok()
-        .is_some_and(|document| {
-            document["populations"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|entry| entry["population"] == population.as_str())
-                .flat_map(|entry| entry["objects"].as_array().into_iter().flatten())
-                .find(|candidate| candidate["key"] == object.as_str())
-                .is_some_and(|candidate| candidate["fields"].get(member).is_none())
-        })
+    let Ok(document) = serde_json::from_slice::<serde_json::Value>(snapshot) else {
+        return false;
+    };
+    // A state machine's context, or an object of a population.
+    if let Some(machine) = record.fields.get("machine") {
+        return document["contexts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|entry| entry["machine"] == machine.as_str())
+            .is_some_and(|entry| entry["fields"].get(member).is_none());
+    }
+    let (Some(population), Some(object)) =
+        (record.fields.get("population"), record.fields.get("object"))
+    else {
+        return false;
+    };
+    document["populations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["population"] == population.as_str())
+        .flat_map(|entry| entry["objects"].as_array().into_iter().flatten())
+        .find(|candidate| candidate["key"] == object.as_str())
+        .is_some_and(|candidate| candidate["fields"].get(member).is_none())
 }
 
 /// A state clause run's admission failure with a declared member the
