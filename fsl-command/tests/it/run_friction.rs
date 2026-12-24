@@ -16,6 +16,7 @@ const MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
       closed: Boolean;\n\
       last_push_at: Integer;\n\
       closed_at: Integer?;\n\
+      rate: String?;\n\
     }\n\
     population changes: Change;\n";
 
@@ -30,6 +31,9 @@ const RULES: &str = "language \"ix:native\" edition \"1-draft\";\n\
     }\n\
     invariant ClosedPushIsPositive using P on M::Change at current {\n\
       self.closed implies self.last_push_at >= 0\n\
+    }\n\
+    invariant RateIsSet using P on M::Change at current {\n\
+      present(self.rate)\n\
     }\n\
     function nonNegative using P(n: Integer): Boolean pure { n >= 0 }\n\
     invariant ClosedAtIsSet using P on M::Change at current {\n\
@@ -161,9 +165,8 @@ fn a_clause_runs_over_an_object_missing_an_optional_member_it_never_reads() {
 #[test]
 #[trace("FR-285-AC-15")]
 fn a_member_the_clause_reads_or_a_called_function_may_read_is_required() {
-    let complete = || {
-        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)})
-    };
+    let complete =
+        || json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)});
     for (clause, fields, missing) in [
         // An optional member the clause reads.
         ("ClosedAtIsSet", complete(), "closed_at"),
@@ -181,13 +184,37 @@ fn a_member_the_clause_reads_or_a_called_function_may_read_is_required() {
         let path = request(directory.path(), clause, fields);
         let (exit, text, outcome) = run_text(&path);
         let cause = &outcome["items"][0]["cause"];
-        assert_eq!(exit, Category::Incomplete.exit_code(), "{clause}: {outcome}");
-        assert_eq!(cause["code"], "invalid_runtime_input", "{clause}: {outcome}");
+        assert_eq!(
+            exit,
+            Category::Incomplete.exit_code(),
+            "{clause}: {outcome}"
+        );
+        assert_eq!(
+            cause["code"], "invalid_runtime_input",
+            "{clause}: {outcome}"
+        );
         assert_eq!(cause["kind"], "missing-member", "{clause}: {outcome}");
         assert_eq!(cause["fields"]["member"], missing, "{clause}: {outcome}");
         assert_eq!(cause["fields"]["object"], "c", "{clause}: {outcome}");
         assert!(text.contains(missing), "{clause}: {text}");
     }
+}
+
+/// QSL-4972: a member that is present with a malformed value is a refusal
+/// (exit 20), not a fact the data lacks (exit 22).
+#[test]
+#[trace("FR-285-AC-14")]
+fn a_present_but_malformed_value_is_a_refusal_not_a_missing_fact() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = request(
+        directory.path(),
+        "RateIsSet",
+        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1),
+               "rate": {"kind": "string"}}),
+    );
+    let (exit, _, outcome) = run_text(&path);
+    assert_eq!(exit, Category::Refusal.exit_code(), "{outcome}");
+    assert_eq!(outcome["items"][0]["category"], "refusal", "{outcome}");
 }
 
 /// QSL-4970: every member the clause reads and the object lacks is named, not

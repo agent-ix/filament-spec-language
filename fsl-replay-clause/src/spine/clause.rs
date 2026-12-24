@@ -3771,7 +3771,10 @@ pub(crate) fn absent_member_incomplete(
     let AdmissionFailure::Refused(record) = failure else {
         return failure;
     };
+    // Only the object-level member check names every member it found missing;
+    // a value-level refusal names a part of one member's value.
     let absent = record.catalog.cause() == "missing-member"
+        && record.fields.contains_key("missing")
         && snapshot.is_some_and(|bytes| {
             let (Some(population), Some(object), Some(member)) = (
                 record.fields.get("population"),
@@ -4837,6 +4840,7 @@ mod absent_member_tests {
                 ("population", "ix://t/b/changes".to_owned()),
                 ("object", "c".to_owned()),
                 ("member", member.to_owned()),
+                ("missing", member.to_owned()),
             ]),
             path: Vec::new(),
             kernel: None,
@@ -4865,6 +4869,16 @@ mod absent_member_tests {
         assert!(!incomplete(absent_member_incomplete(
             None,
             missing("merged", "missing-member")
+        )));
+        // A value-level refusal names a part of a member's value, which the
+        // object never carries, and lists nothing as missing.
+        let AdmissionFailure::Refused(mut value_level) = missing("text", "missing-member") else {
+            unreachable!("the helper builds a refusal")
+        };
+        value_level.fields.remove("missing");
+        assert!(!incomplete(absent_member_incomplete(
+            Some(SNAPSHOT),
+            AdmissionFailure::Refused(value_level)
         )));
     }
 }
