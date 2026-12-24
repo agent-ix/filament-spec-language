@@ -562,8 +562,7 @@ pub(super) fn charged_ranking(
 }
 
 /// A copy of each of `rows`: one unit for each row taken up and each retained
-/// row's key bytes and inline size charged before it is copied. A value's
-/// rational was charged when the row was admitted.
+/// row's key bytes, rational bytes and inline size charged before it is copied.
 #[implements("FR-203-AC-38", "FR-203-AC-39")]
 pub(super) fn charged_rows<'r>(
     rows: impl IntoIterator<Item = &'r ExactProbabilityValue>,
@@ -1872,7 +1871,9 @@ mod charge_tests {
     #[trace("FR-203-AC-39")]
     #[test]
     fn assembly_charges_each_retained_row_and_key_copy() {
-        let rows = 2 * (std::mem::size_of::<ExactProbabilityValue>() + 1);
+        // Each copied row is its inline size, one key byte and the one byte of
+        // its 1/1 rational.
+        let rows = 2 * (std::mem::size_of::<ExactProbabilityValue>() + 1 + 1);
         let targets = std::mem::size_of::<ProbabilityProductKey>() + 1;
         let failures = std::mem::size_of::<ProbabilityProductKey>() + 1;
         let ranking = 2 * (std::mem::size_of::<(ProbabilityProductKey, u64)>() + 1);
