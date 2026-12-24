@@ -760,6 +760,8 @@ impl Runs<'_, '_, '_> {
         };
         match failure {
             AuthenticationFailure::Cancelled(cause) => StageFailure::Cancelled(cause),
+            AuthenticationFailure::Limit(limit) => StageFailure::Limit(limit),
+            AuthenticationFailure::Stopped(stop) => StageFailure::Stopped(stop),
             AuthenticationFailure::MissingSelection { clause } => {
                 let owner = clause
                     .as_deref()

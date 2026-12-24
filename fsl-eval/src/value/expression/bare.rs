@@ -377,8 +377,9 @@ pub enum BareValueInvariantFailure {
 }
 
 /// FR-652, FR-940: the no-clause value-invariant selection over the admitted
-/// package's own invariant table and nodes, under the caller's execution
-/// context `ctx` for both table admission and evaluation. The original request's `owner` funds
+/// package's own invariant table and nodes. `join`, the pass's
+/// `i2.native_join_storage` owner, funds the table read (FR-255-AC-66), and
+/// the caller's context `ctx` the evaluation. The original request's `owner` funds
 /// ordering the typed value paths and spans every selection in the request.
 ///
 /// # Errors
@@ -396,16 +397,19 @@ pub fn evaluate_bare_value_invariant_selection(
     world: &fsl_package_read::BareWorld,
     observations: &fsl_semantics::model::observation::ValueInvariantObservations,
     ctx: &mut EvalContext<'_>,
+    join: &filament_exact::StorageBudget,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, BareValueInvariantFailure> {
     use fsl_package_read::BareTypeInvariantFailure as Read;
     let invariants = package
-        .type_invariants(ctx.bounds(), ctx.builder())
+        .type_invariants(ctx.bounds(), join)
         .map_err(|failure| match failure {
             Read::Funding(failure) => BareValueInvariantFailure::Funding(failure),
             Read::Unavailable => BareValueInvariantFailure::TypeInvariantsUnavailable,
             Read::Selection(failure) => match failure.into_stop() {
-                Ok(stop) => BareValueInvariantFailure::Stopped(stop),
+                Ok(stop) => BareValueInvariantFailure::Funding(
+                    fsl_package_read::BareFundingFailure::Budget(stop),
+                ),
                 Err(failure) => BareValueInvariantFailure::Call(refusal(package, failure)),
             },
         })?;

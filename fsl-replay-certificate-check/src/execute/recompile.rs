@@ -1274,8 +1274,15 @@ fn run_spine_units<W: SourceWriter, C: ParseCallCounter>(
         &emitted,
         limits.imports,
         limits.package.emit(),
+        exec.bounds().cancel(),
     )
-    .map_err(ReplayRefusal::PackageEvidence)?;
+    .map_err(|refusal| match *refusal {
+        spine::RunRefusal::Compile(refusal) => ReplayRefusal::Recompile {
+            refusal,
+            pointer: None,
+        },
+        refusal => ReplayRefusal::PackageEvidence(Box::new(refusal)),
+    })?;
     Ok((
         Recompiled {
             binding: None,

@@ -2121,16 +2121,19 @@ impl DocumentGraphs {
             emit,
             read_limits,
             selections,
+            cancel,
         );
         match package_read {
             Ok(read) => {
                 use fsl_package_base::wire_id::BoundedWireGraphError;
-                let (bounds, storage) = read_limits.execution_resources(cancel);
+                // The graph is analysis working storage, not a second read.
+                let root = RouteRoot::new(read_limits.value_limits(), cancel);
+                let exec = root.exec();
                 Self::of_bytes(
                     read.emission().package().bytes(),
                     identity,
-                    &bounds,
-                    &storage,
+                    exec.bounds(),
+                    exec.builder(),
                 )
                 .map_err(|error| match error {
                     BoundedWireGraphError::Stop(stop) => {
@@ -2145,7 +2148,7 @@ impl DocumentGraphs {
                 Err(AnalyzeRefusal::Package(refusal))
             }
             Err(crate::provider::NotAdmitted::Stopped(stop)) => {
-                Err(AnalyzeRefusal::Document(AdmissionFailure::Stopped(stop)))
+                Err(stop.into_refusal())
             }
             Err(crate::provider::NotAdmitted::Other(refusal)) => match retained {
                 Some(retained) => Ok(fsl_package_base::EmissionGraph::into_parts(retained).0),

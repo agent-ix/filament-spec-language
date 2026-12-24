@@ -873,6 +873,9 @@ fn replay_from_checked_package(
     )?;
 
     let read_limits = caller.spine.imports;
+    // One join allowance for the root and every dependency.
+    let join = read_limits.native_join_owner();
+    let on_join = fsl_replay_certificate_check::model_check::replay::join_owner_refusal;
     let (admitted, dependencies) =
         fsl_replay_certificate_check::model_check::replay::admit_handoff_package(
             supply,
@@ -880,23 +883,21 @@ fn replay_from_checked_package(
             packages,
             read_limits,
             ctx.bounds(),
-            ctx.builder(),
+            &join,
         )?;
     let root_identities = fsl_package::ReadIdentityRows::read(
         supply.identities,
         &admitted,
         ctx.bounds(),
-        ctx.builder(),
+        &join,
     )
-    .map_err(|refusal| producer_handoff_identities_refusal(refusal, ctx))?;
+    .map_err(|refusal| on_join(producer_handoff_identities_refusal(refusal, ctx)))?;
     let root_equality = supply
         .equality
-        .map(|bytes| {
-            fsl_package::ReadEqualityRows::read(bytes, &admitted, ctx.bounds(), ctx.builder())
-        })
+        .map(|bytes| fsl_package::ReadEqualityRows::read(bytes, &admitted, ctx.bounds(), &join))
         .transpose()
         .map_err(|refusal| match refusal {
-            fsl_package::EqualityFileRefusal::Stopped(stop) => stop_refusal(ctx, stop),
+            fsl_package::EqualityFileRefusal::Stopped(stop) => on_join(stop_refusal(ctx, stop)),
             _ => ReplayRefusal::Fault(InternalFault::new("FR-531", "equality-admit")),
         })?;
 
@@ -946,21 +947,21 @@ fn replay_from_checked_package(
     };
     let bare = fsl_package::BarePackage::new(selected_package)
         .with_canonical_bytes(selected_bytes)
-        .with_dependency_artifacts(&selected_closure, ctx.bounds(), ctx.builder())
-        .map_err(|refusal| producer_handoff_join_refusal(refusal, ctx))?
+        .with_dependency_artifacts(&selected_closure, ctx.bounds(), &join)
+        .map_err(|refusal| on_join(producer_handoff_join_refusal(refusal, ctx)))?
         .with_supply(
             fsl_package::BareSupply {
                 identities: selected_identities,
                 equality: selected_equality,
             },
             ctx.bounds(),
-            ctx.builder(),
+            &join,
         )
         .map_err(|failure| {
-            producer_handoff_join_refusal(
+            on_join(producer_handoff_join_refusal(
                 fsl_package_base::DependencyJoinRefusal::from(failure),
                 ctx,
-            )
+            ))
         })?;
 
     let projection = bare

@@ -383,7 +383,7 @@ impl Input {
             .into_value();
         let bytes = emitted.package().bytes();
         let limits = V2ReadLimits::bounded(16_777_216);
-        let (bounds, storage) = limits.execution_resources(cancel);
+        let (bounds, storage) = limits.read_resources(cancel);
         let evidence =
             checked_package_evidence(inputs, &BTreeMap::new()).expect("selected model evidence");
         let read = admit_checked_package_with_catalog(

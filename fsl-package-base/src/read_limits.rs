@@ -108,9 +108,37 @@ impl V2ReadLimits {
         Self::bounded(1 << 24)
     }
 
-    /// The value bounds and combined live storage owner of a read and its
-    /// projection. A strict read without a projection uses an independent
-    /// workspace owner bounded by [`Self::read_storage_bytes`].
+    /// The value bounds and storage owner of one strict read and the closure it
+    /// admits: [`Self::value_limits`] observing `cancel`, and a workspace
+    /// owner bounded by `i2.read_storage_bytes` alone.
+    #[implements("FR-255-AC-16", "FR-255-AC-51")]
+    #[must_use]
+    pub fn read_resources(
+        &self,
+        cancel: &filament_exact::Cancel,
+    ) -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        (
+            filament_exact::Bounds::new(self.value_limits(), cancel.clone()),
+            filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Workspace,
+                self.read_storage_bytes,
+            ),
+        )
+    }
+
+    /// The storage owner of one pass of native joins, bounded by
+    /// `i2.native_join_storage` alone. Every join of the pass shares it, so a
+    /// dependency boundary starts no new allowance.
+    #[implements("FR-255-AC-16", "FR-255-AC-18")]
+    #[must_use]
+    pub fn native_join_owner(&self) -> filament_exact::StorageBudget {
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, self.storage)
+    }
+
+    /// A fixture's value bounds and one owner large enough for a read and its
+    /// joins together. A route states each setting's own owner instead:
+    /// [`Self::read_resources`] and [`Self::native_join_owner`].
+    #[cfg(any(test, feature = "test-support"))]
     pub fn execution_resources(
         &self,
         cancel: &filament_exact::Cancel,

@@ -229,7 +229,7 @@ pub(super) fn settle_call(
     )?;
     let original = selection;
     let selection = resolved.as_ref();
-    if let Some(read) = admitted_read(checked, members, packages, limits, settle.cancel) {
+    if let Some(read) = admitted_read(checked, members, packages, limits, settle.cancel)? {
         return settle_admitted_call(
             AdmittedCall {
                 members,
@@ -262,13 +262,18 @@ pub(super) fn settle_call(
 /// Cancel, or `None` when the package has none: an emission only its graph
 /// survives (FR-940-AC-61), a refusal the source settlement reports itself,
 /// or an unreadable emission.
+///
+/// # Errors
+///
+/// What stopped the emission or the read: a stop is no refusal the source
+/// settlement could report, and no second read replaces it.
 fn admitted_read<'p>(
     checked: &'p fsl_replay::spine::CheckedUnit,
     members: &fsl_replay::CallRequirements,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: AnalyzeLimits,
     cancel: &Cancel,
-) -> Option<fsl_package::AdmittedPackageRead<'p>> {
+) -> Result<Option<fsl_package::AdmittedPackageRead<'p>>> {
     admitted_read_of(
         checked.package(),
         members.temporal_selections(),
@@ -286,10 +291,12 @@ pub(super) fn admitted_read_of<'p>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: AnalyzeLimits,
     cancel: &Cancel,
-) -> Option<fsl_package::AdmittedPackageRead<'p>> {
-    let identity =
-        fsl_semantics::library::LibraryName::new(package.checked().package_name()).ok()?;
-    let fsl_package_base::AnalysisEmission::Complete(emission) = fsl_package::emit(
+) -> Result<Option<fsl_package::AdmittedPackageRead<'p>>> {
+    let Ok(identity) = fsl_semantics::library::LibraryName::new(package.checked().package_name())
+    else {
+        return Ok(None);
+    };
+    let emission = match fsl_package::emit(
         package,
         &fsl_package::EmitRequest {
             temporal_selections: Some(selections),
@@ -297,11 +304,19 @@ pub(super) fn admitted_read_of<'p>(
             ..fsl_package::EmitRequest::new(limits.subject.emit)
         }
         .analysis(),
-    ) else {
-        return None;
+    ) {
+        fsl_package_base::AnalysisEmission::Complete(emission) => std::sync::Arc::new(emission),
+        fsl_package_base::AnalysisEmission::Refused(fsl_package_base::EmitRefusal::Cancelled {
+            cause,
+        }) => {
+            return Err(super::package_read_stop_cause(
+                filament_exact::Stop::Cancelled { cause },
+            ))
+        }
+        fsl_package_base::AnalysisEmission::GraphOnly { .. }
+        | fsl_package_base::AnalysisEmission::Refused(_) => return Ok(None),
     };
-    let emission = std::sync::Arc::new(emission);
-    fsl_package::read_evaluation_emission(
+    match fsl_package::read_evaluation_emission_under(
         package,
         &emission,
         identity,
@@ -309,8 +324,14 @@ pub(super) fn admitted_read_of<'p>(
         limits.read,
         limits.subject.emit,
         fsl_package::SourceWitnessSupplier::new(&emission),
-    )
-    .ok()
+        cancel,
+    ) {
+        Ok(read) => Ok(Some(read)),
+        Err(refusal) => match refusal.stop() {
+            Some(stop) => Err(super::package_read_stop_cause(stop.clone())),
+            None => Ok(None),
+        },
+    }
 }
 
 /// What settling a call over its admitted read-back reads.
@@ -370,10 +391,12 @@ fn settle_admitted_call(
         original,
         &route_ctx,
     )?;
-    let supply = fsl_package::source_supply(read, route_ctx.bounds(), route_ctx.builder())
+    // The witness joins of the pass share the caller's one join allowance.
+    let join = limits.read.native_join_owner();
+    let supply = fsl_package::source_supply(read, route_ctx.bounds(), &join)
         .map_err(supply_cause)?;
     let bare = supply
-        .bare(read, route_ctx.bounds(), route_ctx.builder())
+        .bare(read, route_ctx.bounds(), &join)
         .map_err(super::analyze::dependency_join_cause)?;
     let documents = DocumentProvision::new();
     let subject = SubjectSelection::default_over(&documents);
@@ -421,14 +444,11 @@ pub(super) fn supply_cause(refusal: fsl_package::SourceSupplyRefusal) -> RunCaus
 /// reader's code, cause and pointer, as the analyze route reports it; a host
 /// allocation failure and a refusal that is no input judgement keep their own
 /// outcomes.
-pub(super) fn read_refusal_cause(
-    refusal: &fsl_package::ImportViewRefusal,
-    context: &fsl_eval::context::EvalContext<'_>,
-) -> RunCause {
+pub(super) fn read_refusal_cause(refusal: &fsl_package::ImportViewRefusal) -> RunCause {
     match fsl_package::PackageAdmissionRefusal::of_import_view(refusal, None) {
         Some(typed) => match typed.reader_failure.as_deref() {
             Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) => {
-                super::ctx_stop(context, stop.clone())
+                super::package_read_stop_cause(stop.clone())
             }
             _ => RunCause::AnalyzeRefused(Box::new(fsl_analyze::analyze::AnalyzeRefusal::Package(
                 typed,

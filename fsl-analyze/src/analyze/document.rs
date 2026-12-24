@@ -3125,14 +3125,10 @@ fn admit_reductions<'a>(
     let simulation = super::request::simulation(input, binding, limits);
     let system = match fsl_eval::simulation::model::ModelSystem::new(simulation, exec) {
         Ok(system) => system,
-        Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
-            return Err(stopped(exec, stop));
-        }
-        Err(failure @ fsl_semantics::model::observation::AdmissionFailure::Recorded(_)) => {
-            return Err(AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(
-                failure,
-            )));
-        }
+        Err(
+            failure @ (fsl_semantics::model::observation::AdmissionFailure::Stopped(_)
+            | fsl_semantics::model::observation::AdmissionFailure::Recorded(_)),
+        ) => return Err(binding_failure(exec, failure)),
         Err(_) => {
             form.pending_reductions = Some(selection);
             return Ok(Ok(()));
@@ -5282,19 +5278,30 @@ pub(super) fn stopped(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> Ana
 pub(super) fn stopped_record(
     record: Box<fsl_foundation::stop_record::StopRecord>,
 ) -> AnalyzeDocumentError {
-    use fsl_foundation::stop_record::StopCause;
-    let cause = match record.cause {
-        StopCause::Deadline => Some(filament_exact::CancelCause::Deadline),
-        StopCause::Cancelled => Some(filament_exact::CancelCause::Requested),
-        StopCause::ValueLimit
-        | StopCause::StorageLimit
-        | StopCause::SearchLimit
-        | StopCause::LiveFrames
-        | StopCause::InputLimit => None,
-    };
+    let cause = fsl_foundation::stop_record::interruption(&record);
     AnalyzeDocumentError::Stopped {
         stop: cause.map(|cause| filament_exact::Stop::Cancelled { cause }),
         record,
+    }
+}
+
+/// The run's error for a subject admission that did not complete: a stop of
+/// the request's bounds or cancel is that stop, never a refusal of the binding
+/// (FR-624). A named search bound of admission stays an incomplete binding.
+#[implements("FR-276-AC-7", "FR-286-AC-5")]
+pub(super) fn binding_failure(
+    exec: &EvalContext<'_>,
+    failure: fsl_semantics::model::observation::AdmissionFailure,
+) -> AnalyzeDocumentError {
+    use fsl_semantics::model::observation::AdmissionFailure;
+    match failure {
+        AdmissionFailure::Stopped(stop) => stopped(exec, stop),
+        AdmissionFailure::Recorded(record)
+            if fsl_foundation::stop_record::is_interruption(&record) =>
+        {
+            stopped_record(Box::new(record))
+        }
+        failure => AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)),
     }
 }
 
@@ -5781,6 +5788,7 @@ fn with_settlement<'a, R>(
         limits.subject.emit,
         limits.read,
         &super::clause_item::clock_selections(package, &provision),
+        &cancel,
     );
     let source_read = match source_read {
         (Err(crate::provider::NotAdmitted::Refused(refusal)), _) => {
@@ -5789,7 +5797,7 @@ fn with_settlement<'a, R>(
             )));
         }
         (Err(crate::provider::NotAdmitted::Stopped(stop)), _) => {
-            return Err(stopped(&exec, stop));
+            return Err(analysis_failure(exec, stop.into_stage()));
         }
         read => read,
     };
@@ -5817,12 +5825,7 @@ fn with_settlement<'a, R>(
             exec.bounds(),
             exec.builder(),
         )
-        .map_err(|failure| match failure {
-            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
-                stopped(exec, stop)
-            }
-            failure => AnalyzeDocumentError::from(super::AnalyzeRefusal::Binding(failure)),
-        })?;
+        .map_err(|failure| binding_failure(exec, failure))?;
     let requires_function_invocation = items.iter().any(|item| match item {
         ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(
             &analysis.model,
@@ -6397,6 +6400,9 @@ fn analysis_failure(
     failure: fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 ) -> AnalyzeDocumentError {
     match failure {
+        fsl_foundation::diagnostic::StageFailure::Refused(super::AnalyzeRefusal::Document(
+            fsl_semantics::model::observation::AdmissionFailure::Recorded(record),
+        )) => stopped_record(exec.adopt_record(record)),
         fsl_foundation::diagnostic::StageFailure::Refused(refusal) => {
             AnalyzeDocumentError::from(refusal)
         }

@@ -202,7 +202,7 @@ fn identities(
             _ => None,
         };
         if let Some(stop) = stop {
-            return RunCause::NativeStop(stop.clone());
+            return super::native_join_stop(stop.clone());
         }
         let cause = match &error {
             fsl_package::IdentityFileRefusal::Malformed { .. } => "malformed-file",
@@ -458,8 +458,11 @@ pub(super) fn admit(
             ready.insert(identity.clone());
         }
     }
-    let budget =
-        fsl_eval::simulation::model::ReferenceExecution::new(intake.bounds(), intake.storage());
+    // One join allowance for the root and every dependency of the handoff.
+    let budget = fsl_eval::simulation::model::ReferenceExecution::new(
+        intake.bounds(),
+        &limits.native_join_owner(),
+    );
     let reader = super::package_read_exec(budget.bounds(), limits);
     while !pending.is_empty() {
         let Some(identity) = ready.pop_first() else {
@@ -500,11 +503,11 @@ pub(super) fn admit(
         let equality = fsl_package::ReadEqualityRows::read(
             &equality_bytes,
             read.package(),
-            intake.bounds(),
-            intake.storage(),
+            budget.bounds(),
+            budget.storage(),
         )
         .map_err(|error| match error {
-            fsl_package::EqualityFileRefusal::Stopped(stop) => intake.stop(stop),
+            fsl_package::EqualityFileRefusal::Stopped(stop) => super::native_join_stop(stop),
             error => refusal(&equality_file, "refused-file", None, error),
         })?;
         let artifact = fsl_package::DependencyArtifact::from_admission(
@@ -607,9 +610,11 @@ pub(super) fn admit(
     let equality = equality_bytes
         .as_deref()
         .map(|bytes| {
-            fsl_package::ReadEqualityRows::read(bytes, &package, intake.bounds(), intake.storage())
+            fsl_package::ReadEqualityRows::read(bytes, &package, budget.bounds(), budget.storage())
                 .map_err(|error| match error {
-                    fsl_package::EqualityFileRefusal::Stopped(stop) => intake.stop(stop),
+                    fsl_package::EqualityFileRefusal::Stopped(stop) => {
+                        super::native_join_stop(stop)
+                    }
                     error => refusal("equality.json", "refused-file", None, error),
                 })
         })

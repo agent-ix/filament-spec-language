@@ -35,8 +35,12 @@ impl PackageAuthentication {
 /// Why no [`PackageAuthentication`] was built.
 #[derive(Debug)]
 pub enum AuthenticationFailure {
-    /// The caller's handle stopped the emitter.
+    /// The caller's handle stopped the emitter or a dependency's read.
     Cancelled(CancelCause),
+    /// A dependency's strict read reached its `i2.read_storage_bytes` bound.
+    Limit(fsl_foundation::diagnostic::LimitExceeded),
+    /// Another kernel stop of a dependency's strict read.
+    Stopped(filament_exact::Stop),
     /// Emission refused for want of the `TemporalClockSelection` of a
     /// clock-bearing temporal declaration.
     MissingSelection {
@@ -158,8 +162,12 @@ pub fn authenticate_emission(
         limits.imports,
         limits.package.emit(),
         &mut evidence,
+        cancel,
     )
-    .map_err(|_| AuthenticationFailure::PackagesDoNotAdmit(PackagesStage::Closure))?;
+    .map_err(|refusal| match refusal.stop() {
+        Some(stop) => closure_stop(stop.clone()),
+        None => AuthenticationFailure::PackagesDoNotAdmit(PackagesStage::Closure),
+    })?;
     let admitted = match filament_contract_model::CheckedPackageV2::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
@@ -173,4 +181,16 @@ pub fn authenticate_emission(
         }
     };
     Ok(PackageAuthentication { emission, admitted })
+}
+
+/// What stopped a dependency's strict read: never a defect of the documents.
+fn closure_stop(stop: filament_exact::Stop) -> AuthenticationFailure {
+    use fsl_foundation::{diagnostic::LimitExceeded, Setting};
+    if let Some(limit) = LimitExceeded::of_storage_stop(Setting::I2ReadStorageBytes, &stop) {
+        return AuthenticationFailure::Limit(limit);
+    }
+    match stop {
+        filament_exact::Stop::Cancelled { cause } => AuthenticationFailure::Cancelled(cause),
+        stop => AuthenticationFailure::Stopped(stop),
+    }
 }

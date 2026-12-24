@@ -357,6 +357,7 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
 /// Admit `emission`, the bytes `package` was emitted to (with the clock
 /// selections of its temporal clauses, FR-050), and its dependency closure
 /// through the I2 reader, and retain the successful read for evaluator use.
+/// The closure is read under `cancel` and one `i2.read_storage_bytes` owner.
 ///
 /// Refuses [`ImportViewRefusal::Emission`] for an emission that omits a node.
 #[doc(hidden)]
@@ -369,10 +370,11 @@ pub fn read_evaluation_emission<'package>(
     limits: V2ReadLimits,
     mut emissions: BTreeMap<LibraryName, Arc<Emission>>,
     witnesses: impl EvaluationWitnessSupplier + 'package,
+    cancel: &filament_exact::Cancel,
 ) -> Result<AdmittedPackageRead<'package>, ImportViewRefusal> {
     let mut held = BTreeMap::new();
     hold_closure(package, &mut held);
-    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    let (bounds, storage) = limits.read_resources(cancel);
     let mut reader = ClosureReader {
         held,
         domain_packages,
@@ -771,10 +773,11 @@ pub fn supply_closure(
     limits: V2ReadLimits,
     emissions: &BTreeMap<LibraryName, Arc<Emission>>,
     evidence: &mut CheckedPackageEvidence,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(), ImportViewRefusal> {
     let mut held = BTreeMap::new();
     hold_closure(package, &mut held);
-    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    let (bounds, storage) = limits.read_resources(cancel);
     ClosureReader {
         held,
         domain_packages,

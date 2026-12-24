@@ -66,7 +66,8 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::{
     evaluate_open_prefix, evaluate_with_enabledness, TemporalOutcome, TemporalTrace, UndefinedCause,
 };
-use fsl_foundation::diagnostic::Code;
+use fsl_foundation::diagnostic::{Code, LimitExceeded};
+use fsl_foundation::Setting;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -236,7 +237,7 @@ pub fn admit_handoff_package(
     documents: &fsl_semantics::model::intake::ModelPackageInput,
     limits: fsl_package_base::V2ReadLimits,
     bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
+    join: &filament_exact::StorageBudget,
 ) -> Result<
     (
         filament_contract_model::CheckedPackageV2,
@@ -245,13 +246,16 @@ pub fn admit_handoff_package(
     ReplayRefusal,
 > {
     let definition_catalog = supply.definition_catalog;
+    // One storage owner per setting: the strict reads of the handoff run on
+    // `i2.read_storage_bytes`, its witness joins on the caller's `join`.
+    let (_, read_storage) = limits.read_resources(bounds.cancel());
     admit_handoff_package_with_reader(
         supply,
         bytes,
         documents,
         limits,
         bounds,
-        storage,
+        join,
         move |bytes, evidence, limits| {
             fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
                 bytes,
@@ -259,7 +263,7 @@ pub fn admit_handoff_package(
                 definition_catalog,
                 limits,
                 bounds,
-                storage,
+                &read_storage,
             )
         },
     )
@@ -272,7 +276,7 @@ fn admit_handoff_package_with_reader(
     documents: &fsl_semantics::model::intake::ModelPackageInput,
     limits: fsl_package_base::V2ReadLimits,
     bounds: &filament_exact::Bounds,
-    storage: &filament_exact::StorageBudget,
+    join: &filament_exact::StorageBudget,
     mut read: impl FnMut(
         &[u8],
         &filament_contract_model::CheckedPackageEvidence,
@@ -292,7 +296,10 @@ fn admit_handoff_package_with_reader(
         || ReplayRefusal::PackageRead(crate::execute::refusal::PackageReadRefusal::Malformed);
     let admission_refusal =
         |refusal: fsl_package_read::internal::package_admission::PackageAdmissionRefusal| {
-            admission_replay_refusal(refusal)
+            place_storage_stop(
+                admission_replay_refusal(refusal),
+                Setting::I2ReadStorageBytes,
+            )
         };
     let mut evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
         documents,
@@ -314,7 +321,7 @@ fn admit_handoff_package_with_reader(
             &artifact.identity_bytes,
             &package,
             bounds,
-            storage,
+            join,
         )
         .map_err(|refusal| match refusal {
             fsl_package_read::bare::IdentityFileRefusal::Stopped(stop) => {
@@ -331,19 +338,21 @@ fn admit_handoff_package_with_reader(
                 handoff_identities_refusal(fsl_package_read::bare::IdentityFileRefusal::Rows(error))
             }
             _ => malformed(),
-        })?;
+        })
+        .map_err(join_owner_refusal)?;
         let equality = fsl_package_read::equality_file::ReadEqualityRows::read(
             &artifact.equality_bytes,
             &package,
             bounds,
-            storage,
+            join,
         )
         .map_err(|refusal| match refusal {
             fsl_package_read::equality_file::EqualityFileRefusal::Stopped(stop) => {
                 ReplayRefusal::ValueMaterialization(stop)
             }
             _ => malformed(),
-        })?;
+        })
+        .map_err(join_owner_refusal)?;
         let package = std::sync::Arc::new(package);
         evidence
             .insert_dependency_package(artifact.identity.as_str(), std::sync::Arc::clone(&package))
@@ -368,6 +377,29 @@ fn admit_handoff_package_with_reader(
         return Err(malformed());
     }
     Ok((package, dependencies))
+}
+
+/// `refusal` with a storage stop placed on the owner bounded by `setting`: the
+/// limit it reached, which names the setting, its bound and the attempted
+/// count. Any other refusal is unchanged.
+#[implements("FR-255-AC-58")]
+pub fn place_storage_stop(refusal: ReplayRefusal, setting: Setting) -> ReplayRefusal {
+    let ReplayRefusal::ValueMaterialization(stop) = &refusal else {
+        return refusal;
+    };
+    match LimitExceeded::of_storage_stop(setting, stop) {
+        Some(limit) => ReplayRefusal::Recompile {
+            refusal: Box::new(crate::spine::CompileRefusal::Limit(limit)),
+            pointer: None,
+        },
+        None => refusal,
+    }
+}
+
+/// The refusal of a handoff read or join charged to the replay's
+/// `i2.native_join_storage` owner.
+pub fn join_owner_refusal(refusal: ReplayRefusal) -> ReplayRefusal {
+    place_storage_stop(refusal, Setting::I2NativeJoinStorage)
 }
 
 #[implements("FR-110-AC-16", "FR-531-AC-63")]
@@ -805,21 +837,24 @@ fn replay_model_trace_from_package_with_target<
         )?;
         // The request's own `i2.*` stage limits bound this read (FR-255).
         let read_limits = limits.spine.imports;
+        // One join allowance for the root and every dependency.
+        let join = read_limits.native_join_owner();
         let (admitted, dependencies) = admit_handoff_package(
             supply,
             request.package().bytes(),
             packages,
             read_limits,
             ctx.bounds(),
-            ctx.builder(),
+            &join,
         )?;
         let identities = fsl_package_read::bare::ReadIdentityRows::read(
             supply.identities,
             &admitted,
             ctx.bounds(),
-            ctx.builder(),
+            &join,
         )
-        .map_err(handoff_identities_refusal)?;
+        .map_err(handoff_identities_refusal)
+        .map_err(join_owner_refusal)?;
         let equality = supply
             .equality
             .map(|bytes| {
@@ -827,13 +862,13 @@ fn replay_model_trace_from_package_with_target<
                     bytes,
                     &admitted,
                     ctx.bounds(),
-                    ctx.builder(),
+                    &join,
                 )
             })
             .transpose()
-            .map_err(|refusal| handoff_equality_refusal(refusal, fault))?;
+            .map_err(|refusal| join_owner_refusal(handoff_equality_refusal(refusal, fault)))?;
         let bare = fsl_package_read::bare::BarePackage::new(&admitted)
-            .with_dependency_artifacts(&dependencies, ctx.bounds(), ctx.builder())
+            .with_dependency_artifacts(&dependencies, ctx.bounds(), &join)
             .and_then(|package| {
                 package
                     .with_supply(
@@ -842,11 +877,12 @@ fn replay_model_trace_from_package_with_target<
                             equality: equality.as_ref(),
                         },
                         ctx.bounds(),
-                        ctx.builder(),
+                        &join,
                     )
                     .map_err(fsl_package_base::DependencyJoinRefusal::from)
             })
-            .map_err(handoff_join_refusal)?;
+            .map_err(handoff_join_refusal)
+            .map_err(join_owner_refusal)?;
         if let Some(target) = request.model_subject_target() {
             let selections = fsl_package_read::analysis_view::AnalysisView::model_selections(&bare);
             let mut selected = false;
@@ -2002,21 +2038,24 @@ fn replay_protocol_trace_from_package_with_target<
     )?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = limits.spine.imports;
+    // One join allowance for the root and every dependency.
+    let join = read_limits.native_join_owner();
     let (admitted, dependencies) = admit_handoff_package(
         supply,
         request.package().bytes(),
         packages,
         read_limits,
         ctx.bounds(),
-        ctx.builder(),
+        &join,
     )?;
     let identities = fsl_package_read::bare::ReadIdentityRows::read(
         supply.identities,
         &admitted,
         ctx.bounds(),
-        ctx.builder(),
+        &join,
     )
-    .map_err(handoff_identities_refusal)?;
+    .map_err(handoff_identities_refusal)
+    .map_err(join_owner_refusal)?;
     let equality = supply
         .equality
         .map(|bytes| {
@@ -2024,13 +2063,13 @@ fn replay_protocol_trace_from_package_with_target<
                 bytes,
                 &admitted,
                 ctx.bounds(),
-                ctx.builder(),
+                &join,
             )
         })
         .transpose()
-        .map_err(|refusal| handoff_equality_refusal(refusal, fault))?;
+        .map_err(|refusal| join_owner_refusal(handoff_equality_refusal(refusal, fault)))?;
     let bare = fsl_package_read::bare::BarePackage::new(&admitted)
-        .with_dependency_artifacts(&dependencies, ctx.bounds(), ctx.builder())
+        .with_dependency_artifacts(&dependencies, ctx.bounds(), &join)
         .and_then(|package| {
             package
                 .with_supply(
@@ -2039,11 +2078,12 @@ fn replay_protocol_trace_from_package_with_target<
                         equality: equality.as_ref(),
                     },
                     ctx.bounds(),
-                    ctx.builder(),
+                    &join,
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
-        .map_err(handoff_join_refusal)?;
+        .map_err(handoff_join_refusal)
+        .map_err(join_owner_refusal)?;
     if let Some(target) = request.model_subject_target() {
         let selections = fsl_package_read::analysis_view::AnalysisView::model_selections(&bare);
         let selected = selections

@@ -3124,18 +3124,47 @@ pub(super) fn stopped(record: Box<fsl_foundation::stop_record::StopRecord>) -> R
     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Stopped(record)))
 }
 
-/// Preserve a strict package reader's native stop as the portable record for
-/// the caller-owned I2 read-storage bound.
-pub(super) fn package_read_stop_cause(
-    stop: filament_exact::Stop,
-    bounds: &filament_exact::Bounds,
-    storage: filament_exact::StorageBudget,
-) -> RunCause {
-    let exec = fsl_foundation::exec::Exec::route_root(
-        bounds,
-        fsl_foundation::exec::StorageOwner::new(storage, "i2.read_storage_bytes"),
-    );
-    stop_cause(stop, |stop| exec.stop_record(stop))
+/// The run's stop for a strict package read's kernel stop: a storage stop
+/// names the read's own setting, whatever setting the route's storage has.
+#[implements("FR-255-AC-51")]
+pub(super) fn package_read_stop_cause(stop: filament_exact::Stop) -> RunCause {
+    stop_cause(stop, |stop| {
+        fsl_foundation::stop_record::StopRecord::from_kernel(
+            stop,
+            fsl_foundation::Setting::I2ReadStorageBytes.name(),
+        )
+        .map(Box::new)
+    })
+}
+
+/// The stage limit a denied native-join charge reached (FR-255): the join owner
+/// has the one setting `i2.native_join_storage`. `None` for a stop that is no
+/// storage denial.
+#[implements("FR-255-AC-18", "FR-255-AC-66")]
+pub(super) fn native_join_limit(
+    stop: &filament_exact::Stop,
+) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
+    fsl_foundation::diagnostic::LimitExceeded::of_storage_stop(
+        fsl_foundation::Setting::I2NativeJoinStorage,
+        stop,
+    )
+}
+
+/// The run's cause for a stop met while reading or joining native witnesses on
+/// the join owner: a denied charge is the stage limit it reached, and any
+/// other stop keeps its kernel form.
+#[implements("FR-255-AC-66")]
+#[ix_trace_rs::string_edge]
+pub(super) fn native_join_stop(stop: filament_exact::Stop) -> RunCause {
+    match native_join_limit(&stop) {
+        Some(limit) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::StageLimitExceeded,
+            cause: Some(limit.kind().catalog_cause().to_owned()),
+            pointer: None,
+            message: format!("stage_limit_exceeded: {}: {limit}", limit.setting()),
+        },
+        None => RunCause::NativeStop(stop),
+    }
 }
 
 /// [`stop_cause`] with the portable record of `ctx`, the route's evaluator
@@ -5557,22 +5586,29 @@ fn compile_outcome_inner(
         request_shape::admit(request_shape::Family::Compile, bytes)?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
         let request: wire::CompileRequest = request_with_overrides(bytes, overrides)?;
-        let storage = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Builder,
-            request
-                .handoff
-                .as_ref()
-                .and_then(|handoff| handoff.native_join.as_ref())
-                .map_or(fsl_replay_spine::route::DEFAULT_BUILDER_BYTES, |owner| {
-                    owner.storage
-                }),
-        );
+        // A handoff request states the allowance the compile runs on, so a
+        // denied charge names that setting (FR-255-AC-16).
+        let (bound, setting) = request
+            .handoff
+            .as_ref()
+            .and_then(|handoff| handoff.native_join.as_ref())
+            .map_or(
+                (
+                    fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+                    fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+                ),
+                |owner| {
+                    (
+                        owner.storage,
+                        fsl_foundation::Setting::I2NativeJoinStorage.name(),
+                    )
+                },
+            );
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, bound);
         let exec = fsl_foundation::exec::Exec::route_root(
             &bounds,
-            fsl_foundation::exec::StorageOwner::new(
-                storage.clone(),
-                fsl_replay_spine::route::BUILDER_BYTES_SETTING,
-            ),
+            fsl_foundation::exec::StorageOwner::new(storage.clone(), setting),
         );
         deadline.shorten(request.deadline_ms);
         // FR-767: a malformed or unknown law refuses before any file is read.

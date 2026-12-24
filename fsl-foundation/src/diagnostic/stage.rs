@@ -13,7 +13,7 @@
 use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, string::String, string::ToString};
 use ix_trace_rs::implements;
 
-use filament_exact::{CancelCause, Stop};
+use filament_exact::{CancelCause, Needed, PhysicalStop, Stop};
 
 use super::{Code, Locus};
 use crate::budget::OutputAdmissionFailure;
@@ -212,6 +212,23 @@ impl LimitExceeded {
             actual,
             locus: None,
         }
+    }
+
+    /// The limit a denied charge of a storage owner bounded by `setting`
+    /// reached. `None` for a stop that is no storage denial.
+    #[must_use]
+    pub fn of_storage_stop(setting: Setting, stop: &Stop) -> Option<Self> {
+        let Stop::Physical(PhysicalStop::WorkspaceLimit {
+            bound, requested, ..
+        }) = stop
+        else {
+            return None;
+        };
+        let actual = match requested {
+            Needed::Exact(needed) | Needed::AtLeast(needed) => u128::from(*needed),
+            Needed::Unrepresentable => u128::from(u64::MAX) + 1,
+        };
+        Some(Self::new(setting, *bound, actual))
     }
 
     /// The setting that raises this limit (FR-255), at every entry point.

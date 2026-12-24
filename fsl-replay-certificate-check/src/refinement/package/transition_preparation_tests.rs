@@ -106,6 +106,7 @@ fn two_emitted_boolean_transitions_are_covered_and_cancellation_is_preserved() {
         limits,
         std::collections::BTreeMap::new(),
         fsl_package_read::source_read::SourceWitnessSupplier::new(&emitted),
+        &filament_exact::Cancel::new(),
     )
     .expect("strict admission keeps the transitions and exact authored bounds");
     let admitted = read.admitted();

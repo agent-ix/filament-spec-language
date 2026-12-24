@@ -305,7 +305,13 @@ pub(super) fn run(
         request: Vec::new(),
     };
     let name = protocol.name.clone();
-    let read = admitted_analysis_read(package, selections, packages, &routed.limits);
+    let read =
+        admitted_analysis_read(package, selections, packages, &routed.limits, settle.cancel)
+            .map_err(|refusal| {
+                super::super::analyze::analyze_document_cause(
+                    fsl_analyze::analyze::document::AnalyzeDocumentError::from(refusal),
+                )
+            })?;
     let attempt = over_admitted_package(
         package,
         packages,

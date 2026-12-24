@@ -1544,6 +1544,7 @@ fn the_lock_views_return_the_selections_and_refuse_an_absent_one() {
         crate::V2ReadLimits::fixture(),
         ceiling(),
         &mut evidence,
+        &filament_exact::Cancel::new(),
     )
     .expect("each dependency reads back");
     let Read::Verified { admitted, .. } = read_with(&emission, &evidence) else {

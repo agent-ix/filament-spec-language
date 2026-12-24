@@ -555,7 +555,7 @@ struct PackageSelection {
 /// `i2.*` setting, never a witness defect.
 fn native_join_cause(failure: fsl_package_base::NativeJoinFailure) -> RunCause {
     if let Some(stop) = failure.stop().cloned() {
-        return RunCause::NativeStop(stop);
+        return super::native_join_stop(stop);
     }
     let setting = failure.setting().map_or_else(
         || {
@@ -2703,13 +2703,16 @@ fn settle_over_admitted_package<R>(
         routed,
         settle,
         route_ctx,
-        super::settle::admitted_read_of(
+        match super::settle::admitted_read_of(
             package,
             selections,
             packages,
             routed.limits,
             settle.cancel,
-        ),
+        ) {
+            Ok(read) => read,
+            Err(cause) => return AdmittedAttempt::Settled(Err(cause)),
+        },
         |run, protocol_ordinals, route_ctx| {
             let name = run.package.package().name().to_owned();
             let settled = with_admitted_package_and_checkpoint(
@@ -2780,15 +2783,17 @@ pub(super) fn over_admitted_package<R>(
         Ok(ordinals) => ordinals,
         Err(stop) => return AdmittedAttempt::Settled(Err(super::ctx_stop(route_ctx, stop))),
     };
-    let supply = match fsl_package::source_supply(&read, route_ctx.bounds(), route_ctx.builder()) {
+    // The witness joins of the pass share the caller's one join allowance.
+    let join = routed.limits.read.native_join_owner();
+    let supply = match fsl_package::source_supply(&read, route_ctx.bounds(), &join) {
         Ok(supply) => supply,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
-    let equality = match supply.equality_bytes(&read, route_ctx.bounds(), route_ctx.builder()) {
+    let equality = match supply.equality_bytes(&read, route_ctx.bounds(), &join) {
         Ok(bytes) => bytes,
         Err(refusal) => return AdmittedAttempt::Settled(Err(super::settle::supply_cause(refusal))),
     };
-    let bare = match supply.bare(&read, route_ctx.bounds(), route_ctx.builder()) {
+    let bare = match supply.bare(&read, route_ctx.bounds(), &join) {
         Ok(bare) => bare,
         Err(refusal) => return AdmittedAttempt::Settled(Err(dependency_join_cause(refusal))),
     };
@@ -2985,7 +2990,7 @@ fn with_settled_items<'u, R>(
             packages,
             routed.limits,
             settle.cancel,
-        ) {
+        )? {
             protocol_ordinals = source_protocol_control_ordinals(
                 package,
                 &read,
