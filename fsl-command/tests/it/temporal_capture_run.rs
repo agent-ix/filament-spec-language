@@ -530,7 +530,8 @@ fn package_run(
         context.bounds(),
         filament_eval::StorageLimits::default(),
     );
-    let report = spine::run_package_temporal(&request, &mut eval_context);
+    let report =
+        fsl_replay_clause::spine::clause::run_package_temporal(&request, &mut eval_context);
     serde_json::from_slice(&spine::write_clause_run_result(&report).unwrap()).unwrap()
 }
 

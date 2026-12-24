@@ -989,7 +989,7 @@ fn package_result(fixture: &Fixture) -> Value {
             builder_bytes: 1 << 30,
         },
     );
-    let report = fsl_replay::spine::run_package_temporal(
+    let report = fsl_replay_clause::spine::clause::run_package_temporal(
         &fsl_replay_clause::spine::clause::PackageTemporalRequest {
             bounds: Default::default(),
             package: checked.package(),

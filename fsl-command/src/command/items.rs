@@ -644,10 +644,11 @@ pub(super) fn run_bytes(
                         )
                 );
                 if is_stop {
-                    match report
-                        .disposition
-                        .into_stop(&route_ctx)
-                        .expect("the disposition was just checked as a stop")
+                    match fsl_replay_clause::spine::clause::CarriedStop::into_stop(
+                        report.disposition,
+                        &route_ctx,
+                    )
+                    .expect("the disposition was just checked as a stop")
                     {
                         Ok(record) => super::stopped(record),
                         Err(refusal) => RunCause::SpineRun(refusal),

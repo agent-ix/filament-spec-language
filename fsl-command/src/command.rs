@@ -4377,8 +4377,7 @@ fn fence_check(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
-    let mut ctx =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let admitted = fsl_model_intake::package_input_from_inventory(
         &root,
         &intake_artifacts,
@@ -4469,7 +4468,8 @@ fn fence_check(
     let outcome = match fsl_replay::spine::check_fences(
         &request,
         fsl_replay::spine::CheckLimits::default(),
-        &mut ctx,
+        ctx.bounds(),
+        ctx.builder(),
     ) {
         Ok(report) => fsl_replay::OutcomeDocument::from_filament_fences(&report.into_value()),
         Err(failure) => fsl_replay::OutcomeDocument::from_filament_fence_failure(&failure),
@@ -4676,7 +4676,7 @@ fn check_markdown_document(
             }),
         integer_division: None,
     };
-    let mut ctx = fsl_replay_spine::route::route_ctx(
+    let ctx = fsl_replay_spine::route::route_ctx(
         intake.bounds(),
         filament_eval::StorageLimits::default(),
     );
@@ -4684,7 +4684,8 @@ fn check_markdown_document(
         match fsl_replay::spine::check_native_fences(
             &request,
             fsl_replay::spine::CheckLimits::default(),
-            &mut ctx,
+            ctx.bounds(),
+            ctx.builder(),
         ) {
             Ok(report) => fsl_replay::OutcomeDocument::from_native_fences(&report.into_value()),
             Err(failure) => fsl_replay::OutcomeDocument::from_native_fence_failure(&failure),

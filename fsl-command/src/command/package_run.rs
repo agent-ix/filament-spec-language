@@ -892,7 +892,7 @@ fn execute_clause(
         })
         .transpose()?;
     let report = match over {
-        None => *fsl_replay::spine::run_package_sampled(
+        None => *fsl_replay_clause::spine::clause::run_package_sampled(
             &fsl_replay::spine::PackageSampledRequest {
                 package: bare,
                 sources,
@@ -1955,7 +1955,7 @@ fn execute_inner(
                 &claim_bounds,
                 filament_eval::StorageLimits::default(),
             );
-            if let Some(report) = fsl_replay::spine::package_function_claim_refusal(
+            if let Some(report) = fsl_replay_clause::spine::clause::package_function_claim_refusal(
                 &bare,
                 &work.call.function,
                 &claim_context,
@@ -2557,7 +2557,7 @@ pub(super) fn prepare_value_invariants(
 
 /// FR-652, FR-940: run a prepared `value_invariants` item over the package's
 /// own admitted facts. The admission and accounting are the source route's own
-/// ([`fsl_replay::spine::run_value_invariants`]); only the invariant bodies'
+/// ([`fsl_replay_clause::spine::clause::run_value_invariants`]); only the invariant bodies'
 /// evaluator is the package's, and the funded read of its invariant table
 /// continues the one native ledger the package's admission started.
 ///
