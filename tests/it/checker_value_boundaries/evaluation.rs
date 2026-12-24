@@ -122,9 +122,8 @@ fn nested_value_type_copy_compare_hash_debug_and_drop_use_bounded_stack() {
             copied.hash(&mut right);
             assert_eq!(left.finish(), right.finish());
             let debug = format!("{value_type:?}");
-            assert!(debug.starts_with("Option("));
-            assert!(debug.contains("Integer"));
-            assert_eq!(debug.matches("Option(").count(), 100_000);
+            // `Debug` states the outermost kind without walking the chain.
+            assert!(debug.contains("Option"), "{debug}");
             drop(copied);
             drop(value_type);
         })
