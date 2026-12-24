@@ -644,6 +644,15 @@ fn outcome_text(
         }
         for key in ["counterexample", "trace"] {
             if let Some(value) = item_wire.get(key).filter(|value| !value.is_null()) {
+                if let Some(lines) = (key == "counterexample")
+                    .then(|| crate::counterexample_text::counterexample_lines(value))
+                    .flatten()
+                {
+                    for line in lines {
+                        writer.unit(|| format!("{line}\n"))?;
+                    }
+                    continue;
+                }
                 writer.unit(|| format!("  {key}: {}\n", canonical_json(value)))?;
             }
         }

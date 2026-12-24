@@ -1108,6 +1108,25 @@ impl PreparedRun {
     }
 }
 
+/// The reason an analyze outcome could not be read. A read that stopped at the
+/// byte ceiling names the `replay.input_bytes` setting and the value that
+/// would have admitted it.
+fn outcome_read_reason(error: &AnalyzeReadError) -> String {
+    if let AnalyzeReadError::Outcome(fsl_replay::OutcomeReadError::Canonical(
+        filament_canonical::ReadError::Limit(limit),
+    )) = error
+    {
+        if limit.kind == filament_canonical::LimitKind::InputBytes {
+            return format!(
+                "the outcome needs {} bytes but replay.input_bytes is {}; \
+                 raise it with --limit replay.input_bytes={}",
+                limit.required, limit.bound, limit.required
+            );
+        }
+    }
+    error.to_string()
+}
+
 /// Original intake failure, without recovering typed data from display messages.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -1645,7 +1664,7 @@ pub enum RunCause {
     #[error("{0}")]
     RecordingResultRead(#[source] AnalyzeReadError),
     /// The current analyze operation's outcome reader refused its own record.
-    #[error("analyze outcome could not be read: {0}")]
+    #[error("analyze outcome could not be read: {}", outcome_read_reason(.0))]
     AnalyzeOutcomeRead(#[source] AnalyzeReadError),
     /// FR-644: the monitor session refused the request, with FR-643's record.
     #[error("{0}")]
