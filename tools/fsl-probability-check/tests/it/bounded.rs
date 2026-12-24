@@ -147,6 +147,22 @@ pub(super) fn compile_source_with(
     compile_with_mode(source, domain, None)
 }
 
+/// [`compile_source_with`] under the caller's handle. Package emission
+/// refuses a unit compiled under a different one.
+pub(super) fn compile_source_under(
+    source: &str,
+    domain: &[u8],
+    cancel: &Cancel,
+) -> (
+    spine::CheckedUnit,
+    fsl_semantics::model::intake::ModelPackageInput,
+) {
+    expect_front_end(
+        try_compile_with_mode(source, domain, None, cancel),
+        "the bounded fixture compiles",
+    )
+}
+
 pub(super) fn compile_kernel_source_with(
     source: &str,
     domain: &[u8],
@@ -170,7 +186,7 @@ fn compile_with_mode(
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
     expect_front_end(
-        try_compile_with_mode(source, domain, check_mode),
+        try_compile_with_mode(source, domain, check_mode, &Cancel::new()),
         "the bounded fixture compiles",
     )
 }
@@ -196,13 +212,14 @@ pub(super) fn try_compile_source_with(
     ),
     spine::FrontEndFailure,
 > {
-    try_compile_with_mode(source, domain, None)
+    try_compile_with_mode(source, domain, None, &Cancel::new())
 }
 
 fn try_compile_with_mode(
     source: &str,
     domain: &[u8],
     check_mode: Option<filament_semantic_value::checking::CheckMode>,
+    cancel: &Cancel,
 ) -> Result<
     (
         spine::CheckedUnit,
@@ -213,8 +230,7 @@ fn try_compile_with_mode(
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let identity = SourceIdentity::new("test", "bounded-certificate-source");
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
-    with_route(&cancel, |ctx| {
+    with_route(cancel, |ctx| {
         let packages = match fsl_model_intake::package_input([domain], ctx.bounds(), ctx.builder())
         {
             Ok(packages) => packages,
@@ -231,7 +247,7 @@ fn try_compile_with_mode(
                     bytes: source.as_bytes(),
                 },
                 limits.source,
-                &cancel,
+                cancel,
                 &qsl3309_parser_context,
             ),
             "the bounded fixture parses",
