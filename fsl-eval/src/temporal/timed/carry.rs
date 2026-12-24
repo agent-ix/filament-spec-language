@@ -112,6 +112,11 @@ struct Carried {
     atoms: usize,
     /// Per node, its last known values over the stable prefix.
     lasts: Vec<Last>,
+    /// The operand of an unbounded `always` root, whose `False` positions are
+    /// the clause's breaches, and the position the root is activated at.
+    breach: Option<(usize, usize)>,
+    /// The positions below it hold no breach not yet handed out.
+    breach_cursor: usize,
 }
 
 impl Carried {
@@ -122,6 +127,8 @@ impl Carried {
             stable: 0,
             atoms: 0,
             lasts: vec![Last::default(); nodes],
+            breach: None,
+            breach_cursor: 0,
         }
     }
 }
@@ -139,6 +146,7 @@ enum Mark {
         stable: usize,
         atoms: usize,
         lasts: Vec<Last>,
+        breach_cursor: usize,
     },
 }
 
@@ -161,6 +169,7 @@ impl TimedCarry {
                     stable: carried.stable,
                     atoms: carried.atoms,
                     lasts: carried.lasts.clone(),
+                    breach_cursor: carried.breach_cursor,
                 },
             },
             self.validated,
@@ -192,6 +201,7 @@ impl TimedCarry {
                     stable,
                     atoms,
                     lasts,
+                    breach_cursor,
                 },
                 State::Active(mut carried),
             ) => {
@@ -202,10 +212,45 @@ impl TimedCarry {
                 carried.stable = stable;
                 carried.atoms = atoms;
                 carried.lasts = lasts;
+                carried.breach_cursor = breach_cursor;
                 State::Active(carried)
             }
             _ => State::Fresh,
         };
+    }
+
+    /// The next breach of an unbounded `always` root after `floor`: the least
+    /// position past `floor` (or past the activation) at which the root's
+    /// operand is `False`, once every position before it has a value. A
+    /// `False` is final, so the breach never moves. `None` when the root is
+    /// not such an `always`, or no breach is known yet.
+    #[implements("FR-643-AC-16")]
+    pub fn next_breach(&mut self, floor: Option<u64>) -> Option<u64> {
+        let State::Active(carried) = &mut self.state else {
+            return None;
+        };
+        let (operand, origin) = carried.breach?;
+        let row = carried.rows.get(operand)?;
+        let from = floor
+            .and_then(|floor| usize::try_from(floor).ok())
+            .map_or(origin, |floor| floor.saturating_add(1))
+            .max(origin)
+            .max(carried.breach_cursor);
+        for (position, value) in row.iter().enumerate().take(carried.len).skip(from) {
+            match value {
+                Tri::False => {
+                    carried.breach_cursor = position + 1;
+                    return u64::try_from(position).ok();
+                }
+                Tri::Unknown => {
+                    carried.breach_cursor = position;
+                    return None;
+                }
+                Tri::True => {}
+            }
+        }
+        carried.breach_cursor = carried.len.max(carried.breach_cursor);
+        None
     }
 
     /// Whether the carry can serve `trace`: a finite prefix.
@@ -331,6 +376,14 @@ impl TimedCarry {
             row.resize(len, Tri::Unknown);
         }
         carried.len = len;
+        carried.breach = match formula.nodes().get(formula.root().index()) {
+            Some(FormulaNode::Unary {
+                operator: UnaryTemporal::Always,
+                interval: None,
+                operand,
+            }) => Some((operand.index(), at)),
+            _ => None,
+        };
         match Self::read_new_atoms(carried, formula, len, letters, ctx) {
             Ok(true) => {}
             Ok(false) => return Exit::Unsupported,

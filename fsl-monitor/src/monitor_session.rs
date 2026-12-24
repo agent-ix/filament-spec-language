@@ -286,6 +286,8 @@ struct Prior<'a> {
     /// The state of a clause the call settled, which it would drop.
     dropped: Option<ClauseState<'a>>,
     progress: Option<ClauseProgress>,
+    /// The slot's `decided_state` before the call, once the call changed it.
+    decided: Option<Option<Vec<u8>>>,
 }
 
 /// FR-643's stepping monitor.
@@ -307,6 +309,25 @@ pub struct MonitorSession<'a> {
     /// The accepted `step` and `assert_*` calls so far; a refused or cancelled
     /// call does not count (FR-643 "MonitorSettlement").
     calls: u64,
+}
+
+/// The retained-state limit `state` would exceed, as its setting and value.
+fn over_limit(limits: &MonitorLimits, state: &ClauseState<'_>) -> Option<(&'static str, u64)> {
+    if state.retained() > limits.retained_positions {
+        Some(("monitor.retained_positions", limits.retained_positions))
+    } else if state.cited() > limits.retained_identities {
+        Some(("monitor.retained_identities", limits.retained_identities))
+    } else {
+        None
+    }
+}
+
+/// Note on the call's prior that it changed the slot's deciding state, which
+/// was `previous`.
+fn prior_decided(prior: Option<&mut Prior<'_>>, previous: Option<Vec<u8>>) {
+    if let Some(prior) = prior {
+        prior.decided.get_or_insert(previous);
+    }
 }
 
 fn observation(member: &'static str, cause: &'static str) -> Failure {
@@ -1333,8 +1354,10 @@ impl<'a> MonitorSession<'a> {
             if let Some(state) = prior.dropped {
                 slot.state = Some(state);
             }
+            if let Some(decided) = prior.decided {
+                slot.decided_state = decided;
+            }
             if let Some(mark) = prior.mark {
-                slot.decided_state = None;
                 if let Some(state) = slot.state.as_mut() {
                     state.restore(mark);
                 }
@@ -1386,6 +1409,7 @@ impl<'a> MonitorSession<'a> {
                     })?,
                 dropped: None,
                 progress: slot.progress.clone(),
+                decided: None,
             });
             let Some(state) = slot.state.as_mut() else {
                 // FR-643 "Usage": a settled clause charges nothing more.
@@ -1454,6 +1478,9 @@ impl<'a> MonitorSession<'a> {
                 continue;
             };
             state.carry_ledger(ledger.clone());
+            // FR-643 "Re-arming": a settled clause that still holds its state
+            // keeps reading, and each later breach settles it afresh.
+            let rearmed = slot.settlement.is_some();
             let advanced = call(index, state, cancel, context).map_err(|refusal| {
                 clause_failure(refusal, context)
             })?;
@@ -1486,12 +1513,28 @@ impl<'a> MonitorSession<'a> {
                     }));
                 }
             }
-            slot.record = record_of(
-                self.package,
-                self.request.sources,
-                name,
-                Arc::clone(&advanced.report),
-            )?;
+            let breach = if rearmed {
+                let floor = slot
+                    .settlement
+                    .as_ref()
+                    .and_then(|settlement| settlement.reading.as_ref())
+                    .and_then(|reading| reading.position);
+                state.next_breach(floor)
+            } else {
+                None
+            };
+            if rearmed && breach.is_none() && over_limit(&self.limits, state).is_none() {
+                continue;
+            }
+            if !rearmed || breach.is_some() {
+                slot.record = record_of(
+                    self.package,
+                    self.request.sources,
+                    name,
+                    Arc::clone(&advanced.report),
+                )?;
+            }
+            let mut keep_state = false;
             let horizon = match (profile, self.request.kind, assertion) {
                 (TemporalProfile::TimestampedEventFiniteWindow, _, Some(a)) => a.watermark,
                 (
@@ -1504,16 +1547,27 @@ impl<'a> MonitorSession<'a> {
                 },
                 _ => last,
             };
-            let settled = if let Some(decided) = &advanced.decided {
-                slot.decided_state = Some(state.to_bytes(context).map_err(|refusal| {
-                    clause_failure(refusal, context)
-                })?);
+            let decided = advanced.decided.as_ref().filter(|_| !rearmed);
+            let settled = if let Some(decided) = decided.or_else(|| breach.map(|_| &advanced.report)) {
+                let previous = slot.decided_state.take();
+                if rearmed {
+                    prior_decided(priors.last_mut(), previous);
+                } else {
+                    prior_decided(priors.last_mut(), None);
+                    slot.decided_state = Some(state.to_bytes(context).map_err(|refusal| {
+                        clause_failure(refusal, context)
+                    })?);
+                }
                 let mut reading = reading_of(decided, horizon);
                 if self.request.kind == MonitorTraceKind::Timed {
                     let through = self.through.filter(|_| position.is_none());
                     if let Some(horizon) = through.or(self.timed_newest) {
                         reading.horizon = MonitorStamp::Exact(horizon);
                         reading.through = through;
+                    }
+                    if let Some(at) = breach.or_else(|| state.next_breach(None)) {
+                        reading.position = Some(at);
+                        keep_state = true;
                     }
                 }
                 Some((SettleTrigger::Decided, Some(reading)))
@@ -1543,17 +1597,7 @@ impl<'a> MonitorSession<'a> {
                 // FR-643 "Retained state": a clause whose state would hold
                 // more values or identities than its limit settles
                 // `incomplete`, and its state is dropped.
-                let over = if state.retained() > self.limits.retained_positions {
-                    Some(("monitor.retained_positions", self.limits.retained_positions))
-                } else if state.cited() > self.limits.retained_identities {
-                    Some((
-                        "monitor.retained_identities",
-                        self.limits.retained_identities,
-                    ))
-                } else {
-                    None
-                };
-                match over {
+                match over_limit(&self.limits, state) {
                     Some((setting, value)) => {
                         slot.record = record_of(
                             self.package,
@@ -1585,8 +1629,10 @@ impl<'a> MonitorSession<'a> {
                     trigger,
                     reading,
                 });
-                if let Some(prior) = priors.last_mut() {
-                    prior.dropped = slot.state.take();
+                if !keep_state {
+                    if let Some(prior) = priors.last_mut() {
+                        prior.dropped = slot.state.take();
+                    }
                 }
             }
         }
@@ -2221,6 +2267,35 @@ impl<'a> MonitorSession<'a> {
                         reading: None,
                     });
                 }
+                Some("decided") if saved["decided_state"].is_null() => {
+                    // A clause re-armed after a later breach keeps no state
+                    // of the deciding call: its live state reports.
+                    let bytes = saved["state"].as_str().ok_or_else(state_mismatch)?;
+                    let live = ClauseState::from_bytes(
+                        package,
+                        node,
+                        &open,
+                        bytes.as_bytes(),
+                        context,
+                    )
+                    .map_err(|refusal| clause_failure(refusal, context))?;
+                    let reading = reading_from(&saved["reading"], session.request.kind)?;
+                    if !timed || live.next_breach(None).is_none() {
+                        return Err(state_mismatch());
+                    }
+                    slot.record = record_of(
+                        package,
+                        session.request.sources,
+                        &clause.name,
+                        live.report(),
+                    )?;
+                    slot.state = Some(live);
+                    slot.settlement = Some(MonitorSettlement {
+                        step: step.ok_or_else(state_mismatch)?,
+                        trigger: SettleTrigger::Decided,
+                        reading: Some(reading),
+                    });
+                }
                 Some("decided") => {
                     let bytes = saved["decided_state"].as_str().ok_or_else(state_mismatch)?;
                     let decided = ClauseState::from_bytes(
@@ -2261,7 +2336,13 @@ impl<'a> MonitorSession<'a> {
                         decided.report(),
                     )?;
                     slot.decided_state = Some(bytes.as_bytes().to_vec());
-                    slot.state = None;
+                    slot.state = match saved["state"].as_str() {
+                        Some(live) => Some(
+                            ClauseState::from_bytes(package, node, &open, live.as_bytes(), context)
+                                .map_err(|refusal| clause_failure(refusal, context))?,
+                        ),
+                        None => None,
+                    };
                     slot.settlement = Some(MonitorSettlement {
                         step: step.ok_or_else(state_mismatch)?,
                         trigger: SettleTrigger::Decided,

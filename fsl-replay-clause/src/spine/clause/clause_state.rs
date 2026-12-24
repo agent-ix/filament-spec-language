@@ -2352,6 +2352,23 @@ impl<'a> ClauseState<'a> {
             .then(|| (self.timed_stamps.last().copied(), self.through))
     }
 
+    /// The next breach past `floor` of a timed clause activated at the origin
+    /// whose formula is an unbounded `always`: the position at which its
+    /// operand is false. `None` for any other clause or when no breach is
+    /// known yet.
+    #[implements("FR-643-AC-16")]
+    pub fn next_breach(&self, floor: Option<u64>) -> Option<u64> {
+        if self.open.kind != ClauseTraceKind::Timed
+            || !matches!(
+                self.node.clause().activation(),
+                filament_checked::model::temporal::Activation::Origin
+            )
+        {
+            return None;
+        }
+        self.timed.borrow_mut().next_breach(floor)
+    }
+
     /// FR-820: the number of admitted positions the state holds by value.
     pub fn retained(&self) -> u64 {
         match self.reading {
