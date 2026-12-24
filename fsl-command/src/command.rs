@@ -4887,20 +4887,24 @@ fn read_clause_run_request_bytes(
             extraction.body.authority.clone(),
             extraction.body.identity.clone(),
         );
-        let extracted = match fsl_source::extract(
-            source.source().clone(),
-            &context,
-            fsl_source::SourceSelection {
-                clause_id: binding.clause.clone(),
-                package: binding.package.clone(),
-                body: body_identity,
-            },
-            fsl_source::SourceReadLimits::default(),
-        ) {
-            Ok(extracted) => extracted,
-            Err(error) => return Err(extraction_failure(error)?),
-        };
-        if extracted.language() == "filament" {
+        if program.inventory.is_some() {
+            let fences = fsl_source::extract_filament_fences(
+                source.source(),
+                &context,
+                &binding.package,
+                fsl_source::SourceReadLimits::default(),
+            )
+            .map_err(|error| extraction_failure(error).unwrap_or_else(|cause| cause))?;
+            let fence = fences
+                .iter()
+                .find(|fence| fence.clause == binding.clause)
+                .ok_or_else(|| RunCause::ClauseRequest {
+                    member: "program.clauses[0].clause".to_owned(),
+                    reason: format!(
+                        "the record has no filament fence under the clause {:?}",
+                        binding.clause
+                    ),
+                })?;
             return read_filament_clause(
                 directory,
                 &mut intake,
@@ -4955,7 +4959,7 @@ fn read_filament_clause(
     clause: &wire::ClauseRun,
     program: &wire::Program,
     source: &FormalSource,
-    extracted: &fsl_source::ExtractedSource,
+    body: &str,
     limits: SpineLimits,
     value_limits: filament_exact::ValueLimits,
     observation_override: Option<fsl_semantics::model::observation::ObservationLimits>,
@@ -5059,7 +5063,7 @@ fn read_filament_clause(
         alias = inventory.alias,
         package = admitted.identity,
         name = binding.clause,
-        body = extracted.map().body().text(),
+        body = body,
     );
     clause::read_inventory_unit(
         intake,
