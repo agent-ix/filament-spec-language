@@ -593,7 +593,7 @@ fn instance_of_clause(
             )
             .map_err(|refusal| match refusal {
                 fsl_eval::simulation::model::NoClaimInstances::NotSimulated(refusal) => {
-                    refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)))
+                    ReplayRefusal::not_simulated(refusal)
                 }
                 fsl_eval::simulation::model::NoClaimInstances::NoInitialState
                 | fsl_eval::simulation::model::NoClaimInstances::NoInstance => {

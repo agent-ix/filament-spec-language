@@ -274,10 +274,8 @@ impl ReplayLetters<'_, '_, '_> {
         let mut observations = Vec::with_capacity(states.len());
         let mut rows = Vec::with_capacity(states.len());
         for (system, state) in self.systems.iter().zip(states) {
-            let observation = system
-                .observe(state.state(), ctx)
-                .map_err(AtomStop::Unobservable)?;
-            rows.push(rows_of(system, state.state(), ctx).map_err(AtomStop::Unobservable)?);
+            let observation = system.observe(state.state(), ctx).map_err(AtomStop::from)?;
+            rows.push(rows_of(system, state.state(), ctx).map_err(AtomStop::from)?);
             observations.push(observation);
         }
         let mut slots = Vec::with_capacity(self.clause.atom_slots().len());
@@ -678,13 +676,9 @@ mod tests {
         )
         .expect("the letters admit");
         let state = only.initial_states(&ctx).expect("the initial state")[0].clone();
+        let bound = instance(&only, clause, "a", &ctx);
         cancel.cancel(CancelCause::Deadline);
-        let reading = letters.atom(
-            atom_of(clause),
-            &[instance(&only, clause, "a", &ctx)],
-            &[&state, &state],
-            &mut ctx,
-        );
+        let reading = letters.atom(atom_of(clause), &[bound], &[&state, &state], &mut ctx);
         assert!(matches!(reading, Err(AtomStop::Stopped(_))), "{reading:?}");
     }
 

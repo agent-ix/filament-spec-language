@@ -320,8 +320,15 @@ pub fn evaluate_bare_source_operation_clause(
             fsl_package_read::BareSourceOperationFailure::Selection(failure) => {
                 BareSourceOperationEvaluationFailure::Call(refusal(package, failure))
             }
+            // A cancelled call is the caller's cancellation on both routes.
+            // A denied charge stays the join's, which names its owner.
             fsl_package_read::BareSourceOperationFailure::NativeJoin(failure) => {
-                BareSourceOperationEvaluationFailure::NativeJoin(*failure)
+                match failure.stop() {
+                    Some(Stop::Cancelled { cause }) => {
+                        BareSourceOperationEvaluationFailure::Call(CallFailure::Cancelled(*cause))
+                    }
+                    _ => BareSourceOperationEvaluationFailure::NativeJoin(*failure),
+                }
             }
         })?;
     let selected = projection
@@ -401,18 +408,19 @@ pub fn evaluate_bare_value_invariant_selection(
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ValueInvariantEvaluation, BareValueInvariantFailure> {
     use fsl_package_read::BareTypeInvariantFailure as Read;
-    let invariants = package
-        .type_invariants(ctx.bounds(), join)
-        .map_err(|failure| match failure {
-            Read::Funding(failure) => BareValueInvariantFailure::Funding(failure),
-            Read::Unavailable => BareValueInvariantFailure::TypeInvariantsUnavailable,
-            Read::Selection(failure) => match failure.into_stop() {
-                Ok(stop) => BareValueInvariantFailure::Funding(
-                    fsl_package_read::BareFundingFailure::Budget(stop),
-                ),
-                Err(failure) => BareValueInvariantFailure::Call(refusal(package, failure)),
-            },
-        })?;
+    let invariants =
+        package
+            .type_invariants(ctx.bounds(), join)
+            .map_err(|failure| match failure {
+                Read::Funding(failure) => BareValueInvariantFailure::Funding(failure),
+                Read::Unavailable => BareValueInvariantFailure::TypeInvariantsUnavailable,
+                Read::Selection(failure) => match failure.into_stop() {
+                    Ok(stop) => BareValueInvariantFailure::Funding(
+                        fsl_package_read::BareFundingFailure::Budget(stop),
+                    ),
+                    Err(failure) => BareValueInvariantFailure::Call(refusal(package, failure)),
+                },
+            })?;
     super::value_invariants::evaluate_selection_over_package(
         package,
         world,

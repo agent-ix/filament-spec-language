@@ -614,8 +614,8 @@ mod host_allocation_admission_tests {
                 cause: filament_exact::CancelCause::Requested
             })
         ));
-        assert_eq!(refusal.code(), Code::RuntimeInvariant);
-        assert_eq!(refusal.cause(), None);
+        assert_eq!(refusal.code(), Code::Cancelled);
+        assert_eq!(refusal.cause(), Some("cancelled"));
         assert_eq!(refusal.pointer(), None);
     }
 
@@ -2741,9 +2741,7 @@ fn admit_protocol_capacities(
         CapacityAdmissionRefusal::Protocol(refusal) => {
             refused(ModelTraceRefusal::Protocol(refusal))
         }
-        CapacityAdmissionRefusal::NotSimulated(refusal) => {
-            refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)))
-        }
+        CapacityAdmissionRefusal::NotSimulated(refusal) => ReplayRefusal::not_simulated(refusal),
     })
 }
 
@@ -3800,9 +3798,7 @@ pub(crate) fn claim_instances_for_replay(
     system
         .claim_instances(over, ctx.bounds(), ctx.builder())
         .map_err(|refusal| match refusal {
-            NoClaimInstances::NotSimulated(refusal) => {
-                refused(ModelTraceRefusal::NotSimulated(Box::new(refusal)))
-            }
+            NoClaimInstances::NotSimulated(refusal) => ReplayRefusal::not_simulated(refusal),
             NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
                 refused(ModelTraceRefusal::OverBinding)
             }

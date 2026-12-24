@@ -1340,8 +1340,8 @@ impl ClauseLetters<'_, '_> {
                         .environment
                         .with_step_position(Arc::clone(position));
                 }
-                let rows = rows_of(self.preparation.system, state.state(), ctx)
-                    .map_err(AtomStop::Unobservable)?;
+                let rows =
+                    rows_of(self.preparation.system, state.state(), ctx).map_err(AtomStop::from)?;
                 let observed = Rc::new(Observed { observation, rows });
                 self.observations
                     .set(self.observations.get().saturating_add(1));

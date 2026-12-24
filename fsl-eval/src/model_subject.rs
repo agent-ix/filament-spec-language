@@ -147,8 +147,13 @@ impl From<fsl_foundation::stop_record::StopRecord> for AtomStop {
 }
 
 impl From<crate::simulation::ExpansionFailure> for AtomStop {
+    /// A bound, storage or cancellation stop met while a state is read is that
+    /// stop. Only another failure leaves the state unobservable.
     fn from(failure: crate::simulation::ExpansionFailure) -> Self {
-        Self::Unobservable(failure)
+        match failure {
+            ExpansionFailure::Stopped(record) => Self::Stopped(record),
+            failure => Self::Unobservable(failure),
+        }
     }
 }
 
