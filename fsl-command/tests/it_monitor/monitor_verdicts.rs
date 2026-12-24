@@ -305,3 +305,122 @@ fn a_saved_state_refuses_changed_content_under_unchanged_names() {
         );
     }
 }
+
+/// An access is audited before the window closes, by its own actor and item.
+const ACCESS: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile t = \"filament.temporal.timed/v1\";\n\
+    dimension Time;\n\
+    unit position : Time = rational(1, 1);\n\
+    record R { kind: Int[0, 2]; actor: Int[0, 9]; item: Int[0, 999]; }\n\
+    temporal Audited using t over (o: R) clock \"c\" on each (a: R) when (a.kind = 0) {\n  \
+      capture actor: Int[0, 9] = a.actor;\n  \
+      capture item: Int[0, 999] = a.item;\n  \
+      holds(not (o.kind = 2)) until holds(o.kind = 1 and o.actor = actor and o.item = item)\n}\n";
+
+/// A log of `audited` accesses, each followed by its audit, with the window
+/// closed after every `window` of them.
+fn accesses(audited: usize, window: usize) -> Vec<String> {
+    let mut records = Vec::new();
+    let mut push = |kind: u8, item: usize| {
+        let sample = json!({"kind": {"integer": kind.to_string()},
+            "actor": {"integer": "1"}, "item": {"integer": item.to_string()}});
+        records.push(
+            json!({"observation": {"sample": sample}, "stamp": records.len().to_string()})
+                .to_string(),
+        );
+    };
+    for item in 0..audited {
+        push(0, item);
+        push(1, item);
+        if (item + 1) % window == 0 {
+            push(2, 0);
+        }
+    }
+    records
+}
+
+fn monitor_accesses(records: &[String]) -> (u8, Value) {
+    stream(
+        ACCESS,
+        "Audited",
+        json!({"c": {"kind": "timed", "unit": "position"}}),
+        json!({"kind": "timed"}),
+        records,
+    )
+}
+
+/// FR-820-AC-8: a settled activation costs no further work, so a long log
+/// whose activations settle at once is read to its end under the default
+/// limits.
+#[trace("FR-820-AC-8")]
+#[test]
+fn settled_activations_cost_no_further_work() {
+    for records in [accesses(150, 1), accesses(300, 1), accesses(100, 50)] {
+        let (_, document) = monitor_accesses(&records);
+        assert_eq!(document["refused"], 0, "{document}");
+        assert_eq!(
+            document["clauses"][0]["category"], "pending",
+            "{} records: {document}",
+            records.len()
+        );
+    }
+}
+
+/// FR-642-AC-8: the first position that decides an `on each` clause decides it,
+/// after any number of settled activations.
+#[trace("FR-642-AC-8")]
+#[test]
+fn a_late_unaudited_access_is_still_a_violation() {
+    let mut records = accesses(20, 5);
+    let at = records.len();
+    for (offset, kind) in [(0, 0), (1, 2)] {
+        records.push(
+            json!({"observation": {"sample": {"kind": {"integer": kind.to_string()},
+                "actor": {"integer": "1"}, "item": {"integer": "999"}}},
+                "stamp": (at + offset).to_string()})
+            .to_string(),
+        );
+    }
+    let (exit, document) = monitor_accesses(&records);
+    assert_eq!(exit, 10, "{document}");
+}
+
+/// FR-820-AC-8: a state saved while activations are open resumes with each
+/// one's own capture, and reports what the unbroken session reports.
+#[trace("FR-820-AC-8")]
+#[test]
+fn a_resumed_session_keeps_its_open_activations() {
+    let directory = tempfile::tempdir().expect("a private working directory");
+    let run = |state: Option<&str>, records: &[String]| {
+        stream_in(
+            directory.path(),
+            ACCESS,
+            "Audited",
+            json!({"c": {"kind": "timed", "unit": "position"}}),
+            json!({"kind": "timed"}),
+            state,
+            records,
+        )
+    };
+    let line = |kind: u8, item: u16, stamp: u64| {
+        json!({"observation": {"sample": {"kind": {"integer": kind.to_string()},
+            "actor": {"integer": "1"}, "item": {"integer": item.to_string()}}},
+            "stamp": stamp.to_string()})
+        .to_string()
+    };
+    let (_, saved) = run(
+        None,
+        &[
+            line(0, 1, 0),
+            line(0, 2, 1),
+            line(1, 2, 2),
+            json!({"checkpoint": "open.json"}).to_string(),
+        ],
+    );
+    assert_eq!(saved["refused"], 0, "{saved}");
+    let (exit, document) = run(Some("open.json"), &[line(1, 1, 3), line(2, 0, 4)]);
+    assert_eq!(document["clauses"][0]["category"], "pending", "{document}");
+    assert_eq!(exit, 0, "{document}");
+    let (exit, document) = run(Some("open.json"), &[line(2, 0, 3)]);
+    assert_eq!(exit, 10, "{document}");
+}

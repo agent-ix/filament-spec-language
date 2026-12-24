@@ -169,6 +169,11 @@ and neither is a truth value.
   never violation (FSpec FR-414): the trace lacks the data to decide the
   claim, so it neither holds nor fails on it.
 
+A finite recorded timed trace is the exception (FR-642): it is read position by
+position, the first violation or undefined value reached decides the clause,
+and an activation already decided true reads no later position. An undefined
+atom at such a position does not make the clause undefined.
+
 ### Refused condition
 
 - When the S6a evaluation of a `holds` condition at a position the clause

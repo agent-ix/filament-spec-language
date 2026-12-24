@@ -229,50 +229,17 @@ pub(super) trait NoteUndefined {
     );
 }
 
-/// The outcome of the timed clause `clause` over the stamps of a trace, its
-/// letters read through `letters` (FR-234, FR-283).
-#[implements("FR-259-AC-6", "FR-259-AC-7")]
-fn timed_result<L: TemporalLetters + NoteUndefined>(
+/// Enter the activation at `at`: read its `on each` guard when `guard` asks,
+/// and take and select its captures. `None` when the guard is false; `Some`
+/// with an outcome when entering already decides the clause; `Some(None)`
+/// when the activation is to be evaluated.
+fn enter_activation<L: TemporalLetters + NoteUndefined>(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
-    (stamps, loop_start, through): (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
+    at: TemporalPosition,
+    guard: bool,
     ctx: &mut EvalContext<'_>,
-    mut carry: Option<&mut super::TimedCarry>,
-) -> Result<TemporalOutcome, TemporalRefusal> {
-    let loop_at = loop_start.as_ref().map(|(start, _)| *start);
-    let trace = match (loop_start, through) {
-        (Some((start, delay)), None) => super::TimedTrace::lasso(stamps, start, delay, &*ctx),
-        (Some(_), Some(_)) => Err(TemporalRefusal::Fault(InternalFault::new(
-            "temporal.timed",
-            "lasso-has-no-through-boundary",
-        ))),
-        (None, Some(through)) => match carry.as_deref_mut() {
-            Some(carry) => super::TimedTrace::through_carried(stamps, through, carry, &*ctx),
-            None => super::TimedTrace::through(stamps, through, &*ctx),
-        },
-        (None, None) => match carry.as_deref_mut() {
-            Some(carry) => super::TimedTrace::new_carried(stamps, carry, &*ctx),
-            None => super::TimedTrace::new(stamps, &*ctx),
-        },
-    };
-    trace.and_then(|trace| {
-        let represented = trace.stamps.len();
-        let result = (|| {
-        let activation_positions: Vec<usize> = match (clause.activation(), loop_at) {
-            (Activation::Origin, _) => vec![0],
-            (Activation::Each { .. }, Some(start)) => (0..usize::try_from(start)
-                .unwrap_or(usize::MAX))
-                .chain(
-                    (0..represented.saturating_sub(usize::try_from(start).unwrap_or(0)))
-                        .map(|offset| represented.saturating_add(offset)),
-                )
-                .collect(),
-            (Activation::Each { .. }, None) => (0..represented).collect(),
-        };
-        let guarded = matches!(clause.activation(), Activation::Each { guarded: true });
-        let mut pending = false;
-        for index in activation_positions {
-            let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
+) -> Result<Option<Option<TemporalOutcome>>, TemporalRefusal> {
             match super::letters::enter_position(letters, at, ctx) {
                 Ok(()) => {}
                 Err(LetterStop::Refused) => return Err(TemporalRefusal::ConditionRefused { at }),
@@ -281,10 +248,10 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                 }
                 Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                 Err(LetterStop::Incomplete(incomplete)) => {
-                    return Ok(TemporalOutcome::Incomplete(incomplete));
+                    return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
                 }
                 Err(LetterStop::FamilyIncomplete(cause)) => {
-                    return Ok(TemporalOutcome::FamilyIncomplete(cause));
+                    return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
                 }
                 Err(LetterStop::NativeConstruction(outcome)) => {
                     return Err(TemporalRefusal::NativeConstruction(outcome));
@@ -298,16 +265,13 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     )));
                 }
             }
-            if guarded {
+            if guard {
                 match letters.activation(at, ctx) {
                     Ok(AtomReading::True) => {}
-                    Ok(AtomReading::False) => continue,
+                    Ok(AtomReading::False) => return Ok(None),
                     Ok(AtomReading::Undefined(cause)) => {
                         letters.note_undefined(ObservedLocus::Activation, at, &cause);
-                        return Ok(TemporalOutcome::Undefined(UndefinedEvaluation {
-                            at,
-                            cause,
-                        }));
+                        return Ok(Some(Some(TemporalOutcome::Undefined(UndefinedEvaluation { at, cause }))));
                     }
                     Err(LetterStop::Refused) => {
                         return Err(TemporalRefusal::ConditionRefused { at });
@@ -316,10 +280,10 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                         return Err(TemporalRefusal::PopulationRefused { at, refusal })
                     }
                     Err(LetterStop::Incomplete(incomplete)) => {
-                        return Ok(TemporalOutcome::Incomplete(incomplete));
+                        return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
                     }
                     Err(LetterStop::FamilyIncomplete(cause)) => {
-                        return Ok(TemporalOutcome::FamilyIncomplete(cause));
+                        return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
                     }
                     Err(LetterStop::NativeConstruction(outcome)) => {
                         return Err(TemporalRefusal::NativeConstruction(outcome))
@@ -344,10 +308,7 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Ok(CaptureReading::Fixed) => {}
                     Ok(CaptureReading::Undefined { capture, cause }) => {
                         letters.note_undefined(ObservedLocus::Capture(capture), at, &cause);
-                        return Ok(TemporalOutcome::Undefined(UndefinedEvaluation {
-                            at,
-                            cause,
-                        }));
+                        return Ok(Some(Some(TemporalOutcome::Undefined(UndefinedEvaluation { at, cause }))));
                     }
                     Err(LetterStop::Refused) => {
                         return Err(TemporalRefusal::ConditionRefused { at });
@@ -356,10 +317,10 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                         return Err(TemporalRefusal::PopulationRefused { at, refusal })
                     }
                     Err(LetterStop::Incomplete(incomplete)) => {
-                        return Ok(TemporalOutcome::Incomplete(incomplete));
+                        return Ok(Some(Some(TemporalOutcome::Incomplete(incomplete))));
                     }
                     Err(LetterStop::FamilyIncomplete(cause)) => {
-                        return Ok(TemporalOutcome::FamilyIncomplete(cause));
+                        return Ok(Some(Some(TemporalOutcome::FamilyIncomplete(cause))));
                     }
                     Err(LetterStop::NativeConstruction(outcome)) => {
                         return Err(TemporalRefusal::NativeConstruction(outcome))
@@ -391,6 +352,159 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                         "timed-activation-selects-captures",
                     )),
                 })?;
+            }
+            Ok(Some(None))
+}
+
+/// An `on each` clause over a finite timed trace, read by one cursor: at each
+/// position the stamp counts first, then the values there, for each open
+/// activation in order and then the one the position starts. The first
+/// violation or undefined value reached decides the clause; an activation
+/// decided true is dropped and reads nothing further. `carry` keeps the cursor
+/// and the open activations, so a later call reads only what is new (FR-642,
+/// FR-820).
+#[implements("FR-642-AC-8", "FR-820-AC-5")]
+fn step_activations<L: TemporalLetters + NoteUndefined>(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    trace: &mut super::TimedTrace,
+    letters: &mut L,
+    guarded: bool,
+    ctx: &mut EvalContext<'_>,
+    carry: &mut super::TimedCarry,
+) -> Result<TemporalOutcome, TemporalRefusal> {
+    let represented = trace.stamps.len();
+    let mut rest = trace.cut_at(carry.each.cursor);
+    let outcome = read_positions(
+        clause,
+        trace,
+        (&mut rest, represented),
+        letters,
+        guarded,
+        ctx,
+        carry,
+    );
+    trace.join(rest);
+    outcome
+}
+
+/// The cursor of [`step_activations`], over the trace cut at it.
+fn read_positions<L: TemporalLetters + NoteUndefined>(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    step: &mut super::TimedTrace,
+    (rest, represented): (&mut super::timed::Rest, usize),
+    letters: &mut L,
+    guarded: bool,
+    ctx: &mut EvalContext<'_>,
+    carry: &mut super::TimedCarry,
+) -> Result<TemporalOutcome, TemporalRefusal> {
+    // With no new position there is still one pass over the open
+    // activations: a `through` boundary may decide them.
+    let first = represented.min(carry.each.cursor.saturating_add(1));
+    for length in first..=represented {
+        step.grow(rest, length);
+        let new = (carry.each.cursor < length).then(|| length - 1);
+        let open: Vec<usize> = carry.each.open.keys().copied().chain(new).collect();
+        for index in open {
+            let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
+            let held = carry.each.open.remove(&index);
+            let guard = guarded && held.is_none();
+            match enter_activation(clause, &mut *letters, at, guard, ctx)? {
+                None => continue,
+                Some(Some(outcome)) => return Ok(outcome),
+                Some(None) => {}
+            }
+            let mut activation =
+                held.unwrap_or_else(|| super::TimedCarry::activation(clause.formula(), index));
+            let outcome = activation.evaluate(clause.formula(), step, at, &mut *letters, ctx)?;
+            match outcome {
+                TemporalOutcome::Holds => {}
+                TemporalOutcome::Pending => {
+                    carry.each.open.insert(index, activation);
+                }
+                // The stamp counts before the values at its position: a
+                // bound it alone expires decides first.
+                TemporalOutcome::Undefined(undefined) => {
+                    let settled = step.before_newest(|earlier| {
+                        super::evaluate_timed_at(clause, earlier, at, &mut *letters, ctx)
+                    });
+                    if let Some(settled) = settled.transpose()? {
+                        if matches!(settled, TemporalOutcome::Violated { .. }) {
+                            return Ok(settled);
+                        }
+                    }
+                    return Ok(TemporalOutcome::Undefined(undefined));
+                }
+                result => return Ok(result),
+            }
+        }
+        carry.each.cursor = length;
+    }
+    Ok(TemporalOutcome::Pending)
+}
+
+/// The outcome of the timed clause `clause` over the stamps of a trace, its
+/// letters read through `letters` (FR-234, FR-283).
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
+fn timed_result<L: TemporalLetters + NoteUndefined>(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    letters: &mut L,
+    (stamps, loop_start, through): (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
+    ctx: &mut EvalContext<'_>,
+    mut carry: Option<&mut super::TimedCarry>,
+) -> Result<TemporalOutcome, TemporalRefusal> {
+    let loop_at = loop_start.as_ref().map(|(start, _)| *start);
+    let trace = match (loop_start, through) {
+        (Some((start, delay)), None) => super::TimedTrace::lasso(stamps, start, delay, &*ctx),
+        (Some(_), Some(_)) => Err(TemporalRefusal::Fault(InternalFault::new(
+            "temporal.timed",
+            "lasso-has-no-through-boundary",
+        ))),
+        (None, Some(through)) => match carry.as_deref_mut() {
+            Some(carry) => super::TimedTrace::through_carried(stamps, through, carry, &*ctx),
+            None => super::TimedTrace::through(stamps, through, &*ctx),
+        },
+        (None, None) => match carry.as_deref_mut() {
+            Some(carry) => super::TimedTrace::new_carried(stamps, carry, &*ctx),
+            None => super::TimedTrace::new(stamps, &*ctx),
+        },
+    };
+    trace.and_then(|mut trace| {
+        let represented = trace.stamps.len();
+        let result = (|| {
+        let guarded = matches!(clause.activation(), Activation::Each { guarded: true });
+        if matches!(clause.activation(), Activation::Each { .. }) && trace.steps() {
+            return match carry.as_deref_mut() {
+                Some(carry) => step_activations(clause, &mut trace, letters, guarded, ctx, carry),
+                // A whole recorded trace is stepped position by position
+                // too, so `run` and a monitor read the same positions.
+                None => step_activations(
+                    clause,
+                    &mut trace,
+                    letters,
+                    guarded,
+                    ctx,
+                    &mut super::TimedCarry::default(),
+                ),
+            };
+        }
+        let activation_positions: Vec<usize> = match (clause.activation(), loop_at) {
+            (Activation::Origin, _) => vec![0],
+            (Activation::Each { .. }, Some(start)) => (0..usize::try_from(start)
+                .unwrap_or(usize::MAX))
+                .chain(
+                    (0..represented.saturating_sub(usize::try_from(start).unwrap_or(0)))
+                        .map(|offset| represented.saturating_add(offset)),
+                )
+                .collect(),
+            (Activation::Each { .. }, None) => (0..represented).collect(),
+        };
+        let mut pending = false;
+        for index in activation_positions {
+            let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
+            match enter_activation(clause, &mut *letters, at, guarded, ctx)? {
+                None => continue,
+                Some(Some(outcome)) => return Ok(outcome),
+                Some(None) => {}
             }
             let outcome = match carry.as_deref_mut() {
                 Some(carry) => {

@@ -14,7 +14,7 @@
 //! `False`, which the carry keeps for the stable prefix.
 
 use filament_checked::model::temporal::{
-    CheckedFormula, FormulaNode, UnaryTemporal,
+    BinaryTemporal, CheckedFormula, FormulaNode, UnaryTemporal,
 };
 use ix_trace_rs::implements;
 
@@ -87,6 +87,21 @@ pub struct TimedCarry {
     stamps: Vec<Rational>,
     /// The stamps checked to be non-negative and in order.
     validated: usize,
+    /// The first position a new table reads: an activation whose formula
+    /// reads no past position starts at its own.
+    from: usize,
+    /// The cursor and open activations of an `on each` clause.
+    pub(in crate::temporal) each: EachCarry,
+}
+
+/// Where an `on each` clause has been stepped to, and the activations no
+/// position has decided yet.
+#[derive(Debug, Default)]
+pub(in crate::temporal) struct EachCarry {
+    /// The positions stepped.
+    pub(in crate::temporal) cursor: usize,
+    /// Each open activation's own carried table, by its position.
+    pub(in crate::temporal) open: std::collections::BTreeMap<usize, TimedCarry>,
 }
 
 #[derive(Debug, Default)]
@@ -184,6 +199,8 @@ impl TimedCarry {
     pub fn restore(&mut self, mark: TimedCarryMark) {
         self.validated = mark.1;
         self.stamps.truncate(mark.2);
+        // A refused call is rare: the next one steps the trace again.
+        self.each = EachCarry::default();
         self.state = match (mark.0, std::mem::take(&mut self.state)) {
             (Mark::Disabled, _) => State::Disabled,
             (
@@ -206,6 +223,26 @@ impl TimedCarry {
             }
             _ => State::Fresh,
         };
+    }
+
+    /// The carry of the one activation of `formula` at `position`.
+    pub(in crate::temporal) fn activation(formula: &CheckedFormula, position: usize) -> Self {
+        let past = formula.nodes().iter().any(|node| {
+            matches!(
+                node,
+                FormulaNode::Unary {
+                    operator: UnaryTemporal::Once | UnaryTemporal::Historically,
+                    ..
+                } | FormulaNode::Binary {
+                    operator: BinaryTemporal::Since | BinaryTemporal::Triggered,
+                    ..
+                }
+            )
+        });
+        Self {
+            from: if past { 0 } else { position },
+            ..Self::default()
+        }
     }
 
     /// Whether the carry can serve `trace`: a finite prefix.
@@ -267,7 +304,7 @@ impl TimedCarry {
     /// [`super::evaluate_formula_at`] over a finite trace, reading and valuing
     /// only the positions the earlier calls left open.
     #[implements("FR-820-AC-5")]
-    pub(super) fn evaluate<L: TemporalLetters>(
+    pub(in crate::temporal) fn evaluate<L: TemporalLetters>(
         &mut self,
         formula: &CheckedFormula,
         trace: &TimedTrace,
@@ -290,12 +327,18 @@ impl TimedCarry {
             Err(stop) => return outcome_of(stop),
         };
         let mut carried = match std::mem::take(&mut self.state) {
-            State::Active(carried) if carried.len <= len => carried,
-            _ => Box::new(Carried::new(formula.nodes().len())),
+            State::Active(carried)
+                if carried.len <= len && carried.rows.len() == formula.nodes().len() =>
+            {
+                carried
+            }
+            _ => {
+                let mut carried = Box::new(Carried::new(formula.nodes().len()));
+                carried.atoms = self.from;
+                carried.stable = self.from;
+                carried
+            }
         };
-        if carried.rows.len() != formula.nodes().len() {
-            carried = Box::new(Carried::new(formula.nodes().len()));
-        }
         match Self::evaluate_carried(&mut carried, formula, trace, (position, at), letters, ctx) {
             Exit::Done(outcome) => {
                 self.state = State::Active(carried);

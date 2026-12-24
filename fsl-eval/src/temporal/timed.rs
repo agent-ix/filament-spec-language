@@ -60,6 +60,12 @@ mod prepare;
 pub use carry::{TimedCarry, TimedCarryMark};
 use carry::Derived;
 
+/// The positions and completeness boundary [`TimedTrace::cut_at`] set aside.
+pub(in crate::temporal) struct Rest {
+    stamps: std::vec::IntoIter<Rational>,
+    through: Option<Rational>,
+}
+
 /// A finite timed trace (FR-231 "Inputs"): the time stamp of each position,
 /// in the clause binding's unit, non-negative and non-decreasing. It is a
 /// prefix of a time-divergent behaviour whose continuation is unknown.
@@ -163,6 +169,62 @@ impl TimedTrace {
         }
         trace.through = Some(through);
         Ok(trace)
+    }
+
+    /// Whether an `on each` clause steps this trace position by position: a
+    /// finite recording.
+    pub(in crate::temporal) fn steps(&self) -> bool {
+        self.looping.is_none() && self.locked.is_none()
+    }
+
+    /// Cut the trace to its first `length` positions, without its
+    /// completeness boundary, and hand out the rest to be added back one
+    /// position at a time.
+    pub(in crate::temporal) fn cut_at(&mut self, length: usize) -> Rest {
+        let later = self.stamps.split_off(length.min(self.stamps.len()));
+        Rest {
+            stamps: later.into_iter(),
+            through: self.through.take(),
+        }
+    }
+
+    /// Add positions of `rest` up to `length`; the whole trace takes its
+    /// completeness boundary back.
+    pub(in crate::temporal) fn grow(&mut self, rest: &mut Rest, length: usize) {
+        while self.stamps.len() < length {
+            let Some(stamp) = rest.stamps.next() else {
+                break;
+            };
+            self.stamps.push(stamp);
+        }
+        if rest.stamps.len() == 0 {
+            self.through = rest.through.take();
+        }
+    }
+
+    /// Put back everything [`Self::cut_at`] handed out.
+    pub(in crate::temporal) fn join(&mut self, rest: Rest) {
+        self.stamps.extend(rest.stamps);
+        if rest.through.is_some() {
+            self.through = rest.through;
+        }
+    }
+
+    /// Run `read` over the trace before its newest position, complete through
+    /// that position's stamp: what the stamp says before the values there are
+    /// read. `None` for a trace of one position.
+    pub(in crate::temporal) fn before_newest<T>(
+        &mut self,
+        read: impl FnOnce(&Self) -> T,
+    ) -> Option<T> {
+        if self.stamps.len() < 2 {
+            return None;
+        }
+        let through = std::mem::replace(&mut self.through, self.stamps.pop());
+        let result = read(self);
+        let newest = std::mem::replace(&mut self.through, through);
+        self.stamps.extend(newest);
+        Some(result)
     }
 
     /// [`Self::new`] for the growing trace `carry` follows: `stamps` are the
