@@ -3376,7 +3376,7 @@ fn check_document_equalities(
         control,
     } = input;
     for (key, state) in &graph.states {
-        poll(cancel)?;
+        super::reward::visit(cancel, meter)?;
         if !named.contains(key) {
             continue;
         }
@@ -4426,7 +4426,8 @@ mod tests {
         };
         let values = BTreeMap::from([(root.clone(), rational(1)), (target.clone(), rational(1))]);
         let named = BTreeSet::from([root.clone(), target.clone()]);
-        let check = |limits: ProbabilityDocumentLimits,
+        let check = |graph: &CheckerGraph,
+                     limits: ProbabilityDocumentLimits,
                      values: &BTreeMap<ProbabilityProductKey, Rational>,
                      named: &BTreeSet<ProbabilityProductKey>| {
             let cancel = Cancel::new();
@@ -4436,7 +4437,7 @@ mod tests {
             let control = super::super::reward::RewardControl::new(&cancel);
             let bound = Bound::AtLeast(rational(1));
             check_document_equalities(EqualityCheck {
-                graph: &graph,
+                graph,
                 values,
                 objective: ProbabilityObjective::Minimum,
                 bound: &bound,
@@ -4450,19 +4451,42 @@ mod tests {
             })
         };
         assert!(matches!(
-            check(limits(), &values, &named).unwrap(),
+            check(&graph, limits(), &values, &named).unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
         let mut work = limits();
         work.state_edge_visits = 0;
         assert!(
             matches!(
-                check(work, &values, &named),
+                check(&graph, work, &values, &named),
                 Err(ProbabilityDocumentError::Stopped(record))
                     if record.setting == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
                         && record.bound == Some(0)
             ),
             "the equality stage's visit count must stop"
+        );
+        // A terminal state has no edge, and is a visit of its own.
+        let terminal_graph = CheckerGraph {
+            initial_states: vec![target.clone()],
+            initial: target.clone(),
+            actions_by_state: None,
+            states: BTreeMap::from([(
+                target.clone(),
+                CheckerState {
+                    terminal: Some(true),
+                    choices: Vec::new(),
+                },
+            )]),
+            scheduler_actions: Default::default(),
+        };
+        assert!(
+            matches!(
+                check(&terminal_graph, work, &values, &BTreeSet::from([target.clone()])),
+                Err(ProbabilityDocumentError::Stopped(record))
+                    if record.setting == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
+                        && record.bound == Some(0)
+            ),
+            "a terminal state is counted"
         );
         // A successor value beyond the inline integer range: copying it takes
         // bytes from the check's storage owner. Only the root is named, so the
@@ -4481,7 +4505,7 @@ mod tests {
         storage.storage_bytes = 0;
         assert!(
             matches!(
-                check(storage, &large_values, &BTreeSet::from([root.clone()])),
+                check(&graph, storage, &large_values, &BTreeSet::from([root.clone()])),
                 Err(ProbabilityDocumentError::Stopped(record))
                     if record.setting == Some("exact_prob.storage_bytes")
                         && record.bound == Some(0)
