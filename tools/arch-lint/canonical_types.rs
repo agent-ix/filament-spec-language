@@ -2243,9 +2243,9 @@ mod tests {
     #[trace("TC-748", "FR-273-AC-47")]
     fn replay_integer_reexport_names_exact_owner_path() {
         let source = include_str!("../../fsl-replay/src/lib.rs");
-        assert!(source.contains(
-            "pub use filament_exact::{EmptyInterval, Incomplete, Integer, IntegerInterval};"
-        ));
+        assert!(
+            source.contains("pub use filament_exact::{EmptyInterval, Integer, IntegerInterval};")
+        );
         assert!(!source.contains("Integer as"));
         assert_no_reexport_finding("Integer");
     }
