@@ -52,6 +52,7 @@ pub mod runtime_subject;
 pub mod runtime_value_path;
 pub mod scalar_wire;
 pub mod selection;
+pub mod search_progress;
 pub mod semantic_incomplete;
 pub mod serde_object;
 pub mod setting;

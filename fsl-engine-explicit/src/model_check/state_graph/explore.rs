@@ -512,6 +512,7 @@ impl Walk {
         self.graph.outgoing.push(Vec::new());
         self.graph.parent.push(parent);
         self.graph.root.push(root);
+        fsl_foundation::search_progress::note_explored(u64::try_from(node + 1).unwrap_or(u64::MAX));
         self.states.push(Some(state));
         self.queue.push_back(node, &mut self.scratch)?;
         Ok(node)
