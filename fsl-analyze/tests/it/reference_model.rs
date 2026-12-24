@@ -7,7 +7,7 @@ use filament_exact::Value;
 use fsl_definitional_reference::{
     ReferenceFiniteState, ReferenceModel, ReferenceObject, ReferenceOperation,
 };
-use fsl_replay_base::test_support::{fixture_integer_value, fixture_key, fixture_object_reference, prelude::FixtureContext};
+use fsl_replay_base::test_support::{fixture_integer_value, fixture_key, fixture_object_reference, prelude::{FixtureContext, FixtureNumberExt}};
 use ix_trace_rs::trace;
 
 use crate::graph_world::World;
