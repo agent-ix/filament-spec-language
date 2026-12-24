@@ -1006,13 +1006,14 @@ fn execute_prepared(
         if !selection.contains(&vector.id) {
             continue;
         }
-        // Each vector starts with a poll. A cancel no poll has seen leaves
-        // the finished vector's result standing.
+        // Both dispatch boundaries poll, so the handle records that the run
+        // saw its cancellation.
         cancel.poll();
         if let Some(cause) = cancel.tripped() {
             return Err(Error::Cancelled(cause));
         }
         let (report, bytes) = run_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
+        cancel.poll();
         if let Some(cause) = cancel.tripped() {
             return Err(Error::Cancelled(cause));
         }
