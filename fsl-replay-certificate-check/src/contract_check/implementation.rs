@@ -49,7 +49,13 @@ impl From<Box<StopRecord>> for ImplementationContractRefusal {
 
 impl From<ContractRefusal> for ImplementationContractRefusal {
     fn from(error: ContractRefusal) -> Self {
-        Self::Contract(error)
+        match error {
+            // A bound stop met in selection or evaluation is the replay's stop.
+            ContractRefusal::Expansion(ExpansionFailure::Stopped(record)) => {
+                Self::Stopped(Box::new(record))
+            }
+            error => Self::Contract(error),
+        }
     }
 }
 
@@ -147,7 +153,7 @@ pub fn read_implementation_contract(
         SubjectPackage::Source { package, .. } => (
             select_contract(package, &request.claim, ctx.route())
                 .map_err(|failure| {
-                    ImplementationContractRefusal::Contract(ContractRefusal::Expansion(failure))
+                    ImplementationContractRefusal::from(ContractRefusal::Expansion(failure))
                 })?
                 .map_err(entry::selection)?,
             Some(package),
@@ -160,7 +166,7 @@ pub fn read_implementation_contract(
                         ImplementationContractRefusal::Stopped(Box::new(stop))
                     }
                     Selected::Failure(failure) => {
-                        ImplementationContractRefusal::Contract(ContractRefusal::Expansion(failure))
+                        ImplementationContractRefusal::from(ContractRefusal::Expansion(failure))
                     }
                 }
             })?,
