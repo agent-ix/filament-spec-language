@@ -181,7 +181,13 @@ pub(super) fn admission(
                 ..
             } => {
                 match evaluation.as_ref() {
-                    ClauseOutcome::KernelStopped(stop) => {
+                    // Only an interruption or the storage owner stops the check;
+                    // a value limit leaves this invariant undetermined.
+                    ClauseOutcome::KernelStopped(stop)
+                        if fsl_foundation::stop_record::is_interruption(stop)
+                            || stop.cause
+                                == fsl_foundation::stop_record::StopCause::StorageLimit =>
+                    {
                         return Err(ExpansionFailure::Stopped(stop.clone()));
                     }
                     ClauseOutcome::Stopped(cause) => {
@@ -1422,6 +1428,38 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                     stop,
                     PlanCertificateCheckStop::ContractUndefined { clause, .. }
                         if clause == "CanDivide"
+                ));
+            },
+        );
+    }
+
+    #[test]
+    #[trace("TC-2105", "FR-755-AC-2")]
+    fn a_value_limit_leaves_a_certificate_invariant_undetermined() {
+        with_system(
+            "invariant Wide using v on M::Counter at current { self.value * 64 >= 0 }\n",
+            |system, initial| {
+                let input = transport(vec![entry(system, initial, 0, None)]);
+                let limits = filament_exact::ValueLimits {
+                    integer_bits: 5,
+                    ..fsl_replay_base::test_support::scalar_limits()
+                };
+                let exec_root = crate::exec_fixture::Root::with_limits(limits, &Cancel::new());
+                let mut exec = exec_root.ctx();
+                let mut rules = make_rules(system);
+                let stop = check_with_rules(
+                    system,
+                    &mut rules,
+                    fixture_lengths(),
+                    input,
+                    &mut exec,
+                    None,
+                )
+                .expect_err("an undecided invariant is not a verdict");
+                assert!(matches!(
+                    stop,
+                    PlanCertificateCheckStop::InvariantUndetermined { invariant, .. }
+                        if invariant == "Wide"
                 ));
             },
         );

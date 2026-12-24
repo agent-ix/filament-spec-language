@@ -207,10 +207,10 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix() {
 
 #[trace("FR-204-AC-45", "FR-877-AC-10")]
 #[test]
-fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling() {
+fn source_clock_comparison_admits_its_operand_sizes() {
     let world = source_prefix_world();
     run(
-        "source_clock_comparison_preserves_the_original_intermediate_integer_ceiling",
+        "source_clock_comparison_admits_its_operand_sizes",
         &[(&world, "Q", false)],
     );
 }

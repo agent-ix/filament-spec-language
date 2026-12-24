@@ -1330,7 +1330,7 @@ fn row_h4_retry_loop_producer_branches_match_the_hand_table() {
 }
 
 /// A chain longer than the checker's state bound reaches the checker's
-/// `LimitReached`, which settles `incomplete` naming `max_states`.
+/// search limit, which settles `incomplete` naming `max_states`.
 #[trace("FR-922-AC-7")]
 #[test]
 fn row_h4_retry_loop_chain_over_the_checker_state_bound_settles_incomplete() {
@@ -1347,7 +1347,10 @@ fn row_h4_retry_loop_chain_over_the_checker_state_bound_settles_incomplete() {
     });
     assert!(
         matches!(&answer.verdict, Verdict::Declined(text)
-            if text.starts_with("incomplete:LimitReached { limit: ExactProbMaxStates, value: 8,")),
+        if text.starts_with("incomplete:Stopped ")
+            && text.contains(
+                r#"cause: SearchLimit, setting: Some("exact_prob.max_states"), bound: Some(8),"#
+            )),
         "{answer:?}"
     );
 }

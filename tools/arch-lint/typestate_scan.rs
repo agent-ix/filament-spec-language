@@ -902,7 +902,7 @@ mod tests {
 
     /// Every item allowed to hand back an owned stage-output type, by
     /// (file, `Self` type, name), and why.
-    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 38] = [
+    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 42] = [
         // S3: the checker, every entry point of `S3_ENTRY_NAMES`.
         (
             S3_CONSTRUCTOR.file,
@@ -935,6 +935,26 @@ mod tests {
             S3_CONSTRUCTOR.file,
             Some(S3_CONSTRUCTOR.receiver),
             "check_retaining_protocols",
+        ),
+        // S3: the check proper behind `check_retaining_protocols`, taking the
+        // caller's bounds and storage when there are any.
+        (
+            S3_CONSTRUCTOR.file,
+            Some(S3_CONSTRUCTOR.receiver),
+            "check_retaining_protocols_with_execution",
+        ),
+        // S3: the source-use-budget entry under the caller's bounds and
+        // storage, and the private step it shares with
+        // `check_with_source_use_budget`; neither builds a graph itself.
+        (
+            "fsl-semantics-check/src/check/temporal_source.rs",
+            Some(S3_CONSTRUCTOR.receiver),
+            "check_with_source_use_budget_in_context",
+        ),
+        (
+            "fsl-semantics-check/src/check/temporal_source.rs",
+            Some(S3_CONSTRUCTOR.receiver),
+            "check_source_with_execution",
         ),
         // S3: the protocol continuation's refusals reported on the graph the
         // checker returned; it takes an owned `SourceCheckedGraph`, hands the same
@@ -986,6 +1006,12 @@ mod tests {
             "fsl-package-write/src/emit/use_budget.rs",
             Some("UseEmissionBudget"),
             "check_source",
+        ),
+        // The same owner's entry under the caller's bounds and storage.
+        (
+            "fsl-package-write/src/emit/use_budget.rs",
+            Some("UseEmissionBudget"),
+            "check_source_with_execution",
         ),
         (
             "fsl-package-write/src/emit/source_writer.rs",

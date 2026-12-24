@@ -331,23 +331,7 @@ fn analyze_items_name_certificate_replay_target_and_gaps() {
     members.sort_unstable();
     assert_eq!(members, ["model", "node_id", "ordinal"]);
     assert_eq!(identity["model"], "test/counter", "{proved}");
-    let claim_node = fsl_foundation::node_wire::node_key_from_json(
-        &proved["request"]["claim"]["node"],
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
-    )
-    .expect("the requested claim node key is valid");
-    let claim_identity = fsl_package::wire_id::try_structural_id_bounded(
-        &claim_node,
-        fsl_replay_base::test_support::fixture_bounds(),
-        fsl_replay_base::test_support::fixture_storage(),
-    )
-    .expect("the requested claim identity fits fixture bounds");
-    assert_eq!(
-        proved["certificate"]["identity"]["node_id"],
-        serde_json::to_value(claim_identity).expect("the claim identity is JSON"),
-        "the certificate names the structurally identical request claim: {proved}"
-    );
+    crate::analyze_cli_support::assert_identity_names_claim(&ws, &proved);
     assert_eq!(
         identity["ordinal"],
         proved["request"]["claim"]["occurrence"]["ordinal"]

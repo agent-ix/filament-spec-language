@@ -298,6 +298,9 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     ) -> Result<ObjectiveEvaluation, Self::Stop> {
         PlanRules::objective_evaluation(rules, &native_view(prefix), ctx)
     }
+    fn begin_replay(&self, rules: &mut R) {
+        PlanRules::begin_replay(rules)
+    }
     fn wrap_transition(
         &self,
         invocation: ModelTransition,
@@ -2547,7 +2550,7 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
             PlanLengths::new(0, 2).unwrap(),
             ObjectiveKind::StepSum,
         ),
-        Err(fsl_engine_plan::plan_search::PlanSearchError::ReplayRejected(_))
+        Err(fsl_engine_plan::plan_search::PlanSearchError::ReplayFailed { step: 0, .. })
     ),
         "another server argument violates drain's receiver-equality contract and the recorded transition");
 }
@@ -5600,7 +5603,9 @@ fn native_plan_invocation_keeps_the_operation_identity_refusal() {
     use fsl_eval::simulation::model::{
         ModelKeyError, NativeCandidateControl, NativeCandidateError,
     };
-    let operation = "choose".repeat(128);
+    // Long enough that the operation's identity text outgrows this state's
+    // key, so one allowance admits the key and refuses the operation.
+    let operation = "choose".repeat(512);
     let domain = format!(
         "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; \
          object Counter {{ number: Int[0,1]; operation {operation}() modifies self.number; }} \

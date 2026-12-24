@@ -49,7 +49,7 @@ use crate::request::ReplayRequest;
 use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::written_operation::OperationIdentities;
 use fsl_eval::context::EvalContext;
-use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::stop_record::{is_interruption, StopRecord};
 use fsl_package_base::PackageProvision;
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
@@ -720,7 +720,7 @@ fn state_graph_truth<S>(
         })?;
         match (verdict, decision) {
             (ZoneCertificateVerdict::Stopped(crate::IncompleteCause::Stopped { stop }), _) => {
-                return Err(ReplayRefusal::Stopped(stop));
+                Some(Err(settle_certificate_stop(stop)?))
             }
             (_, Some(StateGraphCertificateDecision::Holds)) => Some(Ok(true)),
             (_, Some(StateGraphCertificateDecision::Violated)) => Some(Ok(false)),
@@ -757,6 +757,15 @@ fn state_graph_truth<S>(
     } else {
         None
     })
+}
+
+/// A bound the replay row can name settles the replay. A cancel, a deadline,
+/// or a stop at any other setting refuses it and reports the stop.
+fn settle_certificate_stop(stop: Box<StopRecord>) -> Result<StopRecord, ReplayRefusal> {
+    if is_interruption(&stop) || ModelCheckLimit::reached(&stop).is_none() {
+        return Err(ReplayRefusal::Stopped(stop));
+    }
+    Ok(*stop)
 }
 
 #[implements("FR-255-AC-49", "FSpec-FR-461-AC-16")]
@@ -2513,5 +2522,30 @@ mod claim_root_refusal_tests {
         assert_eq!(named.setting(), Setting::I2InputBytes);
         assert_eq!(named.configured_bound(), 999);
         assert_eq!(named.actual(), 1_000);
+    }
+
+    #[trace("TC-595", "FR-170-AC-9")]
+    #[test]
+    fn a_certificate_stop_settles_only_at_a_bound_the_replay_row_names() {
+        use fsl_foundation::stop_record::StopCause;
+
+        let named = ModelCheckLimit::ZoneMaxCheckWork.stop_record(7, None);
+        assert!(matches!(
+            settle_certificate_stop(Box::new(named.clone())),
+            Ok(settled) if settled == named
+        ));
+        for (cause, setting) in [
+            (StopCause::ValueLimit, Some("value.integer_bits")),
+            (StopCause::StorageLimit, Some("storage.builder_bytes")),
+            (StopCause::Cancelled, None),
+        ] {
+            let mut record = named.clone();
+            record.cause = cause;
+            record.setting = setting;
+            assert!(matches!(
+                settle_certificate_stop(Box::new(record.clone())),
+                Err(ReplayRefusal::Stopped(stop)) if *stop == record
+            ));
+        }
     }
 }

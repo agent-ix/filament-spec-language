@@ -24,7 +24,7 @@
       "declaration": "Reach",
       "initial": "snapshot.json",
       "policy": [],
-      "i2": {"work_units": 2000000}
+      "i2": {"steps": 2000000}
     }
   }
 }

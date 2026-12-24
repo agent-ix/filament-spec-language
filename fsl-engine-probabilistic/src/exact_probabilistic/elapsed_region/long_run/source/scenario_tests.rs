@@ -940,8 +940,9 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
             23,
         );
         let cancel = exact.item.cancel();
-        // Built while the handle is live: a tripped item holds no new value.
-        let (one, zero, no_rewards) = constants(exact.item);
+        // Held by the setup item: the view's bound leaves no room for them, and
+        // a tripped item holds no new value.
+        let (one, zero, no_rewards) = constants(setup);
         if case == 3 {
             cancel.cancel(CancelCause::Deadline);
         }

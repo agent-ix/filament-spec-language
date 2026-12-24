@@ -2555,7 +2555,7 @@ fn state_graph_refuses_at_max_states_before_keying_the_later_initial_states() {
     assert!(
         matches!(
             &run.graph.end,
-            fsl_replay::RunEnd::Stopped(stop)
+            fsl_replay::RunEnd::StoppedShared { stop }
                 if stop.setting == Some(fsl_replay::ModelCheckLimit::MaxStates.setting())
                     && stop.bound == Some(0)
         ),

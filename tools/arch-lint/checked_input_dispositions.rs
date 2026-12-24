@@ -10,7 +10,7 @@ pub(super) struct FindingDisposition {
 
 /// Exact checked-input uses retained by design. Each entry names the one
 /// stage whose contract needs the already-admitted value or independent read.
-pub(super) const FINDING_DISPOSITIONS: [FindingDisposition; 28] = [
+pub(super) const FINDING_DISPOSITIONS: [FindingDisposition; 14] = [
     FindingDisposition {
         file: "fsl-replay-base/src/proof_result.rs",
         function: "CertificationPolicy::for_assurance_selections",
@@ -40,104 +40,6 @@ pub(super) const FINDING_DISPOSITIONS: [FindingDisposition; 28] = [
         reason: "reports a slot from the admitted package context",
     },
     FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/profile.rs",
-        function: "unsupported_construct",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "classifies a construct from the admitted package",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/project.rs",
-        function: "project_native",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "projects the package after the I2 reader admitted it",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/project.rs",
-        function: "project_accounted",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "projects the package after the I2 reader admitted it",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/project/native.rs",
-        function: "project",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "projects the package after the I2 reader admitted it",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/realize.rs",
-        function: "realize",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "realizes a protocol projection over the admitted package",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/realize.rs",
-        function: "realize_accounted",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "realizes a protocol projection over the admitted package",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/realize.rs",
-        function: "realize_native",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "realizes a protocol projection over the admitted package",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/realize.rs",
-        function: "realize_tampered",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "compares the admitted package with the tampered projection",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/realize.rs",
-        function: "replay_strategy",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "replays the strategy against the admitted package",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/realize.rs",
-        function: "replay_counterexample",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "replays the counterexample against the admitted package",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/realize/native.rs",
-        function: "realize",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "realizes the native protocol projection over the admitted package",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/realize/native.rs",
-        function: "realize_tampered",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "compares the admitted package with the tampered native projection",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/realize/native.rs",
-        function: "replay_counterexample",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "replays the counterexample against the admitted package",
-    },
-    FindingDisposition {
-        file: "fsl-replay-engine/src/protocol_analysis/realize/native.rs",
-        function: "replay_strategy",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "replays the strategy against the admitted package",
-    },
-    FindingDisposition {
         file: "fsl-replay-engine/src/run_binding.rs",
         function: "RunBinding::of_admitted",
         rule: Rule::Signature,
@@ -157,20 +59,6 @@ pub(super) const FINDING_DISPOSITIONS: [FindingDisposition; 28] = [
         rule: Rule::Signature,
         named: "filament_contract_model::CheckedPackageV2",
         reason: "binds the package already admitted by the request",
-    },
-    FindingDisposition {
-        file: "fsl-replay-settle/src/settle/protocol_analysis.rs",
-        function: "settle_protocol_projection",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "settles the checker result using the original admitted package",
-    },
-    FindingDisposition {
-        file: "fsl-replay-settle/src/settle/protocol_analysis.rs",
-        function: "settle_protocol_realizability",
-        rule: Rule::Signature,
-        named: "filament_contract_model::CheckedPackageV2",
-        reason: "settles the checker result using the original admitted package",
     },
     FindingDisposition {
         file: "fsl-replay-certificate-check/src/model_check/graph_hyper.rs",
@@ -206,6 +94,20 @@ pub(super) const FINDING_DISPOSITIONS: [FindingDisposition; 28] = [
         rule: Rule::Reconstruction,
         named: "PackageDeclarations::check",
         reason: "the `.check` call is GraphReplayData::check on replay evidence; this source-only route does not rebuild checked input",
+    },
+    FindingDisposition {
+        file: "fsl-replay-base/src/product_action/key_scope.rs",
+        function: "ModelKeyScope::integer",
+        rule: Rule::Reconstruction,
+        named: "PackageDeclarations::check",
+        reason: "the `.check` call is Bounds::check on a scalar's bit width; no input is rebuilt",
+    },
+    FindingDisposition {
+        file: "fsl-replay-planner/src/plan_certificate/reader.rs",
+        function: "copy_text",
+        rule: Rule::Reconstruction,
+        named: "PackageDeclarations::check",
+        reason: "the `.check` call is Bounds::check on a text length; no input is rebuilt",
     },
 ];
 

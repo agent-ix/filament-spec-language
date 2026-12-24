@@ -801,17 +801,10 @@ mod tests {
             let EngineReport::Refused(Refusal::Incomplete(found)) = stopped else {
                 panic!("a stopped replay is incomplete, never a verdict");
             };
-            match cause {
-                StopCause::Deadline => assert!(
-                    matches!(found, IncompleteCause::Stopped { stop } if stop.cause == fsl_foundation::stop_record::StopCause::Deadline)
-                ),
-                StopCause::Cancelled => {
-                    assert!(
-                        matches!(found, IncompleteCause::Stopped { stop } if stop.cause == fsl_foundation::stop_record::StopCause::Cancelled)
-                    );
-                }
-                _ => assert!(matches!(found, IncompleteCause::ResourceExhausted)),
-            }
+            assert!(
+                matches!(found, IncompleteCause::Stopped { ref stop } if stop.cause == cause),
+                "{cause:?}: {found:?}"
+            );
         }
     }
 

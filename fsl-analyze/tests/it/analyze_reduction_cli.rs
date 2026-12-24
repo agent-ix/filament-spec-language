@@ -201,22 +201,36 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
         !package_bytes.is_empty(),
         "the compiled request has package bytes"
     );
-    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
-        .expect("the producer handoff recompiles");
-    let checked = compiled.checked().checked();
-    let node_key = |name| {
-        let clause = checked
-            .state_clause(name)
-            .unwrap_or_else(|| panic!("{name} is a checked state clause"));
-        fsl_foundation::node_wire::node_key_to_json(
-            clause.identity(),
-            fsl_replay_base::test_support::fixture_bounds(),
-            fsl_replay_base::test_support::fixture_storage(),
-        )
-        .unwrap_or_else(|stop| panic!("{name}'s canonical node key fits fixture bounds: {stop:?}"))
-    };
-    let wide_key = node_key("Wide");
-    let low_key = node_key("Low");
+    let mut package: Value = serde_json::from_slice(&package_bytes).expect("the package is JSON");
+    // The resolved form: a node's ids name graph positions, not operand slots,
+    // as the request echo names them.
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the emitted operand slots resolve");
+    let nodes = package["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("the package emits semantic nodes");
+    let wide_key = nodes
+        .iter()
+        .find(|node| {
+            node["node_tag"] == "state"
+                && node["semantic_form"] == "state_clause"
+                && node["body"]["operation"]["member"]["clause"] == "invariant"
+        })
+        .expect("Wide emits an invariant state-clause node")["node_id"]
+        .clone();
+    let low_key = nodes
+        .iter()
+        .find(|node| {
+            node["node_tag"] == "state"
+                && node["semantic_form"] == "state_clause"
+                && node["body"]["operation"]["member"]["clause"] == "constraint"
+        })
+        .expect("Low emits a constraint state-clause node")["node_id"]
+        .clone();
     let package_path = ws.write(
         "analyze-package.json",
         json!({"format": "native-analyze/1", "request": selected})

@@ -341,6 +341,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     ) -> Result<ObjectiveEvaluation, Self::Stop> {
         PlanRules::objective_evaluation(rules, &native_view(prefix), exec)
     }
+    fn begin_replay(&self, rules: &mut CheckedPlanReader<'a, T>) {
+        PlanRules::begin_replay(rules)
+    }
     fn wrap_transition(
         &self,
         invocation: ModelTransition,

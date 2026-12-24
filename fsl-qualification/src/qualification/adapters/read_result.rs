@@ -40,7 +40,17 @@ pub(super) fn execute(inputs: &Inputs<'_>) -> Result<Execution, Failure> {
         Err(NativeRunReadError::Stopped(stop)) => {
             return Err(Failure::unclassified_kernel_stop(stop));
         }
-        Err(error) => refused(&error),
+        Err(
+            error @ (NativeRunReadError::UnsupportedFormat(_)
+            | NativeRunReadError::Malformed(_)
+            | NativeRunReadError::MalformedMember { .. }
+            | NativeRunReadError::Read(_)
+            | NativeRunReadError::WorkingBytes { .. }
+            | NativeRunReadError::Allocation { .. }
+            | NativeRunReadError::Invalid(_)
+            | NativeRunReadError::Witness(_)
+            | NativeRunReadError::AnalysisKey(_)),
+        ) => refused(&error),
     };
     Ok(Execution {
         actual: Deep::new(actual),

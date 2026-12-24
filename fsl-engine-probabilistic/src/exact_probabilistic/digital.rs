@@ -45,7 +45,7 @@ use fsl_eval::simulation::model::{
     NotMarkov, PlaceConstraint, PredicateReading, ScheduledIdentity, TimedState, TimedStop,
     TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
-use fsl_eval::simulation::StateKey;
+use fsl_eval::simulation::{ExpansionFailure, StateKey};
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_foundation::stop_record::StopRecord;
@@ -3159,6 +3159,7 @@ pub(super) struct ProductBinding {
 
 fn timed_refusal(stop: TimedStop) -> Halt {
     match stop {
+        TimedStop::Expansion(ExpansionFailure::Stopped(record)) => stop_halt(Box::new(record)),
         TimedStop::Expansion(stop) => Halt::Refusal(ProductRefusal::Expansion(stop)),
         _ => Halt::Refusal(fault("timed-moves-decide")),
     }
@@ -3180,6 +3181,9 @@ pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> Produ
             })
         }
         ProbabilityDocumentError::Build(error) => match *error {
+            fsl_replay_base::exact_probabilistic::ExactProbBuildIssue::Expansion(
+                ExpansionFailure::Stopped(record),
+            ) => ProductRefusal::Stopped(ProductStop::Record(Box::new(record))),
             fsl_replay_base::exact_probabilistic::ExactProbBuildIssue::Expansion(stop) => {
                 ProductRefusal::Expansion(stop)
             }
@@ -3539,6 +3543,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             return ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into();
         }
         match stop {
+            TimedStop::Expansion(ExpansionFailure::Stopped(record)) => {
+                stop_halt(Box::new(record))
+            }
             TimedStop::Expansion(stop) => ProductRefusal::Expansion(stop).into(),
             TimedStop::PredicateReadingRefused(original) => {
                 ProductRefusal::PredicateShared(original).into()
