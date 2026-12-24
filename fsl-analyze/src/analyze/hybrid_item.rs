@@ -588,7 +588,7 @@ fn package_locus(
 fn emitted_graph(
     package: &CheckedPackage,
     spelling: Spelling<'_>,
-    exec: &fsl_foundation::exec::Exec<'_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
     cancel: &filament_exact::Cancel,
 ) -> Result<(Vec<u8>, WireGraph), Option<fsl_replay::IncompleteCause>> {
     let bytes = emitted_bytes(package, spelling, cancel).map_err(|refusal| match refusal {
