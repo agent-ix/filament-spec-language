@@ -1182,7 +1182,7 @@ mod tests {
 
     #[trace("FR-204-AC-45")]
     #[test]
-    fn native_product_key_copy_stops_first_work_then_original_deadline() {
+    fn native_product_key_copy_is_bounded_by_storage_not_spent_visits_and_keeps_the_first_deadline() {
         use filament_exact::CancelCause;
         workload_stop(0, true, |graph, _, _, _, budget| {
             let key = &graph.roots[0].1;
