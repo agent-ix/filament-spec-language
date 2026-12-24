@@ -1642,6 +1642,12 @@ fn run_clause_reading(
     Ok(report)
 }
 
+/// The bounds a compile runs under: the published value limits and the caller's
+/// cancel.
+fn published_bounds(cancel: &Cancel) -> filament_exact::Bounds {
+    fsl_replay_spine::route::route_bounds(fsl_replay_base::limits::default_value_limits(), cancel)
+}
+
 /// Ordinary unit and library locations retain their compiled source documents.
 fn compiled_sources(checked: &front_end::CheckedUnit) -> Vec<Source> {
     let mut sources = Vec::with_capacity(1 + checked.libraries().len());
@@ -1715,10 +1721,7 @@ fn run_compiling(
     // published value limits, and the request's value limits bound admission
     // and evaluation (FR-098-AC-9).
     let cancel = cancel_override.unwrap_or(&request.cancel);
-    let compile_bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        cancel,
-    );
+    let compile_bounds = published_bounds(cancel);
     let compile_ctx = fsl_replay_spine::route::route_ctx(
         &compile_bounds,
         filament_eval::StorageLimits::default(),
@@ -2335,10 +2338,7 @@ fn compile_clause_program(
 ) -> Result<CompiledClauseProgram, Box<ClauseRunReport>> {
     // The shared compile's route root: the published value limits. Each
     // item's own limits bound its admission and evaluation.
-    let bounds = fsl_replay_spine::route::route_bounds(
-        fsl_replay_base::limits::default_value_limits(),
-        cancel,
-    );
+    let bounds = published_bounds(cancel);
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     compile_program_parts(
         ProgramSource {

@@ -145,7 +145,8 @@ impl CheckerRegion {
 
     /// The bytes of the two buffers a copy of this region keeps.
     pub(super) fn retained_bytes(&self) -> usize {
-        std::mem::size_of_val(self.caps.as_slice()) + std::mem::size_of_val(self.cells.as_slice())
+        std::mem::size_of_val(self.caps.as_slice())
+            .saturating_add(std::mem::size_of_val(self.cells.as_slice()))
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]

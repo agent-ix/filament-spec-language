@@ -193,30 +193,14 @@ fn run_item<'a>(
                     HybridSubject::Source {
                         package, spelling, ..
                     } => {
-                        let bytes = match emitted_bytes(package, *spelling, cancel) {
-                            Ok(bytes) => bytes,
-                            Err(crate::provider::NotAdmitted::Stopped(stop)) => {
-                                return Ok(EngineReport::Refused(Refusal::Incomplete(
-                                    stop.into_incomplete(),
-                                )));
-                            }
-                            Err(_) => return Ok(broken()),
-                        };
-                        let graph = match WireGraph::read_package_bytes_bounded(
-                            &bytes,
-                            exec.bounds(),
-                            exec.builder(),
-                        ) {
-                            Ok(graph) => graph,
-                            Err(fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop)) => {
-                                return Ok(EngineReport::Refused(Refusal::Incomplete(
-                                    crate::provider::incomplete_stop(stop),
-                                )));
-                            }
-                            Err(_) => return Ok(broken()),
-                        };
-                        emitted = bytes;
-                        source_wire = graph;
+                        (emitted, source_wire) =
+                            match emitted_graph(package, *spelling, &exec, cancel) {
+                                Ok(read) => read,
+                                Err(Some(cause)) => {
+                                    return Ok(EngineReport::Refused(Refusal::Incomplete(cause)));
+                                }
+                                Err(None) => return Ok(broken()),
+                            };
                         (&emitted[..], &source_wire)
                     }
                     HybridSubject::Package { bytes, wire, .. } => (*bytes, *wire),
@@ -597,6 +581,28 @@ fn package_locus(
             },
         })),
     }
+}
+
+/// The package emitted for this request and its wire graph. A stop while either
+/// is made is the item's incomplete cause; `None` is an FSL fault.
+fn emitted_graph(
+    package: &CheckedPackage,
+    spelling: Spelling<'_>,
+    exec: &fsl_foundation::exec::Exec<'_>,
+    cancel: &filament_exact::Cancel,
+) -> Result<(Vec<u8>, WireGraph), Option<fsl_replay::IncompleteCause>> {
+    let bytes = emitted_bytes(package, spelling, cancel).map_err(|refusal| match refusal {
+        crate::provider::NotAdmitted::Stopped(stop) => Some(stop.into_incomplete()),
+        _ => None,
+    })?;
+    let graph = WireGraph::read_package_bytes_bounded(&bytes, exec.bounds(), exec.builder())
+        .map_err(|refusal| match refusal {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                Some(crate::provider::incomplete_stop(stop))
+            }
+            _ => None,
+        })?;
+    Ok((bytes, graph))
 }
 
 /// The v2 bytes of the package emitted for this request, whose node ids spell

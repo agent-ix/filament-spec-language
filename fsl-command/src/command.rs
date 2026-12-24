@@ -5565,6 +5565,25 @@ fn extension_missing_member_locus(
     })
 }
 
+/// The storage a compile runs on and the setting a denied charge names. A handoff
+/// request states its own allowance (FR-255-AC-16).
+fn compile_storage(request: &wire::CompileRequest) -> (u64, &'static str) {
+    let join = request
+        .handoff
+        .as_ref()
+        .and_then(|handoff| handoff.native_join.as_ref());
+    match join {
+        Some(owner) => (
+            owner.storage,
+            fsl_foundation::Setting::I2NativeJoinStorage.name(),
+        ),
+        None => (
+            fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+            fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+        ),
+    }
+}
+
 #[implements("FR-287-AC-15")]
 fn compile_outcome_inner(
     path: &Path,
@@ -5587,24 +5606,7 @@ fn compile_outcome_inner(
         request_shape::admit(request_shape::Family::Compile, bytes)?;
         overrides::admit(overrides::RunRoute::Compile, overrides)?;
         let request: wire::CompileRequest = request_with_overrides(bytes, overrides)?;
-        // A handoff request states the allowance the compile runs on, so a
-        // denied charge names that setting (FR-255-AC-16).
-        let (bound, setting) = request
-            .handoff
-            .as_ref()
-            .and_then(|handoff| handoff.native_join.as_ref())
-            .map_or(
-                (
-                    fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
-                    fsl_replay_spine::route::BUILDER_BYTES_SETTING,
-                ),
-                |owner| {
-                    (
-                        owner.storage,
-                        fsl_foundation::Setting::I2NativeJoinStorage.name(),
-                    )
-                },
-            );
+        let (bound, setting) = compile_storage(&request);
         let storage =
             filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, bound);
         let exec = fsl_foundation::exec::Exec::route_root(
