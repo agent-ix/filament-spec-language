@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Model-unit compilation routes into pure model readers.
 
-use fsl_model_intake::{compile_model_unit, package_input};
+use crate::bounded::{compile_model_unit, package_input};
+use crate::kernel::admit_unit;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::admit_unit;
 use ix_trace_rs::trace;
 use serde_json::Value;
 

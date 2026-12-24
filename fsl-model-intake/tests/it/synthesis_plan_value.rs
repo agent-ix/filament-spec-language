@@ -4,11 +4,12 @@
 //! plan length that is not a non-negative integer range, and refuses a read
 //! of a member the plan value does not have.
 
+use crate::bounded::{link_dispatch, package_input_from_sources};
+use crate::kernel::{admit_unit, assemble};
 use crate::{reward_evaluator, TEST_PACKAGE_NAME};
 use filament_exact::ValueType;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_model_intake::package_input_from_sources;
-use fsl_semantics::check::{CheckedSynthesis, PackageDeclarations};
+use fsl_semantics::check::CheckedSynthesis;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
@@ -113,13 +114,13 @@ fn check_under(
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let models = fsl_semantics::model::intake::admit_unit(
+    let models = admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .map_err(|refusal| format!("{refusal:?}"))?;
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = assemble(
         parsed.source().reference().clone(),
         TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -127,8 +128,7 @@ fn check_under(
         Vec::new(),
     )
     .map_err(|refusal| format!("{refusal:?}"))?;
-    declarations
-        .link_dispatch(ModelNormalizationLimits::default())
+    link_dispatch(&mut declarations, ModelNormalizationLimits::default())
         .map_err(|refusal| format!("{refusal:?}"))?;
     let graph = declarations
         .check(
@@ -338,8 +338,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
             )],
             &[document.as_slice()],
         );
-        declarations
-            .link_dispatch(ModelNormalizationLimits::default())
+        link_dispatch(&mut declarations, ModelNormalizationLimits::default())
             .expect("the two operations link");
         let refusals = match declarations.check(
             CheckMode::Linked,
@@ -514,8 +513,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
             )],
             &[bytes.as_slice()],
         );
-        declarations
-            .link_dispatch(ModelNormalizationLimits::default())
+        link_dispatch(&mut declarations, ModelNormalizationLimits::default())
             .expect("both normalized declarations admit and link");
         let refusals = declarations
             .check(

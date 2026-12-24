@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Reader diagnostics preserve source identity without inventing byte authority.
 
+use crate::bounded::parse_document;
 use fsl_foundation::Code;
-use fsl_model_intake::{parse_document, IntakeLimits, ModelRefusalCause};
+use fsl_model_intake::{IntakeLimits, ModelRefusalCause};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
