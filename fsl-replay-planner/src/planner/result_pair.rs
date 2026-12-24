@@ -404,6 +404,11 @@ fn validate_outcome_payload(outcome: &str, member: &str, payload: &Value, exec: 
         if let Some("premise-unproved" | "transfer-not-preserving" | "proof-not-certified") = payload.get("type").and_then(Value::as_str) {
             return Ok(validate_planner_only_cause(outcome, payload));
         }
+        // The planner's own search bound is no model-check limit, which is
+        // all the shared result-entry reader admits.
+        if payload.get("setting").and_then(Value::as_str) == Some("planner.max_steps") {
+            return Ok(validate_planner_only_cause(outcome, payload));
+        }
     }
     let mut entry = serde_json::json!({
         "backend": "qsl-planner",
@@ -425,6 +430,20 @@ fn validate_planner_only_cause(outcome: &str, cause: &Value) -> bool {
         return false;
     };
     match (outcome, cause_type) {
+        ("incomplete", "limit-reached") => {
+            let Some(members) = cause.as_object() else {
+                return false;
+            };
+            exact_members(
+                members,
+                &["type", "limit", "value", "setting"],
+                "/result/cause",
+            )
+            .is_ok()
+                && cause.get("limit").and_then(Value::as_str) == Some("max_steps")
+                && cause.get("value").is_some_and(Value::is_u64)
+                && cause.get("setting").and_then(Value::as_str) == Some("planner.max_steps")
+        }
         ("inconclusive", "premise-unproved") => {
             let Some(members) = cause.as_object() else {
                 return false;
