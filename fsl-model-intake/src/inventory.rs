@@ -292,6 +292,9 @@ fn with_transition_rows(bytes: &[u8]) -> Result<Vec<u8>, serde_json::Error> {
         .unwrap_or_default()
         .to_owned();
     let mut added = Vec::new();
+    // The module of a row type is the module of its machine's construct, so a
+    // bundle whose module declares its own `record_value_type` resolves it.
+    let mut modules = BTreeSet::new();
     for table in &tables {
         let machine = document["types"]
             .as_array()
@@ -303,6 +306,18 @@ fn with_transition_rows(bytes: &[u8]) -> Result<Vec<u8>, serde_json::Error> {
             .cloned()
             .unwrap_or_default();
         let identity = format!("ix://{package}/{}{TRANSITION_ROW_SUFFIX}", table.machine);
+        if document["types"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|declared| declared["identity"] == identity.as_str())
+        {
+            continue;
+        }
+        let module = machine["kind"]["module"]
+            .as_str()
+            .unwrap_or(&package)
+            .to_owned();
         let field = |name: &str, presence: &str| {
             let field_identity = format!("{identity}/{name}");
             serde_json::json!({
@@ -315,7 +330,7 @@ fn with_transition_rows(bytes: &[u8]) -> Result<Vec<u8>, serde_json::Error> {
         };
         added.push(serde_json::json!({
             "identity": identity, "displayName": identity,
-            "kind": {"module": package, "name": "record_value_type"},
+            "kind": {"module": module, "name": "record_value_type"},
             "roles": [], "origin": machine["origin"],
             "constraints": [], "extensions": [], "unknownPolicy": "reject",
             "supertypes": [],
@@ -323,6 +338,7 @@ fn with_transition_rows(bytes: &[u8]) -> Result<Vec<u8>, serde_json::Error> {
                 field("trigger", "required"), field("guard", "optional")],
             "relationships": [], "clauses": [],
         }));
+        modules.insert(module);
     }
     document["types"]
         .as_array_mut()
@@ -331,17 +347,21 @@ fn with_transition_rows(bytes: &[u8]) -> Result<Vec<u8>, serde_json::Error> {
     let constructs = document["constructs"]
         .as_array_mut()
         .expect("a package with machines has constructs");
-    let module_version = constructs
-        .first()
-        .map_or(serde_json::Value::Null, |construct| {
-            construct["moduleVersion"].clone()
-        });
-    if !constructs
-        .iter()
-        .any(|construct| construct["kind"]["name"] == "record_value_type")
-    {
+    for module in modules {
+        if constructs.iter().any(|construct| {
+            construct["kind"]["name"] == "record_value_type"
+                && construct["kind"]["module"] == module.as_str()
+        }) {
+            continue;
+        }
+        let module_version = constructs
+            .iter()
+            .find(|construct| construct["kind"]["module"] == module.as_str())
+            .map_or(serde_json::Value::Null, |construct| {
+                construct["moduleVersion"].clone()
+            });
         constructs.push(serde_json::json!({
-            "kind": {"module": package, "name": "record_value_type"},
+            "kind": {"module": module, "name": "record_value_type"},
             "moduleVersion": module_version,
             "construct": {
                 "identity": "none", "shape": "record",

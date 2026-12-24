@@ -14,10 +14,15 @@ const MODULE: &str = concat!(
 const ACCOUNT: &str = "---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Invariants\n\n### display\n\n```filament\nself.account_id > 0\n```\n";
 
 fn write_bundle(root: &Path) {
+    write_bundle_as(root, "fixture", "domain");
+}
+
+/// The bundle under the identity `org/name`, whatever its module's package.
+fn write_bundle_as(root: &Path, org: &str, name: &str) {
     std::fs::create_dir_all(root.join("spec/functional")).unwrap();
     std::fs::write(
         root.join("spec/spec.md"),
-        "---\norg: fixture\nname: domain\ntitle: Account test bundle\n---\n# Account test bundle\n",
+        format!("---\norg: {org}\nname: {name}\ntitle: Account test bundle\n---\n# Account test bundle\n"),
     )
     .unwrap();
     std::fs::write(root.join("spec/functional/account.md"), ACCOUNT).unwrap();
@@ -372,6 +377,38 @@ fn a_state_machine_clause_runs_over_its_invocation() {
     assert_eq!(code, 20, "{document}");
 }
 
+/// The lifecycle record with two clauses over its transition table.
+fn lifecycle_with_moves() -> String {
+    LIFECYCLE.replace(
+        "self.ready\n```\n\n## Operations",
+        "self.ready\n```\n\n### Moves\n\n```filament\nexists(t in lifecycle_transitions(): t.fromState = \"Open\" and t.toState = \"Closed\" and t.trigger = \"finish\")\n```\n\n### Backwards\n\n```filament\nexists(t in lifecycle_transitions(): t.fromState = \"Closed\" and t.toState = \"Open\")\n```\n\n## Operations",
+    )
+}
+
+/// Runs the `Moves` and `Backwards` clauses of the bundle `(org, name)`, whose
+/// package identity is `package`: the first holds, the second is violated.
+fn run_moves(directory: &Path, package: &str) {
+    let machine = format!("ix://{package}/lifecycle");
+    write_invocation(directory, &machine, true, true);
+    for file in ["invocation.json", "pre.json", "post.json"] {
+        let path = directory.join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("fixture/domain", package)).unwrap();
+    }
+    for (clause, exit) in [("Moves", 0), ("Backwards", 10)] {
+        let path = lifecycle_request(directory, lifecycle_inventory(), "post");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut request: Value =
+            serde_json::from_str(&text.replace("fixture/domain", package)).unwrap();
+        request["request"]["program"]["clauses"][0]["clause"] = json!(clause);
+        request["request"]["program"]["extraction"]["body"]["document"] = json!(clause);
+        request["request"]["clause"]["selection"]["context"]["name"] = json!(clause);
+        std::fs::write(&path, request.to_string()).unwrap();
+        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{clause}: {error}"));
+        assert_eq!(code, exit, "{clause}: {document}");
+    }
+}
+
 /// QSL-4967: a clause reads the state machine's transitions as data, to check
 /// a move against the table.
 #[test]
@@ -381,22 +418,23 @@ fn a_clause_checks_a_move_against_the_machines_transition_table() {
     write_bundle(directory.path());
     std::fs::write(
         directory.path().join("spec/functional/lifecycle.md"),
-        LIFECYCLE.replace(
-            "self.ready\n```\n\n## Operations",
-            "self.ready\n```\n\n### Moves\n\n```filament\nexists(t in lifecycle_transitions(): t.fromState = \"Open\" and t.toState = \"Closed\" and t.trigger = \"finish\")\n```\n\n### Backwards\n\n```filament\nexists(t in lifecycle_transitions(): t.fromState = \"Closed\" and t.toState = \"Open\")\n```\n\n## Operations",
-        ),
+        lifecycle_with_moves(),
     )
     .unwrap();
-    let machine = "ix://fixture/domain/lifecycle";
-    write_invocation(directory.path(), machine, true, true);
-    for (clause, exit) in [("Moves", 0), ("Backwards", 10)] {
-        let path = lifecycle_request(directory.path(), lifecycle_inventory(), "post");
-        let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        request["request"]["program"]["clauses"][0]["clause"] = json!(clause);
-        request["request"]["program"]["extraction"]["body"]["document"] = json!(clause);
-        request["request"]["clause"]["selection"]["context"]["name"] = json!(clause);
-        std::fs::write(&path, request.to_string()).unwrap();
-        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{clause}: {error}"));
-        assert_eq!(code, exit, "{clause}: {document}");
-    }
+    run_moves(directory.path(), "fixture/domain");
+}
+
+/// QSL-4967: the transition rows resolve in a bundle whose own identity is not
+/// its module's package.
+#[test]
+#[trace("FR-355-AC-17")]
+fn the_transition_table_reads_in_a_bundle_with_its_own_identity() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle_as(directory.path(), "other", "bundle");
+    std::fs::write(
+        directory.path().join("spec/functional/lifecycle.md"),
+        lifecycle_with_moves(),
+    )
+    .unwrap();
+    run_moves(directory.path(), "other/bundle");
 }

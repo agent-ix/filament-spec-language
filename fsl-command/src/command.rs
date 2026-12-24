@@ -5238,17 +5238,7 @@ fn transition_table_functions(
             let rows: Vec<String> = table
                 .rows
                 .iter()
-                .map(|row| {
-                    let guard = row
-                        .guard
-                        .as_ref()
-                        .map(|guard| format!(", guard: {guard:?}"))
-                        .unwrap_or_default();
-                    format!(
-                        "{row_type} {{ fromState: {:?}, toState: {:?}, trigger: {:?}{guard} }}",
-                        row.source, row.target, row.trigger
-                    )
-                })
+                .map(|row| transition_row_literal(&row_type, row))
                 .collect();
             functions.push_str(&format!(
                 "function {machine}_transitions using v(): Set<{row_type}>[0, {bound}] pure {{ set[{rows}] }}\n",
@@ -5259,6 +5249,24 @@ fn transition_table_functions(
         }
     }
     functions
+}
+
+/// One transition row as the record literal of its row type, each string
+/// spelled as FSL's quoted text.
+#[cfg(feature = "filament-extraction")]
+fn transition_row_literal(row_type: &str, row: &fsl_model_intake::TransitionRow) -> String {
+    let quoted = fsl_cst::token::encode_quoted;
+    let guard = row
+        .guard
+        .as_ref()
+        .map(|guard| format!(", guard: {}", quoted(guard)))
+        .unwrap_or_default();
+    format!(
+        "{row_type} {{ fromState: {}, toState: {}, trigger: {}{guard} }}",
+        quoted(&row.source),
+        quoted(&row.target),
+        quoted(&row.trigger)
+    )
 }
 
 #[cfg(feature = "filament-extraction")]
@@ -9115,6 +9123,29 @@ mod filament_fence_route_tests {
         env!("CARGO_MANIFEST_DIR"),
         "/../tests/fixtures/quire-fences/modules/fixture-domain"
     );
+
+    /// QSL-4967: a row's strings are FSL quoted text, so a guard with a
+    /// no-break space or a NUL still lexes and decodes back.
+    #[test]
+    #[trace("FR-355-AC-17")]
+    fn transition_row_strings_are_fsl_quoted_text() {
+        let guard = "Ready\u{a0}\u{200b}\0\"\\".to_owned();
+        let row = fsl_model_intake::TransitionRow {
+            source: "Open".to_owned(),
+            target: "Closed".to_owned(),
+            trigger: "finish".to_owned(),
+            guard: Some(guard.clone()),
+        };
+        let literal = transition_row_literal("M::t", &row);
+        assert!(!literal.contains("\\u{"), "{literal}");
+        assert!(!literal.contains("\\0"), "{literal}");
+        let spelled = literal
+            .split("guard: ")
+            .nth(1)
+            .and_then(|rest| rest.strip_suffix(" }"))
+            .expect("the guard is the last member");
+        assert_eq!(fsl_cst::token::decode_quoted(spelled), Some(guard));
+    }
 
     #[test]
     #[trace("TC-901", "FR-355-AC-1", "FR-355-AC-5", "FR-355-AC-12")]
