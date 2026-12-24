@@ -236,11 +236,12 @@ fn a_satisfied_on_each_rule_succeeds_only_over_a_closed_scope() {
             "{through} {scope} {document}"
         );
         // The observation's step is pending: a later position may still
-        // activate the rule. The progress step reports the batch result over
-        // the records so far, and no step settles the clause.
-        assert_eq!(events.len(), 2, "{events:?}");
+        // activate the rule. The progress step writes an event only where it
+        // changes the status, reporting the batch result over the records so
+        // far, and no step settles the clause.
         assert_eq!(events[0]["category"], "pending", "{events:?}");
-        assert_eq!(events[1]["category"], expected, "{events:?}");
+        let last = events.last().expect("the observation writes a step event");
+        assert_eq!(last["category"], expected, "{events:?}");
         assert!(
             events.iter().all(|event| event["settled"] == false),
             "{events:?}"
