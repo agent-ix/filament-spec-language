@@ -56,7 +56,7 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
         })
         .collect();
     assert_eq!(source_rows.len(), 2);
-    let mut request = EmitRequest::new(EmitLimits::fixture());
+    let mut request = EmitRequest::new(EmitLimits::fixture()).through_original_operation();
     request.temporal_selections = Some(&source_rows);
     let emission = emit(world.package(), &request).expect("the configured source");
     let original: serde_json::Value =

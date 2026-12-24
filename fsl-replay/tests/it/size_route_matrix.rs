@@ -335,10 +335,10 @@ fn check_lower_keeps_inheritance_and_redefinition_limits_independent() {
         let mut one_under = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
         let (setting, bound, next) = if redefines {
             one_under = one_under.with_derivation_facts(1_504_501);
-            ("DerivationFacts", 1_504_501, 1_504_502)
+            ("model.derivation_facts", 1_504_501, 1_504_502)
         } else {
             one_under = one_under.with_ancestor_steps(999);
-            ("AncestorSteps", 999, 1)
+            ("model.ancestor_steps", 999, 1_000)
         };
         let refusal = spine::select(
             &parsed,

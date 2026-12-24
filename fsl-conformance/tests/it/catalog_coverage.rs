@@ -2478,10 +2478,7 @@ fn a_listed_entry_is_summarised_and_fails_only_full_qualification() {
     assert_eq!(full_run.summary, summary);
     assert_eq!(
         full_run.failures,
-        [ListFailure::Unqualified(vec![
-            "filament.op.collection.index",
-            "float-record-equality",
-        ])]
+        [ListFailure::Unqualified(vec!["float-record-equality"])]
     );
 
     let empty = run_list(&[], &BTreeSet::new(), &BTreeSet::new(), true);

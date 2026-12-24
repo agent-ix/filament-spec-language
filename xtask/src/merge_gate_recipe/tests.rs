@@ -682,7 +682,7 @@ fn a_changed_helper_only_module_runs_every_module_of_each_binary_that_declares_i
         integration_targets_for_exact_filter(
             workspace_root(),
             "fsl-analyze",
-            "exact_probabilistic::a_consumed_key_budget_refuses_at_the_same_reservation",
+            "exact_probabilistic::a_live_storage_bound_refuses_below_the_bytes_the_product_retains",
         )
         .expect("the product budget control has one target"),
         ["it_probabilistic_product"]

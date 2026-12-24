@@ -930,15 +930,18 @@ fn two_aliases(
         "model M = \"test/counter\";\nmodel N = \"test/counter\";",
     );
     let documents: [&[u8]; 1] = [&doc];
-    let graph = declarations(&documents, &text)
-        .check(
+    let mut owner = fsl_package::UseEmissionBudget::new(EmitLimits::fixture(), &Cancel::new());
+    let graph = owner
+        .check_source(
+            declarations(&documents, &text),
             CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            false,
         )
-        .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
+        .unwrap_or_else(|refusal| panic!("{text}: the unit checks: {refusal:?}"));
     (
-        CheckedPackage::link(graph),
+        fsl_package::link_prepared(graph, owner).expect("the original source owner links"),
         fsl_model_intake::package_input(
             documents.iter().copied(),
             fixture_bounds(),

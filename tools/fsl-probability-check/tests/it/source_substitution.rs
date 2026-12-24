@@ -12,12 +12,13 @@ struct Substitute;
 
 impl Compiler for Substitute {
     fn compile(work: ProbabilityWork<'_, '_>) {
+        let cancel = filament_exact::Cancel::new();
         let (original, _) =
-            super::bounded::compile_source_with(&package_source(), domain().as_bytes());
+            super::bounded::compile_source_under(&package_source(), domain().as_bytes(), &cancel);
         let other = fsl_replay::spine::package(
             &original,
             fsl_replay::spine::PackageEmissionLimits::default(),
-            &filament_exact::Cancel::new(),
+            &cancel,
         )
         .expect("unrelated genuine emission")
         .into_value();

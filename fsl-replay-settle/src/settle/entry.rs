@@ -162,8 +162,12 @@ mod search;
 /// use fsl_replay_base::proof_result::TerminalRecord;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3")]
-/// fn observation(bytes: &serde_json::Value) -> TerminalRecord {
-///     read_result_entry(bytes, 0, ProviderParty::FirstParty).unwrap().read_from_bytes().record
+/// fn observation(bytes: &serde_json::Value, exec: &fsl_foundation::exec::Exec<'_>) -> TerminalRecord {
+///     read_result_entry(bytes, 0, ProviderParty::FirstParty, exec)
+///         .unwrap()
+///         .unwrap()
+///         .read_from_bytes()
+///         .record
 /// }
 /// ```
 pub struct ResultEntry {

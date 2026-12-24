@@ -195,11 +195,17 @@ const CORRESPONDENCE: &[(&str, &str)] = &[
     // The shared grammar's unit-term and dimension-term have identical
     // syntax; the parser uses its existing DimensionTerm production for both.
     ("unit-term", "DimensionTerm"),
+    // The parser reads both relationship selector forms as one production.
+    ("relationship-endpoint-binding", "RelationshipSelector"),
+    ("value-member-binding", "ValueViewMember"),
 ];
 
 /// Additional parser productions for standard productions whose grammar
 /// alternatives are represented by distinct CST nodes.
-const CORRESPONDENCE_ALTERNATIVES: &[(&str, &str)] = &[("collection-value", "MapValue")];
+const CORRESPONDENCE_ALTERNATIVES: &[(&str, &str)] = &[
+    ("collection-value", "MapValue"),
+    ("relationship-position-binding", "RelationshipSelector"),
+];
 
 /// FR-600's standard-only allow-list: a standard production with no parser
 /// production, its reason, and the requirement clause that justifies it.
@@ -603,6 +609,11 @@ const PARSER_ONLY: &[(&str, &str, &str)] = &[
         "ProcessDeclaration",
         "FSL-owned form (FR-710): a form of the domain-package model unit, which the shared grammar does not define; FR-710-AC-3",
         "FR-710-AC-3",
+    ),
+    (
+        "ResultView",
+        "inlined form (FR-600 Behavior): the result value view the standard writes in place inside frame-binding; FSpec FR-450-AC-1",
+        "FSpec FR-450-AC-1",
     ),
     (
         "Refinement",

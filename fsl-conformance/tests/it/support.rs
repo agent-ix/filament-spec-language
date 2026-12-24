@@ -671,6 +671,7 @@ fn assert_value(
     if let (Some(left), Some(right)) = (left.incomplete_cause(), right.incomplete_cause()) {
         match (left, right) {
             (IncompleteCause::ResourceExhausted, IncompleteCause::ResourceExhausted) => {},
+            (IncompleteCause::TimedOut, IncompleteCause::TimedOut) => {},
             (IncompleteCause::Stopped { stop: left }, IncompleteCause::Stopped { stop: right }) => assert_eq!(left, right, "{label}"),
             _ => panic!("{label}: fixture incomplete cause needs explicit field assertions: {left:?}/{right:?}"),
         }
