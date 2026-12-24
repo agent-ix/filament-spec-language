@@ -570,16 +570,23 @@ pub(super) struct Program {
 }
 
 /// The bundle inventory a Filament clause is read from: the bundle root, the
-/// Quire module roots and the artifacts `check --fences` takes, and the alias
-/// the record's model is selected under.
+/// Quire module roots and the artifacts `check --fences` takes, or the package
+/// file it wrote, and the alias the record's model is selected under.
 #[cfg(feature = "filament-extraction")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct FenceInventory {
-    pub root: String,
     pub alias: String,
+    #[serde(default)]
+    pub root: Option<String>,
+    #[serde(default)]
     pub module_roots: Vec<String>,
+    #[serde(default)]
     pub artifacts: Vec<String>,
+    /// A package file `check --fences --output` wrote: the run reads the
+    /// checked package from it instead of lowering the bundle again.
+    #[serde(default)]
+    pub package: Option<String>,
 }
 
 /// FR-031's extracted body identity.

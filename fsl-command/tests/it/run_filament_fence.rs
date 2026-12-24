@@ -21,6 +21,51 @@ fn write_bundle(root: &Path) {
     )
     .unwrap();
     std::fs::write(root.join("spec/functional/account.md"), ACCOUNT).unwrap();
+    std::fs::write(
+        root.join("spec/functional/accounts.md"),
+        "---\nid: accounts\ntitle: Accounts\nobject: population\ntype: population\nextent: closed\n---\n# Accounts\n\n## Members\n\n| Type |\n|------|\n| Account |\n",
+    )
+    .unwrap();
+}
+
+/// The artifacts of the bundle `write_bundle` writes.
+const ARTIFACTS: [&str; 3] = [
+    "spec/spec.md",
+    "spec/functional/account.md",
+    "spec/functional/accounts.md",
+];
+
+/// The identity of the population the bundle's lowering declares, read from
+/// the package file `check --fences --output` writes.
+fn population_of(package: &Path) -> String {
+    let package: Value = serde_json::from_slice(&std::fs::read(package).unwrap()).unwrap();
+    package["documents"][0]["populations"][0]["identity"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no population in {}", package["documents"][0]))
+        .to_owned()
+}
+
+/// `check --fences --output package.json` over the bundle, returning the
+/// population its lowering declares.
+fn check_into_package(root: &Path) -> String {
+    let check = root.join("check.json");
+    let mut argv = vec![
+        "check".to_owned(),
+        "--fences".to_owned(),
+        "--root".to_owned(),
+        ".".to_owned(),
+        "--module-root".to_owned(),
+        MODULE.to_owned(),
+        "--alias".to_owned(),
+        "Accounts".to_owned(),
+        "--output".to_owned(),
+        "package.json".to_owned(),
+    ];
+    argv.extend(ARTIFACTS.iter().map(|path| (*path).to_owned()));
+    std::fs::write(&check, json!({"argv": argv}).to_string()).unwrap();
+    let (code, document) = run(&check).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(code, 0, "{document}");
+    population_of(&root.join("package.json"))
 }
 
 fn snapshot(population: &str, account_id: i64) -> String {
@@ -44,25 +89,40 @@ fn snapshot(population: &str, account_id: i64) -> String {
 }
 
 fn request(root: &Path, population: &str, inventory: Value) -> std::path::PathBuf {
+    request_of(
+        root,
+        population,
+        inventory,
+        ("spec/functional/account.md", "Account", "display"),
+    )
+}
+
+/// A run request for the clause `clause` of the record `document` in `file`.
+fn request_of(
+    root: &Path,
+    population: &str,
+    inventory: Value,
+    (file, document, clause): (&str, &str, &str),
+) -> std::path::PathBuf {
     let request = json!({
         "format": "native-run/1",
         "request": {
             "models": [],
             "program": {
                 "source": {
-                    "file": "spec/functional/account.md",
+                    "file": file,
                     "authority": "t", "identity": "t:account",
-                    "document": "Account", "formal_revision": 1
+                    "document": document, "formal_revision": 1
                 },
                 "extraction": {"body": {
-                    "authority": "t", "identity": "t:account#display", "document": "display"
+                    "authority": "t", "identity": format!("t:account#{clause}"), "document": clause
                 }},
-                "clauses": [{"clause": "display", "package": "fixture/domain"}],
+                "clauses": [{"clause": clause, "package": "fixture/domain"}],
                 "inventory": inventory
             },
             "clause": {
                 "selection": {"clause": {
-                    "name": "display",
+                    "name": clause,
                     "observation": "current",
                     "self": {"population": population, "key": "a"},
                     "anchor": {"kind": "handler", "name": "validate"}
@@ -81,7 +141,7 @@ fn inventory() -> Value {
         "root": ".",
         "alias": "Accounts",
         "module_roots": [MODULE],
-        "artifacts": ["spec/spec.md", "spec/functional/account.md"]
+        "artifacts": ARTIFACTS
     })
 }
 
@@ -106,7 +166,8 @@ fn run(path: &Path) -> Result<(u8, Value), String> {
 fn a_filament_fence_clause_runs_over_a_snapshot() {
     let directory = tempfile::tempdir().unwrap();
     write_bundle(directory.path());
-    let population = "ix://fixture/domain/accounts";
+    let population = check_into_package(directory.path());
+    let population = population.as_str();
     for (account_id, exit) in [(5, 0), (-1, 10)] {
         std::fs::write(
             directory.path().join("snapshot.json"),
@@ -145,4 +206,74 @@ fn a_blocked_lowering_names_its_diagnostic() {
     );
     let error = run(&path).expect_err("a blocked lowering refuses");
     assert!(error.contains("program.inventory"), "{error}");
+}
+
+/// QSL-4967: `check --fences --output` writes the checked package, and a run
+/// reads it instead of lowering the bundle again.
+#[test]
+#[trace("FR-355-AC-14")]
+fn a_package_file_written_by_check_runs_the_clause() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    let population = check_into_package(directory.path());
+    let population = population.as_str();
+    for (account_id, exit) in [(5, 0), (-1, 10)] {
+        std::fs::write(
+            directory.path().join("snapshot.json"),
+            snapshot(population, account_id),
+        )
+        .unwrap();
+        let path = request(
+            directory.path(),
+            population,
+            json!({"alias": "Accounts", "package": "package.json"}),
+        );
+        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(code, exit, "{document}");
+    }
+}
+
+const LIFECYCLE: &str = "---\nid: lifecycle\ntitle: Lifecycle\nobject: state_machine\ntype: state_machine\n---\n# Lifecycle\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| ready | Boolean | 1 | |\n\n## Invariants\n\n### Ready\n\n```filament\nself.ready\n```\n\n## Operations\n\n### finish\n\nFinish the lifecycle.\n\nPost: Ready\n\n## States\n\n| State | Description |\n|-------|-------------|\n| Open | Open |\n| Closed | Closed |\n\n## Transitions\n\n| From | To | Trigger | Guard | Emits |\n|------|----|---------|-------|-------|\n| Open | Closed | finish | Ready | |\n";
+
+/// QSL-4967: a state machine record owns its clause: the clause compiles as
+/// an invariant of the record's machine, as an entity's compiles on its
+/// object type.
+#[test]
+#[trace("FR-355-AC-15")]
+fn a_state_machine_record_resolves_as_the_clause_owner() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    std::fs::write(
+        directory.path().join("spec/functional/lifecycle.md"),
+        LIFECYCLE,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("snapshot.json"),
+        snapshot("ix://fixture/domain/accounts", 1),
+    )
+    .unwrap();
+    let population = check_into_package(directory.path());
+    let file = request_of(
+        directory.path(),
+        &population,
+        json!({
+            "root": ".", "alias": "Accounts", "module_roots": [MODULE],
+            "artifacts": ["spec/spec.md", "spec/functional/account.md", "spec/functional/accounts.md", "spec/functional/lifecycle.md"]
+        }),
+        ("spec/functional/lifecycle.md", "Lifecycle", "Ready"),
+    );
+    let outcome = run(&file);
+    let message = match &outcome {
+        Ok((_, document)) => document.to_string(),
+        Err(error) => error.clone(),
+    };
+    // The clause compiles as the machine's invariant; a machine's invariant
+    // is selected by `context` with an invocation, so this object selection
+    // stops at snapshot admission, not at compilation.
+    assert!(
+        message.contains("\"state_machine\",\"ix://fixture/domain/lifecycle\""),
+        "{message}"
+    );
+    assert!(message.contains("\"stage\":\"admit\""), "{message}");
 }

@@ -4062,6 +4062,7 @@ fn check_argv(
     let mut extensions_file = None;
     let mut inventory_root = None;
     let mut fence_alias = None;
+    let mut fence_output = None;
     let mut module_roots = Vec::new();
     let mut positionals = Vec::new();
     let mut index = 1;
@@ -4095,10 +4096,11 @@ fn check_argv(
                 fences = true;
                 index += 1;
             }
-            option @ ("--root" | "--alias" | "--module-root") => {
+            option @ ("--root" | "--alias" | "--module-root" | "--output") => {
                 let slot = match option {
                     "--root" => &mut inventory_root,
                     "--alias" => &mut fence_alias,
+                    "--output" => &mut fence_output,
                     _ => {
                         module_roots.push(
                             arguments
@@ -4157,17 +4159,28 @@ fn check_argv(
                 "requires --root and --alias and cannot be combined with --markdown or --extensions",
             ));
         };
-        return fence_check(directory, root, alias, &module_roots, &positionals, cancel).map(
-            |mut result| {
-                // Keep the argument document on the native-run wire result path.
-                result.outcome = None;
-                Some(result)
-            },
-        );
+        return fence_check(
+            directory,
+            root,
+            alias,
+            &module_roots,
+            &positionals,
+            fence_output,
+            cancel,
+        )
+        .map(|mut result| {
+            // Keep the argument document on the native-run wire result path.
+            result.outcome = None;
+            Some(result)
+        });
     }
-    if inventory_root.is_some() || fence_alias.is_some() || !module_roots.is_empty() {
+    if inventory_root.is_some()
+        || fence_alias.is_some()
+        || fence_output.is_some()
+        || !module_roots.is_empty()
+    {
         return Err(check_option_refusal(
-            "--root/--alias/--module-root",
+            "--root/--alias/--module-root/--output",
             "are valid only with --fences",
         ));
     }
@@ -4336,6 +4349,7 @@ pub fn check_fences(
         alias,
         module_roots,
         artifact_paths,
+        None,
         &filament_exact::Cancel::new(),
     )
 }
@@ -4349,6 +4363,7 @@ fn fence_check(
     alias: &str,
     module_roots: &[&str],
     artifact_paths: &[&str],
+    output: Option<&str>,
     cancel: &filament_exact::Cancel,
 ) -> std::result::Result<RunResult, RunCause> {
     require_fence_inventory(module_roots, artifact_paths)?;
@@ -4463,6 +4478,9 @@ fn fence_check(
         Err(failure) => fsl_replay::OutcomeDocument::from_filament_fence_failure(&failure),
     };
     let exit_code = outcome.category().exit_code();
+    if let (0, Some(output)) = (exit_code, output) {
+        write_fence_package(directory, output, &admitted)?;
+    }
     let document =
         crate::outcome_format::outcome_document_value(&outcome).map_err(RunCause::Output)?;
     Ok(RunResult {
@@ -4474,6 +4492,52 @@ fn fence_check(
     })
 }
 
+/// The format of the package file `check --fences --output` writes.
+#[cfg(feature = "filament-extraction")]
+const FENCE_PACKAGE_FORMAT: &str = "fsl.fence-package/1";
+
+/// The checked package a bundle lowers to, with each record's id by artifact
+/// path, so a later `fsl run` reads it instead of lowering the bundle again.
+#[cfg(feature = "filament-extraction")]
+fn write_fence_package(
+    directory: &Path,
+    output: &str,
+    admitted: &fsl_model_intake::InventoryPackage,
+) -> Result<()> {
+    let documents: Vec<&serde_json::Value> = admitted
+        .input
+        .iter()
+        .map(|(_, document)| document.tree())
+        .collect();
+    let artifacts: std::collections::BTreeMap<&str, &str> = admitted
+        .artifacts
+        .iter()
+        .map(|(path, artifact)| (path.as_str(), artifact.id.as_str()))
+        .collect();
+    let body = serde_json::json!({
+        "format": FENCE_PACKAGE_FORMAT,
+        "identity": admitted.identity.to_string(),
+        "artifacts": artifacts,
+        "documents": documents,
+    });
+    std::fs::write(directory.join(output), serde_json::to_vec(&body)?).map_err(|error| {
+        RunCause::ClauseRequest {
+            member: "--output".to_owned(),
+            reason: format!("the package file {output:?} could not be written: {error}"),
+        }
+    })
+}
+
+/// The package file `check --fences --output` wrote.
+#[cfg(feature = "filament-extraction")]
+#[derive(serde::Deserialize)]
+struct FencePackageFile {
+    format: String,
+    identity: String,
+    artifacts: std::collections::BTreeMap<String, String>,
+    documents: Vec<serde_json::Value>,
+}
+
 #[cfg(not(feature = "filament-extraction"))]
 fn fence_check(
     _directory: &Path,
@@ -4481,6 +4545,7 @@ fn fence_check(
     _alias: &str,
     module_roots: &[&str],
     artifact_paths: &[&str],
+    _output: Option<&str>,
     _cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     require_fence_inventory(module_roots, artifact_paths)?;
@@ -4907,23 +4972,6 @@ fn read_clause_run_request_bytes(
             extraction.body.identity.clone(),
         );
         if program.inventory.is_some() {
-            let fences = fsl_source::extract_filament_fences(
-                source.source(),
-                &context,
-                &binding.package,
-                fsl_source::SourceReadLimits::default(),
-            )
-            .map_err(|error| extraction_failure(error).unwrap_or_else(|cause| cause))?;
-            let fence = fences
-                .iter()
-                .find(|fence| fence.clause == binding.clause)
-                .ok_or_else(|| RunCause::ClauseRequest {
-                    member: "program.clauses[0].clause".to_owned(),
-                    reason: format!(
-                        "the record has no filament fence under the clause {:?}",
-                        binding.clause
-                    ),
-                })?;
             return read_filament_clause(
                 directory,
                 &mut intake,
@@ -4931,13 +4979,25 @@ fn read_clause_run_request_bytes(
                 clause,
                 program,
                 &source,
-                &extracted,
                 overrides.spine_limits(),
                 value_limits,
                 observation_override,
                 cancel,
             );
         }
+        let extracted = match fsl_source::extract(
+            source.source().clone(),
+            &context,
+            fsl_source::SourceSelection {
+                clause_id: binding.clause.clone(),
+                package: binding.package.clone(),
+                body: body_identity,
+            },
+            fsl_source::SourceReadLimits::default(),
+        ) {
+            Ok(extracted) => extracted,
+            Err(error) => return Err(extraction_failure(error)?),
+        };
         return clause::read_extracted(
             &mut intake,
             &request,
@@ -4978,7 +5038,6 @@ fn read_filament_clause(
     clause: &wire::ClauseRun,
     program: &wire::Program,
     source: &FormalSource,
-    body: &str,
     limits: SpineLimits,
     value_limits: filament_exact::ValueLimits,
     observation_override: Option<fsl_semantics::model::observation::ObservationLimits>,
@@ -4990,97 +5049,161 @@ fn read_filament_clause(
         .as_ref()
         .ok_or_else(|| RunCause::ClauseRequest {
             member: member.to_owned(),
-            reason: "a filament clause runs over its bundle: name the bundle's root, alias, \
-                     module_roots and artifacts"
+            reason: "a filament clause runs over its bundle: name the bundle's alias and either \
+                     its root, module_roots and artifacts or a package file"
                 .to_owned(),
         })?;
-    let artifact_paths: Vec<&str> = inventory.artifacts.iter().map(String::as_str).collect();
-    let module_roots: Vec<&str> = inventory.module_roots.iter().map(String::as_str).collect();
-    require_fence_inventory(&module_roots, &artifact_paths)?;
-    let (root, loaded) = load_fence_artifacts(directory, &inventory.root, &artifact_paths, cancel)?;
-    let module_roots = resolve_module_roots(directory, &module_roots);
-    let intake_artifacts: Vec<_> = loaded
-        .iter()
-        .map(|artifact| fsl_model_intake::ArtifactInput {
-            path: &artifact.path,
-            bytes: &artifact.bytes,
-        })
-        .collect();
     let bounds = fsl_replay_spine::route::route_bounds(
         fsl_replay_base::limits::default_value_limits(),
         cancel,
     );
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
-    let admitted = fsl_model_intake::package_input_from_inventory(
-        &root,
-        &intake_artifacts,
-        &module_roots,
-        fsl_replay::spine::CheckLimits::default()
-            .spine
-            .model
-            .intake
-            .input_bytes,
-        cancel,
-        ctx.bounds(),
-        ctx.builder(),
-    )
-    .map_err(|failure| match failure {
-        fsl_model_intake::InventoryPackageFailure::Stopped(stop) => ctx_stop(&ctx, stop),
-        failure => RunCause::ClauseRequest {
-            member: member.to_owned(),
-            reason: failure.to_string(),
-        },
-    })?;
-    let record = admitted
-        .artifacts
-        .get(&program.source.file)
-        .ok_or_else(|| RunCause::ClauseRequest {
-            member: member.to_owned(),
-            reason: format!(
-                "program.source.file {:?} is not one of the inventory's artifacts",
-                program.source.file
-            ),
-        })?;
-    let owner = format!("ix://{}/{}", admitted.identity, record.id);
-    let object_type = admitted
-        .input
-        .iter()
-        .find_map(|(_, document)| {
-            document
-                .tree()
-                .get("types")?
-                .as_array()?
+    let (identity, record_id, package) = match &inventory.package {
+        Some(file) => {
+            let bytes = read_file_with_cancel(&directory.join(file), TOTAL_BYTES, cancel)?;
+            let file: FencePackageFile = serde_json::from_slice(&bytes)?;
+            if file.format != FENCE_PACKAGE_FORMAT {
+                return Err(RunCause::ClauseRequest {
+                    member: format!("{member}.package"),
+                    reason: format!("expected {FENCE_PACKAGE_FORMAT}"),
+                });
+            }
+            let record_id = file
+                .artifacts
+                .get(&program.source.file)
+                .cloned()
+                .ok_or_else(|| RunCause::ClauseRequest {
+                    member: member.to_owned(),
+                    reason: format!(
+                        "program.source.file {:?} is not an artifact of the package file",
+                        program.source.file
+                    ),
+                })?;
+            let documents = file
+                .documents
                 .iter()
-                .find(|declared| {
-                    declared.get("identity").and_then(serde_json::Value::as_str) == Some(&owner)
-                })?
-                .get("displayName")?
-                .as_str()
-                .map(str::to_owned)
-        })
-        .ok_or_else(|| RunCause::ClauseRequest {
-            member: member.to_owned(),
-            reason: format!("the bundle declares no object type {owner} for the clause's record"),
-        })?;
+                .map(serde_json::to_vec)
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let package = fsl_model_intake::package_input(
+                documents.iter().map(Vec::as_slice),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(|failure| {
+                model_read_failure(intake, failure, |refusal| {
+                    RunCause::ModelPackageInput(Box::new(refusal))
+                })
+            })?;
+            (file.identity, record_id, package)
+        }
+        None => {
+            let root = inventory
+                .root
+                .as_deref()
+                .ok_or_else(|| RunCause::ClauseRequest {
+                    member: format!("{member}.root"),
+                    reason: "names the bundle root, or a package file".to_owned(),
+                })?;
+            let artifact_paths: Vec<&str> =
+                inventory.artifacts.iter().map(String::as_str).collect();
+            let module_roots: Vec<&str> =
+                inventory.module_roots.iter().map(String::as_str).collect();
+            require_fence_inventory(&module_roots, &artifact_paths)?;
+            let (root, loaded) = load_fence_artifacts(directory, root, &artifact_paths, cancel)?;
+            let module_roots = resolve_module_roots(directory, &module_roots);
+            let intake_artifacts: Vec<_> = loaded
+                .iter()
+                .map(|artifact| fsl_model_intake::ArtifactInput {
+                    path: &artifact.path,
+                    bytes: &artifact.bytes,
+                })
+                .collect();
+            let admitted = fsl_model_intake::package_input_from_inventory(
+                &root,
+                &intake_artifacts,
+                &module_roots,
+                fsl_replay::spine::CheckLimits::default()
+                    .spine
+                    .model
+                    .intake
+                    .input_bytes,
+                cancel,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .map_err(|failure| match failure {
+                fsl_model_intake::InventoryPackageFailure::Stopped(stop) => ctx_stop(&ctx, stop),
+                failure => RunCause::ClauseRequest {
+                    member: member.to_owned(),
+                    reason: failure.to_string(),
+                },
+            })?;
+            let record = admitted
+                .artifacts
+                .get(&program.source.file)
+                .ok_or_else(|| RunCause::ClauseRequest {
+                    member: member.to_owned(),
+                    reason: format!(
+                        "program.source.file {:?} is not one of the inventory's artifacts",
+                        program.source.file
+                    ),
+                })?;
+            (admitted.identity.clone(), record.id.clone(), admitted.input)
+        }
+    };
+    let owner = format!("ix://{identity}/{record_id}");
     let binding = program
         .clauses
         .first()
         .ok_or(RunCause::ExtractionClauseCount { actual: 0 })?;
     let parser = fsl_cst::ParserContext::new();
-    if !parser.admits_identifier(&inventory.alias) || !parser.admits_identifier(&binding.clause) {
+    if ![&inventory.alias, &binding.clause, &record_id]
+        .into_iter()
+        .all(|name| parser.admits_identifier(name))
+    {
         return Err(RunCause::ClauseRequest {
             member: "program.clauses[0].clause".to_owned(),
-            reason: "the inventory alias and the clause heading are each one FSL identifier"
+            reason: "the inventory alias, the clause heading and the record id are each one FSL identifier"
                 .to_owned(),
         });
     }
+    let owner_source = fsl_foundation::Source::read(
+        fsl_foundation::SourceIdentity::new("file", owner.clone()),
+        source.source().path(),
+        source.source().text().as_bytes(),
+        source.source().text().len(),
+    )
+    .map_err(|diagnostic| RunCause::ClauseRequest {
+        member: "program.source".to_owned(),
+        reason: format!("{diagnostic:?}"),
+    })?;
+    let context = fsl_source::clause_context(&identity, &owner_source)
+        .map_err(|diagnostics| RunCause::InvalidQuireContext { diagnostics })?;
+    let fences = fsl_source::extract_filament_fences(
+        &owner_source,
+        &context,
+        &identity,
+        fsl_source::SourceReadLimits::default(),
+    )
+    .map_err(|error| extraction_failure(error).unwrap_or_else(|cause| cause))?;
+    let body = fences
+        .iter()
+        .find(|fence| fence.clause == binding.clause)
+        .map(|fence| fence.map.body().text().to_owned())
+        .ok_or_else(|| RunCause::ClauseRequest {
+            member: "program.clauses[0].clause".to_owned(),
+            reason: format!(
+                "the record has no filament fence under the clause {:?}",
+                binding.clause
+            ),
+        })?;
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
          model {alias} = {package:?};\n\
-         invariant {name} using v on {alias}::{object_type} at current {{\n{body}\n}}\n",
+         invariant {name} using v on {alias}::{record_id} at current {{\n{body}\n}}\n",
         alias = inventory.alias,
-        package = admitted.identity,
+        package = identity,
         name = binding.clause,
         body = body,
     );
@@ -5090,7 +5213,7 @@ fn read_filament_clause(
         clause,
         source,
         unit,
-        admitted.input,
+        package,
         limits,
         value_limits,
         observation_override,
