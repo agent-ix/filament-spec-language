@@ -34,6 +34,7 @@ fn timed_clause_over_snapshots_has_a_specific_item_message() {
         binding: None,
         basis: SettlementBasis::Unavailable,
         witness: None,
+        member_reads: Vec::new(),
         state_clause_counterexample: None,
         frame_field_values: None,
         disposition: ClauseDisposition::Compile(Box::new(refusal)),
