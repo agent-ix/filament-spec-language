@@ -158,11 +158,6 @@ impl Exact for i64 {
 type Cell<W> = Option<W>;
 
 impl Zone<Integer> {
-    /// The bytes of the cell array a new zone of this dimension keeps.
-    pub(crate) fn retained_bytes(&self) -> usize {
-        std::mem::size_of_val(self.cells.as_slice())
-    }
-
     pub(crate) fn same_dense_zone(
         &self,
         other: &Self,

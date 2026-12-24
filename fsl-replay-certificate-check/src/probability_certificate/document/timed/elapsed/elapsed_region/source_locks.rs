@@ -29,13 +29,21 @@ impl Context<'_, '_, '_, '_> {
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
     pub(super) fn source_vector<T>(&mut self, capacity: usize) -> Result<Vec<T>, Error> {
-        crate::ProbabilityKeyAdmission::new(
+        let mut admission = crate::ProbabilityKeyAdmission::new(
             self.meter,
             self.storage,
             self.limits.storage_bytes,
             self.cancel,
-        )
-        .vector(capacity)
+        );
+        let result = {
+            let scope = crate::probability_certificate::ModelKeyScope::new(
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                admission.meter().bounds(),
+                admission.meter().storage(),
+            );
+            scope.vector(capacity)
+        };
+        result.map_err(|error| admission.refusal(error))
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
@@ -191,11 +199,9 @@ impl Context<'_, '_, '_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        let region = CheckerRegion::zero_with_budget(&caps, &admission.meter().ctx())
+        CheckerRegion::zero_with_budget(&caps, &admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?
-            .ok_or(Error::Unsupported)?;
-        self.retain(region.retained_bytes())?;
-        Ok(region)
+            .ok_or(Error::Unsupported)
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
@@ -214,7 +220,6 @@ impl Context<'_, '_, '_, '_> {
             .region
             .clone_with_budget(&admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?;
-        self.retain(region.retained_bytes())?;
         Ok(Position {
             state,
             region,
@@ -236,7 +241,8 @@ impl Context<'_, '_, '_, '_> {
             self.cancel,
         );
         region
-            .representative_with_budget(self.scale, &mut admission)?
+            .representative_with_budget(self.scale, &admission.meter().ctx())
+            .map_err(|error| admission.refusal(error))?
             .ok_or(Error::Unsupported)
     }
 
@@ -251,7 +257,9 @@ impl Context<'_, '_, '_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        region.representative_delay_with_budget(self.scale, &mut admission)
+        region
+            .representative_delay_with_budget(self.scale, &admission.meter().ctx())
+            .map_err(|error| admission.refusal(error))
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
@@ -267,12 +275,10 @@ impl Context<'_, '_, '_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        let next = region
+        region
             .reset_with_budget(index, value, &admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?
-            .ok_or(Error::Unsupported)?;
-        self.retain(next.retained_bytes())?;
-        Ok(next)
+            .ok_or(Error::Unsupported)
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
@@ -286,11 +292,9 @@ impl Context<'_, '_, '_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        let next = region
+        region
             .successor_with_budget(&admission.meter().ctx())
-            .map_err(|error| admission.refusal(error))?;
-        self.retain(next.retained_bytes())?;
-        Ok(next)
+            .map_err(|error| admission.refusal(error))
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
@@ -311,7 +315,6 @@ impl Context<'_, '_, '_, '_> {
         let mut next = region
             .clone_with_budget(&admission.meter().ctx())
             .map_err(|error| admission.refusal(error))?;
-        self.retain(next.retained_bytes())?;
         for (index, value) in step.resets() {
             self.work(1)?;
             if value.numerator().magnitude_bits() > 64 || value.denominator().magnitude_bits() > 64
@@ -847,7 +850,7 @@ pub(super) mod tests {
         let own_check = ProbabilityCheck::start(&own_bounds);
         let meter = &own_check;
         let mut storage = 0;
-        let mut admission =
+        let admission =
             crate::ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
         let projected = project(&native, &[4, 4], &[4, 2], 2, &admission.meter().ctx())
             .unwrap()
@@ -877,7 +880,7 @@ pub(super) mod tests {
         assert_eq!(clone, native);
         assert_eq!(
             native
-                .representative_with_budget(2, &mut admission)
+                .representative_with_budget(2, &admission.meter().ctx())
                 .unwrap(),
             native.representative(2, meter).unwrap()
         );

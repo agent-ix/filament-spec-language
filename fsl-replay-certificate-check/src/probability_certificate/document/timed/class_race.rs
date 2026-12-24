@@ -1641,7 +1641,14 @@ mod tests {
         admission: &mut crate::ProbabilityKeyAdmission<'_, '_>,
         capacity: usize,
     ) -> Result<Vec<T>, ProbabilityDocumentError> {
-        admission.vector(capacity)
+        let (bounds, storage) = admission.bounds();
+        let result = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            bounds,
+            storage,
+        )
+        .vector(capacity);
+        result.map_err(|error| admission.refusal(error))
     }
 
     fn native_work(
