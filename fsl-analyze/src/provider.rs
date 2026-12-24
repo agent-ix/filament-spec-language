@@ -1707,6 +1707,7 @@ fn provider_wire_storage_bound(
     package: PackageBytes<'_>,
     dependencies: &[fsl_replay::HybridProcessDependency],
     items: &[RequirementItem],
+    compositions: usize,
     bounds: &filament_exact::Bounds,
 ) -> Result<u64, filament_exact::Stop> {
     fn add(total: &mut u64, amount: u64) -> Result<(), filament_exact::Stop> {
@@ -1737,10 +1738,19 @@ fn provider_wire_storage_bound(
         .text_input_bytes
         .checked_mul(6)
         .ok_or_else(provider_capacity_stop)?;
-    for item in items {
-        add(&mut total, 4096)?;
+    // A composition item also writes its components' premises and
+    // assumptions, whose size is not read from the item.
+    for _ in 0..compositions {
         add(&mut total, text_json)?;
         add(&mut total, integer_text)?;
+    }
+    for item in items {
+        // The fixed members: ids, occurrence, request index and kind.
+        add(&mut total, 4096)?;
+        add(&mut total, scaled(item.unbounded().len(), 1024)?)?;
+        if let CandidateOutcome::UnknownBackend(backend) = item.candidates() {
+            add(&mut total, scaled(backend.as_str().len(), 12)?)?;
+        }
         let candidate_count = match item.candidates() {
             CandidateOutcome::Candidates(set) => set.candidates().len(),
             CandidateOutcome::UnknownBackend(_) => 1,
@@ -3262,8 +3272,12 @@ pub(crate) fn settle_items(
             }
         };
         let limits = engines.options().provider_limits;
+        let compositions = targets
+            .iter()
+            .filter(|target| matches!(target, ProviderTarget::Composition(_)))
+            .count();
         let wire_storage =
-            match provider_wire_storage_bound(bytes, &dependencies, &routed, exec.bounds())
+            match provider_wire_storage_bound(bytes, &dependencies, &routed, compositions, exec.bounds())
                 .and_then(|bytes| exec.builder().reserve(bytes))
             {
                 Ok(lease) => lease,
@@ -4087,4 +4101,62 @@ fn component_premises(
             Ok(premise)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod request_storage_tests {
+    use super::*;
+    use fsl_route::request::RequirementItemParts;
+    use ix_trace_rs::trace;
+
+    /// The reservation for a batch of bare items fits the default builder
+    /// storage: an item with no text of its own reserves none for it.
+    #[test]
+    #[trace("FR-255-AC-8")]
+    fn a_hundred_bare_items_fit_the_default_builder_storage() {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let role = filament_exact::Role::construct("claim".to_owned(), exec.bounds(), exec.builder())
+            .expect("a bounded claim role");
+        let origin = filament_exact::Origin::construct(role, 0, exec.bounds(), exec.builder())
+            .expect("a bounded claim origin");
+        let items: Vec<RequirementItem> = (0..100)
+            .map(|index| {
+                RequirementItem::from_parts(
+                    RequirementItemParts {
+                        index: RequestIndex::new(index),
+                        occurrence: OccurrenceKey::new(
+                            crate::test_ids::node_key(b"claim"),
+                            origin.clone(),
+                        ),
+                        kind: Capability::ValueValidity,
+                        hybrid_dynamics: false,
+                        task_product: false,
+                        extent: ExtentClassification::Bounded,
+                        unbounded: Vec::new(),
+                        proof_bounds: Vec::new(),
+                        subject_proof_bounds: Vec::new(),
+                        model_subject: false,
+                        result_bound: crate::test_ids::node_key(b"result"),
+                        conversion_context: None,
+                        path_condition: Vec::new(),
+                        unsupported: None,
+                        evidence: None,
+                        options: BTreeMap::new(),
+                    },
+                    CandidateOutcome::UnknownBackend(BackendId::new("z3")),
+                )
+            })
+            .collect();
+        let package = PackageBytes {
+            bytes: &[0; 4096],
+            name: "p",
+        };
+        let reserved = provider_wire_storage_bound(package, &[], &items, 0, exec.bounds())
+            .expect("a representable bound");
+        assert!(
+            reserved <= fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+            "100 items reserve {reserved} bytes"
+        );
+    }
 }
