@@ -146,7 +146,7 @@ impl CompileRefusal {
                             let (setting, bound) = match limit {
                                 SyntaxLimit::Tokens { bound } => (Setting::S1Tokens, bound),
                                 SyntaxLimit::Nodes { bound } => (Setting::S1Nodes, bound),
-                                SyntaxLimit::Steps { bound } => (Setting::S1Steps, bound),
+                                SyntaxLimit::Steps { bound } => (Setting::S1WorkUnits, bound),
                                 SyntaxLimit::SourceBytes { bound } => {
                                     (Setting::S1InputBytes, bound)
                                 }

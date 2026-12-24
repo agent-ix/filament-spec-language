@@ -536,9 +536,7 @@ impl CompileRefusal {
             leaf @ (Self::Limit(_) | Self::Link(_) | Self::Emit(..)) => {
                 leaf.limit()?.catalog_fields()
             }
-            Self::Intake { refusal, .. } => {
-                limit_record_fields(&refusal.cause.stop_record()?)
-            }
+            Self::Intake { refusal, .. } => limit_record_fields(&refusal.cause.stop_record()?),
             // FR-302: a family that stopped on a caller-budget ceiling
             // reports its retained charge.
             Self::Check { refusals } => {
@@ -642,7 +640,7 @@ impl CompileRefusal {
                 Setting::S1InputBytes
                 | Setting::S1Tokens
                 | Setting::S1Nodes
-                | Setting::S1Steps
+                | Setting::S1WorkUnits
                 | Setting::S1Diagnostics => SpineStage::Source,
                 Setting::S3Nodes
                 | Setting::S3InputBytes

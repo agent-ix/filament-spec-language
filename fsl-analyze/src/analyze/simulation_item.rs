@@ -265,6 +265,25 @@ fn coverage_value(coverage: &Coverage) -> Value {
     })
 }
 
+/// The fault of a subject admission that did not finish. A cancel or deadline
+/// arrives either as the kernel stop or, from the universe and domain
+/// admissions, as its record; neither is a refusal of the subject.
+fn admission_fault(exec: &EvalContext<'_>, failure: AdmissionFailure) -> SimulationFault {
+    match failure {
+        AdmissionFailure::Stopped(stop) => {
+            SimulationFault::AdmissionStopped(Box::new(super::document::stopped(exec, stop)))
+        }
+        AdmissionFailure::Recorded(record)
+            if fsl_foundation::stop_record::is_interruption(&record) =>
+        {
+            SimulationFault::AdmissionStopped(Box::new(super::document::stopped_record(Box::new(
+                record,
+            ))))
+        }
+        failure => SimulationFault::Binding(failure),
+    }
+}
+
 /// FR-634: run `item` over the binding and write its item document.
 #[implements("FR-940-AC-61")]
 pub(crate) fn simulate(
@@ -287,12 +306,7 @@ pub(crate) fn simulate(
         &mut exec,
     ) {
         Ok(system) => system,
-        Err(AdmissionFailure::Stopped(stop)) => {
-            return Err(SimulationFault::AdmissionStopped(Box::new(
-                super::document::stopped(&exec, stop),
-            )));
-        }
-        Err(failure) => return Err(SimulationFault::Binding(failure)),
+        Err(failure) => return Err(admission_fault(&exec, failure)),
     };
     // FR-255: the caller's `simulation.max_steps` stands in for the item's
     // own member; a request that states both is refused before this runs
@@ -1018,6 +1032,39 @@ mod written_step_tests {
             };
             assert_eq!(wire["operation"], written, "{identity}");
             assert_eq!(wire["type"], "transition");
+        }
+    }
+}
+
+#[cfg(test)]
+mod admission_fault_tests {
+    use filament_exact::{Cancel, CancelCause, Stop};
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    /// Each form a deadline takes out of admission is a stopped step, never
+    /// a refusal of the subject.
+    #[test]
+    #[trace("FR-276-AC-7")]
+    fn a_deadline_in_either_admission_form_is_a_stop() {
+        let root = AnalyzeLimits::published(super::super::DeadlineSupply::Milliseconds(60_000))
+            .route_root(&Cancel::new());
+        let exec = root.exec();
+        let stop = Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        };
+        let Ok(record) = exec.route().stop_record(stop.clone()) else {
+            panic!("a deadline has a stop record");
+        };
+        for failure in [
+            AdmissionFailure::Stopped(stop),
+            AdmissionFailure::Recorded(*record),
+        ] {
+            assert!(matches!(
+                admission_fault(&exec, failure),
+                SimulationFault::AdmissionStopped(_)
+            ));
         }
     }
 }

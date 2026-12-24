@@ -14,8 +14,7 @@ use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::ExplorationLimits as ExploreLimits;
 use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
 use fsl_foundation::{
-    value_limit_field, Setting, SettingLimits, UsageCause, UsageRefusal,
-    VALUE_SETTINGS,
+    value_limit_field, Setting, SettingLimits, UsageCause, UsageRefusal, VALUE_SETTINGS,
 };
 use fsl_semantics::library::bundle::ResolvedPackageLimits as LibraryLimits;
 use fsl_semantics::model::observation::ObservationLimits;
@@ -392,7 +391,10 @@ impl SettingLimits for EngineLimits {
             (Setting::SmtMaxSolverSteps, self.smt.max_solver_steps),
             (Setting::SmtMaxSolverTime, self.smt.max_solver_time),
             (Setting::PlanSearchMaxStates, self.plan_search[0]),
-            (Setting::PlanSearchMaxCertificateEntries, self.plan_search[1]),
+            (
+                Setting::PlanSearchMaxCertificateEntries,
+                self.plan_search[1],
+            ),
             (Setting::PlanSearchMaxStateKeyBytes, self.plan_search[2]),
         ]);
         bounds.extend(STORAGE_SETTINGS.into_iter().zip(self.storage));
@@ -713,11 +715,6 @@ impl SettingLimits for CallerLimits {
 
     #[implements("FR-255-AC-59")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        // The source step counter belongs to the removed work-budget
-        // interface: no command or replay request sets it.
-        if setting == Setting::S1Steps {
-            return false;
-        }
         if self.value.set_bound(setting, bound) {
             return true;
         }
@@ -758,8 +755,8 @@ mod tests {
     const OUTSIDE_CALLER_LIMITS: [Setting; 16] = [
         Setting::EvaluationDeadlineMs,
         Setting::S3Steps,
+        Setting::EnvironmentSteps,
         Setting::I2Steps,
-        Setting::S1Steps,
         Setting::ExtractionSourceBytes,
         Setting::ExtractionLines,
         Setting::GenerateOutputBytes,
@@ -947,6 +944,28 @@ mod tests {
     /// defaults however the entries were built. The stage-driven half, an input that reached
     /// a limit and passes once it is raised, is
     /// `a_reached_limit_is_raised_by_the_settings_operation_and_by_a_request`.
+    /// `for_request` drops no entry a request can carry: each is applied by
+    /// a limits type here, or is read from the request's own entries by the
+    /// deadline and emit owners.
+    #[trace("TC-721", "FR-255-AC-24")]
+    #[test]
+    fn every_setting_the_replay_wire_carries_is_applied() {
+        for setting in Setting::ALL {
+            if !spine_limits::is_replay_wire_stage_setting(*setting)
+                || matches!(
+                    setting,
+                    Setting::EvaluationDeadlineMs | Setting::EmitUseLocationSteps
+                )
+            {
+                continue;
+            }
+            assert!(
+                CallerLimits::default().set_bound(*setting, 7),
+                "{setting} is admitted and then dropped"
+            );
+        }
+    }
+
     #[trace("TC-721", "FR-255-AC-4", "FR-255-AC-12", "FR-255-AC-13")]
     #[test]
     fn the_settings_operation_and_a_request_take_every_setting() {
@@ -1160,9 +1179,8 @@ mod tests {
                 .model
                 .intake;
         let (bounds, storage) = crate::shared_wire::serde_context();
-        let parse = |bytes: &[u8], intake| {
-            fsl_model_intake::parse_document(bytes, intake, bounds, storage)
-        };
+        let parse =
+            |bytes: &[u8], intake| fsl_model_intake::parse_document(bytes, intake, bounds, storage);
         for intake in [by_builder, by_operand, by_request] {
             assert_eq!(intake.sequence_maximum, 3);
             let Err(fsl_model_intake::ReadFailure::Refused(refusal)) = parse(&package(4), intake)

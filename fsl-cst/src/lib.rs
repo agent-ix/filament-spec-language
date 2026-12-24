@@ -113,7 +113,7 @@ use std::collections::BTreeSet;
 
 /// The parser work one parse applied: the interpreter steps its engine runs took
 /// and the budgets those runs were held to, each summed over every run (the
-/// selection prelude, the main parse and each recovery retry). `s1.steps`
+/// selection prelude, the main parse and each recovery retry). `s1.work_units`
 /// sets each run's budget, so `steps` never exceeds `budget` for a parse that
 /// succeeded (FR-255, NFR-001).
 ///

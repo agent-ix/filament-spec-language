@@ -1092,6 +1092,36 @@ fn decimal_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCa
                     bound: low_bits,
                     needed: Needed::Exact(expected_low),
                 }));
+            // D21 alone has a digit bound below its operand's digits; the digits
+            // are measured by the comparison, not by argument admission.
+            if vector.id == "D21" {
+                cases.push(limited_function_with(
+                    "Boolean",
+                    "a: Decimal[0, 100; 0, 2; exact], b: Decimal[0, 100; 0, 2; exact]",
+                    "a < b",
+                    operands(),
+                    tuple(full_bits, 2, full_scale),
+                    Expected::Stopped {
+                        limit_kind: LimitKind::DecimalDigits,
+                        bound: 2,
+                        needed: Needed::Exact(3),
+                    },
+                ));
+            }
+            cases.push(limited_function_with(
+                "Boolean",
+                &format!(
+                    "a: Decimal[0, 100; 0, {source_scale}; exact], b: Decimal[0, 100; 0, {source_scale}; exact]"
+                ),
+                "a < b",
+                operands(),
+                tuple(full_bits, if vector.id == "D20" { 2 } else { 3 }, full_scale - 1),
+                Expected::Stopped {
+                    limit_kind: LimitKind::ScaleExpansion,
+                    bound: full_scale - 1,
+                    needed: Needed::Exact(full_scale),
+                },
+            ));
             cases
         }
         "D22" => {
@@ -2381,10 +2411,19 @@ fn unit_accounting_cases(vector: &QualificationVector) -> Option<Vec<SourceCase>
             accounting_unit_case(
                 "Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>",
                 "convert<Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>>(1 inch)",
-                unit_limits(13, 5, 4, 1, 1),
+                unit_limits(13, 5, 2, 1, 1),
                 Expected::Refused {
                     code: "inexact_conversion".to_owned(),
                     cause: Some("inexact-conversion".to_owned()),
+                }),
+            accounting_unit_case(
+                "Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>",
+                "convert<Quantity<m, Decimal[-1000, 1000; 0, 2; exact]>>(1 inch)",
+                unit_limits(12, 5, 2, 1, 1),
+                Expected::Stopped {
+                    limit_kind: LimitKind::IntegerBits,
+                    bound: 12,
+                    needed: Needed::Exact(13),
                 }),
         ],
         "U17" => vec![

@@ -2954,7 +2954,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::S1InputBytes
             | Setting::S1Tokens
             | Setting::S1Nodes
-            | Setting::S1Steps
+            | Setting::S1WorkUnits
             | Setting::S1Diagnostics
             | Setting::S3DecimalScale
             | Setting::DependencyLibraries

@@ -1312,6 +1312,13 @@ fn package_disposition(
                 ),
                 PlanResult::ReferenceOutput(error),
             ),
+            original @ AnalyzeDocumentError::Stopped { .. } => (
+                filament_semantic_value::catalog::Category::Incomplete,
+                PlanResult::PackageRefused {
+                    request_index,
+                    failure: Some(Box::new(PackageRunError::from(original))),
+                },
+            ),
             original => (
                 filament_semantic_value::catalog::Category::InternalFailure,
                 PlanResult::PackageRefused {
@@ -1463,15 +1470,13 @@ fn simulate(
             });
         }
         // The run's owner stopped this step's subject admission: the step is
-        // unfinished, not declined.
-        Err(SimulationFault::AdmissionStopped(_)) => {
-            return Ok(PlanDisposition {
-                status: PlanStatus::Incomplete,
-                method: node.method.name.clone(),
-                evidence: None,
-                blocked_by: None,
-                result: None,
-            });
+        // unfinished, not declined, and keeps the stop it met.
+        Err(SimulationFault::AdmissionStopped(error)) => {
+            return Ok(package_disposition(
+                node,
+                RequestIndex::new(index),
+                crate::analyze::document::PackageRunError::from(*error),
+            ));
         }
         Err(SimulationFault::ReferenceOutput(error)) => {
             let code = error.catalog_code();
@@ -1933,11 +1938,7 @@ mod value_bits_interruption_tests {
             )));
         }
         assert!(!value_bits_interrupted(&ModelBasedTestError::Expansion(
-            ExpansionFailure::Stopped(StopRecord::search_limit(
-                "model_check.max_states",
-                1,
-                2
-            ))
+            ExpansionFailure::Stopped(StopRecord::search_limit("model_check.max_states", 1, 2))
         )));
     }
 }
