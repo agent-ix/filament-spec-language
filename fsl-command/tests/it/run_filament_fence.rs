@@ -524,3 +524,198 @@ fn calling_the_transitions_function_of_a_machine_with_its_own_row_type_is_undecl
     assert_ne!(refusal["code"], "ill_typed", "{document}");
     assert_eq!(refusal["code"], "missing_declaration", "{document}");
 }
+
+const TICKET: &str = "---\nid: ticket\ntitle: Ticket\nobject: entity\ntype: entity\nname: Ticket\n---\n# Ticket\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| ticket_id | Integer | 1 | identity |\n| label | String | 1 | |\n| token | UUID | 1 | |\n| same_token | UUID | 1 | |\n| opened | Timestamp | 1 | |\n| closed | Timestamp | 1 | |\n\n## Invariants\n\n### LabelReady\n\n```filament\nself.label = \"ready\"\n```\n\n### TokensAgree\n\n```filament\nself.token = self.same_token\n```\n\n### StampsAgree\n\n```filament\nself.opened = self.closed\n```\n";
+
+const TICKET_ARTIFACTS: [&str; 3] = [
+    "spec/spec.md",
+    "spec/functional/ticket.md",
+    "spec/functional/tickets.md",
+];
+
+const UUID_A: &str = "00112233-4455-6677-8899-aabbccddeeff";
+const UUID_B: &str = "ffeeddcc-bbaa-9988-7766-554433221100";
+
+/// A ticket snapshot object in the wire encodings of FR-106: a String, a UUID
+/// and a Timestamp are each an object with a `kind`.
+fn ticket_fields(label: &str, same_token: &str, closed_nanoseconds: &str) -> Value {
+    json!({
+        "ticket_id": {"integer": "1"},
+        "label": {"kind": "string", "text": label},
+        "token": {"kind": "uuid", "text": UUID_A},
+        "same_token": {"kind": "uuid", "text": same_token},
+        "opened": {"kind": "timestamp", "nanoseconds": "1000"},
+        "closed": {"kind": "timestamp", "nanoseconds": closed_nanoseconds}
+    })
+}
+
+/// Runs the clause `clause` of the ticket record over a snapshot of one ticket
+/// with `fields`, returning its exit code and outcome.
+fn run_ticket(clause: &str, fields: &Value, omit: Option<&str>) -> (u8, Value) {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    write_bundle(root);
+    std::fs::write(root.join("spec/functional/ticket.md"), TICKET).unwrap();
+    std::fs::write(
+        root.join("spec/functional/tickets.md"),
+        "---\nid: tickets\ntitle: Tickets\nobject: population\ntype: population\nextent: closed\n---\n# Tickets\n\n## Members\n\n| Type |\n|------|\n| Ticket |\n",
+    )
+    .unwrap();
+    let mut fields = fields.clone();
+    if let Some(member) = omit {
+        fields.as_object_mut().unwrap().remove(member);
+    }
+    let inventory = json!({
+        "root": ".", "alias": "Tickets", "module_roots": [MODULE],
+        "artifacts": TICKET_ARTIFACTS
+    });
+    let population = "ix://fixture/domain/tickets";
+    std::fs::write(
+        root.join("snapshot.json"),
+        json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": "t", "identity": "t:tickets"},
+            "observation": "current",
+            "anchor": {"kind": "handler", "name": "validate"},
+            "model": {"identity": "fixture/domain"},
+            "populations": [{
+                "population": population,
+                "complete": true,
+                "objects": [{"key": "a", "type": "ix://fixture/domain/ticket", "fields": fields}]
+            }]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let path = request_of(
+        root,
+        population,
+        inventory,
+        ("spec/functional/ticket.md", "Ticket", clause),
+    );
+    run(&path).unwrap_or_else(|error| panic!("{clause}: {error}"))
+}
+
+/// QSL-4967: a String, a UUID and a Timestamp fact in a snapshot are read in
+/// the FR-106 object encodings, each through a fence clause, to success and
+/// violation.
+#[test]
+#[trace("FR-355-AC-18")]
+fn string_uuid_and_timestamp_facts_read_in_their_wire_encodings() {
+    let cases = [
+        ("LabelReady", ticket_fields("ready", UUID_A, "1000"), 0),
+        ("LabelReady", ticket_fields("blocked", UUID_A, "1000"), 10),
+        ("TokensAgree", ticket_fields("ready", UUID_A, "1000"), 0),
+        ("TokensAgree", ticket_fields("ready", UUID_B, "1000"), 10),
+        ("StampsAgree", ticket_fields("ready", UUID_A, "1000"), 0),
+        ("StampsAgree", ticket_fields("ready", UUID_A, "500"), 10),
+    ];
+    for (clause, fields, exit) in cases {
+        let (code, document) = run_ticket(clause, &fields, None);
+        assert_eq!(code, exit, "{clause}: {document}");
+    }
+    // The bare `{"string": ...}` form is not a value form.
+    let mut bare = ticket_fields("ready", UUID_A, "1000");
+    bare["label"] = json!({"string": "ready"});
+    bare["token"] = json!({"uuid": UUID_A});
+    bare["opened"] = json!({"timestamp": "1000"});
+    for clause in ["LabelReady", "TokensAgree", "StampsAgree"] {
+        let (code, document) = run_ticket(clause, &bare, None);
+        assert_eq!(code, 20, "{clause}: {document}");
+        assert!(
+            document.to_string().contains("wrong-value-kind"),
+            "{document}"
+        );
+    }
+}
+
+/// QSL-4967: a fact a fence clause reads and the snapshot lacks is named in the
+/// refusal, in the item cause's fields.
+#[test]
+#[trace("FR-285-AC-13")]
+fn a_fence_clause_names_the_missing_fact() {
+    let fields = ticket_fields("ready", UUID_A, "1000");
+    let (code, document) = run_ticket("LabelReady", &fields, Some("label"));
+    assert_eq!(code, 22, "{document}");
+    assert!(document.to_string().contains("label"), "{document}");
+}
+
+/// QSL-4967: a machine context that lacks a fact the clause reads is incomplete
+/// and names the machine and the fact, as an object of a population does.
+#[test]
+#[trace("FR-285-AC-13")]
+fn a_state_machine_clause_names_a_missing_context_fact() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    std::fs::write(
+        directory.path().join("spec/functional/lifecycle.md"),
+        LIFECYCLE,
+    )
+    .unwrap();
+    write_invocation(
+        directory.path(),
+        "ix://fixture/domain/lifecycle",
+        true,
+        true,
+    );
+    for file in ["pre.json", "post.json"] {
+        let path = directory.path().join(file);
+        let mut side: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        side["contexts"][0]["fields"] = json!({});
+        std::fs::write(&path, side.to_string()).unwrap();
+    }
+    let path = lifecycle_request(directory.path(), lifecycle_inventory(), "post");
+    let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(code, 22, "{document}");
+    let text = document.to_string();
+    assert!(text.contains("\"member\":\"ready\""), "{text}");
+    assert!(
+        text.contains("\"machine\":\"ix://fixture/domain/lifecycle\""),
+        "{text}"
+    );
+}
+
+/// QSL-4967: a record whose id is not an FSL identifier (a hyphenated id)
+/// runs its clause: the machine's FSL identifier is the lowered type's display
+/// name, not the record id.
+#[test]
+#[trace("FR-355-AC-19")]
+fn a_record_with_a_hyphenated_id_runs_its_clause() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    write_bundle(root);
+    std::fs::write(
+        root.join("spec/functional/account.md"),
+        ACCOUNT.replace("id: account", "id: ACC-MAIN-ACCOUNT"),
+    )
+    .unwrap();
+    let population = check_into_package(root);
+    let package: Value =
+        serde_json::from_slice(&std::fs::read(root.join("package.json")).unwrap()).unwrap();
+    let shape = format!(
+        "types {} populations {}",
+        package["documents"][0]["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["identity"].to_string())
+            .collect::<Vec<_>>()
+            .join(","),
+        package["documents"][0]["populations"]
+    );
+    for route in [
+        inventory(),
+        json!({"alias": "Accounts", "package": "package.json"}),
+    ] {
+        for (account_id, exit) in [(5, 0), (-1, 10)] {
+            std::fs::write(
+                root.join("snapshot.json"),
+                snapshot(&population, account_id).replace("domain/account\"", "domain/Account\""),
+            )
+            .unwrap();
+            let path = request(root, &population, route.clone());
+            let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+            assert_eq!(code, exit, "{shape} {document}");
+        }
+    }
+}
