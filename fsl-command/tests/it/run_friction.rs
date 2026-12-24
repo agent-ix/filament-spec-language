@@ -31,6 +31,13 @@ const RULES: &str = "language \"ix:native\" edition \"1-draft\";\n\
     invariant ClosedPushIsPositive using P on M::Change at current {\n\
       self.closed implies self.last_push_at >= 0\n\
     }\n\
+    function nonNegative using P(n: Integer): Boolean pure { n >= 0 }\n\
+    invariant ClosedAtIsSet using P on M::Change at current {\n\
+      present(self.closed_at)\n\
+    }\n\
+    invariant PushThroughFunction using P on M::Change at current {\n\
+      nonNegative(self.last_push_at)\n\
+    }\n\
     invariant SomeChangeIsMerged using P on M::Change at current {\n\
       self.closed implies exists(o in M::changes : o.merged)\n\
     }\n";
@@ -146,6 +153,41 @@ fn a_clause_runs_over_an_object_missing_an_optional_member_it_never_reads() {
     );
     let (exit, _, outcome) = run_text(&path);
     assert_eq!(exit, Category::Success.exit_code(), "{outcome}");
+}
+
+/// QSL-4970: the other clauses of FR-285-AC-15. An optional member the clause
+/// reads, a required member, and every member of a clause that calls a
+/// function are each required of the object, and each missing one is named.
+#[test]
+#[trace("FR-285-AC-15")]
+fn a_member_the_clause_reads_or_a_called_function_may_read_is_required() {
+    let complete = || {
+        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)})
+    };
+    for (clause, fields, missing) in [
+        // An optional member the clause reads.
+        ("ClosedAtIsSet", complete(), "closed_at"),
+        // A required member the clause reads.
+        (
+            "PushIsPositive",
+            json!({"merged": boolean(true), "closed": boolean(true)}),
+            "last_push_at",
+        ),
+        // A clause that calls a function requires every declared member,
+        // the optional one it does not read included.
+        ("PushThroughFunction", complete(), "closed_at"),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = request(directory.path(), clause, fields);
+        let (exit, text, outcome) = run_text(&path);
+        let cause = &outcome["items"][0]["cause"];
+        assert_eq!(exit, Category::Incomplete.exit_code(), "{clause}: {outcome}");
+        assert_eq!(cause["code"], "invalid_runtime_input", "{clause}: {outcome}");
+        assert_eq!(cause["kind"], "missing-member", "{clause}: {outcome}");
+        assert_eq!(cause["fields"]["member"], missing, "{clause}: {outcome}");
+        assert_eq!(cause["fields"]["object"], "c", "{clause}: {outcome}");
+        assert!(text.contains(missing), "{clause}: {text}");
+    }
 }
 
 /// QSL-4970: every member the clause reads and the object lacks is named, not
