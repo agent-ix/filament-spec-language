@@ -5963,6 +5963,13 @@ fn with_settlement<'a, R>(
     let negotiated = &negotiated;
     let binding = &binding;
     let provision = &provision;
+    // A handle cancelled while the items were negotiated leaves every item
+    // open (FR-276): the shared intake finishes under a handle of its own and
+    // each item meets the original one.
+    let intake_cancel = match cancel.cause() {
+        Some(_) => filament_exact::Cancel::new(),
+        None => cancel.clone(),
+    };
     super::request::with_analyze_bound(
         analysis,
         binding,
@@ -5973,6 +5980,7 @@ fn with_settlement<'a, R>(
             engines,
             limits: &limits,
             cancel: &cancel,
+            intake_cancel: &intake_cancel,
             certification,
             source_read: Some(source_read),
             checkpoint,
