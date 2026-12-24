@@ -687,3 +687,95 @@ fn each_selection_hint_renders_as_the_json_hint() {
         assert!(!text.contains("Import the package that supplies the selected name."));
     }
 }
+
+/// A completed value of any depth renders in text and JSON on a small stack.
+#[test]
+#[trace("FR-650-AC-13", "FR-865-AC-2")]
+fn a_deep_completed_value_renders_on_a_small_stack() {
+    use fsl_foundation::node_wire::OwnedJson;
+    use fsl_replay::spine::{CallOutcome, CallValue};
+    use serde_json::{Map, Value};
+
+    const LINKS: usize = 5000;
+
+    // One object around `inner`, built by moving it so nothing recurses.
+    fn object<const N: usize>(members: [(&str, Value); N]) -> Value {
+        let mut map = Map::new();
+        for (name, value) in members {
+            map.insert(name.into(), value);
+        }
+        Value::Object(map)
+    }
+    // FR-650's run value form, and FR-120's typed form that the text spells.
+    fn run_form(inner: Value) -> Value {
+        object([("present", inner)])
+    }
+    fn typed_form(inner: Value) -> Value {
+        object([("type", Value::from("option")), ("value", inner)])
+    }
+
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+            let cases = [
+                (
+                    run_form as fn(Value) -> Value,
+                    Value::Null,
+                    r#"{"present":"#,
+                ),
+                (
+                    typed_form,
+                    object([
+                        ("type", Value::from("boolean")),
+                        ("value", Value::Bool(true)),
+                    ]),
+                    "some(",
+                ),
+            ];
+            for (link, leaf, marker) in cases {
+                let mut value = leaf;
+                for _ in 0..LINKS {
+                    value = link(value);
+                }
+                let mut outcome = CallOutcome::Completed(CallValue::Written(OwnedJson::new(value)));
+                let document = OutcomeDocument::from_call(&mut outcome, None)
+                    .expect("a completed call makes a document");
+                let render = |form| {
+                    let rendered = render_outcome(
+                        &document,
+                        form,
+                        &RenderSources::from_sources([]),
+                        RenderLimits::default(),
+                        fixture.bounds(),
+                        fixture.storage(),
+                    )
+                    .expect("a deep completed value renders");
+                    String::from_utf8(rendered.value().bytes().to_vec()).expect("UTF-8")
+                };
+                let text = render(RenderForm::Text);
+                assert!(text.contains("result: completed "), "{}", &text[..80]);
+                assert_eq!(text.matches(marker).count(), LINKS);
+                let json = render(RenderForm::Json);
+                assert!(json.contains(r#""result":{"kind":"completed","value":{"#));
+                assert!(json.matches(r#":{""#).count() >= LINKS);
+                let view = View::Outcome(crate::OutcomeView {
+                    document: &document,
+                    loci: Vec::new(),
+                });
+                let viewed = render_view::<(), String, ()>(
+                    &view,
+                    RenderForm::Json,
+                    &RenderSources::from_sources([]),
+                    RenderLimits::default(),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("a deep completed value renders in a view");
+                assert!(viewed.value().bytes().len() > LINKS);
+            }
+        })
+        .expect("thread starts")
+        .join()
+        .expect("deep render completes");
+}
