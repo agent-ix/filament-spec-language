@@ -26,9 +26,10 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
     match timed {
         Ok(timed) => {
             if key_policy.is_some() {
-                return Err(
-                    ModelKeyError::Unsupported("untimed budgeted probabilistic product").into(),
-                );
+                return Err(Box::new(ModelKeyError::Unsupported(
+                    "untimed budgeted probabilistic product",
+                ))
+                .into());
             }
             return super::super::digital::build(
                 &system,
