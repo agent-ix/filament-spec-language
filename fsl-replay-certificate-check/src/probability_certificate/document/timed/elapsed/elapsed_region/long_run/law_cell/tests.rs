@@ -417,7 +417,6 @@ fn native_truth_only_age_intersection_matches_full_partition_without_false_branc
         assert_eq!(expected, elapsed == fraction(1, 1));
     }
     let spent = *budget.storage;
-    budget.limits.storage_bytes = spent;
     assert!(cell
         .constrain_age_equality(&ages[0], &ages[0], &mut budget)
         .unwrap());
@@ -425,13 +424,19 @@ fn native_truth_only_age_intersection_matches_full_partition_without_false_branc
         *budget.storage, spent,
         "entailed equality acquires no discarded false partitions"
     );
-    assert!(matches!(
+    // The full partition takes its result vector from the check's owner.
+    let bytes = u64::try_from(3 * std::mem::size_of::<(bool, LawCell)>()).unwrap();
+    let check = budget.meter;
+    let fill = owner_bound::leave(check, bytes - 1);
+    let record = owner_bound::stop(
+        check,
         cell.split_age_equality(&ages[0], &ages[0], &mut budget),
-        Err(Error::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes,
-            ..
-        })
-    ));
+    );
+    assert_eq!(
+        owner_bound::needed(&record),
+        Some(check.storage().bound() + 1)
+    );
+    drop(fill);
     assert!(
         cell.constrain_age_equality(&Age::Above(fixture_integer_value(2)), &ages[0], &mut budget)
             .is_err(),
