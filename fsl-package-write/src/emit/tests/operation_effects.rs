@@ -896,11 +896,8 @@ fn omitted_root_metadata_refuses_without_storage_and_on_cancellation() {
                 stop: Some(&during),
             }
         ),
-        Err(EmitRefusal::Stopped(stop)) if matches!(
-            *stop,
-            filament_exact::Stop::Cancelled {
-                cause: CancelCause::Requested
-            }
-        )
+        Err(EmitRefusal::Cancelled {
+            cause: CancelCause::Requested
+        })
     ));
 }

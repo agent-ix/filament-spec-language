@@ -4760,6 +4760,16 @@ fn retain_clause_population_rows(
         let occurrence = checked_occurrence(origin).ok_or_else(invariant)?;
         let mut domains = Vec::new();
         let mut finite = Vec::new();
+        // FR-569: a skipped population must not take an authored bound with it.
+        if let Some(entry) = populations.iter().chain(census_populations).find(|entry| {
+            entry.bound.is_some() && source_models.contains(entry.declaration.package.as_str())
+        }) {
+            return Err(
+                fsl_package_base::EmitRefusal::SourcePopulationBoundNotEmitted {
+                    population: entry.declaration.node.as_str().into(),
+                },
+            );
+        }
         for entry in census_populations {
             let model = entry.declaration.package.as_str();
             let population = entry.declaration.node.as_str();
@@ -4777,9 +4787,6 @@ fn retain_clause_population_rows(
         for entry in populations {
             let model = entry.declaration.package.as_str();
             let population = entry.declaration.node.as_str();
-            if source_models.contains(model) {
-                continue;
-            }
             if let Some((_, _, bound)) = &entry.bound {
                 finite.push(CheckedClausePopulationBound {
                     model: model.into(),
