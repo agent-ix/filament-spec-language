@@ -173,7 +173,7 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix<
 }
 
 #[trace("FR-204-AC-45", "FR-877-AC-10")]
-fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling<
+fn source_clock_comparison_admits_its_operand_sizes<
     'model,
     S: Scenario<'model>,
 >(
@@ -215,9 +215,22 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling<
     let admission = scenario.operations().admission(item);
     builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
     builder.working_bytes = None;
-    // Each original operand fits three bits. Ordering's cross-product
-    // request is four, so it must stop rather than return the false guard.
-    let result = builder.constraints_hold(&constraints, &clocks);
+    // The kernel admits a comparison by its operand sizes: seven and each
+    // bound fit three bits, so the guard is decided false.
+    assert!(matches!(
+        builder.constraints_hold(&constraints, &clocks),
+        Ok(false)
+    ));
+    // Eight needs four bits, so the same comparison stops rather than return
+    // the false guard.
+    let eight = setup
+        .integer(8)
+        .expect("eight fits the setup bounds")
+        .checked_copy(setup.bounds(), setup.storage())
+        .expect("eight copies under the setup bounds");
+    let oversized = ClockValuation::new(vec![eight], setup.bounds(), setup.storage())
+        .expect("one clock fits the setup bounds");
+    let result = builder.constraints_hold(&constraints, &oversized);
     assert!(
         matches!(result, Err(Halt::Refusal(ProductRefusal::Stopped(ProductStop::Record(record))))
             if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit),
@@ -428,8 +441,8 @@ pub(super) fn run_scenario<'model, S: Scenario<'model>>(name: &str, scenario: &m
         "source_scheduled_identity_copy_denies_the_original_retained_prefix" => {
             source_scheduled_identity_copy_denies_the_original_retained_prefix(scenario);
         }
-        "source_clock_comparison_preserves_the_original_intermediate_integer_ceiling" => {
-            source_clock_comparison_preserves_the_original_intermediate_integer_ceiling(scenario);
+        "source_clock_comparison_admits_its_operand_sizes" => {
+            source_clock_comparison_admits_its_operand_sizes(scenario);
         }
         "source_capacity_growth_uses_original_prefix_before_changing_the_buffer" => {
             source_capacity_growth_uses_original_prefix_before_changing_the_buffer(scenario);
