@@ -37,6 +37,10 @@ struct GridLetters {
 }
 
 impl TemporalLetters for GridLetters {
+    fn reads_captures(&self, _atom: filament_checked::model::temporal::FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         _atom: filament_checked::model::temporal::FormulaNodeId,

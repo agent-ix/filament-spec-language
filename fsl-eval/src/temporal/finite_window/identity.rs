@@ -33,15 +33,20 @@ fn count<S: Sink + ?Sized>(writer: &mut Writer<'_, S>, value: u128) -> Result<()
 }
 
 /// One position's block: its stamp, order key and observation identity, and
-/// the `(atom class, valuation)` pairs read there, in class order.
+/// the valuations read there, in class and then activation order. A class
+/// that reads a capture has one per activation, tagged with its anchor.
 pub(super) struct Block<'a> {
     pub(super) observation: &'a TimestampedObservation,
     /// The position's interval stamp, when it carries one (FR-501).
     pub(super) interval: Option<StampInterval>,
     /// The position's arrival watermark, when it states one (FR-966).
     pub(super) arrival: Option<u64>,
-    pub(super) readings: &'a [(usize, Cell)],
+    pub(super) readings: &'a [Reading],
 }
+
+/// One valuation read at a position: the atom class, the anchor of the
+/// activation it was read for when the class reads a capture, and the value.
+pub(super) type Reading = (usize, Option<usize>, Cell);
 
 fn tag(cell: Cell) -> &'static str {
     match cell {
@@ -129,10 +134,13 @@ impl Encode for Block<'_> {
         }
         writer.string(&position.observation)?;
         writer.begin_array()?;
-        for (class, cell) in self.readings {
+        for (class, anchor, cell) in self.readings {
             writer.begin_array()?;
             count(writer, *class as u128)?;
             writer.string(tag(*cell))?;
+            if let Some(anchor) = anchor {
+                count(writer, *anchor as u128)?;
+            }
             writer.end_array()?;
         }
         writer.end_array()?;

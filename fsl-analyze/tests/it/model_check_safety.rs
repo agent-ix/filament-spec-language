@@ -583,6 +583,10 @@ struct RecordedLetters<'b, L> {
 }
 
 impl<L: ModelLetters> fsl_eval::temporal::TemporalLetters for RecordedLetters<'_, L> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,

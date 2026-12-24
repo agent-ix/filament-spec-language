@@ -68,6 +68,12 @@ Option<ExactRational> }`, and FR-283's `monitor` takes it as a `Typed` trace.
 FR-109's `ClauseRunReport` with FSpec FR-541's verdict: `success`, `violation`
 (with the failing position and its stamp), `pending` (category `pending`, basis `unsettled`), an `Undefined` violation, or a refusal.
 
+An `on each` clause over a finite recording (not a lasso) never reports
+`success` or inactive: a later position may start an activation the recording
+does not hold, so a recording with no violation is `pending`, also when no
+position has activated it and also at the end of a monitor session. A violation
+and a lasso keep their verdicts.
+
 ## Behavior
 
 ### Checking
@@ -122,6 +128,16 @@ FR-109's `ClauseRunReport` with FSpec FR-541's verdict: `success`, `violation`
   `k − 1` once `k·period` exceeds the clause's largest finite interval bound
   plus the loop span, so the evaluator reads finitely many repetitions.
 
+An `on each` clause over a finite recording is read position by position.
+At each position the stamp counts first, for every open activation: one that
+the stamp alone decides, true or violated, is decided before any value there is
+read, and reads no value there. Then the values are read, for
+each open activation in position order and then for the activation the position
+starts (guard, captures, atoms). The first violation or undefined value reached
+decides the clause; an activation decided true reads nothing further, and no
+position after the deciding one is read. This holds for `run` and for a monitor
+session alike. A lasso keeps FR-327's "Undefined evaluation".
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -132,6 +148,8 @@ FR-109's `ClauseRunReport` with FSpec FR-541's verdict: `success`, `violation`
 | FR-642-AC-4 | `eventually[0, 1/2] holds(p)` over stamps `"0"`, `"1/3"` with `p` true only at the second position reports `success` and the interval is compared exactly, not in floating point. | Test (TC-1664) |
 | FR-642-AC-5 | A timed clause over a model subject run over `finite` snapshots refuses at stage `admit`, `invalid_runtime_input`/`invalid-value`, `reason` `trace-kind-mismatch`, `profile` `filament.temporal.timed/v1`, `expected` `["timed"]`, `supplied` `finite`, with FR-645's message; stamps 0, 5, 3 refuse `timed-stamps-decrease` naming position 2; a lasso with `period` 0 refuses `timed-period-too-short`. | Test (TC-1665) |
 | FR-642-AC-6 | `Ack` over a finite `timed` trace with no `through`, `req` at 0 and `ack` at 250, reports `violation` at position 0: the stamp 250 is above the end of the window `[0, 200]`, so the window is complete and holds no `ack`; with `req` at 0 and `ack` at 200 and no `through` it reports `pending` (the window is answered, the unbounded `always` still open); with `req` at 0 alone and no `through` it reports `pending`, no stamp having passed the window. | Test (TC-2444) |
+| FR-642-AC-7 | `on each (s: R) when (s.req) eventually[0 ms, 200 ms] holds(r.ack)` over a finite `timed` trace with `req` at 0, `ack` at 150 and `through` 600 reports `pending`, not `success`, from `run` and from `finish`; with no `req` anywhere it reports `pending`, not inactive; with `ack` at 250 it reports `violation` at position 0. | Test |
+| FR-642-AC-8 | Over a finite recording, the first position that reaches a violation or an undefined value decides an `on each` clause: a violation after twenty satisfied activations is reported, and `run`, a monitor session, its `finish` and a resumed session agree. | Test |
 
 ## Dependencies
 

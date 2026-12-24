@@ -225,6 +225,10 @@ impl LassoLetters {
 }
 
 impl TemporalLetters for LassoLetters {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         _atom: FormulaNodeId,

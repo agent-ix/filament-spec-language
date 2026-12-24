@@ -293,6 +293,7 @@ fn monitor_samples(
             },
             retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
             retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
+            spine: fsl_replay::spine::SpineLimits::default(),
         },
         &Cancel::new(),
     )

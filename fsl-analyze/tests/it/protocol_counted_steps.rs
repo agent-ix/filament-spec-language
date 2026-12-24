@@ -880,6 +880,10 @@ impl Behaviour {
 struct Letters<'a>(&'a Behaviour);
 
 impl TemporalLetters for Letters<'_> {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         _atom: FormulaNodeId,

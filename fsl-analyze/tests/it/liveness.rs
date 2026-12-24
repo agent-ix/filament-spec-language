@@ -654,6 +654,10 @@ fn evaluated(
         atom: fn(i64) -> Option<bool>,
     }
     impl TemporalLetters for Positions<'_> {
+        fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+            false
+        }
+
         fn atom(
             &mut self,
             _atom: FormulaNodeId,

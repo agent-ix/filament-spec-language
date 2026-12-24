@@ -39,6 +39,10 @@ fn reading(truth: bool) -> AtomReading {
 }
 
 impl TemporalLetters for Script {
+    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
+        false
+    }
+
     fn atom(
         &mut self,
         _atom: FormulaNodeId,

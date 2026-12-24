@@ -488,6 +488,11 @@ impl ModelPackageDocument {
         Self { tree, semantic }
     }
 
+    /// The document tree.
+    pub fn value(&self) -> &Value {
+        &self.tree
+    }
+
     /// FR-506: refuses the first declared collection maximum, in document
     /// order, above `bound` (`model.sequence_maximum`): the `upper` of a
     /// field's, an operation parameter's or an operation result's

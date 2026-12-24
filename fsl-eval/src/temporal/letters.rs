@@ -235,11 +235,10 @@ pub trait TemporalLetters {
 
     /// Whether the `holds` atom `atom` reads a capture (FR-860): its value
     /// then depends on the activation it is read for, not on its position
-    /// alone. The default reads none, which is exact for letters of a clause
-    /// with no capture.
-    fn reads_captures(&self, _atom: FormulaNodeId) -> bool {
-        false
-    }
+    /// alone. Every letters says which it is, wrappers included: a wrapper
+    /// that answered for its inner letters by default would share one
+    /// activation's reading with another.
+    fn reads_captures(&self, atom: FormulaNodeId) -> bool;
 
     /// FR-860: bind the captures the activation at the represented
     /// `activation` fixed (when [`Self::captures`] read it) for every later

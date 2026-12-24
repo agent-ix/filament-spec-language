@@ -209,8 +209,11 @@ fn cause_of(failure: StageFailure<MonitorRefusal>) -> RunCause {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
         }
         StageFailure::Fault(_) => RunCause::MonitorFault,
+        // FR-285: a reached limit is incomplete and names its setting.
         StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
-            invalid("limits", format!("{limit:?}"))
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Compile(Box::new(
+                fsl_replay::spine::CompileRefusal::Limit(limit),
+            ))))
         }
         StageFailure::RefusedWithPayload(refusal, _) => RunCause::MonitorRefused(refusal),
     }
@@ -702,12 +705,14 @@ fn read_routed(
     request: &mut wire::MonitorRequest,
     caller: &CommandLimits,
     has_target: bool,
+    authenticates: bool,
 ) -> Result<Option<super::analyze::RoutedItems>> {
     let Some(items) = request.items.take() else {
-        // FR-255: a monitor run without routed items takes no engine or emit
-        // setting; the request is read, so the refusal is made here, before work.
+        // FR-255: a monitor run without routed items takes no engine setting,
+        // and an emit setting only where its trace is authenticated against an
+        // emission; the request is read, so the refusal is made here, before work.
         caller
-            .require_no_routed_only_with_target(has_target)
+            .require_no_routed_only_with_target(has_target, authenticates)
             .map_err(|unavailable| invalid("limits", unavailable.to_string()))?;
         let beside = [
             ("subject", request.subject.is_some()),
@@ -828,7 +833,9 @@ fn read_inputs(
         (None, None) => None,
     };
     let has_target = target.is_some();
-    let routed = read_routed(intake, &mut request, caller, has_target)?;
+    // FR-522: a clock-bearing trace is authenticated against an emission.
+    let authenticates = !matches!(trace.kind, wire::MonitorKindWire::Finite);
+    let routed = read_routed(intake, &mut request, caller, has_target, authenticates)?;
     let target = target
         .map(
             |(target, max_activations)| -> Result<fsl_replay::MonitorTarget> {

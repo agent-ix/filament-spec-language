@@ -40,7 +40,7 @@ use fsl_replay::spine::{
     assertion_json, assertion_of, authenticate_emission, authenticate_package_trace,
     pending_report, AdmittedPosition, AdmittedValue, ClauseDisposition, ClauseRefusal,
     ClauseTraceKind, NativeConstructionFailure, PackageAuthentication, ProgressLimitReached,
-    ProgressLowerBoundary, ProgressRefusal, SpineLimits, TemporalVerdict, TimestampedCover,
+    ProgressLowerBoundary, ProgressRefusal, TemporalVerdict, TimestampedCover,
     TimestampedMissingValuation, TimestampedObservation, TimestampedOrderKey,
 };
 use fsl_replay_clause::spine::clause::ClauseRunReport;
@@ -54,6 +54,7 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
+use sha2::{Digest, Sha256};
 
 use crate::monitor::{
     record_of, refused, request_failure, DecidingReading, Failure, MonitorClause, MonitorLimits,
@@ -239,7 +240,7 @@ pub struct MonitorStep {
 }
 
 /// A session's checkpoint, bytes in the closed JSON form
-/// `filament.monitor-state/1`.
+/// `filament.monitor-state/2`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MonitorState(Vec<u8>);
 
@@ -714,7 +715,7 @@ impl<'a> MonitorSession<'a> {
                         package,
                         request.temporal_selections,
                         request.packages,
-                        &SpineLimits::default(),
+                        &limits.spine,
                         cancel,
                     )
                     .map_err(|failure| Runs::emission_failure(&request.clauses, failure, &first))?,
@@ -910,7 +911,11 @@ impl<'a> MonitorSession<'a> {
         }
     }
 
-    fn fresh_slots(&self, cancel: &Cancel, context: &mut fsl_eval::context::EvalContext<'_>) -> Result<Vec<Slot<'a>>, Failure> {
+    fn fresh_slots(
+        &self,
+        cancel: &Cancel,
+        context: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Vec<Slot<'a>>, Failure> {
         self.request
             .clauses
             .iter()
@@ -919,9 +924,7 @@ impl<'a> MonitorSession<'a> {
                 let node = self.node(&clause.name)?;
                 let state =
                     ClauseState::open(self.package, node, &self.clause_open(clause), context)
-                        .map_err(|refusal| {
-                            clause_failure(refusal, context)
-                        })?;
+                        .map_err(|refusal| clause_failure(refusal, context))?;
                 Ok(Slot {
                     record: record_of(
                         self.package,
@@ -1381,9 +1384,7 @@ impl<'a> MonitorSession<'a> {
                     .as_ref()
                     .map(|state| state.mark(context))
                     .transpose()
-                    .map_err(|refusal| {
-                        clause_failure(refusal, context)
-                    })?,
+                    .map_err(|refusal| clause_failure(refusal, context))?,
                 dropped: None,
                 progress: slot.progress.clone(),
             });
@@ -1454,9 +1455,8 @@ impl<'a> MonitorSession<'a> {
                 continue;
             };
             state.carry_ledger(ledger.clone());
-            let advanced = call(index, state, cancel, context).map_err(|refusal| {
-                clause_failure(refusal, context)
-            })?;
+            let advanced = call(index, state, cancel, context)
+                .map_err(|refusal| clause_failure(refusal, context))?;
             let snapshot_failed = position.is_some()
                 && seen > 0
                 && state.failed_admission_position() == Some(seen - 1);
@@ -1505,9 +1505,11 @@ impl<'a> MonitorSession<'a> {
                 _ => last,
             };
             let settled = if let Some(decided) = &advanced.decided {
-                slot.decided_state = Some(state.to_bytes(context).map_err(|refusal| {
-                    clause_failure(refusal, context)
-                })?);
+                slot.decided_state = Some(
+                    state
+                        .to_bytes(context)
+                        .map_err(|refusal| clause_failure(refusal, context))?,
+                );
                 let mut reading = reading_of(decided, horizon);
                 if self.request.kind == MonitorTraceKind::Timed {
                     let through = self.through.filter(|_| position.is_none());
@@ -1912,6 +1914,65 @@ impl<'a> MonitorSession<'a> {
         Ok(json!({"sources": sources, "clauses": clauses}))
     }
 
+    /// The content the session reads, as its checkpoint form: a SHA-256
+    /// digest of each source's text and of each domain package's canonical
+    /// bytes, so an edit under unchanged names does not resume (ADR-013 §2).
+    fn integrity_identity(&self) -> Result<Json, Failure> {
+        let digest = |bytes: &[u8]| Json::String(format!("{:x}", Sha256::digest(bytes)));
+        let sources: Vec<Json> = self
+            .request
+            .sources
+            .iter()
+            .map(|source| digest(source.text().as_bytes()))
+            .collect();
+        let mut domain_packages = serde_json::Map::new();
+        for (identity, document) in self.request.packages.iter() {
+            // The canonical form of an admitted document is bounded by the
+            // bytes it was read from, escapes included.
+            let limit = self
+                .request
+                .packages
+                .source_bytes(identity)
+                .unwrap_or(0)
+                .saturating_mul(6)
+                .saturating_add(64);
+            let bytes = filament_canonical::to_vec(
+                document.value(),
+                filament_canonical::Limits::new(limit),
+            )
+            .map_err(|_| state_fault("domain-package-has-a-canonical-form"))?;
+            domain_packages.insert(identity.clone(), digest(&bytes));
+        }
+        Ok(json!({"sources": sources, "domain_packages": domain_packages}))
+    }
+
+    /// The timestamp cover and the clock selections the session reads under.
+    fn reading_identity(&self) -> Result<Json, Failure> {
+        // An absent cover reads as the exact one.
+        let cover = match self.request.cover.unwrap_or(TimestampedCover::Exact) {
+            TimestampedCover::Exact => json!("exact"),
+            TimestampedCover::Counter { uncertainty } => json!({"counter": uncertainty}),
+            TimestampedCover::Bounded { uncertainty } => json!({"bounded": uncertainty}),
+        };
+        let selections = self
+            .request
+            .temporal_selections
+            .iter()
+            .map(|selection| {
+                Ok(json!({
+                    "source": serde_json::to_value(&selection.source)?,
+                    "start": selection.declaration_span.start,
+                    "end": selection.declaration_span.end,
+                    "clock": serde_json::to_value(&selection.clock)?,
+                    "definition": serde_json::to_value(&selection.definition)?,
+                    "trace": selection.trace.as_deref(),
+                }))
+            })
+            .collect::<Result<Vec<_>, serde_json::Error>>()
+            .map_err(|_| state_fault("clock-selections-serialize"))?;
+        Ok(json!({"cover": cover, "temporal_selections": selections}))
+    }
+
     /// The trace binding as its checkpoint form.
     fn binding_identity(&self) -> Result<Json, Failure> {
         let Some(binding) = &self.request.binding else {
@@ -2002,6 +2063,8 @@ impl<'a> MonitorSession<'a> {
         let mut document = json!({
             "format": STATE_FORMAT,
             "package": self.package_identity(context)?,
+            "integrity": self.integrity_identity()?,
+            "reading": self.reading_identity()?,
             "selections": self.selections(),
             "kind": self.request.kind.name(),
             "binding": self.binding_identity()?,
@@ -2030,7 +2093,7 @@ impl<'a> MonitorSession<'a> {
     /// # Errors
     ///
     /// `monitor-state-mismatch` for a state that is not a closed
-    /// `filament.monitor-state/1`, or whose package, clause selections, kind
+    /// `filament.monitor-state/2`, or whose package, clause selections, kind
     /// or binding differ from `package` and `request`.
     #[ix_trace_rs::string_edge]
     #[implements("FR-643-AC-4", "FR-643-AC-15")]
@@ -2047,9 +2110,11 @@ impl<'a> MonitorSession<'a> {
         let document: Json = serde_json::from_slice(&state.0).map_err(|_| state_mismatch())?;
         cancelled(cancel)?;
         let object = document.as_object().ok_or_else(state_mismatch)?;
-        const MEMBERS: [&str; 12] = [
+        const MEMBERS: [&str; 14] = [
             "format",
             "package",
+            "integrity",
+            "reading",
             "selections",
             "kind",
             "binding",
@@ -2070,6 +2135,8 @@ impl<'a> MonitorSession<'a> {
             return Err(state_mismatch());
         }
         let same = object["package"] == session.package_identity(context)?
+            && object["integrity"] == session.integrity_identity()?
+            && object["reading"] == session.reading_identity()?
             && object["selections"] == session.selections()
             && object["kind"] == json!(session.request.kind.name())
             && object["binding"] == session.binding_identity()?
@@ -2146,9 +2213,7 @@ impl<'a> MonitorSession<'a> {
                         session.seen,
                         fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
                     )
-                    .map_err(|refusal| {
-                        clause_failure(refusal, context)
-                    })?,
+                    .map_err(|refusal| clause_failure(refusal, context))?,
                 ),
                 _ => return Err(state_mismatch()),
             };
@@ -2156,14 +2221,9 @@ impl<'a> MonitorSession<'a> {
             match saved["trigger"].as_str() {
                 None => {
                     let bytes = saved["state"].as_str().ok_or_else(state_mismatch)?;
-                    let state = ClauseState::from_bytes(
-                        package,
-                        node,
-                        &open,
-                        bytes.as_bytes(),
-                        context,
-                    )
-                    .map_err(|refusal| clause_failure(refusal, context))?;
+                    let state =
+                        ClauseState::from_bytes(package, node, &open, bytes.as_bytes(), context)
+                            .map_err(|refusal| clause_failure(refusal, context))?;
                     if timed
                         && (state.cited() != session.seen
                             || state.timed_bounds()
@@ -2223,14 +2283,9 @@ impl<'a> MonitorSession<'a> {
                 }
                 Some("decided") => {
                     let bytes = saved["decided_state"].as_str().ok_or_else(state_mismatch)?;
-                    let decided = ClauseState::from_bytes(
-                        package,
-                        node,
-                        &open,
-                        bytes.as_bytes(),
-                        context,
-                    )
-                    .map_err(|refusal| clause_failure(refusal, context))?;
+                    let decided =
+                        ClauseState::from_bytes(package, node, &open, bytes.as_bytes(), context)
+                            .map_err(|refusal| clause_failure(refusal, context))?;
                     let reading = reading_from(&saved["reading"], session.request.kind)?;
                     if timed {
                         let (last, through) = decided.timed_bounds().ok_or_else(state_mismatch)?;
@@ -2286,9 +2341,7 @@ impl<'a> MonitorSession<'a> {
                         session.request.ledger.as_ref(),
                         &binding,
                     )
-                    .map_err(|refusal| {
-                        clause_failure(refusal, context)
-                    })?;
+                    .map_err(|refusal| clause_failure(refusal, context))?;
             }
         }
         cancelled(cancel)?;
