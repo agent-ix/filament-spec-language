@@ -598,39 +598,44 @@ fn general_reused_race_templates_requalify_each_actual_clock_point() {
         saw_enabled && saw_disabled,
         "reusing the draw law never reuses earlier clock enabledness"
     );
+    // The stop reaches the caller from the key scope or from the step itself.
+    let stop_cause = |result: Result<
+        Result<bool, fsl_eval::simulation::model::TimedStop>,
+        fsl_eval::simulation::model::ModelKeyError,
+    >| match result {
+        Err(fsl_eval::simulation::model::ModelKeyError::Stopped(record))
+        | Ok(Err(fsl_eval::simulation::model::TimedStop::Expansion(
+            fsl_eval::simulation::ExpansionFailure::Stopped(record),
+        ))) => record.cause,
+        other => panic!("expected a stop, got {other:?}"),
+    };
     let point = enabled_point.expect("an enabled original clock point");
     let prefix = *budget.storage;
     let fill = owner_bound::leave(meter, 0);
-    let error = timed
-        .guarded_step_enabled_with_budget(
+    assert_eq!(
+        stop_cause(timed.guarded_step_enabled_with_budget(
             &point,
             &templates[0].draws[0].posts[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut *budget.meter.ctx_mut(),
-        )
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        fsl_eval::simulation::model::ModelKeyError::Stopped(_)
-    ));
+        )),
+        fsl_foundation::stop_record::StopCause::StorageLimit
+    );
     assert_eq!(
         *budget.storage, prefix,
         "clock-copy denial precedes allocation and keeps the original spent prefix"
     );
     drop(fill);
     cancel.cancel(filament_exact::CancelCause::Deadline);
-    let error = timed
-        .guarded_step_enabled_with_budget(
+    assert_eq!(
+        stop_cause(timed.guarded_step_enabled_with_budget(
             &point,
             &templates[0].draws[0].posts[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
             &mut *budget.meter.ctx_mut(),
-        )
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        fsl_eval::simulation::model::ModelKeyError::Stopped(_)
-    ));
+        )),
+        fsl_foundation::stop_record::StopCause::Deadline
+    );
 }
 
 fn original_node_copy_source(

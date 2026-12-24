@@ -398,7 +398,7 @@ pub(crate) fn prepare_state_clause(
         &request,
         packages,
         &limits,
-        ctx.bounds().cancel(),
+        ctx.route(),
     )?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();

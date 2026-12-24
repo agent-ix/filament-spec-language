@@ -179,7 +179,7 @@ pub(crate) fn replay_frame(
         &request,
         packages,
         &limits,
-        ctx.bounds().cancel(),
+        ctx.route(),
     )?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();

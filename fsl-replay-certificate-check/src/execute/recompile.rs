@@ -498,26 +498,26 @@ pub fn recompile<W: SourceWriter>(
     recompile_with_temporal_selections::<W>(request, packages, limits, &[], exec)
 }
 
-/// [`recompile`] for a replay route: under the published value limits and the
-/// route's `cancel` handle. The request's `value_limits` bound argument
-/// conversion, environment admission and the call, not the compile.
+/// [`recompile`] for a replay route: under the published value limits, with the
+/// cancel handle and the storage of `route`. The request's `value_limits` bound
+/// argument conversion, environment admission and the call, not the compile.
 #[doc(hidden)]
 #[implements("FR-098-AC-9")]
 pub fn recompile_under_published_limits<W: SourceWriter>(
     request: &ReplayRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &CallerLimits,
-    cancel: &filament_exact::Cancel,
+    route: &Exec<'_>,
 ) -> Result<Recompiled, ReplayRefusal> {
     let bounds = fsl_replay_spine::route::route_bounds(
         fsl_replay_base::limits::default_value_limits(),
-        cancel,
+        route.bounds().cancel(),
     );
     recompile::<W>(
         request,
         packages,
         limits,
-        &fsl_replay_spine::route::route_exec(&bounds),
+        &Exec::route_root(&bounds, route.storage().clone()),
     )
 }
 

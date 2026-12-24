@@ -1719,16 +1719,17 @@ fn run_compiling(
 
     // Two route roots under the caller's cancel: the compile runs under the
     // published value limits, and the request's value limits bound admission
-    // and evaluation (FR-098-AC-9).
+    // and evaluation (FR-098-AC-9). Both draw on one storage allowance.
     let cancel = cancel_override.unwrap_or(&request.cancel);
-    let compile_bounds = published_bounds(cancel);
-    let compile_ctx = fsl_replay_spine::route::route_ctx(
-        &compile_bounds,
-        filament_eval::StorageLimits::default(),
-    );
     let bounds = fsl_replay_spine::route::route_bounds(request.accounting, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let compile_bounds = published_bounds(cancel);
+    let compile_ctx = fsl_replay_spine::route::route_ctx_with_owner(
+        &compile_bounds,
+        ctx.builder().clone(),
+        cancel,
+    );
     let parser_context = fsl_cst::ParserContext::new();
     let front_end = || -> Result<_, front_end::FrontEndFailure> {
         let parsed = front_end::parse_with_context(

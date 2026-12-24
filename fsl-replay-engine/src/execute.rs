@@ -1283,7 +1283,7 @@ fn replay_with_temporal_selections_and_counter<C: ParseCallCounter>(
             &caller,
             temporal_selections,
             parse_calls,
-            &fsl_replay_spine::route::route_exec(&published),
+            preparation_ctx(&published, ctx).route(),
         )?;
     if let ReplaySource::ObservedTemporal(_) = request.source() {
         return replay_observed_temporal(request, compiled, caller, ctx);
@@ -1506,7 +1506,7 @@ fn replay_function(
         .replay_target()
         .ok_or(ReplayRefusal::WrongModelGraphEntry)?;
     let published = preparation_bounds(ctx);
-    let preparation = preparation_ctx(&published);
+    let preparation = preparation_ctx(&published, ctx);
     let claim = function_claim(declaring, function, replay_target, &preparation)?;
     let call = select(declaring, function, claim.kind(), &preparation)?;
     // FR-098 step 1, after the join and before any conversion.
@@ -1588,7 +1588,7 @@ where
         request.source(),
         request.obligation_identity(),
         claim.unread_roots(),
-        &preparation_ctx(&published),
+        &preparation_ctx(&published, ctx),
     )?;
     let mut run = SuppliedRun::new(
         request.supplied_limits(),
@@ -2442,9 +2442,13 @@ pub(crate) fn preparation_bounds(ctx: &EvalContext<'_>) -> filament_exact::Bound
     )
 }
 
-/// The context of that work, over [`preparation_bounds`].
-pub(crate) fn preparation_ctx(bounds: &filament_exact::Bounds) -> EvalContext<'_> {
-    fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default())
+/// The context of that work, over [`preparation_bounds`] and the replay's own
+/// storage: the compile, the preparation and the call share one allowance.
+pub(crate) fn preparation_ctx<'b>(
+    bounds: &'b filament_exact::Bounds,
+    ctx: &EvalContext<'_>,
+) -> EvalContext<'b> {
+    fsl_replay_spine::route::route_ctx_with_owner(bounds, ctx.builder().clone(), bounds.cancel())
 }
 
 /// OQ-5: resolve `name` by name lookup in the recompiled package's

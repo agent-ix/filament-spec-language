@@ -259,7 +259,7 @@ fn settle(
         replay_limits,
     )?;
     let published = preparation_bounds(ctx);
-    let preparation = preparation_ctx(&published);
+    let preparation = preparation_ctx(&published, ctx);
     crate::execute::admit_function_source_observation(
         &request,
         limits.observation,
@@ -270,7 +270,7 @@ fn settle(
         &request,
         packages,
         &limits,
-        ctx.bounds().cancel(),
+        ctx.route(),
     )?;
     let package = compiled.checked.package();
     let call = select(compiled.own(), function, Claim::ValueParity, &preparation)?;

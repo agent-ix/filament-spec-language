@@ -90,7 +90,7 @@ fn prepare(
         replay_limits,
     )?;
     let published = crate::execute::preparation_bounds(ctx);
-    let mut preparation = crate::execute::preparation_ctx(&published);
+    let mut preparation = crate::execute::preparation_ctx(&published, ctx);
     crate::execute::admit_function_source_observation(
         &request,
         limits.observation,
@@ -101,7 +101,7 @@ fn prepare(
         &request,
         packages,
         &limits,
-        ctx.bounds().cancel(),
+        ctx.route(),
     )?;
     let site = locate(
         &compiled,

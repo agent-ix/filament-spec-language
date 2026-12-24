@@ -387,7 +387,7 @@ fn settle(
         replay_limits,
     )?;
     let published = super::preparation_bounds(ctx);
-    let preparation = super::preparation_ctx(&published);
+    let preparation = super::preparation_ctx(&published, ctx);
     crate::execute::admit_function_source_observation(
         request,
         limits.observation,
@@ -398,7 +398,7 @@ fn settle(
         request,
         packages,
         &limits,
-        ctx.bounds().cancel(),
+        ctx.route(),
     )?;
     let package = compiled.package.clone();
     let checked_graph = compiled.checked.package().checker_record();
