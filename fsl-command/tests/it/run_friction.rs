@@ -15,6 +15,7 @@ const MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
       merged: Boolean;\n\
       closed: Boolean;\n\
       last_push_at: Integer;\n\
+      closed_at: Integer?;\n\
     }\n\
     population changes: Change;\n";
 
@@ -26,6 +27,9 @@ const RULES: &str = "language \"ix:native\" edition \"1-draft\";\n\
     }\n\
     invariant PushIsPositive using P on M::Change at current {\n\
       self.last_push_at >= 0\n\
+    }\n\
+    invariant ClosedPushIsPositive using P on M::Change at current {\n\
+      self.closed implies self.last_push_at >= 0\n\
     }\n";
 
 pub(crate) fn source(file: &str) -> Value {
@@ -114,7 +118,7 @@ fn text_output_names_the_missing_member_and_its_object() {
     let directory = tempfile::tempdir().unwrap();
     let path = request(
         directory.path(),
-        "CloseAfterMerge",
+        "PushIsPositive",
         json!({"merged": boolean(true), "closed": boolean(true)}),
     );
     let (_, text, outcome) = run_text(&path);
@@ -126,14 +130,30 @@ fn text_output_names_the_missing_member_and_its_object() {
     );
 }
 
-/// QSL-4970: every member the object lacks is named, not only the first.
+/// QSL-4970: a clause evaluates on an object that lacks an optional member it
+/// never reads; only a member the clause reads refuses.
+#[test]
+#[trace("FR-285-AC-15")]
+fn a_clause_runs_over_an_object_missing_an_optional_member_it_never_reads() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = request(
+        directory.path(),
+        "CloseAfterMerge",
+        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)}),
+    );
+    let (exit, _, outcome) = run_text(&path);
+    assert_eq!(exit, Category::Success.exit_code(), "{outcome}");
+}
+
+/// QSL-4970: every member the clause reads and the object lacks is named, not
+/// only the first.
 #[test]
 #[trace("FR-285-AC-13")]
 fn every_missing_member_is_named_in_one_run() {
     let directory = tempfile::tempdir().unwrap();
     let path = request(
         directory.path(),
-        "CloseAfterMerge",
+        "ClosedPushIsPositive",
         json!({"merged": boolean(true)}),
     );
     let (_, text, _) = run_text(&path);
@@ -148,7 +168,7 @@ fn a_missing_fact_and_a_missing_clause_exit_differently() {
     let directory = tempfile::tempdir().unwrap();
     let missing_fact = request(
         directory.path(),
-        "CloseAfterMerge",
+        "PushIsPositive",
         json!({"merged": boolean(true), "closed": boolean(true)}),
     );
     let (fact_exit, _, fact) = run_text(&missing_fact);
