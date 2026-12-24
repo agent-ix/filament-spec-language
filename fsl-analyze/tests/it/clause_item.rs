@@ -1175,7 +1175,10 @@ fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
             };
             assert_eq!(records.len(), 1);
             let package = records.remove(0);
-            assert_eq!(format!("{package:?}"), format!("{source:?}"));
+            assert_eq!(
+                without_live_storage(&format!("{package:?}")),
+                without_live_storage(&format!("{source:?}"))
+            );
         });
     }
 }

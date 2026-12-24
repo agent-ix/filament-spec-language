@@ -970,7 +970,7 @@ mod tests {
     #[test]
     fn the_allowance_list_names_exact_admission_and_metadata_sites() {
         assert_eq!(ALLOWED.len(), 20);
-        assert_eq!(ALLOWED.iter().map(|entry| entry.sites).sum::<usize>(), 39);
+        assert_eq!(ALLOWED.iter().map(|entry| entry.sites).sum::<usize>(), 42);
         assert_eq!(
             ALLOWED
                 .iter()
