@@ -4167,6 +4167,22 @@ pub(crate) fn evaluate_source_clause_with_observation(
     ))
 }
 
+/// [`CheckedPackageEvaluation::evaluate_clause`] under a live-occurrence bound
+/// the caller supplies.
+///
+/// # Errors
+/// As [`CheckedPackageEvaluation::evaluate_clause`].
+#[implements("FR-049-AC-7")]
+pub fn evaluate_clause_with_session_limits(
+    package: &CheckedPackage,
+    clause: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    session: SessionLimits,
+    ctx: &mut EvalContext<'_>,
+) -> Result<ClauseEvaluation, CallFailure> {
+    evaluate_source_clause_with_observation(package, clause, observations, None, session, ctx, None)
+}
+
 impl CheckedPackageEvaluation for CheckedPackage {
     #[implements("FR-531-AC-76")]
     fn evaluate_aggregate_component(

@@ -111,13 +111,11 @@ fn read_instance<T>(
             ))
         })
         .collect::<Result<Vec<_>, ReplayRefusal>>()?;
-    let not_simulated =
-        |refusal| super::refused(super::ModelTraceRefusal::NotSimulated(Box::new(refusal)));
     // Admission precedence applies across all parameters before any key is selected.
     for (_, object, system) in &parameters {
         system
             .check_parameter_bound(object, ctx.bounds(), ctx.builder())
-            .map_err(not_simulated)?;
+            .map_err(ReplayRefusal::not_simulated)?;
     }
     if owned.iter().any(|system| !system.has_initial_state()) {
         return Err(super::refused(super::ModelTraceRefusal::OverBinding));
@@ -127,7 +125,7 @@ fn read_instance<T>(
             .identity_conflict(object, ctx.bounds(), ctx.builder())
             .map_err(|stop| stop_refusal(ctx, stop))?;
         if let Some(conflict) = conflict {
-            return Err(not_simulated(
+            return Err(ReplayRefusal::not_simulated(
                 fsl_eval::simulation::NotSimulated::ConflictingIdentity(Box::new(conflict)),
             ));
         }
@@ -141,7 +139,7 @@ fn read_instance<T>(
         populations.push(
             system
                 .instances(&over, ctx.bounds(), ctx.builder())
-                .map_err(not_simulated)?,
+                .map_err(ReplayRefusal::not_simulated)?,
         );
     }
     if populations.iter().any(Vec::is_empty) {

@@ -189,6 +189,10 @@ fn the_deadline_and_item_limits_settle_incomplete() {
     let run = analyze(&counter_request_with(&ws, &bounded(), request));
     assert_eq!(run.exit, 22);
     assert_eq!(label(&run.item(0)), "incomplete");
+    assert_eq!(
+        run.item(0)["record"]["cause"],
+        json!({"kind": "cancelled", "source": "deadline"})
+    );
 
     let ws = Workspace::new("wire-limits");
     let run = analyze(&counter_request(

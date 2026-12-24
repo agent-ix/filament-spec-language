@@ -221,14 +221,13 @@ fn reused_ready_owner_preserves_original_vector_denial_empty_cell_and_cancel() {
         .unwrap();
     assert!(empty.relation.is_empty());
     let spent = *budget.storage;
-    let check = budget.meter;
+    budget.limits.storage_bytes = spent;
     let bytes =
         u64::try_from(cell.proposals[0] * std::mem::size_of::<(usize, Rational)>()).unwrap();
-    let fill = owner_bound::leave(check, bytes - 1);
-    let record = owner_bound::stop(check, cell.ready_projection(&ready, None, 1, &mut budget));
-    assert_eq!(
-        owner_bound::needed(&record),
-        Some(check.storage().bound() + 1)
+    assert!(
+        matches!(cell.ready_projection(&ready, None, 1, &mut budget),
+            Err(Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
+                if bound == spent && actual == spent + bytes)
     );
     assert_eq!(
         *budget.storage, spent,
@@ -238,7 +237,6 @@ fn reused_ready_owner_preserves_original_vector_denial_empty_cell_and_cancel() {
         .contains_ready_with_projection(&fixed, &mut budget)
         .unwrap());
     assert_eq!(*budget.storage, spent);
-    drop(fill);
     cancel.cancel(filament_exact::CancelCause::Deadline);
     cancel.cancel(filament_exact::CancelCause::Requested);
     for branch in [&cell, &empty] {
@@ -343,33 +341,27 @@ fn consumed_native_atom_preserves_spent_prefix_and_first_denial_before_cancel() 
     cell.minimum(&[0], &mut budget).unwrap();
     let cancelled = cell.fork(&mut budget).unwrap();
     let spent = *budget.storage;
-    let check = budget.meter;
+    budget.limits.storage_bytes = spent;
     let bytes = u64::try_from(3 * std::mem::size_of::<(bool, LawCell)>()).unwrap();
     let atom = PlaceConstraint::new(
         0,
         filament_checked::model::task::ClockOp::Equal,
         fraction(1, 1),
     );
-    let fill = owner_bound::leave(check, bytes - 1);
-    let record = owner_bound::stop(
-        check,
-        cell.split_atom_owned(None, &ages, &atom, 1, &mut budget),
-    );
-    assert_eq!(
-        owner_bound::needed(&record),
-        Some(check.storage().bound() + 1)
+    assert!(
+        matches!(cell.split_atom_owned(None, &ages, &atom, 1, &mut budget),
+            Err(Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
+                if bound == spent && actual == spent + bytes)
     );
     assert_eq!(
         *budget.storage, spent,
         "result-vector refusal precedes any branch acquisition"
     );
-    drop(fill);
     cancel.cancel(filament_exact::CancelCause::Deadline);
     cancel.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
         cancelled.split_atom_owned(None, &ages, &atom, 1, &mut budget),
-        Err(Error::Stopped(record))
-            if record.cause == fsl_foundation::stop_record::StopCause::Deadline
+        Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
     ));
     assert_eq!(*budget.storage, spent);
 }
@@ -553,24 +545,24 @@ fn original_ready_projection_retains_spent_prefix_and_first_cancellation() {
     let (cell, _) = LawCell::new(&region, &[0], &[2], 1, 1, &mut budget).unwrap();
     let ready = valuation(vec![fraction(1, 4)]);
     let prefix = *budget.storage;
-    assert!(prefix > 29);
     assert!(cell.contains_ready(&ready, 1, &mut budget).unwrap());
-    // The fixed coordinates: zero and each original origin.
-    let bytes =
-        u64::try_from(cell.proposals[0] * std::mem::size_of::<(usize, Rational)>()).unwrap();
-    let check = budget.meter;
-    let fill = owner_bound::leave(check, bytes - 1);
-    let record = owner_bound::stop(check, cell.contains_ready(&ready, 1, &mut budget));
-    assert_eq!(
-        owner_bound::needed(&record),
-        Some(check.storage().bound() + 1)
-    );
-    drop(fill);
-    let fill = owner_bound::leave(check, bytes);
-    assert!(cell.contains_ready(&ready, 1, &mut budget).unwrap());
-    drop(fill);
-    assert_eq!(*budget.storage, prefix);
+    let bytes = *budget.storage - prefix;
+    assert!(bytes > 0 && prefix > 29);
     let spent = *budget.storage;
+    budget.limits.storage_bytes = spent + bytes - 1;
+    assert!(matches!(
+        cell.contains_ready(&ready, 1, &mut budget),
+        Err(Error::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes,
+            ..
+        })
+    ));
+    assert_eq!(*budget.storage, spent);
+    budget.limits.storage_bytes = spent + bytes;
+    assert!(cell.contains_ready(&ready, 1, &mut budget).unwrap());
+    assert_eq!(*budget.storage, spent + bytes);
+    let spent = *budget.storage;
+    budget.limits.storage_bytes = spent;
     cancel.cancel(filament_exact::CancelCause::Deadline);
     assert!(matches!(
         cell.contains_ready(&ready, 1, &mut budget),
@@ -913,26 +905,24 @@ fn original_ready_fire_membership_retains_spent_prefix_and_first_native_stops() 
     assert!(cell
         .contains_ready_fire(&ready, &delay, 1, &mut budget)
         .unwrap());
-    // The fixed coordinates: zero, each original origin and the winner.
-    let bytes =
-        u64::try_from((cell.proposals[0] + 1) * std::mem::size_of::<(usize, Rational)>()).unwrap();
-    let check = budget.meter;
-    let fill = owner_bound::leave(check, bytes - 1);
-    let record = owner_bound::stop(
-        check,
-        cell.contains_ready_fire(&ready, &delay, 1, &mut budget),
+    let bytes = *budget.storage - prefix;
+    assert!(bytes > 0);
+    let spent = *budget.storage;
+    budget.limits.storage_bytes = spent + bytes - 1;
+    assert!(
+        matches!(cell.contains_ready_fire(&ready, &delay, 1, &mut budget),
+            Err(Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
+                if bound == spent + bytes - 1 && actual == spent + bytes)
     );
     assert_eq!(
-        owner_bound::needed(&record),
-        Some(check.storage().bound() + 1)
+        *budget.storage, spent,
+        "the point buffer is denied before any growth"
     );
-    drop(fill);
-    let fill = owner_bound::leave(check, bytes);
+    budget.limits.storage_bytes = spent + bytes;
     assert!(cell
         .contains_ready_fire(&ready, &delay, 1, &mut budget)
         .unwrap());
-    drop(fill);
-    assert_eq!(*budget.storage, prefix);
+    assert_eq!(*budget.storage, spent + bytes);
     let original_bits = budget.limits.scalar_bits;
     budget.limits.scalar_bits = 1;
     let spent = *budget.storage;
@@ -1830,7 +1820,6 @@ fn native_class_successor_callbacks_keep_one_paid_budget_prefix_before_append_de
         .unwrap()
         .with_race_clock(2)
         .unwrap();
-    let root = crate::exec_fixture::Root::new();
     let mut chain = Vec::new();
     let result = crate::probability_certificate::document::timed::run::class_row_successors(
         source,
@@ -1840,9 +1829,12 @@ fn native_class_successor_callbacks_keep_one_paid_budget_prefix_before_append_de
         &mut chain,
         || budget.borrow_mut().work(1),
         |region| {
-            region
-                .successor_with_budget(&root.ctx())
-                .map_err(|_| Error::Malformed)
+            let mut budget = budget.borrow_mut();
+            let next = region
+                .successor_with_budget(&budget.meter.ctx())
+                .map_err(|_| Error::Malformed)?;
+            budget.retain(next.retained_bytes())?;
+            Ok(next)
         },
         |chain, region| {
             let mut budget = budget.borrow_mut();
@@ -1867,4 +1859,149 @@ fn native_class_successor_callbacks_keep_one_paid_budget_prefix_before_append_de
         *budget.borrow().storage > 23,
         "the original admitted native successor remains paid, without a fresh ledger or refund"
     );
+}
+
+/// Runs `operation` under a storage bound and a visit bound, and returns its
+/// result with the storage it left charged.
+fn charged(
+    storage_bytes: u64,
+    state_edge_visits: u64,
+    operation: &dyn Fn(&mut Budget<'_, '_>) -> Result<(), Error>,
+) -> (Result<(), Error>, u64) {
+    let cancel = Cancel::new();
+    let mut limits = crate::probability_certificate::document::tests::limits();
+    limits.storage_bytes = storage_bytes;
+    limits.state_edge_visits = state_edge_visits;
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let mut storage = 0;
+    let result = operation(&mut Budget {
+        limits,
+        cancel: &cancel,
+        meter: &own_check,
+        storage: &mut storage,
+    });
+    (result, storage)
+}
+
+/// Every helper whose result the caller keeps charges exactly the bytes it
+/// keeps, and refuses one byte below them with nothing charged.
+#[trace("FR-204-AC-45")]
+#[test]
+fn every_retaining_helper_charges_the_bytes_the_caller_keeps() {
+    let zone = |dim: usize| dim * dim * std::mem::size_of::<Option<Integer>>();
+    type Operation = Box<dyn Fn(&mut Budget<'_, '_>) -> Result<(), Error>>;
+    // Building the input is charged to a budget of its own.
+    fn input(dim: usize) -> Zone {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        Zone::universe(dim, &own_check).unwrap()
+    }
+    let region =
+        CheckerRegion::from_places(&[2, 2], &[ClockPlace::Integer(0), ClockPlace::Integer(1)])
+            .unwrap();
+    let region_bytes = region.retained_bytes();
+    let table: Vec<(&str, usize, Operation)> = vec![
+        ("vector", 7 * 8, Box::new(|b| b.vector::<u64>(7).map(drop))),
+        (
+            "reserve_vector",
+            3 * 8,
+            Box::new(|b| b.reserve_vector(&mut Vec::<u64>::new(), 3)),
+        ),
+        (
+            "copy_slice",
+            5 * 4,
+            Box::new(|b| b.copy_slice(&[1_u32; 5]).map(drop)),
+        ),
+        (
+            "key_copy",
+            9,
+            Box::new(|b| {
+                b.key_copy(&ProbabilityProductKey::from_canonical_bytes(vec![0; 9]))
+                    .map(drop)
+            }),
+        ),
+        (
+            "region_copy",
+            region_bytes,
+            Box::new(move |b| b.region_copy(&region).map(drop)),
+        ),
+        (
+            "zone_copy",
+            zone(3),
+            Box::new(|b| b.zone_copy(&input(3)).map(drop)),
+        ),
+        ("universe", zone(4), Box::new(|b| b.universe(4).map(drop))),
+        (
+            "universe_with_source_origins",
+            zone(4),
+            Box::new(|b| b.universe_with_source_origins(4, 2).map(drop)),
+        ),
+        (
+            "reindex",
+            zone(2),
+            Box::new(|b| b.reindex(&input(3), &[0, 2]).map(drop)),
+        ),
+        (
+            "closed_hull",
+            zone(3),
+            Box::new(|b| b.closed_hull(&input(3)).map(drop)),
+        ),
+    ];
+    let visits = crate::probability_certificate::document::tests::limits().state_edge_visits;
+    for (name, bytes, operation) in &table {
+        let bytes = u64::try_from(*bytes).unwrap();
+        assert!(bytes > 0, "{name}");
+        let (result, kept) = charged(bytes, visits, operation.as_ref());
+        assert!(result.is_ok(), "{name}: {result:?}");
+        assert_eq!(kept, bytes, "{name}");
+        let (result, kept) = charged(bytes - 1, visits, operation.as_ref());
+        let refused = match &result {
+            Err(Error::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound,
+                actual,
+            }) => Some((*bound, *actual)),
+            // The check's own storage owner has the same bound, and a helper
+            // that builds its result first meets that owner first.
+            Err(Error::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting == Some("exact_prob.storage_bytes") =>
+            {
+                record.bound.zip(owner_bound::needed(record))
+            }
+            _ => None,
+        };
+        assert_eq!(refused, Some((bytes - 1, bytes)), "{name}: {result:?}");
+        assert_eq!(kept, 0, "{name}");
+    }
+}
+
+/// A helper that walks its input counts the walk before it reserves output, so
+/// a check with no visit left stops with nothing charged.
+#[trace("FR-204-AC-45")]
+#[test]
+fn a_copy_with_no_visit_left_stops_before_it_charges_storage() {
+    let key = ProbabilityProductKey::from_canonical_bytes(vec![0; 9]);
+    let operations: [(&str, &dyn Fn(&mut Budget<'_, '_>) -> Result<(), Error>); 3] = [
+        ("copy_slice", &|b| b.copy_slice(&[1_u32; 5]).map(drop)),
+        ("key_copy", &|b| b.key_copy(&key).map(drop)),
+        ("reserve_vector", &|b| {
+            b.reserve_vector(&mut vec![1_u64; 2], 1)
+        }),
+    ];
+    for (name, operation) in operations {
+        let (result, kept) = charged(1 << 20, 0, operation);
+        assert!(
+            matches!(
+                &result,
+                Err(Error::Stopped(record)) if record.setting
+                    == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
+            ),
+            "{name}: {result:?}"
+        );
+        assert_eq!(kept, 0, "{name}");
+    }
 }

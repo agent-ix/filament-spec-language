@@ -587,7 +587,7 @@ pub(super) fn run_package(
             packages,
             effective.spine.model,
             ctx.bounds(),
-            budget.storage(),
+            ctx.builder(),
         )
         .map_err(|original| {
             super::analyze::package_input_refusal(original, package, |stop| {

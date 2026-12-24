@@ -666,7 +666,7 @@ mod tests {
     fn every_timed_package_size_reads_its_emission() {
         for count in MODEL_COUNTS {
             let fixture = super::fixture(count).expect("timed package fixture compiles");
-            let result = fsl_package::read_evaluation_emission(
+            let result = fsl_package::read_evaluation_emission_under(
                 fixture.checked.package(),
                 &fixture.emission,
                 fsl_semantics::library::LibraryName::new("package")
@@ -675,6 +675,7 @@ mod tests {
                 super::read_limits().with_read_storage_bytes(1 << 30),
                 fsl_package::EmitLimits::new(1 << 32),
                 fsl_package::SourceWitnessSupplier::new(&fixture.emission),
+                &filament_exact::Cancel::new(),
             );
             if let Err(error) = result {
                 panic!("M={count} checked package read: {error:?}");

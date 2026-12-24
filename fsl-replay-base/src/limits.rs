@@ -38,6 +38,16 @@ use statistical_limits::{StatisticalLimits, TimedSampling};
 
 pub use fsl_foundation::default_value_limits;
 
+/// Step counters the settings operation does not take: an operand naming one is
+/// refused as unavailable rather than accepted without effect on a check.
+const REMOVED_COUNTERS: [Setting; 5] = [
+    Setting::S3Steps,
+    Setting::EnvironmentSteps,
+    Setting::I2Steps,
+    Setting::EmitUseLocationSteps,
+    Setting::PrepareCompileSteps,
+];
+
 /// The setting that raises `kind`'s bound (FR-255), or `None` for the
 /// evaluation-session live-frame dimension, which `evaluation.live_occurrences`
 /// names and which is no value setting.
@@ -630,7 +640,7 @@ impl CallerLimits {
                 .into_iter()
                 .next()
                 .expect("one operand yields one setting");
-            if !limits.set_bound(setting, bound) {
+            if REMOVED_COUNTERS.contains(&setting) || !limits.set_bound(setting, bound) {
                 return Err(UsageRefusal {
                     operand: format!("{}={bound}", setting.name()),
                     cause: fsl_foundation::UsageCause::UnavailableSetting,
@@ -938,7 +948,8 @@ mod tests {
     }
 
     /// `for_request` applies every entry a request can carry but
-    /// `evaluation.deadline_ms`, which replay admits and does not apply.
+    /// `evaluation.deadline_ms`, which no stage reads: it shortens the replay
+    /// route's one deadline at intake.
     #[trace("TC-721", "FR-255-AC-24")]
     #[test]
     fn every_setting_the_replay_wire_carries_is_applied() {

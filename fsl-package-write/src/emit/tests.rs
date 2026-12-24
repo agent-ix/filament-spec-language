@@ -4204,6 +4204,7 @@ fn read_linked(package: &CheckedPackage) {
         crate::V2ReadLimits::fixture(),
         ceiling(),
         &mut evidence,
+        &filament_exact::Cancel::new(),
     )
     .expect("each dependency reads back");
     let outcome = read_with(&emission, &evidence);

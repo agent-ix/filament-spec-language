@@ -1999,7 +1999,7 @@ fn add_config_version_contract(
 #[trace("FR-1039-AC-19", "FR-702-AC-1", "FR-702-AC-2")]
 fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() {
     use crate::config_version_spine::cases::Case;
-    for (requires, ensures, accounting, wanted_exit, category) in [
+    for (requires, ensures, bounds, wanted_exit, category) in [
         ("self.versionNumber > 5", "false", json!({}), 10, "violation"),
         ("self.versionNumber < 5", "self.versionNumber = pre(self.versionNumber)", json!({}), 10, "violation"),
         ("self.versionNumber < 5", "pre(self.versionNumber) < self.versionNumber", json!({}), 0, "success"),
@@ -2027,7 +2027,7 @@ fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() 
         });
         let clause = json!({"selection": {"frame": {
             "operation": "Config::ConfigVersion::attemptUpdate", "invocation": "call"}},
-            "accounting": accounting,
+            "bounds": bounds,
             "observations": {"call": "spine-invocation.json",
                 "pre": "spine-pre-snapshot.json", "post": "spine-post-snapshot.json"}});
         let (source, package) = from_source_then_package(directory.path(), &model, json!({"clause": clause}));

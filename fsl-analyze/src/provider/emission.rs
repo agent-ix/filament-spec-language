@@ -29,18 +29,22 @@ pub(crate) fn emit_selected(
     operation.emit(&request)
 }
 
-/// The analysis pass of [`emit_selected`], over an explicit independent owner.
+/// The analysis pass of [`emit_selected`], over an explicit independent owner,
+/// observing the request's `cancel`.
 pub(crate) fn emit_selected_for_analysis(
     package: &CheckedPackage,
     selections: &[fsl_package_base::TemporalClockSelection],
     limits: EmitLimits,
+    cancel: &Cancel,
 ) -> fsl_package_base::AnalysisEmission {
-    let request = EmitRequest::new(limits).selections(selections);
+    let request = EmitRequest {
+        cancel: Some(cancel),
+        ..EmitRequest::new(limits).selections(selections)
+    };
     if !fsl_package::has_original_source_operation(package) {
         return fsl_package::emit(package, &request.analysis());
     }
-    let cancel = Cancel::new();
-    let mut owner = fsl_package::UseEmissionBudget::new(limits, &cancel);
+    let mut owner = fsl_package::UseEmissionBudget::new(limits, cancel);
     // Bind the result so the operation's borrow of `owner` ends before `owner` drops (E0597).
     let emission = match fsl_package::source_emission_operation(package, &mut owner) {
         Ok(mut operation) => operation.emit(&request.analysis()),

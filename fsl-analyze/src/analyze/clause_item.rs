@@ -1369,6 +1369,7 @@ fn retained_replay_envelope<'p>(
             inputs.package,
             &clock_selections(inputs.package, inputs.provision),
             inputs.limits.subject.emit,
+            inputs.cancel,
         )
     else {
         return Ok(None);

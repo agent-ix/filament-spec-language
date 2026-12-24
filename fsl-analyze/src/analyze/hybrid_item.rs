@@ -193,16 +193,27 @@ fn run_item<'a>(
                     HybridSubject::Source {
                         package, spelling, ..
                     } => {
-                        let Some(bytes) = emitted_bytes(package, *spelling) else {
-                            return Ok(broken());
+                        let bytes = match emitted_bytes(package, *spelling, cancel) {
+                            Ok(bytes) => bytes,
+                            Err(crate::provider::NotAdmitted::Stopped(stop)) => {
+                                return Ok(EngineReport::Refused(Refusal::Incomplete(
+                                    stop.into_incomplete(),
+                                )));
+                            }
+                            Err(_) => return Ok(broken()),
                         };
-                        let Ok(document) = serde_json::from_slice::<Value>(&bytes) else {
-                            return Ok(broken());
-                        };
-                        let Ok(graph) =
-                            WireGraph::of_package_value(&document, exec.bounds(), exec.builder())
-                        else {
-                            return Ok(broken());
+                        let graph = match WireGraph::read_package_bytes_bounded(
+                            &bytes,
+                            exec.bounds(),
+                            exec.builder(),
+                        ) {
+                            Ok(graph) => graph,
+                            Err(fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop)) => {
+                                return Ok(EngineReport::Refused(Refusal::Incomplete(
+                                    crate::provider::incomplete_stop(stop),
+                                )));
+                            }
+                            Err(_) => return Ok(broken()),
                         };
                         emitted = bytes;
                         source_wire = graph;
@@ -590,19 +601,21 @@ fn package_locus(
 
 /// The v2 bytes of the package emitted for this request, whose node ids spell
 /// a `Locus`.
-fn emitted_bytes(package: &CheckedPackage, spelling: Spelling<'_>) -> Option<Vec<u8>> {
+fn emitted_bytes(
+    package: &CheckedPackage,
+    spelling: Spelling<'_>,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<u8>, crate::provider::NotAdmitted> {
     match spelling.shared {
-        Some(shared) => Some(shared.emitted.bytes().to_vec()),
-        None => {
-            let bytes = crate::provider::admitted_bytes(
-                package,
-                spelling.packages,
-                spelling.emit,
-                spelling.read,
-            )
-            .ok()?;
-            Some(bytes.bytes().to_vec())
-        }
+        Some(shared) => Ok(shared.emitted.bytes().to_vec()),
+        None => crate::provider::admitted_bytes(
+            package,
+            spelling.packages,
+            spelling.emit,
+            spelling.read,
+            cancel,
+        )
+        .map(|emitted| emitted.bytes().to_vec()),
     }
 }
 

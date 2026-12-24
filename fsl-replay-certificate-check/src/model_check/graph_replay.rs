@@ -39,7 +39,7 @@ use crate::model_check::graph_evidence_read::{
     invalid, read_graph_evidence, EvidenceForm, EvidenceSubject, OccurrenceTable,
 };
 use crate::model_check::replay::{
-    admit_handoff_package, fault, handoff_equality_refusal, handoff_identities_refusal,
+    admit_handoff_package, fault, handoff_equality_refusal, handoff_identities_refusal, join_owner_refusal,
     handoff_join_refusal, refused, stop_refusal, ModelTraceRefusal,
 };
 use crate::model_check::state_graph::{
@@ -466,21 +466,24 @@ pub fn replay_model_graph_from_package(
     )?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = caller.spine.imports;
+    // One join allowance for the root and every dependency.
+    let join = read_limits.native_join_owner();
     let (admitted, dependencies) = admit_handoff_package(
         supply,
         request.package().bytes(),
         packages,
         read_limits,
         ctx.bounds(),
-        ctx.builder(),
+        &join,
     )?;
     let identities = fsl_package_read::bare::ReadIdentityRows::read(
         supply.identities,
         &admitted,
         ctx.bounds(),
-        ctx.builder(),
+        &join,
     )
-    .map_err(handoff_identities_refusal)?;
+    .map_err(handoff_identities_refusal)
+    .map_err(join_owner_refusal)?;
     let equality = supply
         .equality
         .map(|bytes| {
@@ -488,13 +491,13 @@ pub fn replay_model_graph_from_package(
                 bytes,
                 &admitted,
                 ctx.bounds(),
-                ctx.builder(),
+                &join,
             )
         })
         .transpose()
-        .map_err(|refusal| handoff_equality_refusal(refusal, fault))?;
+        .map_err(|refusal| join_owner_refusal(handoff_equality_refusal(refusal, fault)))?;
     let bare = fsl_package_read::bare::BarePackage::new(&admitted)
-        .with_dependency_artifacts(&dependencies, ctx.bounds(), ctx.builder())
+        .with_dependency_artifacts(&dependencies, ctx.bounds(), &join)
         .and_then(|package| {
             package
                 .with_supply(
@@ -503,11 +506,12 @@ pub fn replay_model_graph_from_package(
                         equality: equality.as_ref(),
                     },
                     ctx.bounds(),
-                    ctx.builder(),
+                    &join,
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
-        .map_err(handoff_join_refusal)?;
+        .map_err(handoff_join_refusal)
+        .map_err(join_owner_refusal)?;
     let mut input = super::replay::package_model_input(
         &bare,
         packages,

@@ -150,9 +150,11 @@ impl Budget<'_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        region
+        let copy = region
             .clone_with_budget(&admission.meter().ctx())
-            .map_err(|error| admission.refusal(error))
+            .map_err(|error| admission.refusal(error))?;
+        self.retain(copy.retained_bytes())?;
+        Ok(copy)
     }
 
     #[implements("FR-204-AC-45")]
@@ -163,8 +165,11 @@ impl Budget<'_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        zone.clone_with_budget(admission.meter())
-            .map_err(|error| admission.refusal(error))
+        let copy = zone
+            .clone_with_budget(admission.meter())
+            .map_err(|error| admission.refusal(error))?;
+        self.retain(copy.retained_bytes())?;
+        Ok(copy)
     }
 
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
@@ -186,17 +191,25 @@ impl Budget<'_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
+        const DENIED: &str = "zone copy storage";
         let meter = admission.meter();
-        zone.constrain_with(
+        let result = zone.constrain_with(
             left,
             right,
             (value, strict),
-            |zone| zone.clone_with_budget(meter),
+            // The copy the closure step reads is charged only when one is made.
+            |zone| {
+                admission
+                    .reserve(zone.retained_bytes())
+                    .map_err(|_| ModelKeyError::Unsupported(DENIED))?;
+                zone.clone_with_budget(meter)
+            },
             |_| ModelKeyError::Unsupported(SHAPE),
             meter,
-        )
-        .map_err(|error| match error {
+        );
+        result.map_err(|error| match error {
             ModelKeyError::Unsupported(SHAPE) => unavailable(),
+            ModelKeyError::Unsupported(DENIED) => admission.denied(),
             other => admission.refusal(other),
         })
     }
@@ -209,7 +222,10 @@ impl Budget<'_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        Zone::universe_with_budget(dim, admission.meter()).map_err(|error| admission.refusal(error))
+        let zone = Zone::universe_with_budget(dim, admission.meter())
+            .map_err(|error| admission.refusal(error))?;
+        self.retain(zone.retained_bytes())?;
+        Ok(zone)
     }
 
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
@@ -224,8 +240,11 @@ impl Budget<'_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        Zone::universe_with_signed_origins_with_budget(dim, source_end, admission.meter())
-            .map_err(|error| admission.refusal(error))
+        let zone =
+            Zone::universe_with_signed_origins_with_budget(dim, source_end, admission.meter())
+                .map_err(|error| admission.refusal(error))?;
+        self.retain(zone.retained_bytes())?;
+        Ok(zone)
     }
 
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
@@ -236,9 +255,12 @@ impl Budget<'_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        zone.reindex_with_budget(clocks, admission.meter())
+        let zone = zone
+            .reindex_with_budget(clocks, admission.meter())
             .map_err(|error| admission.refusal(error))?
-            .map_err(zone_error)
+            .map_err(zone_error)?;
+        self.retain(zone.retained_bytes())?;
+        Ok(zone)
     }
 
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
@@ -249,8 +271,13 @@ impl Budget<'_, '_> {
             self.limits.storage_bytes,
             self.cancel,
         );
-        zone.nonempty_closed_hull(admission.meter())
-            .map_err(|error| admission.refusal(error))
+        let hull = zone
+            .nonempty_closed_hull(admission.meter())
+            .map_err(|error| admission.refusal(error))?;
+        if let Some(hull) = &hull {
+            self.retain(hull.retained_bytes())?;
+        }
+        Ok(hull)
     }
 
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
@@ -273,21 +300,13 @@ impl Budget<'_, '_> {
 
     #[implements("FR-204-AC-45")]
     pub(super) fn vector<T>(&mut self, capacity: usize) -> Result<Vec<T>, Error> {
-        let mut admission = crate::ProbabilityKeyAdmission::new(
+        crate::ProbabilityKeyAdmission::new(
             self.meter,
             self.storage,
             self.limits.storage_bytes,
             self.cancel,
-        );
-        let result = {
-            let scope = crate::probability_certificate::ModelKeyScope::new(
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                admission.meter().bounds(),
-                admission.meter().storage(),
-            );
-            scope.vector(capacity)
-        };
-        result.map_err(|error| admission.refusal(error))
+        )
+        .vector(capacity)
     }
 
     /// Grow through the same requested-capacity owner before retaining a new
@@ -320,26 +339,13 @@ impl Budget<'_, '_> {
 
     #[implements("FR-204-AC-45")]
     pub(super) fn copy_slice<T: Copy>(&mut self, source: &[T]) -> Result<Vec<T>, Error> {
-        let mut admission = crate::ProbabilityKeyAdmission::new(
+        crate::ProbabilityKeyAdmission::new(
             self.meter,
             self.storage,
             self.limits.storage_bytes,
             self.cancel,
-        );
-        let result = {
-            let scope = crate::probability_certificate::ModelKeyScope::new(
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                admission.meter().bounds(),
-                admission.meter().storage(),
-            );
-            (|| {
-                scope.work(source.len())?;
-                let mut output = scope.vector(source.len())?;
-                output.extend_from_slice(source);
-                Ok(output)
-            })()
-        };
-        result.map_err(|error| admission.refusal(error))
+        )
+        .copy_slice(source)
     }
 
     /// Copy existing canonical key octets through the original byte owner.

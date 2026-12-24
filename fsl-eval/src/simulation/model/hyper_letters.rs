@@ -185,7 +185,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
                     AtomStop::Unobservable(stop(BROKEN))
                 }
                 crate::simulation::StateKeyError::NotAStop(stop) => {
-                    AtomStop::Unobservable(crate::simulation::ExpansionFailure::from_stop(stop.0))
+                    AtomStop::from(crate::simulation::ExpansionFailure::from_stop(stop.0))
                 }
             })?;
         let known = cache
@@ -204,7 +204,7 @@ impl<'s, 'a> CheckedHyperLetters<'s, 'a> {
                 AdmissionFailure::Recorded(record) => AtomStop::Stopped(record),
                 _ => AtomStop::Unobservable(stop(BROKEN)),
             })?;
-        let rows = rows_of(system, state.state(), ctx).map_err(AtomStop::Unobservable)?;
+        let rows = rows_of(system, state.state(), ctx).map_err(AtomStop::from)?;
         let observed = Rc::new(Observed { observation, rows });
         *cache.borrow_mut() = Some((key, Rc::clone(&observed)));
         Ok(observed)

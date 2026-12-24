@@ -970,6 +970,28 @@ fn read_message(refusal: &StageFailure<V2ReadRefusal>) -> String {
 }
 
 impl ImportViewRefusal {
+    /// What stopped the strict read, when no refusal ended it: a storage stop
+    /// is a denied charge of `i2.read_storage_bytes` (FR-255-AC-51).
+    pub fn stop(&self) -> Option<&filament_exact::Stop> {
+        match self {
+            Self::Read { refusal, .. } => match refusal.as_ref() {
+                StageFailure::Stopped(stop) => Some(stop),
+                StageFailure::Limit(_)
+                | StageFailure::LimitWithPayload(..)
+                | StageFailure::Refused(_)
+                | StageFailure::RefusedWithPayload(..)
+                | StageFailure::Cancelled(_)
+                | StageFailure::Fault(_) => None,
+            },
+            Self::RootEmission { .. }
+            | Self::Emission { .. }
+            | Self::DependencyCycle { .. }
+            | Self::UnheldDependency { .. }
+            | Self::ArtifactIdentity { .. }
+            | Self::Evidence { .. } => None,
+        }
+    }
+
     /// The catalog code.
     pub fn code(&self) -> Code {
         match self {

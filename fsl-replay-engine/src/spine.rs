@@ -158,8 +158,9 @@ pub fn admission_evidence(
     emitted: &EmittedUnit,
     imports: fsl_package_base::V2ReadLimits,
     emit: fsl_package_base::EmitLimits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<CheckedPackageEvidence, Box<RunRefusal>> {
-    spine::admission_evidence::<UseEmissionBudget>(models, checked, emitted, imports, emit)
+    spine::admission_evidence::<UseEmissionBudget>(models, checked, emitted, imports, emit, cancel)
 }
 
 /// Run [`spine::run`] with the package writer.

@@ -214,6 +214,47 @@ impl ProbabilityKeyAdmission<'_, '_> {
         self.visit_edges(units)
     }
 
+    /// A buffer the caller keeps. Its bytes stay in this admission's prefix,
+    /// and the check's storage owner must have room for it too. A
+    /// `ModelKeyScope` alone holds its reservation only while the scope lives.
+    #[implements("FR-204-AC-45")]
+    pub(super) fn vector<T>(
+        &mut self,
+        capacity: usize,
+    ) -> Result<Vec<T>, ProbabilityDocumentError> {
+        let bytes = capacity
+            .checked_mul(std::mem::size_of::<T>())
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        let before = self.storage_mark();
+        self.reserve(bytes).map_err(|_| self.denied())?;
+        let (bounds, storage) = self.bounds();
+        let result = super::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            bounds,
+            storage,
+        )
+        .vector(capacity);
+        result.map_err(|error| {
+            // No buffer was made, so its bytes are not kept.
+            self.release_to(before);
+            self.refusal(error)
+        })
+    }
+
+    /// A copy the caller keeps, its input walk counted before it is made.
+    #[implements("FR-204-AC-45")]
+    pub(super) fn copy_slice<T: Copy>(
+        &mut self,
+        source: &[T],
+    ) -> Result<Vec<T>, ProbabilityDocumentError> {
+        let units =
+            u64::try_from(source.len()).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
+        self.work(units).map_err(|_| self.denied())?;
+        let mut output = self.vector(source.len())?;
+        output.extend_from_slice(source);
+        Ok(output)
+    }
+
     /// Apply the check's integer bound before inspecting a constructed scalar.
     pub fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
         self.poll()?;

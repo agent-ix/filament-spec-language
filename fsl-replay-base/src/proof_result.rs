@@ -2889,6 +2889,21 @@ impl<A> TerminalStorage<A> {
         )
     }
 
+    /// The record of a request item an interruption left open before its
+    /// negotiation named a backend.
+    #[implements("FR-620-AC-21", "FR-276-AC-1")]
+    pub fn open_item_stopped(
+        request_index: RequestIndex,
+        stop: fsl_foundation::stop_record::StopRecord,
+    ) -> Self {
+        Self::without_backend(
+            request_index,
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(stop),
+            }),
+        )
+    }
+
     /// Enforce a stop observed by the caller during verdict work.
     /// Replaces the prior verdict and its evidence as a fresh stopped record,
     /// while moving the independent diagnostic stream and captured authority.

@@ -210,11 +210,13 @@ item per resolved analysis item, or a whole-request refusal (FR-624).
   zero means the deadline is already reached, not that the deadline is
   disabled. Cancellation is not a document member: the driver's cancel
   handle (FR-287) is the `&Cancel` the run takes. A cancellation or deadline
-  observed before the first item runs stops the whole outcome as incomplete,
-  with its direct cause and exit 22; one observed while items run settles
-  each open item `incomplete` with that cause, keeps every record already
-  settled, and produces no proved, refuted or measured verdict for an open
-  item, as FR-281 states. External replay and independent checking always
+  observed before the request is decoded stops the whole outcome as
+  incomplete, with empty `items`, a run diagnostic naming its direct cause and
+  exit 22. Once the request is decoded its items are open: a cancellation or
+  deadline observed from then on, including before the first item runs,
+  settles each open item `incomplete` with that cause, keeps every record
+  already settled, and produces no proved, refuted or measured verdict for an
+  open item, as FR-281 states. External replay and independent checking always
   retain a finite deadline; only an explicitly trusted local run may select
   `DeadlineSupply::Unbounded`.
 
@@ -278,7 +280,7 @@ and one initialization snapshot `start` holding counter `a` at 0.
 | FR-620-AC-22 | For a `native-analyze/1` request whose default or selected items can emit a function-target replay on either the program or package route, a nonempty two-label `source_observation` (`authority`, `identity`) is required alongside AC-17's `invocation`. It is retained unchanged through the request and copied to the replay request's `observation` member; it is independently supplied by the caller and is never inferred from `invocation`, the package, object environment or function target. Absence, `null`, a non-object, missing or unknown labels, or an empty label refuses the whole request at `/source_observation` before any item runs. Requests whose selected items cannot emit a function-target replay may omit it, and it adds no replay member to non-function requests. If the selected identity has no provisioned source metadata, the function replay refuses with FR-071-AC-33's `SourceUnavailable` disposition before recompilation or evaluation. | Test |
 | FR-620-AC-19 | Before execution the boundary exposes selected admitted provider descriptors and canonical operation meaning bound to actual package/dependency content and logical identities; copying physical intake paths alone preserves that meaning, while content, logical identity, selection or effective option changes alter it. No second registry admission occurs. | Test |
 | FR-620-AC-20 | A validated typed hit finishes through the same source owner without engine execution; a miss executes once. Identity admission refusals occur before the boundary. Caller faults remain typed outside the operation result. | Test |
-| FR-620-AC-21 | Cancellation or deadline observed before admission, at boundary entry or before finishing a hit retains the existing stop outcome; intake, native preparation and output limits do not reset at the boundary. | Test |
+| FR-620-AC-21 | Cancellation or deadline observed before admission, at boundary entry or before finishing a hit, with the request decoded, settles each open item `incomplete` with that cause and exit 22; intake, native preparation and output limits do not reset at the boundary. | Test |
 
 ## Dependencies
 

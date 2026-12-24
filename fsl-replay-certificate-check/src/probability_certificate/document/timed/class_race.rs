@@ -1641,14 +1641,7 @@ mod tests {
         admission: &mut crate::ProbabilityKeyAdmission<'_, '_>,
         capacity: usize,
     ) -> Result<Vec<T>, ProbabilityDocumentError> {
-        let (bounds, storage) = admission.bounds();
-        let result = crate::probability_certificate::ModelKeyScope::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            bounds,
-            storage,
-        )
-        .vector(capacity);
-        result.map_err(|error| admission.refusal(error))
+        admission.vector(capacity)
     }
 
     fn native_work(
@@ -2087,8 +2080,7 @@ mod tests {
         .unwrap_err();
         assert!(matches!(
             error,
-            ProbabilityDocumentError::Stopped(record)
-                if record.cause == fsl_foundation::stop_record::StopCause::Deadline
+            ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
         ));
         assert!(rows.is_empty() && rows.capacity() == 0);
         native_classes(&[], &[Vec::new()], 0, &cancel, &mut rows, &mut admission).unwrap();

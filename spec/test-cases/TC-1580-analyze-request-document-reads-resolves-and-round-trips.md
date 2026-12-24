@@ -34,8 +34,8 @@ Verify that a `native-analyze/1` document is read under FR-026's envelope, that 
 - Step 3 refuses each at the request stage with `invalid-request` naming the member, exit 20, no item run.
 - Step 4 settles `Missing` `invalid-request` `unknown-claim` and `Bounded` `proved`, exit 20.
 - Step 5 lists each claim in declaration order, then the derived deadlock-freedom item.
-- Step 6 settles `stopped` with the deadline cause, exit 22, then the omitted
-  member uses the finite default deadline and the short fixture completes as
+- Step 6 settles each item `incomplete` with the deadline cause, exit 22, then
+  the omitted member uses the finite default deadline and the short fixture completes as
   `proved`. The request has a live inherited deadline while its item runs.
 - Step 7 settles `proved` then `incomplete` `LimitReached{max_states}`.
 - Step 8 includes `en-7` advertising `schedulability`.

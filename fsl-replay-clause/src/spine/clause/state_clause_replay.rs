@@ -49,7 +49,7 @@ use fsl_replay_base::witness::WitnessEnvelope;
 use fsl_replay_certificate_check::execute::recompile::{request_limits, Recompiled};
 use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use fsl_replay_certificate_check::request::ReplayRequest;
-use fsl_replay_engine::compile_entry::recompile;
+use fsl_replay_certificate_check::execute::recompile::recompile_under_published_limits;
 use fsl_replay_engine::execute::{
     check_envelope_target, clone_witness_with_funding, separate,
     separating_records_equal_with_funding, settle_separation, wrong_target,
@@ -394,7 +394,12 @@ pub(crate) fn prepare_state_clause(
         replay_limits,
     )?;
     let output_admission = super::output_owner(&limits.spine.package.emit());
-    let compiled = recompile(&request, packages, &limits, ctx.route())?;
+    let compiled = recompile_under_published_limits::<fsl_package::UseEmissionBudget>(
+        &request,
+        packages,
+        &limits,
+        ctx.bounds().cancel(),
+    )?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().checker_record();

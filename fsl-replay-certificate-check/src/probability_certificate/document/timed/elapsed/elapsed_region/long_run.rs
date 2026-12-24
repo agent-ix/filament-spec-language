@@ -417,8 +417,7 @@ impl Frame {
                 budget.cancel,
             );
             self.region
-                .representative_with_budget(scale, &admission.meter().ctx())
-                .map_err(|error| admission.refusal(error))?
+                .representative_with_budget(scale, &mut admission)?
                 .ok_or_else(unavailable)?
         };
         let mut clocks = budget.vector(timed.places().len())?;
@@ -1010,6 +1009,7 @@ impl<'a, 'm, 's> SourceContext<'a, 'm, 's> {
                     )
                     .map_err(|error| admission.refusal(error))?
             };
+            budget.retain(identity.len())?;
             identities.push(identity);
             visit(slot, budget)?;
         }

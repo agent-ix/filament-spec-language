@@ -209,7 +209,7 @@ pub use fsl_package_write::{
     declaration_less_function_id, dependency_emission, emit_monitor_plan_over, emit_timed_models,
     emitted_package_name, has_original_source_operation, hyper_clock_name, hyper_wrapper,
     is_model_binding_name, link_prepared, link_with, link_with_prepared, original_source_operation,
-    profile_clock_kind, provide_closure, provide_package, read_evaluation_emission,
+    profile_clock_kind, provide_closure, provide_package, read_evaluation_emission_under,
     read_evaluation_package, read_import_view, remembered_emission, source_emission_operation,
     supply_closure, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, MonitorPlanWire,
     Package, ProtocolEmission, ProtocolEmissionAggregate, ProtocolEmissionResult, ProtocolResults,
@@ -217,6 +217,8 @@ pub use fsl_package_write::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_write::{Import, LinkRefusal};
+#[cfg(all(feature = "std", any(test, feature = "test-support")))]
+pub use fsl_package_write::read_evaluation_emission;
 
 #[cfg(feature = "std")]
 pub use filament_contract_model::{

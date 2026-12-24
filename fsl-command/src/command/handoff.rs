@@ -202,7 +202,7 @@ fn identities(
             _ => None,
         };
         if let Some(stop) = stop {
-            return RunCause::NativeStop(stop.clone());
+            return super::native_join_stop(stop.clone());
         }
         let cause = match &error {
             fsl_package::IdentityFileRefusal::Malformed { .. } => "malformed-file",
@@ -458,8 +458,11 @@ pub(super) fn admit(
             ready.insert(identity.clone());
         }
     }
-    let budget =
-        fsl_eval::simulation::model::ReferenceExecution::new(intake.bounds(), intake.storage());
+    // One join allowance for the root and every dependency of the handoff.
+    let budget = fsl_eval::simulation::model::ReferenceExecution::new(
+        intake.bounds(),
+        &limits.native_join_owner(),
+    );
     let reader = super::package_read_exec(budget.bounds(), limits);
     while !pending.is_empty() {
         let Some(identity) = ready.pop_first() else {
@@ -500,11 +503,11 @@ pub(super) fn admit(
         let equality = fsl_package::ReadEqualityRows::read(
             &equality_bytes,
             read.package(),
-            intake.bounds(),
-            intake.storage(),
+            budget.bounds(),
+            budget.storage(),
         )
         .map_err(|error| match error {
-            fsl_package::EqualityFileRefusal::Stopped(stop) => intake.stop(stop),
+            fsl_package::EqualityFileRefusal::Stopped(stop) => super::native_join_stop(stop),
             error => refusal(&equality_file, "refused-file", None, error),
         })?;
         let artifact = fsl_package::DependencyArtifact::from_admission(
@@ -607,9 +610,11 @@ pub(super) fn admit(
     let equality = equality_bytes
         .as_deref()
         .map(|bytes| {
-            fsl_package::ReadEqualityRows::read(bytes, &package, intake.bounds(), intake.storage())
+            fsl_package::ReadEqualityRows::read(bytes, &package, budget.bounds(), budget.storage())
                 .map_err(|error| match error {
-                    fsl_package::EqualityFileRefusal::Stopped(stop) => intake.stop(stop),
+                    fsl_package::EqualityFileRefusal::Stopped(stop) => {
+                        super::native_join_stop(stop)
+                    }
                     error => refusal("equality.json", "refused-file", None, error),
                 })
         })
@@ -799,7 +804,7 @@ mod tests {
 
     #[test]
     #[trace("FR-850-AC-15", "TC-2410")]
-    fn strict_reads_and_witness_joins_share_the_live_storage_owner() {
+    fn every_witness_join_of_a_closure_shares_one_live_storage_owner() {
         use filament_exact::{PhysicalStop, Stop};
 
         let directory = tempfile::tempdir().unwrap();
@@ -833,16 +838,20 @@ mod tests {
         let bare = fsl_package::BarePackage::new(&loaded.package)
             .with_dependency_artifacts(&loaded.dependencies, bounds, storage)
             .expect("the dependency witnesses join");
-        let owner = intake.storage();
-        let full = owner.reserve(owner.bound() - owner.live()).unwrap();
-        assert_eq!(storage.live(), owner.bound());
+        // The intake owner is another owner: filling it denies no join.
+        let intake_owner = intake.storage();
+        let intake_full = intake_owner
+            .reserve(intake_owner.bound() - intake_owner.live())
+            .unwrap();
+        assert_eq!(storage.bound(), 1 << 24);
+        let full = storage.reserve(storage.bound() - storage.live()).unwrap();
         let Err(error) = bare.with_supply(supply(), bounds, storage) else {
-            panic!("the exhausted intake owner must stop the root witness join");
+            panic!("the exhausted join owner must stop the root witness join");
         };
         assert!(matches!(
             error.into_stop(),
             Ok(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, .. }))
-                if bound == owner.bound()
+                if bound == storage.bound()
         ));
 
         drop(full);
@@ -854,5 +863,6 @@ mod tests {
             .unwrap()
             .identities()
             .is_some());
+        drop(intake_full);
     }
 }

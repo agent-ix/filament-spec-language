@@ -686,6 +686,7 @@ step Impl::Counter::retryB -> stutter;
             fsl_package_base::V2ReadLimits::fixture(),
             std::collections::BTreeMap::new(),
             fsl_package_read::source_read::SourceWitnessSupplier::new(&emitted),
+            &filament_exact::Cancel::new(),
         )
         .expect("the protocol package reads");
         let admitted = read.admitted();
@@ -744,6 +745,7 @@ step Impl::Counter::retryB -> stutter;
             fsl_package_base::V2ReadLimits::fixture(),
             std::collections::BTreeMap::new(),
             fsl_package_read::source_read::SourceWitnessSupplier::new(&emitted),
+            &filament_exact::Cancel::new(),
         )
         .expect("a separate bounded read of the same compiler emission");
         let foreign_bare = BarePackage::new(foreign_read.admitted())
