@@ -1398,6 +1398,7 @@ pub(crate) fn subject_clock(
 
 /// `claim`'s timed subject, built under the caller's check, or where the
 /// subject is placed when it has none. A stop building it is the error.
+#[implements("FR-281-AC-6")]
 pub(crate) fn timed_subject<'s, 'a>(
     system: &'s ModelSystem<'a>,
     claim: &CheckedProbabilisticClaim,
@@ -1407,6 +1408,7 @@ pub(crate) fn timed_subject<'s, 'a>(
     ProbabilityDocumentError,
 > {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
+    use fsl_eval::simulation::NotSimulated;
     let built = TimedSystem::for_subject(system, claim.subject(), &meter.ctx());
     match built {
         Ok(timed) => Ok(Ok(timed)),
@@ -1420,6 +1422,9 @@ pub(crate) fn timed_subject<'s, 'a>(
         },
         Err(TimedSubjectRefusal::Cancelled(cause)) => {
             Err(ProbabilityDocumentError::Cancelled(cause))
+        }
+        Err(TimedSubjectRefusal::NotSimulated(NotSimulated::Stopped(record))) => {
+            Err(meter.stop_record_error(record))
         }
         Err(_) => Ok(Err(SubjectClock::Refused)),
     }

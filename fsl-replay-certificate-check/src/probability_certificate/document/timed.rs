@@ -9693,8 +9693,9 @@ pub(super) fn state_key_error(
     }
 }
 
-/// A refused timed subject: a placement stop or cancellation is the check's
-/// stop record; any other refusal is an unsupported subject.
+/// A refused timed subject: a stop or cancellation, during placement or the
+/// bound check before it, stays one; a construction fault or failed allocation
+/// is a build failure; any other refusal is an unsupported subject.
 #[implements("FR-281-AC-6")]
 pub(super) fn timed_refusal(
     meter: &ProbabilityCheck<'_>,
