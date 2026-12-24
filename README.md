@@ -248,7 +248,8 @@ ships in FSL `v0.4.0`; `v0.3.1` does not have it. AOT remains deferred.
 Runtime-monitor artifact generation is still design-only; `generate` does not
 produce that target. Package execution returns source-equivalent results for
 record-valued function calls and operation-frame checks, and supports
-state-machine claims from checked packages. Requests missing required package data retain typed refusals.
+state-machine claims from checked packages. Requests missing required package
+data retain typed refusals.
 
 Every verb takes `--format text|json`, and its exit code is one of the
 [outcomes](#outcomes). `fsl <verb> --help` lists a verb's options.
