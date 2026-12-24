@@ -675,3 +675,45 @@ fn with_fsl_names(
     let bytes = serde_json::to_vec(&document).map_err(InventoryPackageFailure::Assemble)?;
     Ok((bytes, names))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::with_fsl_names;
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    /// QSL-4967: a relationship identity names its owner and its target, so
+    /// both follow a renamed record, whichever is renamed first.
+    #[test]
+    #[trace("FR-355-AC-19")]
+    fn a_relationship_identity_follows_its_renamed_owner_and_target() {
+        let document = json!({
+            "package": {"identity": "fixture/domain"},
+            "types": [
+                {"identity": "ix://fixture/domain/ACC-MAIN", "displayName": "Account"},
+                {
+                    "identity": "ix://fixture/domain/DOM-SHOP",
+                    "displayName": "Shop",
+                    "relationships": [{
+                        "identity": "ix://fixture/domain/relationship/DOM-SHOP-has-ACC-MAIN",
+                        "targetEnd": {"type": "ix://fixture/domain/ACC-MAIN"}
+                    }]
+                }
+            ]
+        });
+        let bytes = serde_json::to_vec(&document).unwrap();
+        for ids in [["ACC-MAIN", "DOM-SHOP"], ["DOM-SHOP", "ACC-MAIN"]] {
+            let (renamed, _) = with_fsl_names(&bytes, &ids).unwrap();
+            let renamed: Value = serde_json::from_slice(&renamed).unwrap();
+            let relationship = &renamed["types"][1]["relationships"][0];
+            assert_eq!(
+                relationship["identity"], "ix://fixture/domain/relationship/Shop-has-Account",
+                "{ids:?}"
+            );
+            assert_eq!(
+                relationship["targetEnd"]["type"], "ix://fixture/domain/Account",
+                "{ids:?}"
+            );
+        }
+    }
+}
