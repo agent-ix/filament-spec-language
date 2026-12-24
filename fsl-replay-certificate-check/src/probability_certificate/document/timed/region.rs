@@ -279,8 +279,8 @@ impl CheckerRegion {
             } else {
                 u128::from(cell.whole) * parts + u128::from(cell.rank)
             };
-            let numerator = i128::try_from(numerator)
-                .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
+            let numerator =
+                i128::try_from(numerator).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
             let denominator = i128::try_from(denominator)
                 .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
             // u64 clock bounds times at most u32::MAX+1 fraction parts fit
@@ -324,8 +324,8 @@ impl CheckerRegion {
             } else {
                 1
             };
-        let denominator = i128::try_from(denominator)
-            .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
+        let denominator =
+            i128::try_from(denominator).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
         let numerator = Integer::one();
         let denominator = Integer::from(denominator);
         admission

@@ -2080,8 +2080,7 @@ mod tests {
         .unwrap_err();
         assert!(matches!(
             error,
-            ProbabilityDocumentError::Stopped(record)
-                if record.cause == fsl_foundation::stop_record::StopCause::Deadline
+            ProbabilityDocumentError::Cancelled(filament_exact::CancelCause::Deadline)
         ));
         assert!(rows.is_empty() && rows.capacity() == 0);
         native_classes(&[], &[Vec::new()], 0, &cancel, &mut rows, &mut admission).unwrap();

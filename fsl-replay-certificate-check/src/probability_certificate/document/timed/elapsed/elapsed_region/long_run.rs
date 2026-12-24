@@ -1009,6 +1009,7 @@ impl<'a, 'm, 's> SourceContext<'a, 'm, 's> {
                     )
                     .map_err(|error| admission.refusal(error))?
             };
+            budget.retain(identity.len())?;
             identities.push(identity);
             visit(slot, budget)?;
         }

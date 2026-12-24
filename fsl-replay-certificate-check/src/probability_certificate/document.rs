@@ -4506,6 +4506,8 @@ mod tests {
         .expect("fixture rational is admissible");
         let large_values = BTreeMap::from([(root.clone(), rational(1)), (target.clone(), large)]);
         let mut storage = limits();
+        // Wide enough for the 201-bit value, so storage is what stops it.
+        storage.scalar_bits = 256;
         storage.storage_bytes = 0;
         assert!(
             matches!(

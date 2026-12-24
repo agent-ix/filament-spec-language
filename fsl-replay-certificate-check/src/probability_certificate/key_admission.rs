@@ -225,6 +225,7 @@ impl ProbabilityKeyAdmission<'_, '_> {
         let bytes = capacity
             .checked_mul(std::mem::size_of::<T>())
             .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        let before = self.storage_mark();
         self.reserve(bytes).map_err(|_| self.denied())?;
         let (bounds, storage) = self.bounds();
         let result = super::ModelKeyScope::new(
@@ -233,7 +234,11 @@ impl ProbabilityKeyAdmission<'_, '_> {
             storage,
         )
         .vector(capacity);
-        result.map_err(|error| self.refusal(error))
+        result.map_err(|error| {
+            // No buffer was made, so its bytes are not kept.
+            self.release_to(before);
+            self.refusal(error)
+        })
     }
 
     /// A copy the caller keeps, its input walk counted before it is made.
@@ -242,8 +247,8 @@ impl ProbabilityKeyAdmission<'_, '_> {
         &mut self,
         source: &[T],
     ) -> Result<Vec<T>, ProbabilityDocumentError> {
-        let units = u64::try_from(source.len())
-            .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
+        let units =
+            u64::try_from(source.len()).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
         self.work(units).map_err(|_| self.denied())?;
         let mut output = self.vector(source.len())?;
         output.extend_from_slice(source);

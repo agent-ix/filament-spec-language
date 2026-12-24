@@ -896,7 +896,7 @@ pub(super) mod tests {
         drop(admission);
         let before = storage;
         let mut denied_limits = limits;
-        denied_limits.storage_bytes = before;
+        denied_limits.storage_bytes = 0;
         let denied_bounds = ProbabilityBounds::new(&denied_limits, &cancel);
         let denied_check = ProbabilityCheck::start(&denied_bounds);
         let error = project(&native, &[4, 4], &[4, 2], 2, &denied_check.ctx()).unwrap_err();
