@@ -185,7 +185,7 @@ fn producer_bounds_larger_candidate_keys_after_a_small_initial_key() {
             panic!("growing candidate must stop at the owner ceiling: {result:?}")
         };
         let ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded)) =
-            error
+            *error
         else {
             panic!("expected typed identity byte exhaustion")
         };

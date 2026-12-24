@@ -500,7 +500,7 @@ fn prepare<'item: 'exec, 'exec>(
     let bindings = reset_long_run::bindings(system, claim, route)?;
     let instances = system
         .claim_bindings(value_type, route.bounds(), route.storage())
-        .map_err(ProductRefusal::NotSimulated)?
+        .map_err(ProductRefusal::not_simulated)?
         .into_instances();
     candidate.reserve(
         instances

@@ -141,7 +141,7 @@ test_support_public!(
         Product(#[from] ProductRefusal),
         /// Raw identity failure, with a denied caller cause held by its budget.
         #[error(transparent)]
-        Key(#[from] ModelKeyError),
+        Key(#[from] Box<ModelKeyError>),
         /// Proof-only admission cannot create a native undefined refutation path.
         #[error("the checked predicate is undefined: {0:?}")]
         Undefined(UndefinedCause),
@@ -447,7 +447,7 @@ enum Halt {
     Refusal(ProductRefusal),
     /// The plan's fault, read as a refusal once the item is at hand.
     Plan(PlanFault),
-    Key(ModelKeyError),
+    Key(Box<ModelKeyError>),
     UndefinedReading(UndefinedCause),
     Undefined(Box<UndefinedPath>),
 }
@@ -974,7 +974,7 @@ impl Builder<'_, '_, '_, '_> {
             Some(policy) => self
                 .system
                 .state_key_bytes_with_budget(state, policy.identity, &self.item.ctx())
-                .map_err(Halt::Key),
+                .map_err(|error| Halt::Key(Box::new(error))),
             None => self
                 .system
                 .state_key(state, IdentityLimits::default(), &self.item.ctx())
@@ -1019,7 +1019,7 @@ impl Builder<'_, '_, '_, '_> {
 
     fn expansion_error(error: ModelKeyExpansionError) -> Halt {
         match error {
-            ModelKeyExpansionError::Key(error) => Halt::Key(error),
+            ModelKeyExpansionError::Key(error) => Halt::Key(Box::new(error)),
             ModelKeyExpansionError::Expansion(stop) => ProductRefusal::expansion(stop).into(),
         }
     }

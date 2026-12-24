@@ -721,7 +721,7 @@ fn on_each_window_document<'a>(
     };
     let instances = system
         .claim_bindings(value_type, exec.bounds(), exec.storage())
-        .map_err(|error| WindowDocumentFailure::Product(ProductRefusal::NotSimulated(error)))?
+        .map_err(|error| WindowDocumentFailure::Product(ProductRefusal::not_simulated(error)))?
         .into_instances()
         .into_iter()
         .map(|instance| {

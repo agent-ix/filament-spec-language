@@ -4331,10 +4331,11 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         )),
     );
     let declared = encode_cause(&declared).unwrap();
-    assert!(matches!(
-        decode_cause(&declared, package),
-        Err(ValueWire(ValueWireError::Unresolved("unit")))
-    ));
+    let refused = decode_cause(&declared, package).map(|_| ());
+    assert!(
+        matches!(refused, Err(ValueWire(ValueWireError::Unresolved("unit")))),
+        "{refused:?}"
+    );
 
     // Slots of another shape than `Point`'s refuse (FSpec FR-351-AC-5):
     // absent and null for its two required fields, one slot too few, and a

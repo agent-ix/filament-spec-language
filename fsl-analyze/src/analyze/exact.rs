@@ -7192,7 +7192,12 @@ fn build_refusal(
             other => document_failure(other, subject, exec),
         },
         Err(ProductRefusal::Admission(failure)) => EngineReport::Refused(admission(&failure)),
-        Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
+        Err(ProductRefusal::NotSimulated(refusal))
+            if matches!(
+                *refusal,
+                fsl_eval::simulation::NotSimulated::RequiresBound(_)
+            ) =>
+        {
             EngineReport::Refused(Refusal::RequiresBound)
         }
         Err(ProductRefusal::NotStochastic { .. }) => EngineReport::Refused(Refusal::Unsupported(

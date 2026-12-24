@@ -427,16 +427,23 @@ fn an_event_type_is_one_model_owned_event_type_node_in_a_package() {
                 && preimage["owner"]["node"] == fixture::id("OrderPlaced")),
         "the record sits beside the event"
     );
-    // The records' Option and Sequence fields are composite types of their
-    // own; no record or event declaration is one.
-    assert!(
-        graph.semantic_graph().nodes().all(|node| {
-            let owner = owner_view(node).to_string();
-            node.node_tag() != NodeTag::CompositeType
-                || !(owner.contains("OrderPlaced") || owner.contains("Shipped"))
-        }),
-        "no record or event of the package is a composite_type"
-    );
+    // The records' optional and collection fields are the only composite types,
+    // and no declaration lowers as one.
+    for node in graph
+        .semantic_graph()
+        .nodes()
+        .filter(|node| node.node_tag() == NodeTag::CompositeType)
+    {
+        assert!(node.declaration().is_none(), "a declared composite_type");
+        assert!(
+            matches!(
+                node.semantic_form(),
+                "option" | "sequence" | "set" | "bag" | "ordered_set"
+            ),
+            "a composite_type of form {}",
+            node.semantic_form()
+        );
+    }
 }
 
 /// FR-359-AC-11: the declaration key a model record has in the type

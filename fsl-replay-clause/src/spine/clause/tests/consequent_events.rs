@@ -260,11 +260,16 @@ fn observation_limits() -> ConsequentObservationLimits {
     }
 }
 
-/// The compiled package of `body`, with no evaluation run over it.
-fn observed_package(body: &str) -> std::sync::Arc<fsl_package::CheckedPackage> {
+fn native_observation(
+    body: &str,
+    limits: ConsequentObservationLimits,
+) -> (
+    std::sync::Arc<fsl_package::CheckedPackage>,
+    fsl_eval::value::ConsequentObservation,
+) {
     let request = request_with_body(body, &[("a", None)]);
     let text = event_unit(body).replace("present(deref(n).next)", "true and (true implies true)");
-    compose(
+    let package = compose(
         source(),
         "clause-run.native",
         text.as_bytes(),
@@ -273,17 +278,7 @@ fn observed_package(body: &str) -> std::sync::Arc<fsl_package::CheckedPackage> {
         SpineLimits::default(),
     )
     .unwrap()
-    .package
-}
-
-fn native_observation(
-    body: &str,
-    limits: ConsequentObservationLimits,
-) -> (
-    std::sync::Arc<fsl_package::CheckedPackage>,
-    fsl_eval::value::ConsequentObservation,
-) {
-    let package = observed_package(body);
+    .package;
     let clause = package.checked().state_clause("NoCycle").unwrap();
     let fixture = FixtureContext::new();
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
@@ -336,10 +331,9 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
     let label_bytes = expected.source().authority().len() + expected.source().identity().len();
     let exact_bytes = u64::try_from(scratch_bytes + label_bytes).unwrap();
     let _ = allocation_counter::measure(|| {});
-    // Function form_spans are owned by SourceCheckedGraph. Verify a fresh package's
-    // cold cache through the ordinary production lookup, then its warm control.
-    let fresh = observed_package("hasNext(self)");
-    let probe = fresh.checker_record();
+    // Function form_spans are owned by SourceCheckedGraph. Verify the clone's cold
+    // cache through the ordinary production lookup, then its warm control.
+    let probe = package.checker_record().clone();
     let cold_probe = allocation_counter::measure(|| {
         assert!(probe
             .occurrence_region_ref(occurrence.node(), occurrence.origin())
@@ -368,9 +362,8 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
         (exact_bytes - 1, 1 + growths, false),
         (exact_bytes, 3 + growths, true),
     ] {
-        // A fresh package owns the function spans verified cold by the probe.
-        let fresh = observed_package("hasNext(self)");
-        let cold = fresh.checker_record();
+        // Clone the same owned function spans verified cold by the probe.
+        let cold = package.checker_record().clone();
         let (_, mut observation) = native_observation(
             "true",
             ConsequentObservationLimits {
@@ -381,7 +374,7 @@ fn observed_cold_source_lookup_admits_scratch_and_labels_before_allocation() {
         let mut result = None;
         let measured = allocation_counter::measure(|| {
             result = Some(super::super::observed_region(
-                cold,
+                &cold,
                 &occurrence,
                 &mut observation,
             ))
@@ -790,11 +783,8 @@ fn observed_source_and_admitted_package_share_native_recording() {
         node_reference(clause.context().clone(), "a"),
     );
     let fixture = FixtureContext::new();
-    let mut native_context =
-        fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
-    let name =
-        QualifiedName::unqualified("NoCycle", native_context.bounds(), native_context.builder())
-            .unwrap();
+    let mut native_context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let name = QualifiedName::unqualified("NoCycle", native_context.bounds(), native_context.builder()).unwrap();
     let native = package
         .evaluate_clause_observed(
             &name,
@@ -838,12 +828,7 @@ fn observed_source_and_admitted_package_share_native_recording() {
         .expect("bare view");
     let mut bare_context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let bare = bare
-        .evaluate_clause_observed(
-            &name,
-            &observations,
-            &mut bare_context,
-            observation_limits(),
-        )
+        .evaluate_clause_observed(&name, &observations, &mut bare_context, observation_limits())
         .expect("package evaluation");
     let native_observation = native
         .consequent_observation()
@@ -859,8 +844,7 @@ fn observed_source_and_admitted_package_share_native_recording() {
     assert!(boolean_outcome(native.evaluation));
     assert!(boolean_outcome(bare.evaluation));
     let fixture = FixtureContext::new();
-    let mut ordinary_context =
-        fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let mut ordinary_context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let ordinary = package
         .evaluate_clause(&name, &observations, &mut ordinary_context)
         .expect("ordinary evaluation");
@@ -869,15 +853,9 @@ fn observed_source_and_admitted_package_share_native_recording() {
         "ordinary mode retains no extra recording"
     );
     let fixture = FixtureContext::new().with_deadline();
-    let mut stopped_context =
-        fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let mut stopped_context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let short = package
-        .evaluate_clause_observed(
-            &name,
-            &observations,
-            &mut stopped_context,
-            observation_limits(),
-        )
+        .evaluate_clause_observed(&name, &observations, &mut stopped_context, observation_limits())
         .expect("native stopped evaluation");
     assert!(
         short.consequent_observation().unwrap().events().is_err(),

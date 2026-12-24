@@ -421,7 +421,7 @@ pub(super) fn bindings(
     };
     system
         .claim_bindings(over.1, exec.bounds(), exec.storage())
-        .map_err(ProductRefusal::NotSimulated)?
+        .map_err(ProductRefusal::not_simulated)?
         .into_instances()
         .into_iter()
         .map(|instance| {

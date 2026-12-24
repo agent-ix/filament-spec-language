@@ -48,7 +48,7 @@ fn subject_refusal(error: fsl_eval::simulation::model::TimedSubjectRefusal) -> P
     match error {
         Refused::Construction(stop) => ProductRefusal::expansion(stop),
         Refused::Cancelled(cause) => ProductRefusal::Stopped(super::ProductStop::Cancelled(cause)),
-        Refused::NotSimulated(refusal) => ProductRefusal::NotSimulated(refusal),
+        Refused::NotSimulated(refusal) => ProductRefusal::not_simulated(refusal),
         Refused::NoTimedModel { .. } | Refused::Unbounded { .. } => {
             fault("elapsed-source-timed-system")
         }

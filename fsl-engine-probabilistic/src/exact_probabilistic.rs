@@ -1077,7 +1077,7 @@ pub enum ProductRefusal {
     Admission(Box<AdmissionFailure>),
     /// The `over` parameter's instances are not bounded (FR-125).
     #[error("the claim's instances are not bounded: {0:?}")]
-    NotSimulated(NotSimulated),
+    NotSimulated(Box<NotSimulated>),
     /// A state's expansion stopped (FR-120).
     #[error("expansion stopped: {0:?}")]
     Expansion(Box<ExpansionFailure>),
@@ -1175,6 +1175,12 @@ pub enum ProductRefusal {
 }
 
 impl ProductRefusal {
+    /// [`Self::NotSimulated`] of `refusal`.
+    #[must_use]
+    pub fn not_simulated(refusal: NotSimulated) -> Self {
+        Self::NotSimulated(Box::new(refusal))
+    }
+
     #[doc(hidden)]
     pub fn predicate_refused(outcome: ClauseOutcome) -> Self {
         Self::PredicateRefused(Box::new(outcome))

@@ -413,7 +413,7 @@ fn configured_with_starts<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
             };
             system
                 .claim_bindings(value_type, item.bounds(), item.storage())
-                .map_err(ProductRefusal::NotSimulated)?
+                .map_err(ProductRefusal::not_simulated)?
                 .into_instances()
                 .into_iter()
                 .map(|instance| {
@@ -456,7 +456,7 @@ fn configured_with_starts<'s, 'a, 'c, 'i, N: ProbabilityOperations>(
             };
             system
                 .claim_bindings(value_type, item.bounds(), item.storage())
-                .map_err(ProductRefusal::NotSimulated)?
+                .map_err(ProductRefusal::not_simulated)?
                 .into_instances()
                 .into_iter()
                 .map(|instance| {
