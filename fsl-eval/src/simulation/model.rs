@@ -6411,6 +6411,9 @@ fn universe_failure(failure: FiniteReplayAdmissionError) -> AdmissionFailure {
         FiniteReplayAdmissionError::Setup(crate::automaton::PolicyStateError::Stopped(stop)) => {
             AdmissionFailure::Recorded(stop)
         }
+        FiniteReplayAdmissionError::Setup(crate::automaton::PolicyStateError::NativeKey(
+            ModelKeyError::Stopped(stop),
+        )) => AdmissionFailure::Recorded(stop),
         FiniteReplayAdmissionError::Setup(_) => fault("universe-admission-polls-only-bounds"),
     }
 }
