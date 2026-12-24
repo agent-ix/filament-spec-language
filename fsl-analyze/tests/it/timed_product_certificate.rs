@@ -878,7 +878,15 @@ fn workload_infinite_mean_time_is_certified() {
     );
     let mut doc = is_certified_infinite(&world, "MeanTime");
     assert_eq!(doc["objective"]["targets"], json!([]));
-    let key = doc["identity"].clone();
+    // A key of the product, taken from a finite proof over the same model.
+    let finite = retx(
+        GUARD,
+        true,
+        "",
+        "probabilistic MeanTime using inf on M over (c: M::Call) under every scheduler on origin { expected elapsed until holds(c.late) >= 1 ms }\n",
+    );
+    let key = document(&settle(&finite, "MeanTime"))["values"][0]["state"].clone();
+    assert!(key.is_string(), "{key}");
     doc["values"] = json!([{"state": key, "value": {"numerator": "3", "denominator": "1"}}]);
     let checked = check(&world, "MeanTime", &doc);
     assert!(

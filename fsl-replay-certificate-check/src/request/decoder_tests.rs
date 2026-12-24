@@ -1111,7 +1111,7 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
     let identity = ObligationIdentity::new(
         root.clone(),
         Some(fsl_package_base::obligation_identity::ModelIdentity::new(
-            "test/counter",
+            root.package().to_owned(),
         )),
         0,
     );
@@ -1135,6 +1135,31 @@ fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
             Err(ReplayRequestRefusal::MissingReplayTarget)
         ),
         "external FR-323 decoding must not accept the internal source"
+    );
+    let mut foreign_wire = wire(1);
+    foreign_wire.replay_target = RequestTargetWire::default();
+    foreign_wire.source = ReplaySource::ModelTrace.into();
+    foreign_wire.invocation = None;
+    foreign_wire.source_invocation = None;
+    foreign_wire.observation = None;
+    foreign_wire.obligation_identity = ObligationIdentity::new(
+        root.clone(),
+        Some(fsl_package_base::obligation_identity::ModelIdentity::new(
+            "test/counter",
+        )),
+        0,
+    );
+    assert!(
+        matches!(
+            super::decode_model_subject(
+                foreign_wire,
+                target.clone(),
+                crate::ReplayLimits::default(),
+                false,
+            ),
+            Err(ReplayRequestRefusal::MissingReplayTarget)
+        ),
+        "a model identity other than the root's package selects no target"
     );
     let request = super::decode_model_subject(
         request_wire,

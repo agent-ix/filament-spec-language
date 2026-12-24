@@ -15,7 +15,7 @@ use ix_trace_rs::trace;
 use serde_json::json;
 use serde_json::Value;
 
-use crate::reference_codec::{ReferenceCodecError, ReferenceHelper};
+use crate::reference_codec::ReferenceCodecError;
 
 fn product(rows: usize) -> crate::TaskProductCertificate {
     let rows = std::iter::repeat_with(|| crate::TaskQueueBound {
@@ -152,7 +152,7 @@ fn reference_scalar_carriers_roundtrip_natively_and_stop_on_a_byte_bound() {
 
 #[trace("FR-277-AC-13", "FR-277-AC-15")]
 #[test]
-fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
+fn reference_scalar_rational_restores_and_keeps_shape_refusals_and_stops() {
     with_carrier_codec(|codec| {
         let root = Root::new();
         let exec = root.exec();
@@ -183,39 +183,43 @@ fn reference_scalar_rational_refusal_preserves_shape_and_supported_integers() {
         ] {
             let mut wire = original.clone();
             wire["queue_bounds"][0]["interarrival"] = rational;
-            let error = crate::certificate::task_product::task_product_from_wire_with_references(
-                &wire,
-                &mut codec.scope(resources(&exec), 64, limits),
-            )
-            .unwrap_err();
-            assert!(matches!(error, crate::TaskProductReferenceError::Reference(
-                ReferenceCodecError::HelperUnavailable { helper: ReferenceHelper::RationalConstruction,
-                    tracking: "QSL-3916", pointer }) if pointer == "/queue_bounds/0/interarrival"));
-            let native = crate::certificate::task_product::task_product_from_wire(&wire)
-                .unwrap()
+            let restored =
+                crate::certificate::task_product::task_product_from_wire_with_references(
+                    &wire,
+                    &mut codec.scope(resources(&exec), 64, limits),
+                )
                 .unwrap();
             assert_eq!(
                 crate::certificate::task_product::task_product_to_wire_with_references(
-                    &native,
+                    &restored,
                     &mut codec.scope(resources(&exec), 64, limits)
                 )
                 .unwrap(),
-                wire,
-                "a missing constructor never disables rational encoding"
+                wire
             );
+            let native = crate::certificate::task_product::task_product_from_wire(&wire)
+                .unwrap()
+                .unwrap();
             let nested = certificate(Some(native)).to_wire(json!(null)).unwrap();
-            let error = reference(
+            let (restored, restored_identity) =
                 crate::certificate::zone_certificate::ZoneCertificate::from_wire_with_references(
                     &nested,
                     (),
                     None,
                     &mut codec.scope(resources(&exec), 64, limits),
                 )
-                .unwrap_err(),
-            );
+                .unwrap();
+            assert_eq!(restored.to_wire(restored_identity).unwrap(), nested);
+            let starved = Root::new().with_retained_bytes(0);
+            let denied = crate::certificate::task_product::task_product_from_wire_with_references(
+                &wire,
+                &mut codec.scope(resources(&starved.exec()), 64, limits),
+            )
+            .unwrap_err();
             assert!(
-                matches!(error, ReferenceCodecError::HelperUnavailable { pointer, .. }
-                if pointer == "/task_product/queue_bounds/0/interarrival")
+                matches!(&denied, crate::TaskProductReferenceError::Reference(error)
+                    if stopped(error, StopCause::StorageLimit)),
+                "{denied:?}"
             );
         }
         for rational in [

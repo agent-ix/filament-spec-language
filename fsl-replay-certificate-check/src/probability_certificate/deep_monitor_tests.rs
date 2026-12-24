@@ -315,14 +315,27 @@ fn assert_region_bytes(monitor: &Value, encoded: &[u8]) {
 fn a_region_key_writes_the_bytes_of_the_value_path() {
     let mut stream = Lcg(11);
     let mut encoded_count = 0;
+    let mut refused_count = 0;
     for _ in 0..200 {
         let monitor = json!(["window", stream.value(5)]);
         let key = region(Some(monitor.clone().into()));
-        let bytes = key.encode().unwrap_or_else(|error| std::panic::panic_any(error));
-        assert_region_bytes(&monitor, bytes.as_bytes());
-        encoded_count += 1;
+        // A member the canonical form refuses (a non-integer float) is
+        // refused by the key too.
+        if canonical_json(&monitor).is_ok() {
+            let bytes = key.encode().expect("the region key encodes");
+            assert_region_bytes(&monitor, bytes.as_bytes());
+            encoded_count += 1;
+        } else {
+            assert_eq!(
+                key.encode(),
+                Err(super::ExactProbabilityGraphError::ExpansionRefused),
+                "{monitor}"
+            );
+            refused_count += 1;
+        }
     }
-    assert!(encoded_count > 0);
+    assert!(encoded_count > 100);
+    assert!(refused_count > 0);
 }
 
 /// A nest of `depth` single-key objects, or alternating objects and arrays,

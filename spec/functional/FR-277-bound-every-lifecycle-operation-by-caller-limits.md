@@ -445,26 +445,16 @@ conversion SHALL return no partial carrier or restored certificate. With
 sufficient resources, canonical bytes, native round trips and existing
 malformed-member refusal order/pointers SHALL remain unchanged.
 
-The nominated Exact dependency does not yet expose caller-reserved
-construction of a non-integer `Rational` (provider tracking QSL-3916).
-For this dependency cohort, reference-aware bounded restoration SHALL use the
-owner's caller-reserved integer parsing and canonicality checks before deciding
-whether rational construction is needed. A rational whose canonical denominator
-is one SHALL remain supported through the owner's allocation-free
-`Rational::from_integer` constructor, including a multi-limb numerator. A
-well-shaped, canonical rational with a positive denominator greater than one
-SHALL stop at its rational member with a distinct typed rational-construction
-helper-unavailable cause carrying QSL-3916 and the complete nested pointer.
-This cause SHALL remain within the existing reference/resource arm of the
-carrier error. Malformed members, a zero or negative denominator, and an
+Reference-aware bounded restoration SHALL read a rational's numerator and
+denominator with the owner's caller-reserved integer parsing and SHALL build the
+value with the owner's caller-reserved `Rational` construction. A canonical
+rational SHALL restore whether its denominator is one or greater, including
+multi-limb parts. Malformed members, a zero or negative denominator, and an
 unreduced rational SHALL retain their existing shape/canonicality refusals.
-The unavailable helper SHALL NOT be called through an unreserved constructor,
-an unlimited reservation or a copied reduction algorithm. This narrow
-restoration refusal SHALL NOT disable scalar integer processing, integer-valued
-rationals, other supported certificate members or encoding of any rational.
-The original caller work/storage budget and Cancel SHALL govern the preceding
-validation, and denial or cancellation of that next validation operation SHALL
-retain its original typed cause rather than becoming helper-unavailable.
+No unreserved constructor, unlimited reservation or copied reduction algorithm
+SHALL be used. The original caller work/storage budget and Cancel SHALL govern
+parsing, construction and the preceding validation, and a denial or
+cancellation SHALL retain its original typed cause.
 
 ## Acceptance Criteria
 
@@ -484,7 +474,7 @@ retain its original typed cause rather than becoming helper-unavailable.
 | FR-277-AC-12 | For TC-3242's `Sequence<Integer>[0, 100000]` collection, default `model.sequence_maximum=10000` refuses model intake before S3 with the common stop cause `search-limit`, bound 10000, needed maximum 100000 and setting `model.sequence_maximum` (FR-506-AC-2/7; FR-255 Behavior 1). With that setting raised to 100000, `check`/lower succeeds at its counted `s3.nodes`; one below returns the common stop with cause `search-limit`, configured bound, needed count and setting. | Test (TC-3242) |
 | FR-277-AC-13 | Reference-aware task-product and zone-certificate wire construction and restoration, including a zone with no edges and a task product with no subtractions, use one original caller work/storage budget and Cancel for scalar operations and nested members. Fresh exact measured work/storage budgets succeed; work one short or storage one short denies before the next operation and returns no partial carrier. Two nested scalar groups that fit separately still deny when their combined spend exceeds the shared budget. Pre-cancellation and cancellation triggered by a later work/storage callback preserve the original cause and full member pointer. Checked dimension/size overflow and a denied scalar reservation cannot allocate or return partial success. Sufficient resources retain canonical bytes, native round trips and existing malformed-member pointers/order. | Test |
 | FR-277-AC-14 | For each standalone reference-aware transition, task template, task-product certificate and zone certificate writer, let N be the canonical UTF-8 byte length of its complete expected carrier. At the caller scope byte bound N the writer returns that carrier; at N−1 it returns the existing typed `identity.input_bytes` refusal carrying the configured bound and attempted count, with no carrier. Controls include scalar-only certificates, escaped/non-ASCII metadata, supplied identity and nested task-product/template/transition members whose individual encodings fit but whose complete carrier exceeds the bound. Nested builders share one outer-root byte check without resetting its allowance or separately charging nested roots; reusing the scope for another top-level carrier reapplies the same byte ceiling and preserves cumulative actual work/storage. | Test |
-| FR-277-AC-15 | With the nominated Exact cohort, reference-aware restoration of canonical `1/2` and a canonical non-integer rational with a multi-limb part returns the distinct rational-construction helper-unavailable cause citing QSL-3916 at the full scalar member pointer. Canonical `3/1` and a multi-limb integer over denominator `1` restore successfully. A missing/wrong-kind member, zero or negative denominator, and `2/4` preserve the existing malformed/noncanonical scalar refusal instead. A work/storage denial or original cancellation before the next reserved parse/canonicality operation retains that cause. Scalar integer and integer-rational certificate routes, unrelated members and rational encoding remain supported; no unreserved Rational construction, copied arithmetic or replacement numeric cap is used. | Test, Inspection |
+| FR-277-AC-15 | Reference-aware restoration of canonical `1/2` and a canonical non-integer rational with a multi-limb part succeeds at the task-product and zone-certificate carriers and writes the same bytes back, as do canonical `3/1` and a multi-limb integer over denominator `1`. A missing/wrong-kind member, zero or negative denominator, and `2/4` preserve the existing malformed/noncanonical scalar refusal. A work/storage denial or original cancellation during parsing or construction retains that cause. No unreserved Rational construction, copied arithmetic or replacement numeric cap is used. | Test, Inspection |
 | FR-277-AC-16 | A genuine checked unit with a missing temporal clock selection reaches graph-only emission and builds its declaration/occurrence identity indexes on the same original emission metadata ledger. Observed work and storage increase during the index phase after producer work has already been charged. Fresh exact total work/storage ceilings retain the complete original canonical graph and the same available/unavailable identities; work one short, storage one short and zero deny before the next operation with the original typed setting, bound, attempted count and first unpaid locus, and publish no partial graph. The earlier missing-clock cause cannot replace this resource denial. Cancellation retains its original cause; adding further graph declarations increases accounted index work/storage rather than bypassing the original allowance. | Test |
 | FR-277-AC-17 | When provided on a single-threaded route or where dispatch order is deterministic by construction, `--stop-at-step N` injects before dispatch N's effects; repeating N under the same build, input, effective bounds and route reproduces the same stopped prefix. A stop inside a kernel operation replays from that operation's entry. Parallel routes make no stable task-number or stop-at-N reproducibility assertion. Changing the build may change the task number or prefix. `steps` and stop-at-N evidence are excluded from portable comparisons, certificates, identity, parity and cross-build assertions. CI does not assert N or stop-at-N prefixes; it uses named bounds, fake clocks or injected cancellation for stable stops (QSL-4936 §7 R6; QSL-4937 design ruling). | Inspection |
 

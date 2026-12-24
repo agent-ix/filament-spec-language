@@ -369,7 +369,10 @@ fn selected_native_mismatch_is_restored_in_both_qualification_parity_paths() {
     fixture.replace_b(
         json!({"consumer_type":"runtime","operation":"run"}),
         json!([{"kind":"input","path":"native.json"},{"kind":"source","path":"good.native"}]),
-        json!({"disposition":"value","value":{"format":"filament-outcome/1","category":"success","operation":"execute","last_stage":"S6a","artifacts":[],"diagnostics":[],"items":[],"result":{"kind":"completed","value":{"boolean":false}}}}),
+        // Parity runs a native request itself only where an incomplete outcome
+        // is expected; this run completes, so both the corpus and parity parts
+        // differ from the expected document.
+        json!({"disposition":"value","value":{"format":"filament-outcome/1","category":"incomplete","operation":"execute","last_stage":"S6a","artifacts":[],"diagnostics":[],"items":[],"result":{"kind":"completed","value":{"boolean":false}}}}),
     );
     fixture.document["vectors"][2]["id"] = json!("b-native");
     fixture.write();
@@ -378,7 +381,10 @@ fn selected_native_mismatch_is_restored_in_both_qualification_parity_paths() {
         assert_eq!(code, 0, "{report}");
         let (code, report, _) = run(&fixture, &[A, B], reference_override);
         assert_eq!(code, 1, "{report}");
-        assert_eq!(part(&report, "corpus")["result"], "passed", "the complete native expected document is an independent matching corpus oracle: {report}");
+        assert_eq!(part(&report, "corpus")["result"], "failed", "{report}");
+        let corpus = part(&report, "corpus")["failures"].as_array().unwrap();
+        assert_eq!(corpus.len(), 1, "{report}");
+        assert!(corpus[0].as_str().unwrap().contains("b-native"), "{report}");
         let failures = part(&report, "parity")["failures"].as_array().unwrap();
         assert_eq!(failures.len(), 1, "{report}");
         assert!(failures[0]

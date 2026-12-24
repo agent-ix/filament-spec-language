@@ -1515,7 +1515,13 @@ mod settlement {
         else {
             panic!("the original inexact witness is retained");
         };
-        assert_eq!(*counterexample, input);
+        assert_eq!(
+            *counterexample,
+            HybridCounterexample {
+                kind: HybridCounterexampleKind::Formula,
+                trace: braking_trace(10, 1),
+            }
+        );
         assert_eq!(not_exact.counterexample, None);
     }
 
