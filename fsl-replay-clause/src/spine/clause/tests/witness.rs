@@ -4385,53 +4385,65 @@ fn metre_package() -> (
     };
     let fixture = FixtureContext::new();
     let owner = json!({"kind": "source", "authority": "agent-ix", "identity": "example", "package_name": "example"});
-    let length = DimensionPreimage::from_json(json!({
-        "version": "filament.dimension-node/v1",
-        "owner": owner,
-        "qualified_declaration": ["Example", "Length"],
-        "terms": [],
-    }), fixture.bounds(), fixture.storage())
+    let length = DimensionPreimage::from_json(
+        json!({
+            "version": "filament.dimension-node/v1",
+            "owner": owner,
+            "qualified_declaration": ["Example", "Length"],
+            "terms": [],
+        }),
+        fixture.bounds(),
+        fixture.storage(),
+    )
     .expect("a base dimension");
     let length_key = length
         .key(fixture.bounds(), fixture.storage())
         .expect("a dimension declaration key");
-    let metre = UnitPreimage::from_json(json!({
-        "version": "filament.unit-node/v1",
-        "owner": owner,
-        "qualified_declaration": ["Example", "metre"],
-        "dimension_node_id": fsl_foundation::node_wire::node_key_to_json(
-            &length_key,
-            fixture.bounds(),
-            fixture.storage(),
-        )
-            .expect("a structural dimension key"),
-        "target_unit_node_id": null,
-        "scale": {"numerator": "1", "denominator": "1"},
-        "offset": {"numerator": "0", "denominator": "1"},
-    }), fixture.bounds(), fixture.storage())
+    let metre = UnitPreimage::from_json(
+        json!({
+            "version": "filament.unit-node/v1",
+            "owner": owner,
+            "qualified_declaration": ["Example", "metre"],
+            "dimension_node_id": fsl_foundation::node_wire::node_key_to_json(
+                &length_key,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+                .expect("a structural dimension key"),
+            "target_unit_node_id": null,
+            "scale": {"numerator": "1", "denominator": "1"},
+            "offset": {"numerator": "0", "denominator": "1"},
+        }),
+        fixture.bounds(),
+        fixture.storage(),
+    )
     .expect("a root unit");
     let metre_key = metre
         .key(fixture.bounds(), fixture.storage())
         .expect("a unit declaration key");
-    let kilometre = UnitPreimage::from_json(json!({
-        "version": "filament.unit-node/v1",
-        "owner": owner,
-        "qualified_declaration": ["Example", "kilometre"],
-        "dimension_node_id": fsl_foundation::node_wire::node_key_to_json(
-            &length_key,
-            fixture.bounds(),
-            fixture.storage(),
-        )
-            .expect("a structural dimension key"),
-        "target_unit_node_id": fsl_foundation::node_wire::node_key_to_json(
-            &metre_key,
-            fixture.bounds(),
-            fixture.storage(),
-        )
-            .expect("a structural unit key"),
-        "scale": {"numerator": "1000", "denominator": "1"},
-        "offset": {"numerator": "0", "denominator": "1"},
-    }), fixture.bounds(), fixture.storage())
+    let kilometre = UnitPreimage::from_json(
+        json!({
+            "version": "filament.unit-node/v1",
+            "owner": owner,
+            "qualified_declaration": ["Example", "kilometre"],
+            "dimension_node_id": fsl_foundation::node_wire::node_key_to_json(
+                &length_key,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+                .expect("a structural dimension key"),
+            "target_unit_node_id": fsl_foundation::node_wire::node_key_to_json(
+                &metre_key,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+                .expect("a structural unit key"),
+            "scale": {"numerator": "1000", "denominator": "1"},
+            "offset": {"numerator": "0", "denominator": "1"},
+        }),
+        fixture.bounds(),
+        fixture.storage(),
+    )
     .expect("a scaled unit");
     let kilometre_key = kilometre
         .key(fixture.bounds(), fixture.storage())
@@ -4439,7 +4451,10 @@ fn metre_package() -> (
     let selection: NodeOwner = serde_json::from_value(owner).expect("an owner");
     let graph = admit_unit_graph(
         [(length, length_key)],
-        [(metre, metre_key.clone()), (kilometre, kilometre_key.clone())],
+        [
+            (metre, metre_key.clone()),
+            (kilometre, kilometre_key.clone()),
+        ],
         &OwnerSelection::new([selection]),
         fixture.bounds(),
         fixture.storage(),
@@ -4523,7 +4538,10 @@ fn tc_744_a_declared_unit_quantity_round_trips() {
     let fixture = FixtureContext::new();
     let squared = |node: filament_exact::NodeKey| {
         let unit_id = filament_exact::UnitId::from_compound_terms(
-            vec![(node, fsl_replay_base::test_support::fixture_integer_value(2))],
+            vec![(
+                node,
+                fsl_replay_base::test_support::fixture_integer_value(2),
+            )],
             fixture.bounds(),
             fixture.storage(),
         )
