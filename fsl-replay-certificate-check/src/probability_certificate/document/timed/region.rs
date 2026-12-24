@@ -143,6 +143,11 @@ impl CheckerRegion {
         }))
     }
 
+    /// The bytes of the two buffers a copy of this region keeps.
+    pub(super) fn retained_bytes(&self) -> usize {
+        std::mem::size_of_val(self.caps.as_slice()) + std::mem::size_of_val(self.cells.as_slice())
+    }
+
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
     pub(super) fn zero_with_budget(
         caps: &[u64],
@@ -255,39 +260,41 @@ impl CheckerRegion {
     pub(super) fn representative_with_budget(
         &self,
         scale: u64,
-        ctx: &fsl_eval::context::EvalContext<'_>,
-    ) -> Result<Option<Vec<Rational>>, fsl_eval::simulation::model::ModelKeyError> {
-        let scope = crate::probability_certificate::ModelKeyScope::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            ctx.bounds(),
-            ctx.builder(),
-        );
-        scope.work(self.cells.len().saturating_add(1))?;
+        admission: &mut crate::ProbabilityKeyAdmission<'_, '_>,
+    ) -> Result<Option<Vec<Rational>>, ProbabilityDocumentError> {
+        let (bounds, storage) = admission.bounds();
+        let walk = u64::try_from(self.cells.len().saturating_add(1))
+            .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
+        admission.work(walk).map_err(|_| admission.denied())?;
         if scale == 0 {
             return Ok(None);
         }
         let parts = u128::from(self.cells.iter().map(|cell| cell.rank).max().unwrap_or(0)) + 1;
         let denominator = parts * u128::from(scale);
-        let mut values = scope.vector(self.cells.len())?;
+        let mut values = admission.vector(self.cells.len())?;
         for (cell, cap) in self.cells.iter().zip(&self.caps) {
-            scope.work(1)?;
+            admission.work(1).map_err(|_| admission.denied())?;
             let numerator = if cell.saturated {
                 u128::from(*cap) * parts
             } else {
                 u128::from(cell.whole) * parts + u128::from(cell.rank)
             };
             let numerator = i128::try_from(numerator)
-                .map_err(|_| fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+                .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
             let denominator = i128::try_from(denominator)
-                .map_err(|_| fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+                .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
             // u64 clock bounds times at most u32::MAX+1 fraction parts fit
             // i128; the original exact owner keeps these integers inline.
             let numerator = Integer::from(numerator);
             let denominator = Integer::from(denominator);
-            scope.integer(&numerator)?;
-            scope.integer(&denominator)?;
-            let value = Rational::from_parts(&numerator, &denominator, ctx.bounds(), ctx.builder())
-                .map_err(fsl_eval::simulation::model::ModelKeyError::from)?;
+            admission
+                .integer(&numerator)
+                .map_err(|_| admission.denied())?;
+            admission
+                .integer(&denominator)
+                .map_err(|_| admission.denied())?;
+            let value = Rational::from_parts(&numerator, &denominator, bounds, storage)
+                .map_err(|error| admission.refusal(error.into()))?;
             values.push(value);
         }
         Ok(Some(values))
@@ -300,14 +307,12 @@ impl CheckerRegion {
     pub(super) fn representative_delay_with_budget(
         &self,
         scale: u64,
-        ctx: &fsl_eval::context::EvalContext<'_>,
-    ) -> Result<Option<Rational>, fsl_eval::simulation::model::ModelKeyError> {
-        let scope = crate::probability_certificate::ModelKeyScope::new(
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            ctx.bounds(),
-            ctx.builder(),
-        );
-        scope.work(self.cells.len().saturating_add(1))?;
+        admission: &mut crate::ProbabilityKeyAdmission<'_, '_>,
+    ) -> Result<Option<Rational>, ProbabilityDocumentError> {
+        let (bounds, storage) = admission.bounds();
+        let walk = u64::try_from(self.cells.len().saturating_add(1))
+            .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
+        admission.work(walk).map_err(|_| admission.denied())?;
         if scale == 0 || self.live().next().is_none() {
             return Ok(None);
         }
@@ -320,14 +325,18 @@ impl CheckerRegion {
                 1
             };
         let denominator = i128::try_from(denominator)
-            .map_err(|_| fsl_eval::simulation::model::ModelKeyError::SizeOverflow)?;
+            .map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?;
         let numerator = Integer::one();
         let denominator = Integer::from(denominator);
-        scope.integer(&numerator)?;
-        scope.integer(&denominator)?;
-        Rational::from_parts(&numerator, &denominator, ctx.bounds(), ctx.builder())
+        admission
+            .integer(&numerator)
+            .map_err(|_| admission.denied())?;
+        admission
+            .integer(&denominator)
+            .map_err(|_| admission.denied())?;
+        Rational::from_parts(&numerator, &denominator, bounds, storage)
             .map(Some)
-            .map_err(fsl_eval::simulation::model::ModelKeyError::from)
+            .map_err(|error| admission.refusal(error.into()))
     }
 
     /// Project exact current LIVE coordinates on the original LCD grid.
@@ -1378,17 +1387,17 @@ mod tests {
                     &cancel,
                 );
                 let result = if delay {
-                    region.representative_delay_with_budget(1, &admission.meter().ctx())
+                    region.representative_delay_with_budget(1, &mut admission)
                 } else {
                     region
-                        .representative_with_budget(1, &admission.meter().ctx())
+                        .representative_with_budget(1, &mut admission)
                         .map(|values| values.and_then(|values| values.into_iter().next()))
                 };
                 if bits == 1 {
                     let error = result
                         .expect_err("the original one-bit integer quota rejects denominator 2");
                     assert!(matches!(
-                        admission.refusal(error),
+                        error,
                         ProbabilityDocumentError::Limit { .. }
                             | ProbabilityDocumentError::Stopped(_)
                     ));
@@ -1418,10 +1427,10 @@ mod tests {
         let mut admission =
             ProbabilityKeyAdmission::new(meter, &mut storage, limits.storage_bytes, &cancel);
         let error = region
-            .representative_with_budget(1, &admission.meter().ctx())
+            .representative_with_budget(1, &mut admission)
             .expect_err("the caller has no work left for the input scan");
         assert!(matches!(
-            admission.refusal(error),
+            error,
             ProbabilityDocumentError::Stopped(record)
                 if record.setting == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
         ));

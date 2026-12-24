@@ -1253,6 +1253,10 @@ fn read_document_profile_in_role(
     let parsed = if general_activation {
         let mut admission =
             ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+        // The certificate the caller keeps holds the decoded members.
+        admission
+            .reserve(bytes.len())
+            .map_err(|_| admission.denied())?;
         admission
             .read_identity(
                 bytes,
