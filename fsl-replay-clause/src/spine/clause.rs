@@ -3525,31 +3525,55 @@ pub(crate) fn snapshot_member_reads(
     reads
 }
 
-/// The members a checked source clause's body reads, in body order, or `None`
-/// when the body calls something whose reads this walk does not see.
-fn source_member_reads(clause: &CheckedStateClause) -> Option<Vec<String>> {
-    let mut names = Vec::new();
+/// The members a checked source clause's body reads: every one, and those read
+/// on the clause's own `self`, each in body order.
+struct SourceMemberReads {
+    all: Vec<String>,
+    own: Vec<String>,
+}
+
+/// Whether `operand` is the clause's `self`, its first parameter.
+pub(crate) fn is_clause_self<Child, Literal>(operand: &NodeKind<Child, Literal>) -> bool {
+    matches!(operand, NodeKind::Local(0))
+}
+
+/// The members a checked source clause's body reads, or `None` when the body
+/// calls something whose reads this walk does not see.
+fn source_member_reads(clause: &CheckedStateClause) -> Option<SourceMemberReads> {
+    let mut reads = SourceMemberReads {
+        all: Vec::new(),
+        own: Vec::new(),
+    };
     let mut stack = vec![clause.body().root()];
     while let Some(node) = stack.pop() {
-        match node.kind() {
-            NodeKind::Field { field, .. } => names.push(field.name().to_owned()),
-            NodeKind::Attribute { field, .. } => names.push(field.name.to_string()),
+        let name = match node.kind() {
+            NodeKind::Field { field, .. } => Some(field.name().to_owned()),
+            NodeKind::Attribute { field, .. } => Some(field.name.to_string()),
             NodeKind::Call { .. } | NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. } => {
                 return None;
             }
-            _ => {}
-        }
+            _ => None,
+        };
         let mut children: Vec<_> = node.children_iter().collect();
+        if let Some(name) = name {
+            if children
+                .first()
+                .is_some_and(|operand| is_clause_self(operand.kind()))
+            {
+                reads.own.push(name.clone());
+            }
+            reads.all.push(name);
+        }
         children.reverse();
         stack.extend(children);
     }
-    Some(names)
+    Some(reads)
 }
 
-/// The members the clause reads, as the set admission lets an object lack
-/// every other declared member of.
+/// The members the clause reads anywhere, as the set admission lets an object
+/// lack every other declared member of.
 fn source_read_members(clause: &CheckedStateClause) -> Option<std::collections::BTreeSet<String>> {
-    source_member_reads(clause).map(|names| names.into_iter().collect())
+    source_member_reads(clause).map(|reads| reads.all.into_iter().collect())
 }
 
 /// [`check_clause`], keeping the admitted observations and the meter.
@@ -3684,7 +3708,9 @@ pub(crate) fn check_clause_admitted(
         report.member_reads = snapshot_member_reads(
             &run.provisions.snapshots,
             &selection.input,
-            source_member_reads(clause).unwrap_or_default(),
+            source_member_reads(clause)
+                .map(|reads| reads.own)
+                .unwrap_or_default(),
         );
     }
     ClauseCheck {

@@ -30,6 +30,9 @@ const RULES: &str = "language \"ix:native\" edition \"1-draft\";\n\
     }\n\
     invariant ClosedPushIsPositive using P on M::Change at current {\n\
       self.closed implies self.last_push_at >= 0\n\
+    }\n\
+    invariant SomeChangeIsMerged using P on M::Change at current {\n\
+      self.closed implies exists(o in M::changes : o.merged)\n\
     }\n";
 
 pub(crate) fn source(file: &str) -> Value {

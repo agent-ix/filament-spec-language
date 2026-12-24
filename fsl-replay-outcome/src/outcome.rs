@@ -1511,6 +1511,10 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     /// holds one.
     #[serde(skip_serializing_if = "Option::is_none")]
     witness: Option<serde_json::Value>,
+    /// The members a refuted state clause read, each with its observed value,
+    /// when the report holds no separating witness: `[{member, value}]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    member_reads: Option<serde_json::Value>,
     /// A state-graph item's FSpec FR-393 witness evidence and its sampled
     /// witnesses (FR-628).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1836,6 +1840,7 @@ impl<D> OutcomeItem<D> {
             counterexample,
             decisive,
             witness,
+            member_reads,
             evidence,
             certificate_document,
             instance,
@@ -1872,6 +1877,7 @@ impl<D> OutcomeItem<D> {
                 counterexample,
                 decisive,
                 witness,
+                member_reads,
                 evidence,
                 certificate_document,
                 instance,
@@ -1910,6 +1916,7 @@ impl<D> OutcomeItem<D> {
                         counterexample,
                         decisive,
                         witness,
+                        member_reads,
                         evidence,
                         certificate_document,
                         instance,
@@ -4041,6 +4048,7 @@ impl OutcomeItem {
             counterexample: None,
             decisive: None,
             witness: None,
+            member_reads: None,
             evidence: None,
             certificate_document: None,
             instance: None,
@@ -4352,6 +4360,7 @@ impl OutcomeItem {
             counterexample: None,
             decisive: None,
             witness: None,
+            member_reads: None,
             evidence: None,
             certificate_document: None,
             instance: None,
@@ -4524,6 +4533,7 @@ impl OutcomeItem {
             counterexample: None,
             decisive: None,
             witness: None,
+            member_reads: None,
             evidence: None,
             certificate_document: None,
             instance: None,
@@ -4591,6 +4601,7 @@ impl OutcomeItem {
             counterexample: record.counterexample.map(VerdictOutput::Native),
             decisive: record.decisive,
             witness: record.witness,
+            member_reads: record.member_reads,
             evidence: None,
             certificate_document: None,
             instance: None,
@@ -9056,6 +9067,7 @@ mod tests {
             usage: Default::default(),
             basis: fsl_replay_base::proof_result::SettlementBasis::Unavailable,
             witness: None,
+            member_reads: None,
             state_clause_counterexample: None,
             frame_field_values: None,
             consequent_source_events: Default::default(),
@@ -9515,6 +9527,7 @@ mod tests {
                     cause: None,
                     basis: "explored".to_owned(),
                     witness: None,
+                    member_reads: None,
                     violations: Vec::new(),
                     awaiting: Vec::new(),
                 }],

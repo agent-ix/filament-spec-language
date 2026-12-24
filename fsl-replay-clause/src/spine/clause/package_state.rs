@@ -356,7 +356,7 @@ pub fn run_package_state_clause(
     Ok(Box::new(report))
 }
 
-/// The members of the selected object that the clause body reads, each with
+/// The members the clause body reads on its own `self`, each with
 /// its typed value in the selected snapshot, in body order and once each. A
 /// member the snapshot's object does not carry, or an object the selection
 /// does not name, contributes nothing.
@@ -368,7 +368,15 @@ fn refuted_member_reads(
     let mut stack = vec![projection.root()];
     while let Some(node) = stack.pop() {
         if let Some(NodeKind::Attribute { field, .. }) = projection.kind(node) {
-            names.push(field.name.to_string());
+            let own = projection
+                .children(node)
+                .unwrap_or_default()
+                .first()
+                .and_then(|operand| projection.kind(*operand))
+                .is_some_and(super::is_clause_self);
+            if own {
+                names.push(field.name.to_string());
+            }
         }
         stack.extend(projection.children(node).unwrap_or_default().iter().rev());
     }

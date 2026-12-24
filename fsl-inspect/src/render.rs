@@ -659,6 +659,13 @@ fn outcome_text(
         if matches!(operation, "run" | "monitor")
             && item_wire.get("result").and_then(serde_json::Value::as_str) == Some("refuted")
         {
+            if let Some(line) = item_wire
+                .get("member_reads")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|members| member_reads_line(members))
+            {
+                writer.unit(|| format!("{line}\n"))?;
+            }
             if let Some(witness) = item_wire
                 .get("witness")
                 .filter(|witness| !witness.is_null())
@@ -801,8 +808,8 @@ fn native_fence_locus_prefix(locus: Option<&fsl_replay::OutcomeLocus>) -> String
     }
 }
 
-/// The witness line of a refuted clause with no separating comparison: each
-/// member the clause read with its observed value.
+/// The `witness:` line of a refuted clause with no separating comparison:
+/// each member the clause read with its observed value.
 fn member_reads_line(members: &[serde_json::Value]) -> Option<String> {
     let rendered: Vec<String> = members
         .iter()
@@ -831,9 +838,6 @@ fn witness_line(
     sources: &RenderSources,
     wire: &WireLimits<'_>,
 ) -> Result<Option<String>, Stop> {
-    if let Some(members) = witness.get("members").and_then(serde_json::Value::as_array) {
-        return Ok(member_reads_line(members));
-    }
     let Some(operands) = witness
         .get("operands")
         .and_then(serde_json::Value::as_array)
