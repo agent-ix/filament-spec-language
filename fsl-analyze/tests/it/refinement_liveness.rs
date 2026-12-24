@@ -459,12 +459,24 @@ fn cx2_requires_one_candidate_run_to_satisfy_all_fairness_constraints() {
         .expect("the fire1 constraint");
     let mut renamed = counterexample.fixture_copy();
     renamed.refinement = Some(RefinementFailure::HiddenUnfair { constraint: fire1 });
+    let settlement = replayed(&world, &renamed);
     assert!(
         matches!(
-            replayed(&world, &renamed),
-            RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
+            &settlement,
+            RefinementTraceSettlement::Inconclusive(DisagreementCause::Failure {
+                expected,
+                recomputed,
+            }) if matches!(
+                &expected.failure,
+                RefinementFailure::HiddenUnfair { constraint }
+                    if constraint.operation().name() == "fire1"
+            ) && matches!(
+                &recomputed.failure,
+                RefinementFailure::HiddenUnfair { constraint }
+                    if constraint.operation().name() == "fire2"
+            )
         ),
-        "the first constraint is satisfiable alone, so it is not the one named"
+        "the first constraint is satisfiable alone, so it is not the one named: {settlement:?}"
     );
 
     // Without `fire2` the one constraint left is satisfiable by a candidate.
