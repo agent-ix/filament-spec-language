@@ -431,6 +431,27 @@ fn packaged_result_lines(result: &serde_json::Value) -> Result<Vec<String>, Fail
     Ok(lines)
 }
 
+/// The line that says where a refused snapshot is wrong: the population,
+/// object key and member the cause's `fields` name, and every member missing
+/// from that object.
+fn cause_fields_line(cause: &serde_json::Value) -> Option<String> {
+    let fields = cause.get("fields")?.as_object()?;
+    let text = |name: &str| fields.get(name).and_then(serde_json::Value::as_str);
+    let mut places = Vec::new();
+    if let Some(population) = text("population") {
+        places.push(format!("population {population}"));
+    }
+    if let Some(object) = text("object") {
+        places.push(format!("object {object}"));
+    }
+    match (text("missing"), text("member")) {
+        (Some(missing), _) => places.push(format!("missing {missing}")),
+        (None, Some(member)) => places.push(format!("member {member}")),
+        (None, None) => {}
+    }
+    (!places.is_empty()).then(|| format!("  at: {}", places.join(", ")))
+}
+
 #[ix_trace_rs::string_edge]
 #[implements("FR-865-AC-2")]
 fn outcome_text(
@@ -617,15 +638,34 @@ fn outcome_text(
             let rendered =
                 detail.map_or_else(|| kind.to_owned(), |detail| format!("{kind} ({detail})"));
             writer.unit(|| format!("  cause: {rendered}\n"))?;
+            if let Some(line) = cause_fields_line(cause) {
+                writer.unit(|| format!("{line}\n"))?;
+            }
         }
         for key in ["counterexample", "trace"] {
             if let Some(value) = item_wire.get(key).filter(|value| !value.is_null()) {
+                if let Some(lines) = (key == "counterexample")
+                    .then(|| crate::counterexample_text::counterexample_lines(value))
+                    .flatten()
+                {
+                    for line in lines {
+                        writer.unit(|| format!("{line}\n"))?;
+                    }
+                    continue;
+                }
                 writer.unit(|| format!("  {key}: {}\n", canonical_json(value)))?;
             }
         }
         if matches!(operation, "run" | "monitor")
             && item_wire.get("result").and_then(serde_json::Value::as_str) == Some("refuted")
         {
+            if let Some(line) = item_wire
+                .get("member_reads")
+                .and_then(serde_json::Value::as_array)
+                .and_then(|members| member_reads_line(members))
+            {
+                writer.unit(|| format!("{line}\n"))?;
+            }
             if let Some(witness) = item_wire
                 .get("witness")
                 .filter(|witness| !witness.is_null())
@@ -766,6 +806,28 @@ fn native_fence_locus_prefix(locus: Option<&fsl_replay::OutcomeLocus>) -> String
         }
         Some(_) | None => String::from("<no-source>"),
     }
+}
+
+/// The `witness:` line of a refuted clause with no separating comparison:
+/// each member the clause read with its observed value.
+fn member_reads_line(members: &[serde_json::Value]) -> Option<String> {
+    let rendered: Vec<String> = members
+        .iter()
+        .filter_map(|read| {
+            let member = read.get("member")?.as_str()?;
+            let value = read.get("value")?;
+            let typed = value
+                .as_object()
+                .filter(|object| object.len() == 1)
+                .and_then(|object| object.values().next())
+                .unwrap_or(value);
+            let text = typed
+                .as_str()
+                .map_or_else(|| canonical_json(typed), str::to_owned);
+            Some(format!("self.{member} = {text}"))
+        })
+        .collect();
+    (!rendered.is_empty()).then(|| format!("  witness: {}", rendered.join(", ")))
 }
 
 /// The witness line of a refuted item: each operand value beside the source

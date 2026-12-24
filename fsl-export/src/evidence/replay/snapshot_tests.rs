@@ -490,9 +490,10 @@ temporal Bounded using paths over (q: Queue::Counter) clock \"model-steps\" on o
     )]);
     let initial = InitialSnapshot::new(initial_document.clone(), supplied.reference, snapshots);
 
-    let emitted = package_with_temporal_selections(&checked, &[], limits.package, &cancel)
-        .expect("the checked package emits")
-        .into_value();
+    let emitted =
+        package_with_temporal_selections(&checked, &[], limits.package, ctx.bounds().cancel())
+            .expect("the checked package emits")
+            .into_value();
     let evidence = fsl_package::checked_package_evidence(&packages, &BTreeMap::new())
         .expect("the source model evidence admits");
     let admitted = fsl_package::admit_checked_package_with_evidence_bounded(

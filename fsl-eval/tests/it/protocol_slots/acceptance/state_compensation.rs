@@ -61,7 +61,7 @@ fn recovery(package: &CheckedPackage, total: i64, target: i64, activated: bool) 
             None,
             vec![
                 ("recovered", receipt(package, total)),
-                ("target", int(target)),
+                ("wanted", int(target)),
                 ("activated", Value::Boolean(activated)),
             ],
             &mut route::root(&route::bounds()),
@@ -74,7 +74,7 @@ fn retry(package: &CheckedPackage, first: i64, second: i64) -> Vec<(&'static str
     vec![
         ("earlier", attempt(package, first)),
         ("later", attempt(package, second)),
-        ("target", int(5)),
+        ("wanted", int(5)),
         ("activated", Value::Boolean(false)),
     ]
 }
@@ -91,7 +91,7 @@ fn every_outcome_row_has_its_successor_outcome() {
             "Refund",
             "trigger.guard",
             None,
-            vec![("trigger", flag(&package, ready)), ("target", int(5))],
+            vec![("trigger", flag(&package, ready)), ("wanted", int(5))],
             &mut meter,
         )
         .expect("the guard admits its supply");
@@ -139,7 +139,7 @@ fn every_outcome_row_has_its_successor_outcome() {
                         .into(),
                     ),
                     (
-                        binder(&package, "Refunds", "target"),
+                        binder(&package, "Refunds", "wanted"),
                         protocol_value(SuppliedValue::Value(int(5))),
                     ),
                 ],
@@ -163,7 +163,7 @@ fn every_outcome_row_has_its_successor_outcome() {
         "Refund",
         "trigger.guard",
         None,
-        vec![("trigger", int(1)), ("target", int(5))],
+        vec![("trigger", int(1)), ("wanted", int(5))],
         &mut route::root(&route::bounds()),
     );
     let again = run(
@@ -171,7 +171,7 @@ fn every_outcome_row_has_its_successor_outcome() {
         "Refund",
         "trigger.guard",
         None,
-        vec![("trigger", int(1)), ("target", int(5))],
+        vec![("trigger", int(1)), ("wanted", int(5))],
         &mut route::root(&route::bounds()),
     );
     assert!(
@@ -230,7 +230,7 @@ fn registration_capture_is_a_pure_function_of_its_supply() {
         vec![
             ("earlier", attempt(&package, 0)),
             ("later", attempt(&package, 1)),
-            ("target", first.route_copy()),
+            ("wanted", first.route_copy()),
             ("activated", Value::Boolean(false)),
         ],
         &mut meter,
@@ -284,7 +284,7 @@ fn recovery_requires_the_exact_relation_target_and_achieved_state() {
         "Refund",
         "recovery.predicate",
         None,
-        vec![("target", int(10))],
+        vec![("wanted", int(10))],
         &mut route::root(&route::bounds()),
     );
     assert!(
@@ -297,10 +297,10 @@ fn recovery_requires_the_exact_relation_target_and_achieved_state() {
 #[trace("FR-520-AC-6", "TC-1315")]
 fn missing_or_unavailable_recovery_evidence_is_never_true() {
     let package = fixture();
-    for omitted in ["recovered", "target", "activated"] {
+    for omitted in ["recovered", "wanted", "activated"] {
         let values: Vec<(&str, Value)> = [
             ("recovered", receipt(&package, 10)),
-            ("target", int(10)),
+            ("wanted", int(10)),
             ("activated", Value::Boolean(false)),
         ]
         .into_iter()
@@ -333,7 +333,7 @@ fn missing_or_unavailable_recovery_evidence_is_never_true() {
                         .into(),
                     ),
                     (
-                        binder(&package, "Refunds", "target"),
+                        binder(&package, "Refunds", "wanted"),
                         protocol_value(SuppliedValue::Value(int(10))),
                     ),
                     (
@@ -390,7 +390,7 @@ fn three_slot_calls_on_one_context_equal_three_on_fresh_contexts() {
                 None,
                 vec![
                     ("recovered", receipt(package, 5)),
-                    ("target", int(5)),
+                    ("wanted", int(5)),
                     ("activated", Value::Boolean(false)),
                 ],
                 ctx,
@@ -728,7 +728,7 @@ fn each_compensation_node_selects_its_own_template_slots() {
     let refund_values = |target| {
         vec![
             ("recovered", receipt(&package, 10)),
-            ("target", int(target)),
+            ("wanted", int(target)),
             ("activated", Value::Boolean(false)),
         ]
     };

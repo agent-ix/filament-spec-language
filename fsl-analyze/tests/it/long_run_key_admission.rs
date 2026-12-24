@@ -305,8 +305,15 @@ fn model_representation_bits_are_distinct_from_probability_value_bits() {
         &narrow_check,
     );
     assert!(
-        matches!(result, Err(ProbabilityDocumentError::Stopped(ref record))
-        if record.cause == StopCause::ValueLimit && record.setting == Some("value.integer_bits"))
+        matches!(
+            &result,
+            Err(ProbabilityDocumentError::Build(issue))
+                if matches!(&**issue, fsl_replay::ExactProbBuildIssue::Expansion(
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record)
+                ) if record.cause == StopCause::ValueLimit
+                    && record.setting == Some("value.integer_bits"))
+        ),
+        "one-bit representation admission result: {result:?}"
     );
     let equal_bounds = ProbabilityBounds::new(&ceiling, &cancel);
     let equal_check = ProbabilityCheck::start(&equal_bounds);

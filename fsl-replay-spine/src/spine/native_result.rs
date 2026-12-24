@@ -2543,6 +2543,9 @@ pub struct ItemRecord {
     pub counterexample: Option<serde_json::Value>,
     /// The report's FSpec FR-351 separating witness, when it holds one.
     pub witness: Option<serde_json::Value>,
+    /// The members a refuted state clause read with their observed values, as
+    /// `[{member, value}]`; none when the report holds a separating witness.
+    pub member_reads: Option<serde_json::Value>,
     /// FR-283's `decisive` of a temporal violation, a sibling of
     /// `counterexample`.
     pub decisive: Option<serde_json::Value>,

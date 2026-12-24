@@ -303,6 +303,7 @@ fn admit(package: &CheckedPackage, post: [i64; 7]) -> AdmittedObservations {
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
+        read_members: None,
     };
     admit_observations(
         package.checked().model_selections(),

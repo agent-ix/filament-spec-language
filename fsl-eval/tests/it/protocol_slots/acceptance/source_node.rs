@@ -70,7 +70,7 @@ fn evaluated(
     owner: &str,
     member: &str,
     values: Vec<(&str, Value)>,
-) -> String {
+) -> Value {
     let meter_bounds = route::bounds();
     let mut meter = route::root(&meter_bounds);
     let output = package
@@ -80,7 +80,7 @@ fn evaluated(
             &mut meter,
         )
         .expect("the slot admits its supply");
-    format!("{:?}", completed(output))
+    completed(output)
 }
 
 /// E-S checks and its slots give fixture E's values: the
@@ -108,7 +108,7 @@ fn the_source_route_evaluates_the_slots_of_a_protocol_over_a_source_node() {
                 package,
                 "Refund",
                 "trigger.guard",
-                vec![("trigger", flag(package, false)), ("target", int(5))],
+                vec![("trigger", flag(package, false)), ("wanted", int(5))],
             ),
             evaluated(
                 package,
@@ -117,7 +117,7 @@ fn the_source_route_evaluates_the_slots_of_a_protocol_over_a_source_node() {
                 vec![
                     ("earlier", attempt(package, 0)),
                     ("later", attempt(package, 1)),
-                    ("target", int(5)),
+                    ("wanted", int(5)),
                     ("activated", Value::Boolean(false)),
                 ],
             ),
@@ -127,24 +127,19 @@ fn the_source_route_evaluates_the_slots_of_a_protocol_over_a_source_node() {
                 "recovery.predicate",
                 vec![
                     ("recovered", receipt(package, 5)),
-                    ("target", int(5)),
+                    ("wanted", int(5)),
                     ("activated", Value::Boolean(false)),
                 ],
             ),
         ]
     };
     let (control, source) = (rows(&control), rows(&source));
-    assert_eq!(
-        control.iter().map(String::as_str).collect::<Vec<_>>(),
-        [
-            "Boolean(true)",
-            "Boolean(true)",
-            "Boolean(true)",
-            "Boolean(true)"
-        ],
-        "fixture E's rows"
-    );
-    assert_eq!(source, control, "E-S gives E's values");
+    assert_eq!(control.len(), 4);
+    assert_eq!(source.len(), 4);
+    for (source, control) in source.iter().zip(&control) {
+        assert_value_eq!(control, Value::Boolean(true), "fixture E's rows");
+        assert_value_eq!(source, control, "E-S gives E's values");
+    }
 }
 
 /// TC-1407 S3: `Refund`'s recovery predicate under TC-1072's supply, where
@@ -156,12 +151,12 @@ fn an_unavailable_target_halts_the_slot_over_a_source_node_as_it_does_over_a_mod
     let unavailable = |package: &CheckedPackage| {
         let binders = [
             ("recovered", receipt(package, 5)),
-            ("target", int(5)),
+            ("wanted", int(5)),
             ("activated", Value::Boolean(false)),
         ]
         .into_iter()
         .map(|(name, value)| {
-            let supplied = if name == "target" {
+            let supplied = if name == "wanted" {
                 SuppliedValue::Unavailable(CatalogCode::new(
                     "unavailable_observation",
                     "missing-required-artifact",
@@ -192,7 +187,7 @@ fn an_unavailable_target_halts_the_slot_over_a_source_node_as_it_does_over_a_mod
         else {
             panic!("an unavailable target halts the slot: {result:?}");
         };
-        (halted == binder(package, "Refunds", "target"), cause)
+        (halted == binder(package, "Refunds", "wanted"), cause)
     };
     let control = unavailable(&fixture());
     let source = unavailable(&source_node_fixture());

@@ -153,6 +153,7 @@ impl Case {
             }),
             operations: Default::default(),
             named_populations: fsl_semantics::source::state_clause_named_reads(checked),
+            read_members: None,
         };
         let model = json!({"identity": "example/config-version"});
         let object = |key: &str| {

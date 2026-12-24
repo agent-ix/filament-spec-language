@@ -35,6 +35,7 @@ fn original(clause: &str) -> ClauseRunReport {
         usage: Default::default(),
         basis: fsl_replay_base::proof_result::SettlementBasis::Unavailable,
         witness: None,
+        member_reads: Vec::new(),
         state_clause_counterexample: None,
         frame_field_values: None,
         consequent_source_events: Default::default(),

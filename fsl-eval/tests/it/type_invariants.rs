@@ -739,6 +739,7 @@ fn clause_facts(package: &CheckedPackage, name: &str) -> ClauseFacts {
                 .checked_copy(&kernel::bounds(), &kernel::storage()),
         ),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
+        read_members: None,
     }
 }
 

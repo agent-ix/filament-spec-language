@@ -82,7 +82,11 @@ fn with_clockless_subject(
         "temporal Clockless using inf over (c: Impl::Counter) clock \"model-steps\" on origin {\n\
         always holds(c.value >= 0) }\n",
     );
-    let emission = emit(world.package(), &EmitRequest::new(EmitLimits::fixture())).unwrap();
+    let emission = emit(
+        world.package(),
+        &EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .unwrap();
     let limits = V2ReadLimits::fixture();
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),

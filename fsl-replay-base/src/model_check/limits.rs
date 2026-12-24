@@ -622,7 +622,7 @@ mod tests {
             ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
             ModelCheckLimit::Statistical(StatisticalLimit::MaxDraws),
             ModelCheckLimit::Statistical(StatisticalLimit::MaxCycleSteps),
-            ModelCheckLimit::Statistical(StatisticalLimit::MaxSampleSteps { value: 1 }),
+            ModelCheckLimit::Statistical(StatisticalLimit::MaxSampleSteps { value: 0 }),
             ModelCheckLimit::ZoneMaxSymbolicStates,
             ModelCheckLimit::ZoneMaxSymbolicTransitions,
             ModelCheckLimit::ZoneMaxAutomatonStates,

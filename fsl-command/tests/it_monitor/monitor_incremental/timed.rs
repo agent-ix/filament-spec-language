@@ -842,3 +842,104 @@ fn timed_identity_limit_bounds_stamp_storage_and_preserves_a_settled_peer() {
         "settled clauses hold no growing timed history"
     );
 }
+
+const BOUNDED: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t = "filament.temporal.timed/v1";
+dimension Time;
+unit ms : Time = rational(1, 1);
+record Step { open_calls: Int[0, 100000]; started: Boolean; }
+temporal Bounded using t over (s: Step) clock "wall" on origin {
+    always holds(s.open_calls <= 5)
+}
+"#;
+
+fn step_sample(open_calls: u32) -> String {
+    format!(
+        r#"{{"open_calls":{{"integer":"{open_calls}"}},"started":{{"boolean":{}}}}}"#,
+        open_calls > 0
+    )
+}
+
+/// FR-820-AC-5: a timed clause with bounded state reads 2,000 observations
+/// one at a time under the default limits and stays pending.
+#[test]
+#[trace("FR-820-AC-5", "FR-643-AC-10")]
+fn a_bounded_timed_session_reads_two_thousand_observations() {
+    let world = world_source(BOUNDED);
+    let mut session = world
+        .open(
+            &["Bounded"],
+            MonitorTraceKind::Timed,
+            None,
+            fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
+        )
+        .unwrap();
+    for index in 0..2000_u32 {
+        let text = step_sample(index % 2);
+        let step = session
+            .step(
+                MonitorObservation {
+                    position: MonitorPosition::Sample(&text),
+                    stamp: Some(MonitorStamp::Exact(stamp(i64::from(index) * 1000, 1))),
+                    order_key: None,
+                    missing: &[],
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+        assert!(!step.statuses[0].1.is_settled(), "observation {index}");
+    }
+}
+
+/// The time the last `tail` of `count` observations of `source`'s `clause` take.
+fn tail_time(source: &str, clause: &str, count: u32, tail: u32) -> std::time::Duration {
+    let world = world_source(source);
+    let mut session = world
+        .open(
+            &[clause],
+            MonitorTraceKind::Timed,
+            None,
+            fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
+        )
+        .unwrap();
+    let mut began = std::time::Instant::now();
+    for index in 0..count {
+        if index + tail == count {
+            began = std::time::Instant::now();
+        }
+        let text = step_sample(index % 2);
+        session
+            .step(
+                MonitorObservation {
+                    position: MonitorPosition::Sample(&text),
+                    stamp: Some(MonitorStamp::Exact(stamp(i64::from(index) * 1000, 1))),
+                    order_key: None,
+                    missing: &[],
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+    }
+    began.elapsed()
+}
+
+/// FR-820-AC-5: a step costs the same however many records came before it:
+/// the last 500 steps of a 4,000-record stream take under 1.6 times the last
+/// 500 of a 1,000-record stream (FR-820 "Timed values").
+#[test]
+#[trace("FR-820-AC-5")]
+fn a_timed_step_costs_the_same_after_four_thousand_records_as_after_one_thousand() {
+    // The faster of two runs of each, so a busy host does not decide it.
+    let best = |count| {
+        (0..2)
+            .map(|_| tail_time(BOUNDED, "Bounded", count, 500))
+            .min()
+            .unwrap_or_default()
+    };
+    let (short, long) = (best(1000), best(4000));
+    assert!(
+        long.as_secs_f64() < short.as_secs_f64() * 1.6,
+        "1,000 records: {short:?}, 4,000 records: {long:?}"
+    );
+}

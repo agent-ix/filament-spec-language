@@ -31,14 +31,9 @@ fn writer_operations_have_reader_projections() {
             }
         }
     }
-    // IR-1491 is an admission refusal, never a waiver for an emitted row.
-    let index = UNPRODUCED
-        .iter()
-        .find(|entry| entry.keys == ["IR-1491"])
-        .expect("remove this exception when the index case is admitted");
     let expected: BTreeSet<_> = published
         .into_iter()
-        .filter(|(identity, operator)| is_expression(*operator) && identity != index.id)
+        .filter(|(_, operator)| is_expression(*operator))
         .map(|(identity, _)| identity)
         .collect();
     let dispatch = fsl_package::projected_operation_identities();

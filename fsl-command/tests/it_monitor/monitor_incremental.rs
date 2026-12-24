@@ -3278,7 +3278,7 @@ fn each_call_preserves_batch_report_and_session_order() {
         }
     }
     let outcome = session.finish(&cancel).expect("the finite session closes");
-    assert_eq!(outcome.records[0].verdict, MonitorVerdict::Violated);
+    assert_eq!(outcome.records[0].verdict, MonitorVerdict::Pending);
 }
 
 /// FR-820: a state call propagates its integer-bit stop instead of storing it

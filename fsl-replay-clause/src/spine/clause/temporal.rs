@@ -306,6 +306,9 @@ pub(crate) struct TapeInput<'a> {
     /// FR-820: what the state's earlier runs admitted of the trace and the
     /// ledger, which this run continues.
     pub(crate) admission: Option<&'a std::cell::RefCell<CarriedAdmission>>,
+    /// FR-820: what the state's earlier runs valued of a timed clause's trace,
+    /// which this run continues.
+    pub(crate) timed: Option<&'a std::cell::RefCell<fsl_eval::temporal::TimedCarry>>,
 }
 
 /// The decisive descent of a snapshot tape: the violated activation, the
@@ -1147,6 +1150,7 @@ pub fn disposition_report(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         consequent_source_events: if disposition.truth().is_some() {
             ConsequentSourceEvents::Refused(ConsequentEventRefusal::Temporal)
         } else {
@@ -1557,7 +1561,7 @@ fn evaluate_sampled(
                 evaluator_clause,
                 key,
                 positions,
-                match timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), ctx) {
+                match timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), 0, ctx) {
                     Ok(timing) => timing,
                     Err(stop) => return early(carried_stop(ctx, stop)),
                 },
@@ -1593,7 +1597,7 @@ fn evaluate_sampled(
                 evaluator_clause,
                 key,
                 positions,
-                match timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), ctx) {
+                match timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), 0, ctx) {
                     Ok(timing) => timing,
                     Err(stop) => return early(carried_stop(ctx, stop)),
                 },
@@ -1713,13 +1717,15 @@ fn timed_timing(
     repeat: &[fsl_replay_spine::spine::trace_input::TimedObservation],
     period: Option<&filament_exact::Rational>,
     through: Option<&filament_exact::Rational>,
+    from: usize,
     ctx: &EvalContext<'_>,
 ) -> Result<TimedTiming, Stop> {
     let (bounds, storage) = (ctx.bounds(), ctx.builder());
-    let count = prefix.len().saturating_add(repeat.len());
+    let fresh = prefix.get(from..).unwrap_or_default();
+    let count = fresh.len().saturating_add(repeat.len());
     let mut stamps = Vec::new();
     reserve_items(&mut stamps, count)?;
-    for position in prefix.iter().chain(repeat) {
+    for position in fresh.iter().chain(repeat) {
         stamps.push(position.stamp.checked_copy(bounds, storage)?);
     }
     let period = match period {
@@ -1788,6 +1794,7 @@ pub(crate) fn streamed_sample_report(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         consequent_source_events: if disposition.truth().is_some() {
             ConsequentSourceEvents::Refused(ConsequentEventRefusal::Temporal)
         } else {
@@ -1928,6 +1935,7 @@ pub(super) fn run_temporal(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         // A completed temporal verdict names no consequent events: it
         // refuses typed rather than reporting an empty list.
         consequent_source_events: if disposition.truth().is_some() {
@@ -2270,9 +2278,10 @@ pub(super) fn run_temporal(
     }
     let carried_snapshots = tape.is_some_and(|tape| tape.snapshot.is_some());
     let mut admitted_over = None;
+    let admitting = !sampled && !carried_snapshots;
     for (position, document) in trace
         .documents()
-        .filter(|_| !sampled && !carried_snapshots)
+        .take(if admitting { usize::MAX } else { 0 })
         .enumerate()
     {
         match admit_trace_snapshot(
@@ -2399,8 +2408,20 @@ pub(super) fn run_temporal(
         ..
     } = trace
     {
+        // A finite trace is valued from the stamps the state carries: only the
+        // stamps after them are copied.
+        let mut carried = tape
+            .and_then(|tape| tape.timed)
+            .filter(|_| repeat.is_empty() && period.is_none())
+            .map(std::cell::RefCell::borrow_mut);
+        if let Some(carry) = carried.as_deref_mut() {
+            if carry.stamp_count() > prefix.len() {
+                carry.reset();
+            }
+        }
+        let held = carried.as_deref().map_or(0, fsl_eval::temporal::TimedCarry::stamp_count);
         let (stamps, loop_start, through) =
-            match timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), ctx) {
+            match timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), held, ctx) {
                 Ok(timing) => timing,
                 Err(stop) => return late(carried_stop(ctx, stop)),
             };
@@ -2412,7 +2433,9 @@ pub(super) fn run_temporal(
             loop_start,
             through,
             ctx,
+            carried.as_deref_mut(),
         );
+        drop(carried);
         let (disposition, refused_at) =
             observed_disposition(timed.stopped, timed.result, graph, run.sources, ctx);
         let disposition = if timed.inactive {

@@ -622,8 +622,9 @@ fn a_package_owned_time_unit_emits_its_model_owned_nominal_nodes() {
                     &bounds,
                     &storage
                 )
-                .expect("emitted node identity is admitted")
-                    == *key),
+                .ok()
+                    .as_ref()
+                    == Some(key)),
             "the model-owned nominal node {key:?} is emitted"
         );
     }

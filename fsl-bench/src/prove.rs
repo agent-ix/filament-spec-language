@@ -3,6 +3,7 @@
 
 use crate::external_examples::Supported;
 use filament_exact::Cancel;
+use fsl_foundation::wire_format::WireFormat;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -72,7 +73,7 @@ impl Case {
 
 fn prove_request() -> String {
     serde_json::json!({
-        "format": "native-prove/1",
+        "format": WireFormat::ProveRequest.as_str(),
         "request": {
             "models": [{
                 "format": "semantic-ir/2.0.0",

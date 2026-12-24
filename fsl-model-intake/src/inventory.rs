@@ -44,13 +44,13 @@ pub enum InventoryPackageFailure {
     #[error("FCD limits are invalid: {0}")]
     Limits(#[source] agent_ix_extraction_frontend::limits::LimitsError),
     /// FCD's lowering emitted blocking diagnostics.
-    #[error("{} blocking lowering diagnostic(s)", .0.len())]
+    #[error("{} blocking lowering diagnostic(s): {}", .0.len(), describe_diagnostics(.0))]
     Lowering(Vec<Diagnostic>),
     /// FCD could not assemble its lowered package document.
     #[error("could not assemble inventory package: {0}")]
     Assemble(#[source] serde_json::Error),
     /// The assembled package failed FCD's Semantic IR validation.
-    #[error("{} package validation diagnostic(s)", .0.len())]
+    #[error("{} package validation diagnostic(s): {}", .0.len(), describe_diagnostics(.0))]
     Validation(Vec<Diagnostic>),
     /// FSL intake refused the validated Semantic IR document.
     #[error("package intake refused: {0:?}")]
@@ -58,6 +58,30 @@ pub enum InventoryPackageFailure {
     /// The caller's bounds, cancellation or storage stopped intake.
     #[error("package intake was stopped: {0:?}")]
     Stopped(filament_exact::Stop),
+}
+
+/// Each blocking diagnostic as `CODE at path:line: message`, so a refused
+/// inventory names what blocked it. A non-blocking diagnostic is left out
+/// unless nothing blocks.
+fn describe_diagnostics(diagnostics: &[Diagnostic]) -> String {
+    let blocking = diagnostics.iter().filter(|diagnostic| diagnostic.blocking);
+    let rendered: Vec<String> = blocking
+        .map(|diagnostic| {
+            let place = diagnostic.locus.as_ref().map_or_else(String::new, |locus| {
+                format!(" at {}:{}", locus.path, locus.start_line)
+            });
+            format!("{}{place}: {}", diagnostic.code, diagnostic.message)
+        })
+        .collect();
+    if rendered.is_empty() {
+        diagnostics
+            .iter()
+            .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
+            .collect::<Vec<_>>()
+            .join("; ")
+    } else {
+        rendered.join("; ")
+    }
 }
 
 /// The FR-056 package produced from one exact FCD inventory, with its
@@ -179,8 +203,10 @@ pub fn package_input_from_inventory(
     check_inventory_cancel(cancel)?;
     let document = validate(document).map_err(InventoryPackageFailure::Validation)?;
     check_inventory_cancel(cancel)?;
+    let bytes =
+        with_transition_rows(document.bytes()).map_err(InventoryPackageFailure::Assemble)?;
     let input =
-        super::package_input([document.bytes()], bounds, storage).map_err(
+        super::package_input([bytes.as_slice()], bounds, storage).map_err(
             |failure| match failure {
                 super::ReadFailure::Refused(refusal) => InventoryPackageFailure::Intake(refusal),
                 super::ReadFailure::Stopped(stop) => InventoryPackageFailure::Stopped(stop),
@@ -192,6 +218,159 @@ pub fn package_input_from_inventory(
         identity: package_identity,
         artifacts,
     })
+}
+
+/// The transitions of one state machine, as the rows its row type declares.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TransitionTable {
+    /// The machine's declared name, the last segment of its identity.
+    pub machine: String,
+    /// The machine's rows, in declaration order.
+    pub rows: Vec<TransitionRow>,
+}
+
+/// One transition of a state machine: the states and the operation it names.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TransitionRow {
+    /// The state the transition leaves.
+    pub source: String,
+    /// The state the transition enters.
+    pub target: String,
+    /// The operation that triggers it.
+    pub trigger: String,
+    /// The guard clause, when the transition has one.
+    pub guard: Option<String>,
+}
+
+/// The suffix of the record type a machine's transition rows are declared as.
+pub const TRANSITION_ROW_SUFFIX: &str = "_transition";
+
+fn last_segment(identity: &str) -> &str {
+    identity.rsplit('/').next().unwrap_or(identity)
+}
+
+/// The transition tables of the state machines of one package document: every
+/// type that declares transitions.
+pub fn transition_tables(document: &serde_json::Value) -> Vec<TransitionTable> {
+    let Some(types) = document["types"].as_array() else {
+        return Vec::new();
+    };
+    types
+        .iter()
+        .filter_map(|declared| {
+            let transitions = declared["transitions"]
+                .as_array()
+                .filter(|rows| !rows.is_empty())?;
+            let machine = last_segment(declared["identity"].as_str()?).to_owned();
+            let rows = transitions
+                .iter()
+                .map(|row| {
+                    let name = |key: &str| row[key].as_str().map(last_segment).map(str::to_owned);
+                    Some(TransitionRow {
+                        source: name("from")?,
+                        target: name("to")?,
+                        trigger: name("trigger")?,
+                        guard: row["guard"].as_str().map(str::to_owned),
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(TransitionTable { machine, rows })
+        })
+        .collect()
+}
+
+/// Declare, for each state machine of the package, a closed record type for
+/// its transition rows, so a rule reads the table as data.
+fn with_transition_rows(bytes: &[u8]) -> Result<Vec<u8>, serde_json::Error> {
+    let mut document: serde_json::Value = serde_json::from_slice(bytes)?;
+    let tables = transition_tables(&document);
+    if tables.is_empty() {
+        return Ok(bytes.to_vec());
+    }
+    let package = document["package"]["identity"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let mut added = Vec::new();
+    // The module of a row type is the module of its machine's construct, so a
+    // bundle whose module declares its own `record_value_type` resolves it.
+    let mut modules = BTreeSet::new();
+    for table in &tables {
+        let machine = document["types"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|declared| {
+                declared["identity"].as_str().map(last_segment) == Some(table.machine.as_str())
+            })
+            .cloned()
+            .unwrap_or_default();
+        let identity = format!("ix://{package}/{}{TRANSITION_ROW_SUFFIX}", table.machine);
+        if document["types"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|declared| declared["identity"] == identity.as_str())
+        {
+            continue;
+        }
+        let module = machine["kind"]["module"]
+            .as_str()
+            .unwrap_or(&package)
+            .to_owned();
+        let field = |name: &str, presence: &str| {
+            let field_identity = format!("{identity}/{name}");
+            serde_json::json!({
+                "identity": field_identity, "name": name,
+                "typeRef": "ix://filament/native/String", "presence": presence,
+                "nullable": false, "defaultKind": "none",
+                "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+                "origin": machine["origin"],
+            })
+        };
+        added.push(serde_json::json!({
+            "identity": identity, "displayName": identity,
+            "kind": {"module": module, "name": "record_value_type"},
+            "roles": [], "origin": machine["origin"],
+            "constraints": [], "extensions": [], "unknownPolicy": "reject",
+            "supertypes": [],
+            "fields": [field("fromState", "required"), field("toState", "required"),
+                field("trigger", "required"), field("guard", "optional")],
+            "relationships": [], "clauses": [],
+        }));
+        modules.insert(module);
+    }
+    document["types"]
+        .as_array_mut()
+        .expect("a package with machines has types")
+        .extend(added);
+    let constructs = document["constructs"]
+        .as_array_mut()
+        .expect("a package with machines has constructs");
+    for module in modules {
+        if constructs.iter().any(|construct| {
+            construct["kind"]["name"] == "record_value_type"
+                && construct["kind"]["module"] == module.as_str()
+        }) {
+            continue;
+        }
+        let module_version = constructs
+            .iter()
+            .find(|construct| construct["kind"]["module"] == module.as_str())
+            .map_or(serde_json::Value::Null, |construct| {
+                construct["moduleVersion"].clone()
+            });
+        constructs.push(serde_json::json!({
+            "kind": {"module": module, "name": "record_value_type"},
+            "moduleVersion": module_version,
+            "construct": {
+                "identity": "none", "shape": "record",
+                "members": {"identityFields": "optional"},
+                "meaning": "filament.meaning.model.record-value-type/v1",
+            },
+        }));
+    }
+    serde_json::to_vec(&document)
 }
 
 /// Bound the inventory before `Bundle::from_inventory` parses its documents.

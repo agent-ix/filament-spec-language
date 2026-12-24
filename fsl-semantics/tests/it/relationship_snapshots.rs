@@ -485,6 +485,7 @@ impl Admission {
             operation: None,
             operations: Default::default(),
             named_populations: fsl_semantics::source::state_clause_named_reads(clause),
+            read_members: None,
         };
         let admitted = admit_observations(
             self.graph.checked().model_selections(),
@@ -1292,6 +1293,7 @@ impl Admission {
             }),
             operations: Default::default(),
             named_populations: fsl_semantics::source::state_clause_named_reads(checked_clause),
+            read_members: None,
         };
         admit_observations(
             self.graph.checked().model_selections(),

@@ -2095,11 +2095,14 @@ fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
     let denied = check(Some(minimum - 1), None);
     assert!(!denied.exploration_started);
     assert_eq!(denied.graph.stats.generated_model_initial_states, 0);
-    assert!(
-        matches!(denied.deadlock, Some(ModelCheckOutcome::Stopped { stop, .. })
-        if stop.setting == Some(ModelCheckLimit::SpillMemoryBytes.setting())
-            && stop.bound == Some(minimum - 1))
+    let Some(ModelCheckOutcome::StoppedShared { stop, .. }) = &denied.deadlock else {
+        panic!("a stopped deadlock item: {:?}", denied.deadlock);
+    };
+    assert_eq!(
+        stop.setting,
+        Some(ModelCheckLimit::SpillMemoryBytes.setting())
     );
+    assert_eq!(stop.bound, Some(minimum - 1));
 
     // Two initial occurrences plus one update per object at each of 3 × 3 states.
     const INPUTS: u64 = 2 + 2 * 3 * 3;
@@ -2230,7 +2233,7 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
     );
     assert!(matches!(
         too_small.deadlock,
-        Some(ModelCheckOutcome::Stopped { stop, .. })
+        Some(ModelCheckOutcome::StoppedShared { stop, .. })
             if stop.setting == Some(ModelCheckLimit::SpillMemoryBytes.setting())
                 && stop.bound == Some(1)
     ));
@@ -2807,7 +2810,7 @@ fn state_graph_symmetry_closure_respects_max_states_before_sampling() {
         &mut graph_output_owner,
     );
     assert_eq!(result.graph.stats.generated_model_initial_states, 1);
-    let Some(ModelCheckOutcome::Stopped { stats, .. }) = &result.deadlock else {
+    let Some(ModelCheckOutcome::StoppedShared { stats, .. }) = &result.deadlock else {
         panic!("a stopped deadlock item: {:?}", result.deadlock);
     };
     assert_eq!(stats.generated_model_initial_states, 1);

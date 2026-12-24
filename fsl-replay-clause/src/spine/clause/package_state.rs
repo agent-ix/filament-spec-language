@@ -206,6 +206,7 @@ pub fn run_package_state_clause(
         operation,
         operations,
         named_populations: named_reads(projection),
+        read_members: None,
     };
     let mut models = ModelSelections::new(input.model_selections, input.source_packages);
     if let Some(table) = input.clock_declarations {
@@ -331,7 +332,15 @@ pub fn run_package_state_clause(
         }
         (None, Err(failure)) => undecided_report(super::admission_disposition(
             &ctx,
-            failure,
+            super::absent_member_incomplete(
+                match &selection.input {
+                    ClauseSelectionInput::Current { snapshot, .. } => {
+                        request.snapshots.get(snapshot).map(Vec::as_slice)
+                    }
+                    _ => None,
+                },
+                failure,
+            ),
             |failure| match &selection.input {
                 ClauseSelectionInput::Current { snapshot, .. } => {
                     ClauseDisposition::SnapshotAdmission {
@@ -349,7 +358,37 @@ pub fn run_package_state_clause(
         &declaration.identity,
         &declaration.claim,
     )));
+    if report.disposition.truth() == Some(false) {
+        report.member_reads = refuted_member_reads(projection, request);
+    }
     Ok(Box::new(report))
+}
+
+/// The members the clause body reads on its own `self`, each with
+/// its typed value in the selected snapshot, in body order and once each. A
+/// member the snapshot's object does not carry, or an object the selection
+/// does not name, contributes nothing.
+fn refuted_member_reads(
+    projection: &fsl_package::ReaderProtocolProjection,
+    request: &PackageStateClauseRequest<'_, '_>,
+) -> Vec<(String, serde_json::Value)> {
+    let mut names = Vec::new();
+    let mut stack = vec![projection.root()];
+    while let Some(node) = stack.pop() {
+        if let Some(NodeKind::Attribute { field, .. }) = projection.kind(node) {
+            let own = projection
+                .children(node)
+                .unwrap_or_default()
+                .first()
+                .and_then(|operand| projection.kind(*operand))
+                .is_some_and(super::is_clause_self);
+            if own {
+                names.push(field.name.to_string());
+            }
+        }
+        stack.extend(projection.children(node).unwrap_or_default().iter().rev());
+    }
+    super::snapshot_member_reads(&request.snapshots, &request.selection.input, names)
 }
 
 /// FR-391 "Evaluation": each domain-package population the clause body names,
@@ -453,9 +492,7 @@ impl super::ConsequentNodes for ProjectionConsequentNodes<'_, '_> {
     }
 
     fn children(&self, node: usize) -> Vec<usize> {
-        self.projection
-            .children(node)
-            .unwrap_or_default().to_vec()
+        self.projection.children(node).unwrap_or_default().to_vec()
     }
 
     fn implication_regions(

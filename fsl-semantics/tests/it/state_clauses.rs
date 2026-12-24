@@ -1791,6 +1791,7 @@ fn run_frame_clause_labeled(
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(clause),
+        read_members: None,
     };
     fsl_semantics::model::observation::admit_observations(
         graph.checked().model_selections(),
@@ -3242,6 +3243,7 @@ fn run_tc465_with_clauses_under(
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(clause),
+        read_members: None,
     };
     let selection = fsl_semantics::model::observation::ClauseSelection {
         name: input.clause_name.to_owned(),
@@ -5370,7 +5372,7 @@ fn tc465_row35_missing_parameter_refuses_missing_member() {
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
-        Some("/parameters/target")
+        Some("/parameters/subject")
     );
 }
 
@@ -5414,7 +5416,7 @@ fn tc465_row37_wrong_parameter_kind_refuses_wrong_value_kind() {
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
-        Some("/parameters/target")
+        Some("/parameters/subject")
     );
 }
 
@@ -5480,7 +5482,7 @@ fn tc465_row43_dangling_reference_parameter_refuses_dangling_reference() {
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
-        Some("/parameters/target")
+        Some("/parameters/subject")
     );
 }
 

@@ -19,6 +19,7 @@ fn report() -> ClauseRunReport {
         basis: SettlementBasis::Unavailable,
         witness: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         state_clause_counterexample: None,
         consequent_source_events: Default::default(),
         finite_window: None,

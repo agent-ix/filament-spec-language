@@ -164,8 +164,9 @@ fn rows(realizable: bool) -> Vec<(Outcome, Value, &'static str, [&'static str; 3
                 limit: ModelCheckLimit::MaxStates,
                 value: 5,
             }),
-            json!({"result": "incomplete", "cause": {"type": "limit-reached",
-                   "limit": "max_states", "value": 5, "setting": "model_check.max_states"}}),
+            json!({"result": "incomplete", "cause": {"type": "stopped", "stop": {
+                   "cause": "search-limit", "bound": "5", "setting": "model_check.max_states",
+                   "needed": null, "location": null, "call_stack": null}}}),
             "unavailable",
             ["failed", "resource-incomplete", "unavailable"],
         ),

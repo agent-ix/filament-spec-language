@@ -475,13 +475,20 @@ fn the_state_object_types_preserve_the_callers_cancellation_stop() {
         let failure =
             restore_state_object_types(bare, &documents, &route::bounds(), &bounds, &storage)
                 .expect_err("a tripped handle stops the read");
+        let stopped_in_assembly = matches!(
+            &failure,
+            BareStateObjectFailure::Assembly(refusal) if matches!(
+                refusal.errors(),
+                [fsl_semantics::check::AssemblyError {
+                    cause: fsl_semantics::check::AssemblyCause::Stopped(Stop::Cancelled {
+                        cause: CancelCause::Requested
+                    }),
+                    ..
+                }]
+            )
+        );
         assert!(
-            matches!(
-                &failure,
-                BareStateObjectFailure::Stopped(Stop::Cancelled {
-                    cause: CancelCause::Requested
-                })
-            ),
+            stopped_in_assembly,
             "a tripped handle stops the declaration: {failure:?}"
         );
     });

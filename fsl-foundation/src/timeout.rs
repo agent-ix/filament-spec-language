@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! A wall-clock row clipped to the route's remaining deadline (FR-255).
 //!
 //! `export_evidence.max_wall_time`, `hybrid.max_solver_time` and

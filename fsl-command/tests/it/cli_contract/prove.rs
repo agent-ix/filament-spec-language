@@ -1156,13 +1156,13 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
             "{route}"
         );
         let message = format!(
-            "analyze outcome could not be read: invalid outcome JSON: input bytes limit exceeded: \
-             required {offered}, bound {replay_bound}"
+            "analyze outcome could not be read: the outcome needs {offered} bytes but \
+             replay.input_bytes is {replay_bound}; raise it with --limit \
+             replay.input_bytes={offered}"
         );
         assert_eq!(diagnostic["message"], message, "{route}");
         diagnostic["details"]["actual"] = Value::Null;
-        diagnostic["message"] =
-            json!(message.replace(&format!("required {offered},"), "required <offered>,"));
+        diagnostic["message"] = json!(message.replace(&offered.to_string(), "<offered>"));
         document
     });
     assert_eq!(package_document, source_document);

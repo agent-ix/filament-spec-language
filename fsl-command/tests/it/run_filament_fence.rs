@@ -1,0 +1,440 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! `fsl run` of a clause a Quire record authors in a `filament` fence.
+
+use fsl_command::command;
+use ix_trace_rs::trace;
+use serde_json::{json, Value};
+use std::path::Path;
+
+const MODULE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../tests/fixtures/quire-fences/modules/fixture-domain"
+);
+
+const ACCOUNT: &str = "---\nid: account\ntitle: Account\nobject: entity\ntype: entity\nname: Account\n---\n# Account\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| account_id | Integer | 1 | identity |\n\n## Invariants\n\n### display\n\n```filament\nself.account_id > 0\n```\n";
+
+fn write_bundle(root: &Path) {
+    write_bundle_as(root, "fixture", "domain");
+}
+
+/// The bundle under the identity `org/name`, whatever its module's package.
+fn write_bundle_as(root: &Path, org: &str, name: &str) {
+    std::fs::create_dir_all(root.join("spec/functional")).unwrap();
+    std::fs::write(
+        root.join("spec/spec.md"),
+        format!("---\norg: {org}\nname: {name}\ntitle: Account test bundle\n---\n# Account test bundle\n"),
+    )
+    .unwrap();
+    std::fs::write(root.join("spec/functional/account.md"), ACCOUNT).unwrap();
+    std::fs::write(
+        root.join("spec/functional/accounts.md"),
+        "---\nid: accounts\ntitle: Accounts\nobject: population\ntype: population\nextent: closed\n---\n# Accounts\n\n## Members\n\n| Type |\n|------|\n| Account |\n",
+    )
+    .unwrap();
+}
+
+/// The artifacts of the bundle `write_bundle` writes.
+const ARTIFACTS: [&str; 3] = [
+    "spec/spec.md",
+    "spec/functional/account.md",
+    "spec/functional/accounts.md",
+];
+
+/// The identity of the population the bundle's lowering declares, read from
+/// the package file `check --fences --output` writes.
+fn population_of(package: &Path) -> String {
+    let package: Value = serde_json::from_slice(&std::fs::read(package).unwrap()).unwrap();
+    package["documents"][0]["populations"][0]["identity"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no population in {}", package["documents"][0]))
+        .to_owned()
+}
+
+/// `check --fences --output package.json` over the bundle, returning the
+/// population its lowering declares.
+fn check_into_package(root: &Path) -> String {
+    let check = root.join("check.json");
+    let mut argv = vec![
+        "check".to_owned(),
+        "--fences".to_owned(),
+        "--root".to_owned(),
+        ".".to_owned(),
+        "--module-root".to_owned(),
+        MODULE.to_owned(),
+        "--alias".to_owned(),
+        "Accounts".to_owned(),
+        "--output".to_owned(),
+        "package.json".to_owned(),
+    ];
+    argv.extend(ARTIFACTS.iter().map(|path| (*path).to_owned()));
+    std::fs::write(&check, json!({"argv": argv}).to_string()).unwrap();
+    let (code, document) = run(&check).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(code, 0, "{document}");
+    population_of(&root.join("package.json"))
+}
+
+fn snapshot(population: &str, account_id: i64) -> String {
+    json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "t", "identity": "t:accounts"},
+        "observation": "current",
+        "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "fixture/domain"},
+        "populations": [{
+            "population": population,
+            "complete": true,
+            "objects": [{
+                "key": "a",
+                "type": "ix://fixture/domain/account",
+                "fields": {"account_id": {"integer": account_id.to_string()}}
+            }]
+        }]
+    })
+    .to_string()
+}
+
+fn request(root: &Path, population: &str, inventory: Value) -> std::path::PathBuf {
+    request_of(
+        root,
+        population,
+        inventory,
+        ("spec/functional/account.md", "Account", "display"),
+    )
+}
+
+/// A run request for the clause `clause` of the record `document` in `file`.
+fn request_of(
+    root: &Path,
+    population: &str,
+    inventory: Value,
+    (file, document, clause): (&str, &str, &str),
+) -> std::path::PathBuf {
+    let request = json!({
+        "format": "native-run/1",
+        "request": {
+            "models": [],
+            "program": {
+                "source": {
+                    "file": file,
+                    "authority": "t", "identity": "t:account",
+                    "document": document, "formal_revision": 1
+                },
+                "extraction": {"body": {
+                    "authority": "t", "identity": format!("t:account#{clause}"), "document": clause
+                }},
+                "clauses": [{"clause": clause, "package": "fixture/domain"}],
+                "inventory": inventory
+            },
+            "clause": {
+                "selection": {"clause": {
+                    "name": clause,
+                    "observation": "current",
+                    "self": {"population": population, "key": "a"},
+                    "anchor": {"kind": "handler", "name": "validate"}
+                }},
+                "observations": {"current": "snapshot.json"}
+            }
+        }
+    });
+    let path = root.join("run.json");
+    std::fs::write(&path, request.to_string()).unwrap();
+    path
+}
+
+fn inventory() -> Value {
+    json!({
+        "root": ".",
+        "alias": "Accounts",
+        "module_roots": [MODULE],
+        "artifacts": ARTIFACTS
+    })
+}
+
+fn run(path: &Path) -> Result<(u8, Value), String> {
+    command::run(&mut command::RunRequest::new(
+        path,
+        &mut crate::negotiation::Fr290,
+    ))
+    .map(|result| {
+        (
+            result.exit_code,
+            serde_json::to_value(result.value).unwrap(),
+        )
+    })
+    .map_err(|error| error.to_string())
+}
+
+/// QSL-4967: a clause a record authors in a `filament` fence runs over a
+/// snapshot, with the outcomes a `.fsl` rule gives.
+#[test]
+#[trace("FR-355-AC-13")]
+fn a_filament_fence_clause_runs_over_a_snapshot() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    let population = check_into_package(directory.path());
+    let population = population.as_str();
+    for (account_id, exit) in [(5, 0), (-1, 10)] {
+        std::fs::write(
+            directory.path().join("snapshot.json"),
+            snapshot(population, account_id),
+        )
+        .unwrap();
+        let path = request(directory.path(), population, inventory());
+        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(code, exit, "{document}");
+    }
+}
+
+/// QSL-4967: a bundle whose lowering is blocked refuses naming the blocking
+/// diagnostic, not only its count.
+#[test]
+#[trace("FR-355-AC-13")]
+fn a_blocked_lowering_names_its_diagnostic() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    std::fs::write(
+        directory.path().join("spec/functional/account.md"),
+        ACCOUNT
+            .replace("title: Account\n", "title: Two Words\n")
+            .replace("name: Account\n", ""),
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("snapshot.json"),
+        snapshot("ix://fixture/domain/accounts", 1),
+    )
+    .unwrap();
+    let path = request(
+        directory.path(),
+        "ix://fixture/domain/accounts",
+        inventory(),
+    );
+    let error = run(&path).expect_err("a blocked lowering refuses");
+    assert!(error.contains("program.inventory"), "{error}");
+}
+
+/// QSL-4967: `check --fences --output` writes the checked package, and a run
+/// reads it instead of lowering the bundle again.
+#[test]
+#[trace("FR-355-AC-14")]
+fn a_package_file_written_by_check_runs_the_clause() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    let population = check_into_package(directory.path());
+    let population = population.as_str();
+    for (account_id, exit) in [(5, 0), (-1, 10)] {
+        std::fs::write(
+            directory.path().join("snapshot.json"),
+            snapshot(population, account_id),
+        )
+        .unwrap();
+        let path = request(
+            directory.path(),
+            population,
+            json!({"alias": "Accounts", "package": "package.json"}),
+        );
+        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(code, exit, "{document}");
+    }
+}
+
+const LIFECYCLE: &str = "---\nid: lifecycle\ntitle: Lifecycle\nobject: state_machine\ntype: state_machine\n---\n# Lifecycle\n\n## Properties\n\n| Field | Type | Multiplicity | Constraints |\n|-------|------|--------------|-------------|\n| ready | Boolean | 1 | |\n\n## Invariants\n\n### Ready\n\n```filament\nself.ready\n```\n\n## Operations\n\n### finish\n\nFinish the lifecycle.\n\nPost: Ready\n\n## States\n\n| State | Description |\n|-------|-------------|\n| Open | Open |\n| Closed | Closed |\n\n## Transitions\n\n| From | To | Trigger | Guard | Emits |\n|------|----|---------|-------|-------|\n| Open | Closed | finish | Ready | |\n";
+
+/// QSL-4967: a state machine record owns its clause: the clause compiles as
+/// an invariant of the record's machine, as an entity's compiles on its
+/// object type.
+#[test]
+#[trace("FR-355-AC-15")]
+fn a_state_machine_record_resolves_as_the_clause_owner() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    std::fs::write(
+        directory.path().join("spec/functional/lifecycle.md"),
+        LIFECYCLE,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("snapshot.json"),
+        snapshot("ix://fixture/domain/accounts", 1),
+    )
+    .unwrap();
+    let population = check_into_package(directory.path());
+    let file = request_of(
+        directory.path(),
+        &population,
+        json!({
+            "root": ".", "alias": "Accounts", "module_roots": [MODULE],
+            "artifacts": ["spec/spec.md", "spec/functional/account.md", "spec/functional/accounts.md", "spec/functional/lifecycle.md"]
+        }),
+        ("spec/functional/lifecycle.md", "Lifecycle", "Ready"),
+    );
+    let outcome = run(&file);
+    let message = match &outcome {
+        Ok((_, document)) => document.to_string(),
+        Err(error) => error.clone(),
+    };
+    // The clause compiles as the machine's invariant; a machine's invariant
+    // is selected by `context` with an invocation, so this object selection
+    // stops at snapshot admission, not at compilation.
+    assert!(
+        message.contains("\"state_machine\",\"ix://fixture/domain/lifecycle\""),
+        "{message}"
+    );
+    assert!(message.contains("\"stage\":\"admit\""), "{message}");
+}
+
+/// The invocation of the machine's `finish` operation and its two snapshots,
+/// with the machine's `ready` property `pre` before and `post` after.
+fn write_invocation(root: &Path, machine: &str, pre: bool, post: bool) {
+    let identity =
+        |name: &str| json!({"authority": "t", "identity": format!("t:lifecycle:{name}")});
+    let side = |name: &str, ready: bool| {
+        json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": identity(name),
+            "observation": name,
+            "invocation": identity("invocation"),
+            "anchor": {"kind": "handler", "name": "finish"},
+            "model": {"identity": "fixture/domain"},
+            "populations": [],
+            "contexts": [{"machine": machine, "fields": {"ready": {"boolean": ready}}}]
+        })
+    };
+    let invocation = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": identity("invocation"),
+        "model": {"identity": "fixture/domain"},
+        "context": machine,
+        "operation": "finish",
+        "self": null,
+        "pre": {"identity": identity("pre")},
+        "post": {"identity": identity("post")},
+        "parameters": {},
+        "result": null,
+        "created": [],
+        "deleted": []
+    });
+    for (file, document) in [
+        ("invocation.json", invocation),
+        ("pre.json", side("pre", pre)),
+        ("post.json", side("post", post)),
+    ] {
+        std::fs::write(root.join(file), document.to_string()).unwrap();
+    }
+}
+
+/// The run request for the `Ready` clause of the lifecycle record, selected by
+/// `context` over the invocation `write_invocation` wrote.
+fn lifecycle_request(root: &Path, inventory: Value, side: &str) -> std::path::PathBuf {
+    let path = request_of(
+        root,
+        "ix://fixture/domain/accounts",
+        inventory,
+        ("spec/functional/lifecycle.md", "Lifecycle", "Ready"),
+    );
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["clause"] = json!({
+        "selection": {"context": {"name": "Ready", "invocation": "i", "side": side}},
+        "observations": {"i": "invocation.json", "pre": "pre.json", "post": "post.json"}
+    });
+    std::fs::write(&path, request.to_string()).unwrap();
+    path
+}
+
+fn lifecycle_inventory() -> Value {
+    json!({
+        "root": ".", "alias": "Accounts", "module_roots": [MODULE],
+        "artifacts": ["spec/spec.md", "spec/functional/account.md", "spec/functional/accounts.md", "spec/functional/lifecycle.md"]
+    })
+}
+
+/// QSL-4967: a state machine record's clause runs over an invocation, selected
+/// by `context`, to success, violation and refusal.
+#[test]
+#[trace("FR-355-AC-16", "FR-652-AC-1")]
+fn a_state_machine_clause_runs_over_its_invocation() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    std::fs::write(
+        directory.path().join("spec/functional/lifecycle.md"),
+        LIFECYCLE,
+    )
+    .unwrap();
+    let machine = "ix://fixture/domain/lifecycle";
+    for (ready, side, exit) in [(true, "post", 0), (false, "post", 10), (false, "pre", 10)] {
+        write_invocation(directory.path(), machine, ready, ready);
+        let path = lifecycle_request(directory.path(), lifecycle_inventory(), side);
+        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(code, exit, "{side} ready={ready}: {document}");
+    }
+    // A clause the machine does not declare is refused.
+    write_invocation(directory.path(), machine, true, true);
+    let path = lifecycle_request(directory.path(), lifecycle_inventory(), "post");
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["clause"]["selection"]["context"]["name"] = json!("NoSuchClause");
+    std::fs::write(&path, request.to_string()).unwrap();
+    let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(code, 20, "{document}");
+}
+
+/// The lifecycle record with two clauses over its transition table.
+fn lifecycle_with_moves() -> String {
+    LIFECYCLE.replace(
+        "self.ready\n```\n\n## Operations",
+        "self.ready\n```\n\n### Moves\n\n```filament\nexists(t in lifecycle_transitions(): t.fromState = \"Open\" and t.toState = \"Closed\" and t.trigger = \"finish\")\n```\n\n### Backwards\n\n```filament\nexists(t in lifecycle_transitions(): t.fromState = \"Closed\" and t.toState = \"Open\")\n```\n\n## Operations",
+    )
+}
+
+/// Runs the `Moves` and `Backwards` clauses of the bundle `(org, name)`, whose
+/// package identity is `package`: the first holds, the second is violated.
+fn run_moves(directory: &Path, package: &str) {
+    let machine = format!("ix://{package}/lifecycle");
+    write_invocation(directory, &machine, true, true);
+    for file in ["invocation.json", "pre.json", "post.json"] {
+        let path = directory.join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, text.replace("fixture/domain", package)).unwrap();
+    }
+    for (clause, exit) in [("Moves", 0), ("Backwards", 10)] {
+        let path = lifecycle_request(directory, lifecycle_inventory(), "post");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut request: Value =
+            serde_json::from_str(&text.replace("fixture/domain", package)).unwrap();
+        request["request"]["program"]["clauses"][0]["clause"] = json!(clause);
+        request["request"]["program"]["extraction"]["body"]["document"] = json!(clause);
+        request["request"]["clause"]["selection"]["context"]["name"] = json!(clause);
+        std::fs::write(&path, request.to_string()).unwrap();
+        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{clause}: {error}"));
+        assert_eq!(code, exit, "{clause}: {document}");
+    }
+}
+
+/// QSL-4967: a clause reads the state machine's transitions as data, to check
+/// a move against the table.
+#[test]
+#[trace("FR-355-AC-17")]
+fn a_clause_checks_a_move_against_the_machines_transition_table() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    std::fs::write(
+        directory.path().join("spec/functional/lifecycle.md"),
+        lifecycle_with_moves(),
+    )
+    .unwrap();
+    run_moves(directory.path(), "fixture/domain");
+}
+
+/// QSL-4967: the transition rows resolve in a bundle whose own identity is not
+/// its module's package.
+#[test]
+#[trace("FR-355-AC-17")]
+fn the_transition_table_reads_in_a_bundle_with_its_own_identity() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle_as(directory.path(), "other", "bundle");
+    std::fs::write(
+        directory.path().join("spec/functional/lifecycle.md"),
+        lifecycle_with_moves(),
+    )
+    .unwrap();
+    run_moves(directory.path(), "other/bundle");
+}

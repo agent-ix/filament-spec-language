@@ -226,7 +226,7 @@ A `monitor` item carries the members of FR-283's record for its verdict, besides
 
 | Verdict | Members besides `clause`, `result`, `category` and `cause` |
 | --- | --- |
-| `Violated` | `position`; `counterexample`, FR-283's `TemporalCounterexample` with its `prefix`, its `loop` (`[]` for a finite trace, as FR-330 and FSpec FR-364 spell it) and `trace_position`; for a temporal violation `decisive` (FR-283, with its `position` member) when the report holds one, a sibling of `counterexample`; `witness`, the FSpec FR-351 record, only when `ClauseRunReport::witness` holds one, never for a temporal `Violated` or `Undefined` record |
+| `Violated` | `position`; `counterexample`, FR-283's `TemporalCounterexample` with its `prefix`, its `loop` (`[]` for a finite trace, as FR-330 and FSpec FR-364 spell it) and `trace_position`; for a temporal violation `decisive` (FR-283, with its `position` member) when the report holds one, a sibling of `counterexample`; `witness`, the FSpec FR-351 record, only when `ClauseRunReport::witness` holds one, never for a temporal `Violated` or `Undefined` record; `member_reads` (FR-266), `[{member, value}]`, only for a refuted state clause that holds no `witness` |
 | `Undefined` | `position`; `counterexample` as for `Violated`; no `witness` |
 | `InsufficientData` | `position`, `count` and `min_count`; no `counterexample` and no `witness` |
 | `Pending`, `Tested` | none |
