@@ -277,3 +277,96 @@ fn a_state_machine_record_resolves_as_the_clause_owner() {
     );
     assert!(message.contains("\"stage\":\"admit\""), "{message}");
 }
+
+/// The invocation of the machine's `finish` operation and its two snapshots,
+/// with the machine's `ready` property `pre` before and `post` after.
+fn write_invocation(root: &Path, machine: &str, pre: bool, post: bool) {
+    let identity = |name: &str| json!({"authority": "t", "identity": format!("t:lifecycle:{name}")});
+    let side = |name: &str, ready: bool| {
+        json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": identity(name),
+            "observation": name,
+            "invocation": identity("invocation"),
+            "anchor": {"kind": "handler", "name": "finish"},
+            "model": {"identity": "fixture/domain"},
+            "populations": [],
+            "contexts": [{"machine": machine, "fields": {"ready": {"boolean": ready}}}]
+        })
+    };
+    let invocation = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": identity("invocation"),
+        "model": {"identity": "fixture/domain"},
+        "context": machine,
+        "operation": "finish",
+        "self": null,
+        "pre": {"identity": identity("pre")},
+        "post": {"identity": identity("post")},
+        "parameters": {},
+        "result": null,
+        "created": [],
+        "deleted": []
+    });
+    for (file, document) in [
+        ("invocation.json", invocation),
+        ("pre.json", side("pre", pre)),
+        ("post.json", side("post", post)),
+    ] {
+        std::fs::write(root.join(file), document.to_string()).unwrap();
+    }
+}
+
+/// The run request for the `Ready` clause of the lifecycle record, selected by
+/// `context` over the invocation `write_invocation` wrote.
+fn lifecycle_request(root: &Path, inventory: Value, side: &str) -> std::path::PathBuf {
+    let path = request_of(
+        root,
+        "ix://fixture/domain/accounts",
+        inventory,
+        ("spec/functional/lifecycle.md", "Lifecycle", "Ready"),
+    );
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["clause"] = json!({
+        "selection": {"context": {"name": "Ready", "invocation": "i", "side": side}},
+        "observations": {"i": "invocation.json", "pre": "pre.json", "post": "post.json"}
+    });
+    std::fs::write(&path, request.to_string()).unwrap();
+    path
+}
+
+fn lifecycle_inventory() -> Value {
+    json!({
+        "root": ".", "alias": "Accounts", "module_roots": [MODULE],
+        "artifacts": ["spec/spec.md", "spec/functional/account.md", "spec/functional/accounts.md", "spec/functional/lifecycle.md"]
+    })
+}
+
+/// QSL-4967: a state machine record's clause runs over an invocation, selected
+/// by `context`, to success, violation and refusal.
+#[test]
+#[trace("FR-355-AC-16", "FR-652-AC-1")]
+fn a_state_machine_clause_runs_over_its_invocation() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    std::fs::write(
+        directory.path().join("spec/functional/lifecycle.md"),
+        LIFECYCLE,
+    )
+    .unwrap();
+    let machine = "ix://fixture/domain/lifecycle";
+    for (ready, side, exit) in [(true, "post", 0), (false, "post", 10), (false, "pre", 10)] {
+        write_invocation(directory.path(), machine, ready, ready);
+        let path = lifecycle_request(directory.path(), lifecycle_inventory(), side);
+        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(code, exit, "{side} ready={ready}: {document}");
+    }
+    // A clause the machine does not declare is refused.
+    write_invocation(directory.path(), machine, true, true);
+    let path = lifecycle_request(directory.path(), lifecycle_inventory(), "post");
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["clause"]["selection"]["context"]["name"] = json!("NoSuchClause");
+    std::fs::write(&path, request.to_string()).unwrap();
+    let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(code, 20, "{document}");
+}

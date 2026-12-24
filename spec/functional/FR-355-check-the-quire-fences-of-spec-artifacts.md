@@ -133,6 +133,7 @@ limit, and `StageFailure::Cancelled` when the run is cancelled.
 | FR-355-AC-13 | A `native-run/1` request whose `program` names a record, `extraction` and `clauses` of one `filament` clause and an `inventory` `{root, alias, module_roots, artifacts}` lowers the bundle as `check --fences` lowers it and runs the clause as the invariant of the record's object type over the request's `clause` selection: a snapshot object that satisfies it gives `success` exit 0, one that breaks it `violation` exit 10. A bundle whose lowering is blocked refuses `invalid-request` naming `program.inventory` and the blocking diagnostic's code, location and message. | Test |
 | FR-355-AC-14 | `check --fences ... --output <file>` writes the checked package of a successful check, with each record's id by artifact path; a run whose `program.inventory` names `{alias, package: <file>}` reads that package instead of lowering the bundle again, with the same outcomes. | Test |
 | FR-355-AC-15 | A run of a clause a state machine record authors compiles it as an invariant of the record's machine, as an entity record's clause compiles on its object type; selecting the machine's invariant takes a `context` selection with an invocation. | Test |
+| FR-355-AC-16 | A run of a state machine record's clause with a `context` selection over an invocation and its pre and post snapshots evaluates the machine's invariant on the chosen side: success when it holds, violation when it does not, refusal for a clause the machine does not declare. | Test |
 
 ## Dependencies
 
