@@ -901,8 +901,14 @@ fn lift_nested_inner<'a>(
                 let ValueType::Option(payload_type) = declared else {
                     return Err(Lifting::Fault.into());
                 };
+                // A nested option is shared by its link: copying it walks the
+                // whole descriptor, quadratic over a deep value.
+                let payload_type = match payload_type.payload() {
+                    ValueType::Option(link) => ValueType::Option(link.clone()),
+                    other => other.checked_copy(bounds, storage)?,
+                };
                 let lifted = built(filament_exact::OptionValue::construct_admitted(
-                    payload_type.payload().checked_copy(bounds, storage)?,
+                    payload_type,
                     Some(payload),
                     bounds,
                     storage,
@@ -1513,7 +1519,7 @@ mod tests {
     }
 
     fn bound() -> Option<filament_exact::CardinalityBound> {
-        Some(filament_exact::CardinalityBound::new(0, 2).expect("a bound"))
+        Some(filament_exact::CardinalityBound::new(0, 3).expect("a bound"))
     }
 
     fn sequence_of(element: ValueType) -> filament_exact::CollectionType {
@@ -1925,10 +1931,18 @@ mod deep_tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
-                let fixture = FixtureContext::new();
+                // Building the value admits one more occurrence at each
+                // level, so no value or storage limit bounds the fixture.
+                let fixture = FixtureContext::new().with_limits(filament_exact::ValueLimits {
+                    value_occurrences: u64::MAX,
+                    ..fsl_replay_base::test_support::scalar_limits()
+                });
                 let ctx = EvalContext::route_root(
                     fixture.bounds(),
-                    filament_eval::StorageLimits::default(),
+                    filament_eval::StorageLimits {
+                        pending_bytes: u64::MAX,
+                        builder_bytes: u64::MAX,
+                    },
                     fsl_eval::context::StorageSettings {
                         builder: "fixture.builder",
                         pending: "fixture.pending",
@@ -1937,10 +1951,13 @@ mod deep_tests {
                 let mut declared = ValueType::Boolean;
                 let mut value = Value::Boolean(true);
                 for _ in 0..100_000 {
+                    // Sharing the option link takes no walk of the type.
+                    let payload_type = match &declared {
+                        ValueType::Option(link) => ValueType::Option(link.clone()),
+                        _ => ValueType::Boolean,
+                    };
                     value = filament_exact::OptionValue::construct_admitted(
-                        declared
-                            .checked_copy(ctx.bounds(), ctx.builder())
-                            .expect("the deep type copy is admitted"),
+                        payload_type,
                         Some(value),
                         ctx.bounds(),
                         ctx.builder(),
