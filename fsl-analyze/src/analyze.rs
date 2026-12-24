@@ -7132,7 +7132,7 @@ pub(crate) fn interrupted_cause(cause: filament_exact::CancelCause) -> Incomplet
 }
 
 /// The record of the caller's cancellation or expired deadline.
-fn interrupted_record(
+pub(crate) fn interrupted_record(
     cause: filament_exact::CancelCause,
 ) -> fsl_foundation::stop_record::StopRecord {
     fsl_foundation::stop_record::StopRecord::from_kernel(

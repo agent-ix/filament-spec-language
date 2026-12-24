@@ -88,9 +88,18 @@ fn analyze_request(directory: &Path) -> PathBuf {
 /// Stop at the command's admission visitor. Later engine and recording
 /// operations have their own needs and cannot own this refusal.
 fn admit(request: &Path, bound: u64) -> Result<usize, Box<command::RunError>> {
+    admit_under(request, &[(Setting::I2NativeJoinStorage, bound)])
+}
+
+fn admit_under(
+    request: &Path,
+    bounds: &[(Setting, u64)],
+) -> Result<usize, Box<command::RunError>> {
     let mut caller = command::CommandLimits::analyze();
     assert!(caller.set_bound(Setting::ReplayInputBytes, 1 << 20));
-    assert!(caller.set_bound(Setting::I2NativeJoinStorage, bound));
+    for (setting, bound) in bounds {
+        assert!(caller.set_bound(*setting, *bound), "{}", setting.name());
+    }
     command::with_analyze_execution(
         request,
         command::RunLimits::default(),
@@ -138,6 +147,32 @@ fn the_package_analyze_route_native_join_obeys_its_storage_bound() {
     assert_eq!(admit(&request, need).unwrap(), 0);
     let refusal = admit(&request, need - 1).unwrap_err();
     assert_storage_refusal(&refusal);
+}
+
+/// The strict read and the witness joins each have their own storage owner:
+/// either setting at zero denies its own work and names itself, however large
+/// the other is.
+#[trace("FR-255-AC-16", "FR-255-AC-66")]
+#[test]
+fn each_i2_storage_setting_denies_its_own_work_while_the_other_is_large() {
+    let directory = tempfile::tempdir().unwrap();
+    let request = analyze_request(directory.path());
+    let settings = [Setting::I2ReadStorageBytes, Setting::I2NativeJoinStorage];
+    for (denied, large) in [(settings[0], settings[1]), (settings[1], settings[0])] {
+        let refusal = admit_under(&request, &[(denied, 0), (large, 1 << 28)])
+            .expect_err("a zero bound denies the first charge");
+        let document = refusal.value().expect("the refusal has a document").to_string();
+        assert!(
+            document.contains(denied.name()) || refusal.to_string().contains(denied.name()),
+            "{}: {document}",
+            denied.name()
+        );
+        assert!(
+            !document.contains(large.name()),
+            "{} is not exhausted: {document}",
+            large.name()
+        );
+    }
 }
 
 /// A model plus a source record exercises owned identity rows.

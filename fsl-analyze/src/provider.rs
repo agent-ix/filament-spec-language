@@ -171,7 +171,7 @@ impl ProviderResults {
 }
 
 /// The incomplete verdict corresponding to the caller's stopped route.
-fn incomplete_stop(stop: filament_exact::Stop) -> fsl_replay::IncompleteCause {
+pub(crate) fn incomplete_stop(stop: filament_exact::Stop) -> fsl_replay::IncompleteCause {
     match fsl_foundation::stop_record::StopRecord::from_kernel(
         stop,
         fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
@@ -2982,8 +2982,9 @@ pub(crate) fn admitted_bytes(
     packages: &ModelPackageInput,
     emit: EmitLimits,
     limits: fsl_package_base::V2ReadLimits,
+    cancel: &Cancel,
 ) -> Result<EmittedPackage, NotAdmitted> {
-    let read = read_package(package, packages, emit, limits)?;
+    let read = read_package(package, packages, emit, limits, cancel)?;
     Ok(read.emission().package().clone())
 }
 
@@ -3034,6 +3035,16 @@ impl ReadStop {
                 AdmissionFailure::Recorded(record),
             )),
             Self::Kernel(stop) => StageFailure::Stopped(stop),
+        }
+    }
+
+    /// The incomplete result of an item whose read this stop ended.
+    pub(crate) fn into_incomplete(self) -> fsl_replay::IncompleteCause {
+        match self {
+            Self::Storage(record) => fsl_replay::IncompleteCause::Stopped {
+                stop: Box::new(record),
+            },
+            Self::Kernel(stop) => incomplete_stop(stop),
         }
     }
 
@@ -3280,13 +3291,25 @@ pub(crate) fn settle_items(
             WorkPackage::Checked(package) => {
                 let (bytes, read) = match first.shared {
                     Some(shared) => (PackageBytes::of(shared.emitted), shared.read.admitted()),
-                    None => match read_package(package, first.packages, first.emit, first.read) {
+                    None => match read_package(
+                        package,
+                        first.packages,
+                        first.emit,
+                        first.read,
+                        cancel,
+                    ) {
                         Ok(read) => {
                             owned = read;
                             (
                                 PackageBytes::of(owned.emission().package()),
                                 owned.admitted(),
                             )
+                        }
+                        Err(NotAdmitted::Stopped(stop)) => {
+                            for index in indices {
+                                settled.insert(index, Err(Refusal::Incomplete(stop.clone().into_incomplete())));
+                            }
+                            continue;
                         }
                         Err(_) => {
                             for index in indices {

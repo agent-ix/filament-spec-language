@@ -457,6 +457,9 @@ pub(super) struct ClauseRun {
     pub selection: fsl_replay_spine::spine::ClauseRunSelectionWire,
     #[serde(deserialize_with = "from_object")]
     pub observations: std::collections::BTreeMap<String, String>,
+    /// FR-312: the caller's bounds for this run; absent is `{}`.
+    #[serde(default, deserialize_with = "from_object")]
+    pub bounds: RunBounds,
     #[serde(default, deserialize_with = "from_object_opt")]
     pub observation_limits: Option<fsl_replay::spine::ObservationLimitsWire>,
 }
@@ -470,6 +473,9 @@ pub(super) struct Call {
     pub function: String,
     #[serde(deserialize_with = "deserialize_objects")]
     pub arguments: Vec<Argument>,
+    /// FR-100: the caller's bounds for this run; absent is `{}`.
+    #[serde(default, deserialize_with = "from_object")]
+    pub bounds: RunBounds,
     /// NFR-130, FR-100: the call's evaluation limits; absent is `{}`.
     #[serde(default, deserialize_with = "from_object")]
     pub evaluation: Evaluation,
@@ -484,6 +490,92 @@ pub(super) struct Call {
     /// items, read by `requirements::read`; absent settles no item.
     #[serde(default, deserialize_with = "present_json_value")]
     pub requirements: Option<serde_json::Value>,
+}
+
+/// The closed `bounds` object of a `call` or a `clause` (FR-100, FR-312).
+/// Each member overrides that one default; any other member, or a malformed
+/// value, refuses at decode. Zero is a real limit.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RunBounds {
+    #[serde(default, deserialize_with = "counter")]
+    integer_bits: Option<u64>,
+    #[serde(default, deserialize_with = "counter")]
+    decimal_digits: Option<u64>,
+    #[serde(default, deserialize_with = "counter")]
+    scale_expansion: Option<u64>,
+    #[serde(default, deserialize_with = "counter")]
+    text_input_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "counter")]
+    text_scalars: Option<u64>,
+    #[serde(default, deserialize_with = "counter")]
+    normalized_scalars: Option<u64>,
+    #[serde(default, deserialize_with = "counter")]
+    unit_edges: Option<u64>,
+    #[serde(default, deserialize_with = "counter")]
+    value_occurrences: Option<u64>,
+    #[serde(default, deserialize_with = "counter")]
+    builder_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "counter")]
+    pending_bytes: Option<u64>,
+    #[serde(default, deserialize_with = "counter")]
+    live_occurrences: Option<u64>,
+}
+
+impl RunBounds {
+    /// `base` with each value limit this object names in its place.
+    #[implements("FR-100-AC-13")]
+    pub(super) fn value_limits(
+        &self,
+        base: filament_exact::ValueLimits,
+    ) -> filament_exact::ValueLimits {
+        filament_exact::ValueLimits {
+            integer_bits: self.integer_bits.unwrap_or(base.integer_bits),
+            decimal_digits: self.decimal_digits.unwrap_or(base.decimal_digits),
+            scale_expansion: self.scale_expansion.unwrap_or(base.scale_expansion),
+            text_input_bytes: self.text_input_bytes.unwrap_or(base.text_input_bytes),
+            text_scalars: self.text_scalars.unwrap_or(base.text_scalars),
+            normalized_scalars: self.normalized_scalars.unwrap_or(base.normalized_scalars),
+            unit_edges: self.unit_edges.unwrap_or(base.unit_edges),
+            value_occurrences: self.value_occurrences.unwrap_or(base.value_occurrences),
+        }
+    }
+
+    /// `base` with each storage limit this object names in its place.
+    #[implements("FR-100-AC-13")]
+    pub(super) fn storage(
+        &self,
+        base: filament_eval::StorageLimits,
+    ) -> filament_eval::StorageLimits {
+        filament_eval::StorageLimits {
+            builder_bytes: self.builder_bytes.unwrap_or(base.builder_bytes),
+            pending_bytes: self.pending_bytes.unwrap_or(base.pending_bytes),
+        }
+    }
+
+    /// The first member given here that only a `call` applies.
+    pub(super) fn call_only_member(&self) -> Option<&'static str> {
+        [
+            ("builder_bytes", self.builder_bytes),
+            ("pending_bytes", self.pending_bytes),
+            ("live_occurrences", self.live_occurrences),
+        ]
+        .into_iter()
+        .find_map(|(member, given)| given.map(|_| member))
+    }
+}
+
+impl Call {
+    /// The live-occurrence limit the call evaluates under: the one member
+    /// that states it, or the FR-255 default. `None` when both `bounds` and
+    /// `evaluation` state it.
+    pub(super) fn live_occurrences(&self) -> Option<u64> {
+        match (self.bounds.live_occurrences, self.evaluation.live_occurrences) {
+            (Some(_), Some(_)) => None,
+            (Some(limit), None) => Some(limit),
+            (None, _) => Some(self.evaluation.live_occurrences()),
+        }
+    }
 }
 
 /// The `evaluation` member of a [`Call`] (FR-100, NFR-130): a closed object

@@ -4932,7 +4932,6 @@ fn read_clause_run_request_bytes(
     cancel: &filament_exact::Cancel,
 ) -> Result<fsl_replay::spine::ClauseRunRequest> {
     let observation_override = overrides.observation_limits();
-    let value_limits = overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
     overrides::admit(overrides::RunRoute::Clause, overrides)?;
     let request: wire::Request = request_with_overrides(bytes, overrides)?;
     // FR-1047: of the checks below, only a package's member refusals and the
@@ -4965,6 +4964,7 @@ fn read_clause_run_request_bytes(
             member: "clause".to_owned(),
             reason: "missing clause run".to_owned(),
         })?;
+    let value_limits = clause_value_limits(clause, overrides)?;
     if request.call.is_some() {
         return Err(RunCause::ClauseRequest {
             member: "call".to_owned(),
@@ -7925,8 +7925,7 @@ fn prepare_complete_run(
                 reason: "call and clause are mutually exclusive".to_owned(),
             });
         }
-        let value_limits =
-            overrides.value_limits_over(fsl_replay_base::limits::default_value_limits());
+        let value_limits = clause_value_limits(clause, overrides)?;
         let request = clause::read(
             intake,
             request,
@@ -8431,6 +8430,26 @@ fn execute_prepared(
     Ok(result)
 }
 
+/// The value limits a clause run evaluates under: the caller's override of a
+/// setting, else the request's `clause.bounds` member, else the default
+/// (FR-312).
+fn clause_value_limits(
+    clause: &wire::ClauseRun,
+    overrides: &RequestOverrides<'_>,
+) -> Result<filament_exact::ValueLimits> {
+    if let Some(member) = clause.bounds.call_only_member() {
+        return Err(RunCause::ClauseRequest {
+            member: format!("clause.bounds.{member}"),
+            reason: "a clause run applies value limits only".to_owned(),
+        });
+    }
+    Ok(overrides.value_limits_over(
+        clause
+            .bounds
+            .value_limits(fsl_replay_base::limits::default_value_limits()),
+    ))
+}
+
 /// FR-100, FR-650: the spine call a request's `call` names, its arguments in
 /// the run value form, before any snapshot is read.
 fn read_call(call: &wire::Call, request: &wire::Request) -> Result<fsl_replay::spine::Call> {
@@ -8457,12 +8476,19 @@ fn read_call(call: &wire::Call, request: &wire::Request) -> Result<fsl_replay::s
     let mut spine_call = fsl_replay::spine::Call::new(
         call.function.clone(),
         Vec::new(),
-        fsl_replay_base::limits::default_value_limits(),
+        call.bounds
+            .value_limits(fsl_replay_base::limits::default_value_limits()),
         request.limits.supplied.unwrap_or_default(),
     );
     spine_call.wire_arguments = wire_arguments;
     spine_call.canonical_values = true;
-    spine_call.live_occurrences = call.evaluation.live_occurrences();
+    spine_call.storage = call.bounds.storage(spine_call.storage);
+    spine_call.live_occurrences = call.live_occurrences().ok_or_else(|| {
+        RunCause::ClauseRequest {
+            member: "/call/bounds/live_occurrences".to_owned(),
+            reason: "bounds and evaluation both state the live-occurrence limit".to_owned(),
+        }
+    })?;
     Ok(spine_call)
 }
 

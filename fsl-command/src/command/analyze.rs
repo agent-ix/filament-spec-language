@@ -731,6 +731,7 @@ fn run_package_with<R>(
     let route_bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
     let route_ctx =
         fsl_replay_spine::route::route_ctx(&route_bounds, filament_eval::StorageLimits::default());
+    let open = OpenRequest::new(items.as_deref(), &engines, &limits, operation);
     let invoke = |execution: AdmittedAnalyze<'_, PackageRunError>| {
         visit(AnalyzeExecution {
             admitted: execution.map_settlement(|result| {
@@ -744,6 +745,7 @@ fn run_package_with<R>(
                         )
                         .map_err(document_cause)
                     })
+                    .or_else(|cause| open.settle(cancel, cause))
             }),
             sources: crate::Sources::default(),
             cancel,
@@ -1168,6 +1170,109 @@ mod package_intake_tests {
     }
 }
 
+/// The request document `bytes` hold: its shape, members and items, before any
+/// file it names is opened. The items are open from here on (FR-620).
+fn decode(bytes: &[u8], family: super::request_shape::Family) -> Result<wire::AnalyzeRequest> {
+    let format = match family {
+        super::request_shape::Family::Prove => {
+            fsl_foundation::wire_format::WireFormat::ProveRequest
+        }
+        _ => fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
+    };
+    super::request_shape::admit(family, bytes)?;
+    let malformed = |cause| match cause {
+        RunCause::Json(error) => invalid("request", error.to_string()),
+        cause => cause,
+    };
+    validate_protocol_options(bytes).map_err(malformed)?;
+    let request: wire::AnalyzeRequest =
+        super::request_with_format(bytes, format).map_err(malformed)?;
+    validate_items(request.items.as_deref())?;
+    Ok(request)
+}
+
+/// What settles the items an interruption left open (FR-620): the items the
+/// request names, and the registry and limits their document states. A
+/// request that omits `items` has none until its default items are derived.
+struct OpenRequest {
+    items: Vec<fsl_analyze::analyze::document::OpenItem>,
+    engines: Engines,
+    limits: AnalyzeLimits,
+    operation: fsl_replay::Operation,
+}
+
+impl OpenRequest {
+    fn new(
+        items: Option<&[ItemSelection]>,
+        engines: &Engines,
+        limits: &AnalyzeLimits,
+        operation: fsl_replay::Operation,
+    ) -> Self {
+        Self {
+            items: fsl_analyze::analyze::document::OpenItem::of_selections(
+                items.unwrap_or_default(),
+            ),
+            engines: engines.clone(),
+            limits: *limits,
+            operation,
+        }
+    }
+
+    /// The open items of the request `bytes` hold; `None` when they decode to
+    /// no request, which leaves no item.
+    fn of_bytes(
+        bytes: &[u8],
+        family: super::request_shape::Family,
+        providers: Vec<Engine>,
+        options: &ProviderOptions,
+        caller: &CommandLimits,
+        operation: fsl_replay::Operation,
+    ) -> Option<Self> {
+        let mut request = decode(bytes, family).ok()?;
+        let engine_set = read_engine_set(request.engine_set.take()).ok()?;
+        let engines = engines_with(providers, &request_provider_options(engine_set, options)).ok()?;
+        let limits = request_limits(&request, caller);
+        Some(Self::new(
+            request.items.as_deref(),
+            &engines,
+            &limits,
+            operation,
+        ))
+    }
+
+    /// `cause` settled as one `incomplete` record per open item when it is the
+    /// interruption `cancel` carries, and `cause` itself otherwise.
+    #[implements("FR-276-AC-1", "FR-276-AC-7", "FR-620-AC-21")]
+    fn settle(self, cancel: &Cancel, cause: RunCause) -> Result<SettledRun> {
+        match cancel.cause() {
+            Some(source)
+                if !self.items.is_empty() && cause.code() == fsl_foundation::Code::Cancelled =>
+            {
+                fsl_analyze::analyze::document::settle_open_items(
+                    self.items,
+                    source,
+                    &self.engines,
+                    &self.limits,
+                    self.operation,
+                )
+                .map_err(document_cause)
+            }
+            _ => Err(cause),
+        }
+    }
+}
+
+/// The handle a request file is read under. Items are open once the request
+/// decodes, so an interruption the caller already holds does not stop the
+/// read, whose size the request limit bounds; a later one does.
+fn request_cancel(cancel: &Cancel) -> Cancel {
+    if cancel.cause().is_some() {
+        Cancel::new()
+    } else {
+        cancel.clone()
+    }
+}
+
 /// The request's inputs and the intake that read them, which still charges
 /// the libraries and domain packages compilation reads.
 #[implements("FR-636-AC-10")]
@@ -1183,23 +1288,7 @@ fn read<'d>(
     exec: &Exec<'_>,
 ) -> Result<Readout<'d>> {
     let dependent_bytes = limits.dependent_bytes;
-    let format = match family {
-        super::request_shape::Family::Prove => {
-            fsl_foundation::wire_format::WireFormat::ProveRequest
-        }
-        _ => fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
-    };
-    super::request_shape::admit(family, bytes)?;
-    validate_protocol_options(bytes).map_err(|cause| match cause {
-        RunCause::Json(error) => invalid("request", error.to_string()),
-        cause => cause,
-    })?;
-    let mut request: wire::AnalyzeRequest =
-        super::request_with_format(bytes, format).map_err(|cause| match cause {
-            RunCause::Json(error) => invalid("request", error.to_string()),
-            cause => cause,
-        })?;
-    validate_items(request.items.as_deref())?;
+    let mut request = decode(bytes, family)?;
     if family != super::request_shape::Family::Analyze && request.engine_set.is_some() {
         return Err(invalid(
             "engine_set",
@@ -1699,7 +1788,8 @@ pub fn analyze_with_providers_and_limits(
     options: &ProviderOptions,
     cancel: &Cancel,
 ) -> std::result::Result<RunResult, Box<RunError>> {
-    with_analyze_execution(
+    let registered = providers.clone();
+    with_analyze_execution_or(
         path,
         limits,
         caller,
@@ -1708,6 +1798,23 @@ pub fn analyze_with_providers_and_limits(
         options,
         cancel,
         |execution| execution.execute(),
+        |bytes, cause| {
+            let operation = fsl_replay::Operation::Analyze;
+            let family = super::request_shape::Family::Analyze;
+            let Some(open) =
+                OpenRequest::of_bytes(bytes, family, registered, options, caller, operation)
+            else {
+                return Err(cause);
+            };
+            let settled = open.settle(cancel, cause)?;
+            Ok(Ok(RunResult {
+                exit_code: settled.exit_code,
+                value: super::NativeResult::analyze_document(settled.document),
+                outcome: None,
+                requirements: None,
+                sources: crate::Sources::default(),
+            }))
+        },
     )?
 }
 
@@ -1736,6 +1843,36 @@ pub fn with_analyze_execution<R>(
     cancel: &Cancel,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
 ) -> std::result::Result<R, Box<RunError>> {
+    with_analyze_execution_or(
+        path,
+        limits,
+        caller,
+        negotiate,
+        providers,
+        options,
+        cancel,
+        visit,
+        |_, cause| Err(cause),
+    )
+}
+
+/// [`with_analyze_execution`] with the result of a request that fails before
+/// `visit` runs, read from the request's bytes and the cause.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The one admission path forwards the original limits, provider and cancellation inputs."
+)]
+fn with_analyze_execution_or<R>(
+    path: &Path,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &mut dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+    visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
+    unadmitted: impl FnOnce(&[u8], RunCause) -> Result<R>,
+) -> std::result::Result<R, Box<RunError>> {
     caller
         .require(super::limits::LimitedOperation::Analyze)
         .map_err(|mismatch| {
@@ -1754,42 +1891,45 @@ pub fn with_analyze_execution<R>(
                 operation,
                 path,
                 limits.request_bytes,
-                cancel,
+                &request_cancel(cancel),
                 |directory, bytes| {
-                    deadline.shorten(deadline::request_milliseconds(bytes)?);
-                    let bounds =
-                        route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-                    match read(
-                        directory,
-                        bytes,
-                        limits,
-                        caller,
-                        super::request_shape::Family::Analyze,
-                        &route_exec(&bounds),
-                    )? {
-                        Readout::Source(input, mut intake) => run_input_with(
-                            &mut intake,
-                            *input,
+                    let run = || -> Result<R> {
+                        deadline.shorten(deadline::request_milliseconds(bytes)?);
+                        let bounds =
+                            route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+                        match read(
+                            directory,
+                            bytes,
+                            limits,
                             caller,
-                            negotiate,
-                            providers,
-                            options,
-                            cancel,
-                            deadline,
-                            fsl_replay::Operation::Analyze,
-                            visit,
-                        ),
-                        Readout::Package(selection) => run_package_with(
-                            *selection,
-                            negotiate,
-                            providers,
-                            options,
-                            cancel,
-                            deadline,
-                            fsl_replay::Operation::Analyze,
-                            visit,
-                        ),
-                    }
+                            super::request_shape::Family::Analyze,
+                            &route_exec(&bounds),
+                        )? {
+                            Readout::Source(input, mut intake) => run_input_with(
+                                &mut intake,
+                                *input,
+                                caller,
+                                negotiate,
+                                providers,
+                                options,
+                                cancel,
+                                deadline,
+                                fsl_replay::Operation::Analyze,
+                                visit,
+                            ),
+                            Readout::Package(selection) => run_package_with(
+                                *selection,
+                                negotiate,
+                                providers,
+                                options,
+                                cancel,
+                                deadline,
+                                fsl_replay::Operation::Analyze,
+                                visit,
+                            ),
+                        }
+                    };
+                    run().or_else(|cause| unadmitted(bytes, cause))
                 },
             )
         },
@@ -1939,6 +2079,7 @@ pub(super) fn run_prove(
             })
         })?;
     let operation = fsl_replay::Operation::Prove;
+    let registered = providers.clone();
     with_route_deadline(
         cancel,
         Duration::from_millis(limits.deadline_ms(caller.deadline_ms())),
@@ -1947,59 +2088,72 @@ pub(super) fn run_prove(
                 operation,
                 path,
                 limits.request_bytes,
-                cancel,
+                &request_cancel(cancel),
                 |directory, bytes| {
-                    deadline.shorten(deadline::request_milliseconds(bytes)?);
-                    let bounds =
-                        route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
-                    let (input, mut intake) = match read(
-                        directory,
-                        bytes,
-                        limits,
-                        caller,
-                        super::request_shape::Family::Prove,
-                        &route_exec(&bounds),
-                    )? {
-                        Readout::Source(mut input, intake) => {
-                            input.certification_override = apply_certification_override(
-                                certification_override,
-                                input.certification_override,
-                            );
-                            prepare_prove_options(input.items.as_mut(), directory);
-                            (*input, intake)
-                        }
-                        Readout::Package(mut selection) => {
-                            selection.certification_override = apply_certification_override(
-                                certification_override,
-                                selection.certification_override,
-                            );
-                            prepare_prove_options(selection.items.as_mut(), directory);
-                            return run_package_with(
-                                *selection,
-                                negotiate,
-                                providers,
-                                options,
-                                cancel,
-                                deadline,
-                                operation,
-                                |execution| execution.settle_prove(),
-                            )?;
-                        }
+                    let run = || -> Result<(SettledRun, crate::Sources)> {
+                        deadline.shorten(deadline::request_milliseconds(bytes)?);
+                        let bounds =
+                            route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+                        let (input, mut intake) = match read(
+                            directory,
+                            bytes,
+                            limits,
+                            caller,
+                            super::request_shape::Family::Prove,
+                            &route_exec(&bounds),
+                        )? {
+                            Readout::Source(mut input, intake) => {
+                                input.certification_override = apply_certification_override(
+                                    certification_override,
+                                    input.certification_override,
+                                );
+                                prepare_prove_options(input.items.as_mut(), directory);
+                                (*input, intake)
+                            }
+                            Readout::Package(mut selection) => {
+                                selection.certification_override = apply_certification_override(
+                                    certification_override,
+                                    selection.certification_override,
+                                );
+                                prepare_prove_options(selection.items.as_mut(), directory);
+                                return run_package_with(
+                                    *selection,
+                                    negotiate,
+                                    providers,
+                                    options,
+                                    cancel,
+                                    deadline,
+                                    operation,
+                                    |execution| execution.settle_prove(),
+                                )?;
+                            }
+                        };
+                        let (settled, _) = run_input_with(
+                            &mut intake,
+                            input,
+                            caller,
+                            negotiate,
+                            providers,
+                            options,
+                            cancel,
+                            deadline,
+                            operation,
+                            |execution| execution.settle_prove(),
+                        )??;
+                        let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
+                        Ok((settled, sources))
                     };
-                    let (settled, _) = run_input_with(
-                        &mut intake,
-                        input,
-                        caller,
-                        negotiate,
-                        providers,
-                        options,
-                        cancel,
-                        deadline,
-                        operation,
-                        |execution| execution.settle_prove(),
-                    )??;
-                    let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
-                    Ok((settled, sources))
+                    run().or_else(|cause| {
+                        let family = super::request_shape::Family::Prove;
+                        match OpenRequest::of_bytes(
+                            bytes, family, registered, options, caller, operation,
+                        ) {
+                            Some(open) => open
+                                .settle(cancel, cause)
+                                .map(|settled| (settled, crate::Sources::default())),
+                            None => Err(cause),
+                        }
+                    })
                 },
             )
         },
@@ -2192,6 +2346,7 @@ fn run_input_with<R>(
         invocation,
         source_observation,
     };
+    let open = OpenRequest::new(routed.items.as_deref(), &engines, &routed.limits, operation);
     let sources = std::slice::from_ref(&source);
     check_sources(
         &compile,
@@ -2221,7 +2376,9 @@ fn run_input_with<R>(
                 operation,
                 |admitted| {
                     visit(AnalyzeExecution {
-                        admitted,
+                        admitted: admitted.map_settlement(|settled| {
+                            settled.or_else(|cause| open.settle(cancel, cause))
+                        }),
                         cancel,
                         sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
                         inputs: execution::AnalyzeInputs::source(
@@ -3492,13 +3649,8 @@ struct RunMembers {
 #[implements("FR-620-AC-17")]
 #[implements("FR-620-AC-22")]
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
-fn read_run_members(
-    request: &wire::AnalyzeRequest,
-    intake: &mut super::Intake<'_>,
-    caller: &CommandLimits,
-) -> Result<RunMembers> {
-    let (documents, population_paths) =
-        read_documents(intake, &request.documents, request.items.as_deref())?;
+/// The limits every item of `request` shares under the caller's own.
+fn request_limits(request: &wire::AnalyzeRequest, caller: &CommandLimits) -> AnalyzeLimits {
     let effective_deadline = request.deadline_ms.map_or(caller.deadline_ms(), |given| {
         given.min(caller.deadline_ms())
     });
@@ -3507,6 +3659,17 @@ fn read_run_members(
     limits.diagnostics = request
         .diagnostics
         .map(|diagnostics| diagnostics.load_buffering);
+    limits
+}
+
+fn read_run_members(
+    request: &wire::AnalyzeRequest,
+    intake: &mut super::Intake<'_>,
+    caller: &CommandLimits,
+) -> Result<RunMembers> {
+    let (documents, population_paths) =
+        read_documents(intake, &request.documents, request.items.as_deref())?;
+    let limits = request_limits(request, caller);
     refuse_engine_conflict(request.items.as_deref(), &limits)?;
     let subject = read_subject(request.subject.clone(), &documents)?;
     if let Some(protocol) = &subject.protocol {

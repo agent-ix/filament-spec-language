@@ -698,7 +698,7 @@ pub fn admitted_analysis_read<'p>(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
-) -> Result<Option<fsl_package::AdmittedPackageRead<'p>>, AnalyzeRefusal> {
+) -> Result<Option<fsl_package::AdmittedPackageRead<'p>>, super::super::AnalyzeRefusal> {
     match crate::provider::read_package_with_temporal_selections(
         package,
         packages,

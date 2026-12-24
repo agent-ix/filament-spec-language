@@ -5260,6 +5260,143 @@ pub enum AnalyzeDocumentError {
     Kernel(filament_exact::Stop),
 }
 
+impl AnalyzeDocumentError {
+    /// The cancellation or deadline that ended the run's own admission work,
+    /// when that is what ended it.
+    fn interruption(&self) -> Option<filament_exact::CancelCause> {
+        let record = match self {
+            Self::Stopped { record, .. } => record.as_ref(),
+            Self::Refused(refusal) => match refusal.as_ref() {
+                super::AnalyzeRefusal::ProtocolSelection { stop, .. } => stop.stop_record()?,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        fsl_foundation::stop_record::interruption(record)
+    }
+}
+
+/// An item of a decoded request that no record settles yet (FR-620).
+#[derive(Clone, Debug)]
+pub struct OpenItem {
+    request_index: RequestIndex,
+    claim_name: Option<String>,
+    /// Whether the item has an activation scope, so it carries FR-622's `axes`.
+    scoped: bool,
+}
+
+impl OpenItem {
+    /// The items `selections` requests, in request order.
+    pub fn of_selections(selections: &[ItemSelection]) -> Vec<Self> {
+        selections
+            .iter()
+            .enumerate()
+            .map(|(position, selection)| Self {
+                request_index: RequestIndex::new(position),
+                claim_name: selection.claim.clone(),
+                scoped: selection
+                    .settlement_kind(None)
+                    .is_some_and(has_activation_scope),
+            })
+            .collect()
+    }
+
+    /// `items` as open items; `None` when a selection stop stands for them.
+    fn of_resolved(items: &[ResolvedItem]) -> Option<Vec<Self>> {
+        items
+            .iter()
+            .enumerate()
+            .map(|(position, item)| {
+                let (claim_name, scoped) = match item {
+                    ResolvedItem::SelectionStopped(..) => return None,
+                    ResolvedItem::Claim(claim) | ResolvedItem::SettledClaim { claim, .. } => (
+                        Some(claim.claim_name.clone()),
+                        has_activation_scope(claim.item.kind),
+                    ),
+                    ResolvedItem::Settled {
+                        claim_name, scoped, ..
+                    } => (claim_name.clone(), *scoped),
+                    ResolvedItem::Simulation(_) | ResolvedItem::Composition(_) => (None, false),
+                };
+                Some(Self {
+                    request_index: RequestIndex::new(position),
+                    claim_name,
+                    scoped,
+                })
+            })
+            .collect()
+    }
+}
+
+/// The FR-621 run of a decoded request that `cause` interrupted before any of
+/// its items settled: each item `incomplete` with that cause, no engine run
+/// (FR-620, FR-276).
+///
+/// # Errors
+///
+/// An output or internal failure of writing the document.
+#[implements("FR-276-AC-1", "FR-276-AC-7", "FR-620-AC-21")]
+pub fn settle_open_items(
+    items: Vec<OpenItem>,
+    cause: filament_exact::CancelCause,
+    engines: &Engines,
+    limits: &AnalyzeLimits,
+    operation: fsl_replay::Operation,
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    // The interruption is in the records. Writing them is bounded by the
+    // run's value limits, not by the handle that already tripped.
+    let bounds = filament_exact::Bounds::new(limits.value, filament_exact::Cancel::new());
+    let exec =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let settled = items
+        .into_iter()
+        .map(|item| {
+            (
+                item.request_index,
+                SettledItem {
+                    claim_name: item.claim_name,
+                    scoped: item.scoped,
+                    record: TerminalRecord::open_item_stopped(
+                        item.request_index,
+                        super::interrupted_record(cause),
+                    ),
+                },
+            )
+        })
+        .collect();
+    write_run(
+        SettledParts {
+            output_admission: fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    projected_nodes: limits.subject.emit.projected_nodes,
+                },
+            ),
+            recording_settlements: Vec::new(),
+            shared_recording_outputs: BTreeMap::new(),
+            records: Vec::new(),
+            diagnostic_items: Vec::new(),
+            counterexamples: Vec::new(),
+            details: Vec::new(),
+            diagnostics: Vec::new(),
+            item_diagnostics: BTreeMap::new(),
+            protocol_conformance: BTreeMap::new(),
+            precomputed_outcomes: BTreeMap::new(),
+            graphs: super::DocumentGraphs::default().into(),
+        },
+        settled,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &[],
+        engines,
+        operation,
+        limits,
+        None,
+        None,
+        Some(&exec),
+    )
+}
+
 /// The document error of a kernel `stop` the run's own admission work met
 /// under `exec`: the portable stop record, or the kernel refusal itself when
 /// it is not a bound stop.
@@ -5659,7 +5796,9 @@ fn settle_run_for_operation<'a>(
     operation: fsl_replay::Operation,
     checkpoint: super::ItemCheckpoint<'a>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    with_settlement(
+    let open = OpenItem::of_resolved(&run.items);
+    let (engines, limits) = (run.engines, run.limits);
+    let settled = with_settlement(
         run,
         negotiate,
         owner,
@@ -5667,7 +5806,15 @@ fn settle_run_for_operation<'a>(
         operation,
         checkpoint,
         |_, _, _, _, _, _, _, execute| execute(),
-    )?
+    )
+    .and_then(std::convert::identity);
+    match (settled, open) {
+        (Err(error), Some(open)) => match error.interruption() {
+            Some(cause) => settle_open_items(open, cause, engines, &limits, operation),
+            None => Err(error),
+        },
+        (settled, _) => settled,
+    }
 }
 
 /// Visit an admitted and negotiated source analyze operation before any engine runs.

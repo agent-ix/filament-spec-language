@@ -90,6 +90,8 @@ struct ClauseWork {
     /// The snapshot documents the trace names.
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
+    /// The run's value limits (FR-312 `bounds`).
+    value_limits: filament_exact::ValueLimits,
     progress_capacity: u64,
 }
 
@@ -112,6 +114,8 @@ struct StateWork {
     invocations:
         std::collections::BTreeMap<fsl_semantics::model::observation::DocumentRef, Vec<u8>>,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
+    /// The run's value limits (FR-312 `bounds`).
+    value_limits: filament_exact::ValueLimits,
 }
 
 enum StateSelection {
@@ -603,6 +607,7 @@ fn prepare_clause(
         } => Some((name.clone(), arguments.clone(), snapshot.clone())),
         _ => None,
     };
+    let value_limits = super::clause_value_limits(clause, overrides)?;
     // FR-312: as the source route, one source states the observation limits.
     let observation_override = overrides.observation_limits();
     if observation_override.is_some() && clause.observation_limits.is_some() {
@@ -704,6 +709,7 @@ fn prepare_clause(
                     .clone(),
                 observation_limits,
                 supplied: request.limits.supplied.unwrap_or_default(),
+                value_limits,
                 population_admission: overrides.population_admission_limits(),
             },
             admitted,
@@ -751,6 +757,7 @@ fn prepare_clause(
             snapshots,
             invocations,
             observation_limits,
+            value_limits,
         };
         return Ok(PreparedPackageRun {
             package: admitted.package,
@@ -784,6 +791,7 @@ fn prepare_clause(
     let work = ClauseWork {
         snapshots,
         observation_limits,
+        value_limits,
         selection,
         progress_capacity: stage.progress.covered_positions,
     };
@@ -847,7 +855,7 @@ fn execute_clause(
         } => (name, trace, Some(over), ledger),
         _ => return Err(not_read("this clause selection is not temporal".to_owned())),
     };
-    let bounds = route_bounds(fsl_replay_base::limits::default_value_limits(), cancel);
+    let bounds = route_bounds(work.value_limits, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = if matches!(trace, &fsl_replay_spine::spine::TraceInput::Timed { .. }) {
@@ -922,7 +930,7 @@ fn execute_clause(
                 model_limits,
                 snapshots: &work.snapshots,
                 observation_limits: work.observation_limits,
-                accounting: fsl_replay_base::limits::default_value_limits(),
+                accounting: work.value_limits,
                 trace,
                 over,
                 ledger: ledger.as_ref(),
@@ -937,7 +945,7 @@ fn execute_clause(
         report,
         &work.selection,
         &mut owner,
-        fsl_replay_base::limits::default_value_limits(),
+        work.value_limits,
         cancel,
     )
 }
@@ -949,11 +957,11 @@ fn execute_state(
     bare: &fsl_package::BarePackage<'_>,
     inputs: ClauseInputs<'_, '_>,
     mut budget: fsl_eval::simulation::model::ReferenceExecution,
-    value_limits: filament_exact::ValueLimits,
     work: StateWork,
     emit_output_bytes: u64,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
+    let value_limits = work.value_limits;
     let StateSelection::Clause(selection) = &work.selection else {
         let bounds = route_bounds(value_limits, cancel);
         let ctx =
@@ -964,7 +972,7 @@ fn execute_state(
             result,
             &work.run_selection,
             &mut owner,
-            fsl_replay_base::limits::default_value_limits(),
+            value_limits,
             cancel,
         );
     };
@@ -995,7 +1003,7 @@ fn execute_state(
             snapshots: &work.snapshots,
             invocations: &work.invocations,
             observation_limits: work.observation_limits,
-            accounting: fsl_replay_base::limits::default_value_limits(),
+            accounting: value_limits,
             selection,
             snapshot_path: work.snapshot_path.as_deref(),
             sources: inputs.sources,
@@ -1008,7 +1016,7 @@ fn execute_state(
         *report,
         &work.run_selection,
         &mut owner,
-        fsl_replay_base::limits::default_value_limits(),
+        value_limits,
         cancel,
     )
 }
@@ -1991,7 +1999,6 @@ fn execute_inner(
                     sources: &sources,
                 },
                 budget,
-                item_limits.value,
                 *work,
                 emit_output_bytes,
                 execution_cancel,
@@ -2791,6 +2798,8 @@ struct ClaimParts {
     snapshot: fsl_replay::spine::SuppliedObservation,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
     supplied: filament_semantic_value::supplied_stop::SuppliedLimits,
+    /// The run's value limits (FR-312 `bounds`).
+    value_limits: filament_exact::ValueLimits,
     population_admission: fsl_semantics::model::population::PopulationAdmissionLimits,
 }
 
@@ -2809,6 +2818,7 @@ fn prepare_claim(
         snapshot,
         observation_limits,
         supplied,
+        value_limits,
         population_admission,
     } = parts;
     let wire_arguments = fsl_replay::spine::canonical_function_arguments(&arguments)
@@ -2822,7 +2832,7 @@ fn prepare_claim(
     let mut call = fsl_replay::spine::Call::new(
         name,
         Vec::new(),
-        fsl_replay_base::limits::default_value_limits(),
+        value_limits,
         supplied,
     );
     call.wire_arguments = wire_arguments;
