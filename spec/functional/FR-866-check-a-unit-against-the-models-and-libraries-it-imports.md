@@ -191,6 +191,7 @@ FR-286's `check` outcome document, in the format `--format` selects
 | FR-866-AC-9 | `check_outcome` over `tests/fixtures/spine-compile.native` (no `model` line) with the model selection `example:shop/model` refuses `invalid-request`, exit 20, with message exactly `invalid clause request member --model: --model example:shop/model is not selected by the source; the source selects no models`. | Test (TC-3200) |
 | FR-866-AC-10 | `check_outcome` over FR-108's unit with the library selection `example/none` (imported by no `import`) refuses `invalid-request`, exit 20, with message exactly `invalid clause request member --library: --library example/none is not selected by the source`. | Test (TC-3200) |
 | FR-866-AC-11 | For equal path, source and dependency bytes the disk and in-memory check entry return byte-identical encoded outcomes and equal source labels. Overlays replace configured files under the same shared dependent-byte bound, cannot satisfy unconfigured selections, and leave disk bytes untouched. A stopped check preserves the initiating cancellation cause and returns no successful result. | Test (TC-2457) |
+| FR-866-AC-12 | `check_outcome` over a model unit that names an object field `value`, a reserved word, refuses with a message that names the model file, the line and column of the word and says the word is reserved and cannot be a field name; the same position prefix, `file:line:column`, leads the message of every other refusal of a model unit's syntax or declarations. | Test |
 
 ## Dependencies
 

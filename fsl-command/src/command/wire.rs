@@ -562,6 +562,31 @@ pub(super) struct Program {
     #[cfg(feature = "filament-extraction")]
     #[serde(default, deserialize_with = "deserialize_objects")]
     pub clauses: Vec<ClauseBinding>,
+    /// The Quire bundle a Filament clause belongs to, read as `check --fences`
+    /// reads it, so the clause runs against its record's model.
+    #[cfg(feature = "filament-extraction")]
+    #[serde(default, deserialize_with = "from_object_opt")]
+    pub inventory: Option<FenceInventory>,
+}
+
+/// The bundle inventory a Filament clause is read from: the bundle root, the
+/// Quire module roots and the artifacts `check --fences` takes, or the package
+/// file it wrote, and the alias the record's model is selected under.
+#[cfg(feature = "filament-extraction")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FenceInventory {
+    pub alias: String,
+    #[serde(default)]
+    pub root: Option<String>,
+    #[serde(default)]
+    pub module_roots: Vec<String>,
+    #[serde(default)]
+    pub artifacts: Vec<String>,
+    /// A package file `check --fences --output` wrote: the run reads the
+    /// checked package from it instead of lowering the bundle again.
+    #[serde(default)]
+    pub package: Option<String>,
 }
 
 /// FR-031's extracted body identity.

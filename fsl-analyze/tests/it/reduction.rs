@@ -1482,10 +1482,12 @@ fn position_counting_forms_refuse_partial_order_reduction() {
             form: PropertyForm::Safety,
         }
     );
+    // Symmetry preserves both forms. `bump` moves `x.v` off 0 and other
+    // receivers' bumps can starve `x`, so both clauses are violated.
     for (world, atoms) in [(&bounded, zero()), (&interval, both())] {
         let outcome = run(world, Some(0), atoms, symmetry(&[&["a", "b", "c"]]));
         assert!(
-            matches!(outcome, ModelCheckOutcome::HoldsReduced { .. }),
+            matches!(outcome, ModelCheckOutcome::Violated { .. }),
             "{outcome:?}"
         );
     }

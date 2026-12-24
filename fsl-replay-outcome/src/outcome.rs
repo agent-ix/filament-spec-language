@@ -1511,6 +1511,10 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     /// holds one.
     #[serde(skip_serializing_if = "Option::is_none")]
     witness: Option<serde_json::Value>,
+    /// The members a refuted state clause read, each with its observed value,
+    /// when the report holds no separating witness: `[{member, value}]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    member_reads: Option<serde_json::Value>,
     /// A state-graph item's FSpec FR-393 witness evidence and its sampled
     /// witnesses (FR-628).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1836,6 +1840,7 @@ impl<D> OutcomeItem<D> {
             counterexample,
             decisive,
             witness,
+            member_reads,
             evidence,
             certificate_document,
             instance,
@@ -1872,6 +1877,7 @@ impl<D> OutcomeItem<D> {
                 counterexample,
                 decisive,
                 witness,
+                member_reads,
                 evidence,
                 certificate_document,
                 instance,
@@ -1910,6 +1916,7 @@ impl<D> OutcomeItem<D> {
                         counterexample,
                         decisive,
                         witness,
+                        member_reads,
                         evidence,
                         certificate_document,
                         instance,
@@ -4041,6 +4048,7 @@ impl OutcomeItem {
             counterexample: None,
             decisive: None,
             witness: None,
+            member_reads: None,
             evidence: None,
             certificate_document: None,
             instance: None,
@@ -4352,6 +4360,7 @@ impl OutcomeItem {
             counterexample: None,
             decisive: None,
             witness: None,
+            member_reads: None,
             evidence: None,
             certificate_document: None,
             instance: None,
@@ -4524,6 +4533,7 @@ impl OutcomeItem {
             counterexample: None,
             decisive: None,
             witness: None,
+            member_reads: None,
             evidence: None,
             certificate_document: None,
             instance: None,
@@ -4591,6 +4601,7 @@ impl OutcomeItem {
             counterexample: record.counterexample.map(VerdictOutput::Native),
             decisive: record.decisive,
             witness: record.witness,
+            member_reads: record.member_reads,
             evidence: None,
             certificate_document: None,
             instance: None,
@@ -4893,6 +4904,7 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
         } => Some(ItemCause {
             kind: Some(record.catalog.cause()),
             code: Some(record.catalog.code().to_owned()),
+            fields: admission_cause_fields(record),
             locus: snapshot_admission_locus(record, document, path.as_deref())
                 .map(ItemLocus::Outcome),
             ..ItemCause::kind("")
@@ -4963,6 +4975,19 @@ fn clause_run_cause(report: &ClauseRunReport, clause: &str) -> Option<ItemCause>
         }
         _ => classified_cause(report),
     }
+}
+
+/// The members of a refused snapshot that name where the refusal is (the
+/// population, object key and member), as the item cause's `fields`.
+fn admission_cause_fields(
+    record: &filament_semantic_value::admission::AdmissionRecord,
+) -> Option<serde_json::Value> {
+    let fields: serde_json::Map<String, serde_json::Value> = record
+        .fields
+        .iter()
+        .map(|(name, value)| (name.to_string(), serde_json::Value::String(value.clone())))
+        .collect();
+    (!fields.is_empty()).then_some(serde_json::Value::Object(fields))
 }
 
 /// Project the checker refusal's retained kernel stop before its catalog
@@ -9042,6 +9067,7 @@ mod tests {
             usage: Default::default(),
             basis: fsl_replay_base::proof_result::SettlementBasis::Unavailable,
             witness: None,
+            member_reads: Vec::new(),
             state_clause_counterexample: None,
             frame_field_values: None,
             consequent_source_events: Default::default(),

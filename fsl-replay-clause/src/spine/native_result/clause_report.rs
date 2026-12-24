@@ -30,6 +30,20 @@ use fsl_replay_spine::spine::{
     TemporalVerdict,
 };
 
+/// The members a refuted clause with no separating record read, with their
+/// observed values.
+fn member_reads_item(report: &ClauseRunReport) -> Option<serde_json::Value> {
+    if report.member_reads.is_empty() {
+        return None;
+    }
+    let members: Vec<serde_json::Value> = report
+        .member_reads
+        .iter()
+        .map(|(member, value)| serde_json::json!({"member": member, "value": value}))
+        .collect();
+    Some(serde_json::Value::Array(members))
+}
+
 impl ClauseItemSource for ClauseRunReport {
     fn item_record(&self) -> Result<ItemRecord, NativeRunResultError> {
         let report = self;
@@ -54,8 +68,14 @@ impl ClauseItemSource for ClauseRunReport {
                 })
                 .transpose()?,
         };
+        let member_reads = if witness.is_none() {
+            member_reads_item(report)
+        } else {
+            None
+        };
         let base = ItemRecord {
             witness,
+            member_reads,
             ..ItemRecord::default()
         };
         let ClauseDisposition::Temporal(verdict) = &report.disposition else {

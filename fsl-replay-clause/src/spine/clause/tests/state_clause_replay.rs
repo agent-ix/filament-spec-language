@@ -462,7 +462,7 @@ fn assert_reproduces_keeping_identities(case: Case, clause: &str) -> StateClause
     let read = case.documents.read.clone();
     let result = replay(case).expect("the replay settles");
     let arm = witness_arm(&result);
-    assert_evaluation_search_stop(arm.stop());
+    assert!(arm.stop().is_none(), "no evaluation stop was injected: {arm:?}");
     assert_eq!(
         arm.settlement(),
         WitnessSettlement::ReproducedWithEvaluatedWitness,

@@ -3749,7 +3749,8 @@ mod operator_arm {
         let make_claim = || claim_raw(fsl_replay_base::test_support::fixture_node(7), add(2, 1), completed(3));
         let above = fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES * 2;
         let first_claim = make_claim();
-        let mut first_wire = wire_for("add", &first_claim);
+        let (_, function) = site(&first_claim.operation);
+        let mut first_wire = wire_for(function, &first_claim);
         first_wire.stage_limits.insert("s1.input_bytes".to_owned(), above);
         let report = replay_operator_parity_with_input(first_wire, first_claim, ReplayLimits::default());
         assert!(matches!(
@@ -3759,7 +3760,7 @@ mod operator_arm {
         ));
         let raised = ReplayLimits::default().with_input_bytes(above);
         let second_claim = make_claim();
-        let mut second_wire = wire_for("add", &second_claim);
+        let mut second_wire = wire_for(function, &second_claim);
         second_wire.stage_limits.insert("s1.input_bytes".to_owned(), above);
         let report = replay_operator_parity_with_input(second_wire, second_claim, raised);
         assert!(matches!(

@@ -901,7 +901,7 @@ fn nonreaching_terminals_hidden_raw_cycles_and_negative_rewards_never_accept() {
                 &fsl_semantics::check::ProbabilisticCause::NegativeReward {
                     operation: "send_a".to_owned(),
                     reward: "cost".to_owned(),
-                    arguments: vec![("lost".to_owned(), "Boolean(false)".to_owned())],
+                    arguments: vec![("lost".to_owned(), "false".to_owned())],
                 }
             );
             assert_eq!(output["status"], "refused", "{output}");

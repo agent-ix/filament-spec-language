@@ -154,7 +154,7 @@ pub fn package_input_from_sources<'a>(
         bounds.poll().map_err(ReadFailure::Stopped)?;
         let parsed = parser_context
             .parse_source_with_defaults(source.clone())
-            .map_err(|diagnostic| refusal(format!("{diagnostic}")))?;
+            .map_err(|diagnostic| refusal(located(source, &diagnostic)))?;
         let compiled = compile_model_unit_with_causes(
             &parsed,
             ModelNormalizationLimits::default(),
@@ -165,7 +165,7 @@ pub fn package_input_from_sources<'a>(
             CompileFailure::Diagnostics(diagnostics) => {
                 ReadFailure::Refused(refusal(diagnostics.first().map_or_else(
                     || "model-unit compilation failed".to_owned(),
-                    ToString::to_string,
+                    |diagnostic| located(source, diagnostic),
                 )))
             }
             CompileFailure::Stopped(stop) => ReadFailure::Stopped(stop),
@@ -197,6 +197,30 @@ pub fn package_input_from_sources<'a>(
         }
     }
     Ok(packages)
+}
+
+/// The diagnostic as `file:line:column: code: message`, so a refusal of one
+/// model among several names the file and the place.
+fn located(source: &Source, diagnostic: &CompleteDiagnostic) -> String {
+    let place = diagnostic
+        .byte_span()
+        .and_then(|span| source.position(span.start));
+    match place {
+        Some(place) => format!(
+            "{}:{}:{}: {}: {}",
+            source.path(),
+            place.line,
+            place.column,
+            diagnostic.code.as_str(),
+            diagnostic.message
+        ),
+        None => format!(
+            "{}: {}: {}",
+            source.path(),
+            diagnostic.code.as_str(),
+            diagnostic.message
+        ),
+    }
 }
 
 fn refusal(detail: impl Into<String>) -> ModelRefusal {

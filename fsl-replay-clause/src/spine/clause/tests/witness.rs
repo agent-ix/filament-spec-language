@@ -3495,6 +3495,7 @@ fn check(
     let fixture = FixtureContext::new();
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     check_with_context(unit, clause, record, &observations, &mut context, &mut comparison_owner)
+        .expect("the check settles")
 }
 
 fn check_with_context(
@@ -3504,7 +3505,7 @@ fn check_with_context(
     observations: &AdmittedObservations,
     context: &mut fsl_eval::context::EvalContext<'_>,
     comparison_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> SeparationOutcome {
+) -> Result<SeparationOutcome, ReplayRefusal> {
     separate(
         &unit.compiled.package,
         clause,
@@ -3514,7 +3515,6 @@ fn check_with_context(
         context,
         comparison_owner,
     )
-    .expect("the check settles")
 }
 
 fn unmet(step: SeparationStep) -> SeparationOutcome {
@@ -3612,17 +3612,20 @@ fn tc_743_the_separation_check_names_its_failing_step() {
     let fixture = FixtureContext::new().with_deadline();
     let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
     let mut comparison_owner = fixture_output_owner();
-    assert!(matches!(
-        check_with_context(
-            &unit,
-            "AllBelow",
-            &record,
-            &observations,
-            &mut context,
-            &mut comparison_owner,
-        ),
-        SeparationOutcome::Stopped(_)
-    ));
+    // FR-269: a cancelled check ends in the stop, carried as the refusal.
+    let outcome = check_with_context(
+        &unit,
+        "AllBelow",
+        &record,
+        &observations,
+        &mut context,
+        &mut comparison_owner,
+    );
+    assert!(
+        matches!(&outcome, Err(ReplayRefusal::Stopped(stop))
+            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline),
+        "{outcome:?}"
+    );
 }
 
 /// A kernel function's refused count retains the separation domain failure.

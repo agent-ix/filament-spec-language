@@ -59,6 +59,7 @@ pub(super) fn read(
 
 /// Preserve the same whole outcome for source and admitted-package expressions.
 #[implements("FR-063-AC-7", "FR-531-AC-76")]
+#[deny(clippy::wildcard_enum_match_arm)]
 pub(super) fn reading(
     ctx: &EvalContext<'_>,
     evaluation: filament_eval::Evaluation,

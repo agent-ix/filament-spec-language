@@ -786,6 +786,7 @@ mod driver {
             usage: Default::default(),
             basis: fsl_replay::SettlementBasis::Unavailable,
             witness: None,
+            member_reads: Vec::new(),
             frame_field_values: None,
             state_clause_counterexample: None,
             consequent_source_events: Default::default(),

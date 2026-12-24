@@ -387,6 +387,7 @@ pub(crate) fn lifecycle_selection_with(
                 .checked_copy(&kernel::bounds(), &kernel::storage()),
         ),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
+        read_members: None,
     };
     admit_observations(
         package.checked().model_selections(),
@@ -2129,6 +2130,7 @@ fn lifecycle_pre_call(
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
+        read_members: None,
     };
     admit_observations(
         package.checked().model_selections(),

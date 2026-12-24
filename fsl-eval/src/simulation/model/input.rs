@@ -747,6 +747,8 @@ impl<'a> ModelCheckInput<'a> {
                 "operation-owner-is-admitted",
             ))
         };
+        // A cancelled lookup stops even when the operation it names is absent.
+        bounds.poll().map_err(AdmissionFailure::from)?;
         if let Some(package) = self.source_package() {
             let Some((package, frame)) = std::iter::once(package)
                 .chain(package.dependencies().values().map(std::sync::Arc::as_ref))

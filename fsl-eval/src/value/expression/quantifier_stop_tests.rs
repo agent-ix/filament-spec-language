@@ -126,6 +126,7 @@ fn source_and_package_stops(clause: &str, body: &str) -> bool {
                 .state_clause(clause)
                 .expect("checked clause"),
         ),
+        read_members: None,
     };
     let package_observations = observations_from(
         clause,
