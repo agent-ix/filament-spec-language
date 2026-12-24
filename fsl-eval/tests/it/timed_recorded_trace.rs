@@ -376,3 +376,118 @@ fn a_role_clock_clause_reads_its_bounds_in_its_binding_unit() {
         );
     }
 }
+
+/// FR-820-AC-2: a timed evaluation that carries the values it settled equals
+/// the full evaluation at every prefix of a growing trace, with and without a
+/// `through` boundary, and after a step is taken back.
+#[test]
+#[trace("FR-820-AC-5", "FR-1012-AC-17")]
+fn a_carried_timed_evaluation_equals_the_full_one_at_every_prefix() {
+    use fsl_eval::temporal::{evaluate_timed_at_carried, TimedCarry};
+
+    let bodies = [
+        ACK,
+        "always (holds(r.req) implies eventually holds(r.ack))",
+        "always holds(r.req)",
+        "eventually holds(r.ack)",
+        "always[0 ms, 300 ms] (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))",
+        "always (holds(r.ack) implies once[0 ms, 150 ms] holds(r.req))",
+        "always (holds(r.req) implies (holds(r.ack) or eventually holds(r.ack)))",
+    ];
+    for body in bodies {
+        let text = unit("plant", body);
+        let mut checked = check(&text, Some("ms"));
+        let (clause, facts) = match checked.pop() {
+            Some(Ok((clause, facts))) if checked.is_empty() => (clause, facts),
+            other => panic!("{body}: one admitted clause, not {other:?}"),
+        };
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = move |modulus: u64| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % modulus
+        };
+        for case in 0..12 {
+            let len = 10;
+            let mut samples = Vec::new();
+            let mut stamps = Vec::new();
+            let mut throughs: Vec<Option<u64>> = Vec::new();
+            let mut stamp = 0_u64;
+            let mut floor = 0_u64;
+            for _ in 0..len {
+                stamp = stamp.max(floor) + next(260);
+                samples.push((next(2) == 0, next(3) == 0));
+                stamps.push(stamp);
+                let through = (next(4) == 0).then(|| stamp + next(400));
+                // The next observation is stamped above a boundary asserted
+                // before it.
+                floor = through.map_or(0, |through| through + 1);
+                throughs.push(through);
+            }
+            let run = |trace: &TimedTrace, samples: &[(bool, bool)], carry: Option<&mut TimedCarry>| {
+                let mut letters = Samples {
+                    text: &text,
+                    clause: &clause,
+                    facts: &facts,
+                    samples: samples.to_vec(),
+                };
+                let mut meter = crate::ctx();
+                match carry {
+                    Some(carry) => evaluate_timed_at_carried(
+                        &clause,
+                        trace,
+                        TemporalPosition::new(0),
+                        &mut letters,
+                        &mut meter,
+                        carry,
+                    ),
+                    None => evaluate_timed_at(
+                        &clause,
+                        trace,
+                        TemporalPosition::new(0),
+                        &mut letters,
+                        &mut meter,
+                    ),
+                }
+                .expect("the trace is readable")
+            };
+            let full = |prefix: usize| {
+                let listed: Vec<Rational> = stamps[..prefix].iter().map(|s| ms(*s)).collect();
+                let trace = match throughs[prefix - 1] {
+                    Some(through) => TimedTrace::through(listed, ms(through), &crate::ctx()),
+                    None => TimedTrace::new(listed, &crate::ctx()),
+                }
+                .unwrap();
+                run(&trace, &samples[..prefix], None)
+            };
+            let mut carry = TimedCarry::default();
+            let mut carried = |carry: &mut TimedCarry, prefix: usize| {
+                let listed: Vec<Rational> = stamps[..prefix].iter().map(|s| ms(*s)).collect();
+                let trace = match throughs[prefix - 1] {
+                    Some(through) => {
+                        TimedTrace::through_carried(listed, ms(through), carry, &crate::ctx())
+                    }
+                    None => TimedTrace::new_carried(listed, carry, &crate::ctx()),
+                }
+                .unwrap();
+                run(&trace, &samples[..prefix], Some(carry))
+            };
+            for prefix in 1..=len {
+                if prefix < len && case % 2 == 1 {
+                    // A step taken and taken back leaves the carry as it was.
+                    let mark = carry.mark();
+                    let _ = carried(&mut carry, prefix + 1);
+                    carry.restore(mark);
+                }
+                let expected = full(prefix);
+                let actual = carried(&mut carry, prefix);
+                assert_eq!(
+                    format!("{actual:?}"),
+                    format!("{expected:?}"),
+                    "{body}: case {case}, prefix {prefix}, stamps {stamps:?}, samples {samples:?}, throughs {throughs:?}"
+                );
+            }
+        }
+    }
+}

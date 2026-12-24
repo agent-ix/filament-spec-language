@@ -842,3 +842,52 @@ fn timed_identity_limit_bounds_stamp_storage_and_preserves_a_settled_peer() {
         "settled clauses hold no growing timed history"
     );
 }
+
+const BOUNDED: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t = "filament.temporal.timed/v1";
+dimension Time;
+unit ms : Time = rational(1, 1);
+record Step { open_calls: Int[0, 100000]; started: Boolean; }
+temporal Bounded using t over (s: Step) clock "wall" on origin {
+    always holds(s.open_calls <= 5)
+}
+"#;
+
+fn step_sample(open_calls: u32) -> String {
+    format!(
+        r#"{{"open_calls":{{"integer":"{open_calls}"}},"started":{{"boolean":{}}}}}"#,
+        open_calls > 0
+    )
+}
+
+/// FR-820-AC-5: a timed clause with bounded state reads 2,000 observations
+/// one at a time under the default limits and stays pending.
+#[test]
+#[trace("FR-820-AC-5", "FR-643-AC-10")]
+fn a_bounded_timed_session_reads_two_thousand_observations() {
+    let world = world_source(BOUNDED);
+    let mut session = world
+        .open(
+            &["Bounded"],
+            MonitorTraceKind::Timed,
+            None,
+            fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
+        )
+        .unwrap();
+    for index in 0..2000_u32 {
+        let text = step_sample(index % 2);
+        let step = session
+            .step(
+                MonitorObservation {
+                    position: MonitorPosition::Sample(&text),
+                    stamp: Some(MonitorStamp::Exact(stamp(i64::from(index) * 1000, 1))),
+                    order_key: None,
+                    missing: &[],
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+        assert!(!step.statuses[0].1.is_settled(), "observation {index}");
+    }
+}

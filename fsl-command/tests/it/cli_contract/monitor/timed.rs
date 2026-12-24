@@ -192,3 +192,41 @@ fn timed_records_refilament_canonical_nonnegative_stamps() {
     }
     assert_eq!(summary["clauses"][1]["category"], "success");
 }
+
+const BOUNDED: &str = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t = "filament.temporal.timed/v1";
+dimension Time;
+unit ms : Time = rational(1, 1);
+record Step { open_calls: Int[0, 100000]; started: Boolean; }
+temporal Bounded using t over (s: Step) clock "wall" on origin {
+    always holds(s.open_calls <= 5)
+}
+"#;
+
+/// A timed clause with bounded state reads a long stream within the default
+/// limits: a step's cost does not grow with the records already read.
+#[test]
+#[trace("FR-820-AC-5")]
+fn a_bounded_timed_clause_reads_two_thousand_records_within_default_limits() {
+    let mut request = request();
+    request["request"]["clauses"] = json!([{"name": "Bounded"}]);
+    request["request"]["trace"]["kind"] = json!("timed");
+    request["request"]["clocks"] = json!({"wall": {"kind": "timed", "unit": "ms"}});
+    let (_case, path) = case_with(BOUNDED.as_bytes(), &request);
+    let mut records: Vec<Value> = (0..2000u32)
+        .map(|index| {
+            let open = u32::from(index % 2 == 1);
+            json!({"observation": {"sample": {
+                "open_calls": {"integer": open.to_string()},
+                "started": {"boolean": open == 1}}},
+                "stamp": (index * 1000).to_string()})
+        })
+        .collect();
+    records.push(json!({"end": true}));
+    let stream = monitor(&path, &lines(&records));
+    let (_, summary) = stream.completed(0);
+    assert_eq!(summary["refused"], 0, "{summary}");
+    assert_eq!(summary["clauses"][0]["category"], "pending", "{summary}");
+    assert_eq!(summary["records"], 2001, "{summary}");
+}

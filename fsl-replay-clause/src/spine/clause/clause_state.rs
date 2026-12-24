@@ -331,6 +331,10 @@ pub struct ClauseState<'a> {
     admission: RefCell<CarriedAdmission>,
     /// FR-820: what FR-504's open-scope runs admitted of the trace.
     open_admission: RefCell<CarriedAdmission>,
+    /// FR-820: what the report's runs valued of a timed clause's trace.
+    timed: RefCell<fsl_eval::temporal::TimedCarry>,
+    /// FR-820: what FR-504's open-scope runs valued of a timed clause's trace.
+    open_timed: RefCell<fsl_eval::temporal::TimedCarry>,
     /// FR-820: the trace the report's runs read, listed once per position.
     trace: RefCell<Option<TraceInput>>,
     /// FR-820: the trace FR-504's open-scope runs read, listed the same way.
@@ -375,6 +379,8 @@ pub struct ClauseMark {
     snapshot_cache: Option<(u64, Option<fsl_replay_spine::spine_eval_api::SpineEvalDecisiveAtom>)>,
     admission: AdmissionMark,
     open_admission: AdmissionMark,
+    timed: fsl_eval::temporal::TimedCarryMark,
+    open_timed: fsl_eval::temporal::TimedCarryMark,
 }
 
 /// The `pending` report of a clause no evaluation has read yet.
@@ -711,6 +717,8 @@ impl<'a> ClauseState<'a> {
             snapshot_cache: RefCell::new(None),
             admission: RefCell::new(CarriedAdmission::default()),
             open_admission: RefCell::new(CarriedAdmission::default()),
+            timed: RefCell::new(fsl_eval::temporal::TimedCarry::default()),
+            open_timed: RefCell::new(fsl_eval::temporal::TimedCarry::default()),
             trace: RefCell::new(None),
             open_trace: RefCell::new(None),
         })
@@ -783,6 +791,8 @@ impl<'a> ClauseState<'a> {
             snapshot_cache: *self.snapshot_cache.borrow(),
             admission: self.admission.borrow().mark(),
             open_admission: self.open_admission.borrow().mark(),
+            timed: self.timed.borrow().mark(),
+            open_timed: self.open_timed.borrow().mark(),
         })
     }
 
@@ -827,6 +837,8 @@ impl<'a> ClauseState<'a> {
         self.snapshot_cache.replace(mark.snapshot_cache);
         self.admission.get_mut().restore(mark.admission);
         self.open_admission.get_mut().restore(mark.open_admission);
+        self.timed.get_mut().restore(mark.timed);
+        self.open_timed.get_mut().restore(mark.open_timed);
         truncate_listing(&mut self.trace, self.seen.len());
         truncate_listing(&mut self.open_trace, self.seen.len());
     }
@@ -1461,6 +1473,10 @@ impl<'a> ClauseState<'a> {
                         observations: kept, ..
                     }),
                 ) => *list = kept,
+                (
+                    TraceInput::Timed { prefix: list, .. },
+                    Some(TraceInput::Timed { prefix: kept, .. }),
+                ) => *list = kept,
                 _ => {}
             }
             let prefix = |listed: usize, same: &dyn Fn(usize) -> bool| {
@@ -1525,16 +1541,36 @@ impl<'a> ClauseState<'a> {
                     ));
                 }
                 TraceInput::Timed { prefix, .. } => {
-                    *prefix = positions
+                    // The listed positions stay while the last of them is
+                    // still the state's position at its place; the rest are
+                    // listed again.
+                    let listed = prefix.len();
+                    let last_is_current = match listed.checked_sub(1) {
+                        None => true,
+                        Some(at) => match (prefix.get(at), positions.get(at), self.timed_stamps.get(at)) {
+                            (Some(kept), Some(position), Some(stamp)) => {
+                                kept.document == position.reference
+                                    && kept.stamp == timed_value(*stamp, ctx)?
+                            }
+                            _ => false,
+                        },
+                    };
+                    let keep = if listed <= positions.len() && last_is_current {
+                        listed
+                    } else {
+                        0
+                    };
+                    prefix.truncate(keep);
+                    for (position, stamp) in positions
                         .iter()
                         .zip(&self.timed_stamps)
-                        .map(|(position, stamp)| {
-                            Ok(TimedObservation {
-                                document: position.reference.clone(),
-                                stamp: timed_value(*stamp, ctx)?,
-                            })
-                        })
-                        .collect::<Result<_, ClauseRefusal>>()?;
+                        .skip(keep)
+                    {
+                        prefix.push(TimedObservation {
+                            document: position.reference.clone(),
+                            stamp: timed_value(*stamp, ctx)?,
+                        });
+                    }
                 }
                 TraceInput::Lasso { .. } | TraceInput::Model { .. } => {}
             }
@@ -1662,6 +1698,11 @@ impl<'a> ClauseState<'a> {
         } else {
             &self.admission
         };
+        let timed = if open {
+            &self.open_timed
+        } else {
+            &self.timed
+        };
         if self.reading == Reading::Snapshot {
             return self.with_snapshot_tape(|snapshot| {
                 run_package_temporal_over(
@@ -1674,6 +1715,7 @@ impl<'a> ClauseState<'a> {
                         window: Some(window),
                         snapshot: Some(snapshot),
                         admission: Some(admission),
+                        timed: Some(timed),
                     }),
                     ctx,
                 )
@@ -1702,6 +1744,7 @@ impl<'a> ClauseState<'a> {
                     window: Some(window),
                     snapshot: None,
                     admission: Some(admission),
+                    timed: Some(timed),
                 })
             }
         };

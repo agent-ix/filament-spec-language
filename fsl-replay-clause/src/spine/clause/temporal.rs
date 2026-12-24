@@ -306,6 +306,9 @@ pub(crate) struct TapeInput<'a> {
     /// FR-820: what the state's earlier runs admitted of the trace and the
     /// ledger, which this run continues.
     pub(crate) admission: Option<&'a std::cell::RefCell<CarriedAdmission>>,
+    /// FR-820: what the state's earlier runs valued of a timed clause's trace,
+    /// which this run continues.
+    pub(crate) timed: Option<&'a std::cell::RefCell<fsl_eval::temporal::TimedCarry>>,
 }
 
 /// The decisive descent of a snapshot tape: the violated activation, the
@@ -2407,6 +2410,7 @@ pub(super) fn run_temporal(
                 Ok(timing) => timing,
                 Err(stop) => return late(carried_stop(ctx, stop)),
             };
+        let mut carried = tape.and_then(|tape| tape.timed).map(std::cell::RefCell::borrow_mut);
         let timed = fsl_eval::temporal::evaluate_observed_timed(
             run.package,
             node,
@@ -2415,7 +2419,9 @@ pub(super) fn run_temporal(
             loop_start,
             through,
             ctx,
+            carried.as_deref_mut(),
         );
+        drop(carried);
         let (disposition, refused_at) =
             observed_disposition(timed.stopped, timed.result, graph, run.sources, ctx);
         let disposition = if timed.inactive {

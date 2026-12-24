@@ -237,6 +237,7 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
     letters: &mut L,
     (stamps, loop_start, through): (Vec<Rational>, Option<(u64, Rational)>, Option<Rational>),
     ctx: &mut EvalContext<'_>,
+    mut carry: Option<&mut super::TimedCarry>,
 ) -> Result<TemporalOutcome, TemporalRefusal> {
     let represented = stamps.len();
     let loop_at = loop_start.as_ref().map(|(start, _)| *start);
@@ -246,8 +247,14 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
             "temporal.timed",
             "lasso-has-no-through-boundary",
         ))),
-        (None, Some(through)) => super::TimedTrace::through(stamps, through, &*ctx),
-        (None, None) => super::TimedTrace::new(stamps, &*ctx),
+        (None, Some(through)) => match carry.as_deref_mut() {
+            Some(carry) => super::TimedTrace::through_carried(stamps, through, carry, &*ctx),
+            None => super::TimedTrace::through(stamps, through, &*ctx),
+        },
+        (None, None) => match carry.as_deref_mut() {
+            Some(carry) => super::TimedTrace::new_carried(stamps, carry, &*ctx),
+            None => super::TimedTrace::new(stamps, &*ctx),
+        },
     };
     trace.and_then(|trace| {
         let activation_positions: Vec<usize> = match (clause.activation(), loop_at) {
@@ -384,7 +391,13 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     )),
                 })?;
             }
-            match super::evaluate_timed_at(clause, &trace, at, &mut *letters, ctx)? {
+            let outcome = match carry.as_deref_mut() {
+                Some(carry) => {
+                    super::evaluate_timed_at_carried(clause, &trace, at, &mut *letters, ctx, carry)?
+                }
+                None => super::evaluate_timed_at(clause, &trace, at, &mut *letters, ctx)?,
+            };
+            match outcome {
                 TemporalOutcome::Holds => {}
                 TemporalOutcome::Pending => pending = true,
                 result => return Ok(result),
@@ -400,6 +413,7 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
 
 /// Evaluate one timed clause formula at an observed position, using the
 /// admitted object environments as its letters (FR-234, FR-283).
+#[allow(clippy::too_many_arguments)]
 pub fn evaluate_observed_timed(
     package: &CheckedPackage,
     clause: &CheckedTemporalClauseNode,
@@ -408,6 +422,7 @@ pub fn evaluate_observed_timed(
     loop_start: Option<(u64, Rational)>,
     through: Option<Rational>,
     ctx: &mut EvalContext<'_>,
+    carry: Option<&mut super::TimedCarry>,
 ) -> ObservedRun {
     let shape = timed_shape(&stamps, loop_start.as_ref());
     let mut letters = ObservedLetters::over(package, clause, positions, shape);
@@ -418,6 +433,7 @@ pub fn evaluate_observed_timed(
         &mut letters,
         (stamps, loop_start, through),
         ctx,
+        carry,
     );
     let stopped = match (letters.stopped, &result) {
         (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
