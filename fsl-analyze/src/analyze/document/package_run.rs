@@ -709,9 +709,9 @@ pub fn admitted_analysis_read<'p>(
     ) {
         Ok(read) => Ok(Some(read)),
         Err(crate::provider::NotAdmitted::Stopped(stop)) => Err(stop.into_refusal()),
-        Err(
-            crate::provider::NotAdmitted::Refused(_) | crate::provider::NotAdmitted::Other(_),
-        ) => Ok(None),
+        Err(crate::provider::NotAdmitted::Refused(_) | crate::provider::NotAdmitted::Other(_)) => {
+            Ok(None)
+        }
     }
 }
 

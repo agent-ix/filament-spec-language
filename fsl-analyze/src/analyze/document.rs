@@ -5346,8 +5346,7 @@ pub fn settle_open_items(
     // The interruption is in the records. Writing them is bounded by the
     // run's value limits, not by the handle that already tripped.
     let bounds = filament_exact::Bounds::new(limits.value, filament_exact::Cancel::new());
-    let exec =
-        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let settled = items
         .into_iter()
         .map(|item| {

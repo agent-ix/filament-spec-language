@@ -3031,9 +3031,9 @@ impl ReadStop {
     /// The request's failure for this stop.
     pub(crate) fn into_stage(self) -> StageFailure<AnalyzeRefusal> {
         match self {
-            Self::Storage(record) => StageFailure::Refused(AnalyzeRefusal::Document(
-                AdmissionFailure::Recorded(record),
-            )),
+            Self::Storage(record) => {
+                StageFailure::Refused(AnalyzeRefusal::Document(AdmissionFailure::Recorded(record)))
+            }
             Self::Kernel(stop) => StageFailure::Stopped(stop),
         }
     }
@@ -3120,7 +3120,9 @@ pub(crate) fn read_package_with_graph<'p>(
             cause,
         }) => {
             return (
-                Err(NotAdmitted::Stopped(ReadStop::new(Stop::Cancelled { cause }))),
+                Err(NotAdmitted::Stopped(ReadStop::new(Stop::Cancelled {
+                    cause,
+                }))),
                 None,
             );
         }
@@ -3291,33 +3293,33 @@ pub(crate) fn settle_items(
             WorkPackage::Checked(package) => {
                 let (bytes, read) = match first.shared {
                     Some(shared) => (PackageBytes::of(shared.emitted), shared.read.admitted()),
-                    None => match read_package(
-                        package,
-                        first.packages,
-                        first.emit,
-                        first.read,
-                        cancel,
-                    ) {
-                        Ok(read) => {
-                            owned = read;
-                            (
-                                PackageBytes::of(owned.emission().package()),
-                                owned.admitted(),
-                            )
-                        }
-                        Err(NotAdmitted::Stopped(stop)) => {
-                            for index in indices {
-                                settled.insert(index, Err(Refusal::Incomplete(stop.clone().into_incomplete())));
+                    None => {
+                        match read_package(package, first.packages, first.emit, first.read, cancel)
+                        {
+                            Ok(read) => {
+                                owned = read;
+                                (
+                                    PackageBytes::of(owned.emission().package()),
+                                    owned.admitted(),
+                                )
                             }
-                            continue;
-                        }
-                        Err(_) => {
-                            for index in indices {
-                                settled.insert(index, Err(Refusal::NotEmitted));
+                            Err(NotAdmitted::Stopped(stop)) => {
+                                for index in indices {
+                                    settled.insert(
+                                        index,
+                                        Err(Refusal::Incomplete(stop.clone().into_incomplete())),
+                                    );
+                                }
+                                continue;
                             }
-                            continue;
+                            Err(_) => {
+                                for index in indices {
+                                    settled.insert(index, Err(Refusal::NotEmitted));
+                                }
+                                continue;
+                            }
                         }
-                    },
+                    }
                 };
                 (
                     bytes,
