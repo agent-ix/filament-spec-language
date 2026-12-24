@@ -21,6 +21,12 @@ fn a_refuted_boolean_clause_names_the_members_it_read() {
     );
     let (exit, text, outcome) = run_text(&path);
     assert_eq!(exit, Category::Violation.exit_code(), "{outcome}");
+    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+    let schema = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&schema)
+        .expect("the outcome schema compiles");
+    assert!(schema.is_valid(&outcome), "{outcome}");
     let item = &outcome["items"][0];
     assert!(item.get("witness").is_none(), "{outcome}");
     assert_eq!(
