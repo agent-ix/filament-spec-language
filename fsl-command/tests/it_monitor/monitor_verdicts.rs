@@ -359,7 +359,8 @@ fn settled_activations_cost_no_further_work() {
         let (_, document) = monitor_accesses(&records);
         assert_eq!(document["refused"], 0, "{document}");
         assert_eq!(
-            document["clauses"][0]["category"], "pending",
+            document["clauses"][0]["category"],
+            "pending",
             "{} records: {document}",
             records.len()
         );

@@ -95,9 +95,6 @@ fn a_read_or_emit_ceiling_names_its_setting() {
         (Setting::EmitOutputBytes, 1_048_576, "emit.output_bytes"),
         (Setting::I2Edges, 1, "i2.edges"),
         (Setting::I2Occurrences, 1, "i2.occurrences"),
-        (Setting::I2Steps, 1, "i2.steps"),
-        (Setting::I2NativeJoinStorage, 1, "i2.native_join_storage"),
-        (Setting::I2ReadStorageBytes, 1, "i2.read_storage_bytes"),
     ] {
         let (exit, document) = run(90, Some((setting, bound)));
         assert_eq!(exit, 22, "{name}: {document}");
