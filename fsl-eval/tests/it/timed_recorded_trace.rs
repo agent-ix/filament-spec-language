@@ -30,6 +30,10 @@ use fsl_semantics::source::{ClauseCheck, TemporalClauseFacts};
 const ACK: &str = "always (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))";
 
 fn unit(clock: &str, body: &str) -> String {
+    unit_on(clock, "on origin", body)
+}
+
+fn unit_on(clock: &str, activation: &str, body: &str) -> String {
     format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -38,7 +42,7 @@ fn unit(clock: &str, body: &str) -> String {
          unit s : Time = rational(1, 1);\n\
          unit ms : Time = rational(1, 1000) * s;\n\
          record Reading {{ req: Boolean; ack: Boolean; }}\n\
-         temporal Ack using t0 over (r: Reading) clock \"{clock}\" on origin {{ {body} }}\n"
+         temporal Ack using t0 over (r: Reading) clock \"{clock}\" {activation} {{ {body} }}\n"
     )
 }
 
@@ -377,30 +381,118 @@ fn a_role_clock_clause_reads_its_bounds_in_its_binding_unit() {
     }
 }
 
-/// FR-820-AC-2: a timed evaluation that carries the values it settled equals
-/// the full evaluation at every prefix of a growing trace, with and without a
-/// `through` boundary, and after a step is taken back.
+/// [`Samples`] whose `holds(r.ack = c)` compares with a capture fixed at the
+/// activation, and whose `ack` is undefined at one position.
+struct Varied<'a> {
+    base: Samples<'a>,
+    captured: bool,
+    undefined_at: Option<u64>,
+}
+
+impl TemporalLetters for Varied<'_> {
+    fn atom(
+        &mut self,
+        atom: FormulaNodeId,
+        position: TemporalPosition,
+        meter: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<AtomReading, LetterStop> {
+        let span = self
+            .base
+            .facts
+            .atom_span(atom.index())
+            .expect("a holds atom has its source span");
+        let text = &self.base.text[span.start..span.end];
+        let at = usize::try_from(position.index()).expect("a small position");
+        if text == "holds(r.ack = c)" {
+            return Ok(if self.base.samples[at].1 == self.captured {
+                AtomReading::True
+            } else {
+                AtomReading::False
+            });
+        }
+        if text == "holds(r.ack)" && self.undefined_at == Some(position.index()) {
+            return Ok(AtomReading::Undefined(
+                fsl_eval::temporal::UndefinedCause::InsufficientData(
+                    fsl_eval::temporal::InsufficientData {
+                        count: 0,
+                        min_count: 1,
+                    },
+                ),
+            ));
+        }
+        self.base.atom(atom, position, meter)
+    }
+
+    fn activation(
+        &mut self,
+        position: TemporalPosition,
+        meter: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<AtomReading, LetterStop> {
+        self.base.activation(position, meter)
+    }
+}
+
+/// FR-820-AC-5: a timed evaluation that carries the values it settled equals
+/// the full evaluation at every prefix of a growing trace, at every
+/// activation of an `on origin` and an `on each` clause, with and without a
+/// `through` boundary, over until, since, release and nested unbounded
+/// operators, over a clause whose atoms read a capture, over an undefined
+/// atom, and after a step is taken back.
 #[test]
-#[trace("FR-820-AC-5", "FR-1012-AC-17")]
+#[trace("FR-820-AC-5")]
 fn a_carried_timed_evaluation_equals_the_full_one_at_every_prefix() {
     use fsl_eval::temporal::{evaluate_timed_at_carried, TimedCarry};
 
-    let bodies = [
-        ACK,
-        "always (holds(r.req) implies eventually holds(r.ack))",
-        "always holds(r.req)",
-        "eventually holds(r.ack)",
-        "always[0 ms, 300 ms] (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))",
-        "always (holds(r.ack) implies once[0 ms, 150 ms] holds(r.req))",
-        "always (holds(r.req) implies (holds(r.ack) or eventually holds(r.ack)))",
+    // (activation, body, an atom reads a capture, one position is undefined)
+    let cases = [
+        ("on origin", ACK, false, false),
+        ("on origin", "always (holds(r.req) implies eventually holds(r.ack))", false, false),
+        ("on origin", "always holds(r.req)", false, false),
+        ("on origin", "eventually holds(r.ack)", false, false),
+        (
+            "on origin",
+            "always[0 ms, 300 ms] (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))",
+            false,
+            false,
+        ),
+        ("on origin", "always (holds(r.ack) implies once[0 ms, 150 ms] holds(r.req))", false, false),
+        (
+            "on origin",
+            "always (holds(r.req) implies (holds(r.ack) or eventually holds(r.ack)))",
+            false,
+            false,
+        ),
+        ("on origin", "holds(r.req) until[0 ms, 300 ms] holds(r.ack)", false, false),
+        ("on origin", "always (holds(r.ack) implies (holds(r.req) since[0 ms, 300 ms] holds(r.ack)))", false, false),
+        ("on origin", "holds(r.ack) release[0 ms, 300 ms] holds(r.req)", false, false),
+        ("on origin", "always eventually holds(r.ack)", false, false),
+        ("on origin", "eventually always holds(r.req)", false, false),
+        ("on each (q: Reading)", ACK, false, false),
+        ("on each (q: Reading)", "eventually[0 ms, 200 ms] holds(r.ack)", false, false),
+        ("on each (q: Reading)", "holds(r.req) until[0 ms, 300 ms] holds(r.ack)", false, false),
+        (
+            "on each (q: Reading)",
+            "capture c: Boolean = q.req; eventually[0 ms, 200 ms] holds(r.ack = c)",
+            true,
+            false,
+        ),
+        (
+            "on origin",
+            "capture c: Boolean = r.req; always (holds(r.ack = c) implies eventually holds(r.ack))",
+            true,
+            false,
+        ),
+        ("on origin", ACK, false, true),
+        ("on each (q: Reading)", "eventually[0 ms, 200 ms] holds(r.ack)", false, true),
     ];
-    for body in bodies {
-        let text = unit("plant", body);
+    for (activation, body, captures, undefined) in cases {
+        let text = unit_on("plant", activation, body);
         let mut checked = check(&text, Some("ms"));
         let (clause, facts) = match checked.pop() {
             Some(Ok((clause, facts))) if checked.is_empty() => (clause, facts),
-            other => panic!("{body}: one admitted clause, not {other:?}"),
+            other => panic!("{activation} {body}: one admitted clause, not {other:?}"),
         };
+        let each = activation.starts_with("on each");
         let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
         let mut next = move |modulus: u64| {
             seed = seed
@@ -425,44 +517,47 @@ fn a_carried_timed_evaluation_equals_the_full_one_at_every_prefix() {
                 floor = through.map_or(0, |through| through + 1);
                 throughs.push(through);
             }
-            let run = |trace: &TimedTrace, samples: &[(bool, bool)], carry: Option<&mut TimedCarry>| {
-                let mut letters = Samples {
-                    text: &text,
-                    clause: &clause,
-                    facts: &facts,
-                    samples: samples.to_vec(),
+            let undefined_at = undefined.then(|| next(len as u64));
+            let run = |trace: &TimedTrace,
+                       samples: &[(bool, bool)],
+                       at: usize,
+                       carry: Option<&mut TimedCarry>| {
+                let mut letters = Varied {
+                    base: Samples {
+                        text: &text,
+                        clause: &clause,
+                        facts: &facts,
+                        samples: samples.to_vec(),
+                    },
+                    captured: captures && samples[at].0,
+                    undefined_at,
                 };
                 let mut meter = crate::ctx();
+                let position = TemporalPosition::new(at as u64);
                 match carry {
                     Some(carry) => evaluate_timed_at_carried(
                         &clause,
                         trace,
-                        TemporalPosition::new(0),
+                        position,
                         &mut letters,
                         &mut meter,
                         carry,
                     ),
-                    None => evaluate_timed_at(
-                        &clause,
-                        trace,
-                        TemporalPosition::new(0),
-                        &mut letters,
-                        &mut meter,
-                    ),
+                    None => evaluate_timed_at(&clause, trace, position, &mut letters, &mut meter),
                 }
                 .expect("the trace is readable")
             };
-            let full = |prefix: usize| {
+            let full = |prefix: usize, at: usize| {
                 let listed: Vec<Rational> = stamps[..prefix].iter().map(|s| ms(*s)).collect();
                 let trace = match throughs[prefix - 1] {
                     Some(through) => TimedTrace::through(listed, ms(through), &crate::ctx()),
                     None => TimedTrace::new(listed, &crate::ctx()),
                 }
                 .unwrap();
-                run(&trace, &samples[..prefix], None)
+                run(&trace, &samples[..prefix], at, None)
             };
             let mut carry = TimedCarry::default();
-            let mut carried = |carry: &mut TimedCarry, prefix: usize| {
+            let mut carried = |carry: &mut TimedCarry, prefix: usize, at: usize| {
                 let held = carry.stamp_count().min(prefix);
                 let listed: Vec<Rational> = stamps[held..prefix].iter().map(|s| ms(*s)).collect();
                 let trace = match throughs[prefix - 1] {
@@ -472,24 +567,29 @@ fn a_carried_timed_evaluation_equals_the_full_one_at_every_prefix() {
                     None => TimedTrace::new_carried(listed, carry, &crate::ctx()),
                 }
                 .unwrap();
-                let outcome = run(&trace, &samples[..prefix], Some(&mut *carry));
+                let outcome = run(&trace, &samples[..prefix], at, Some(&mut *carry));
                 carry.take_back(trace);
                 outcome
             };
             for prefix in 1..=len {
+                let activations = if each { 0..prefix } else { 0..1 };
                 if prefix < len && case % 2 == 1 {
                     // A step taken and taken back leaves the carry as it was.
                     let mark = carry.mark();
-                    let _ = carried(&mut carry, prefix + 1);
+                    for at in activations.clone() {
+                        let _ = carried(&mut carry, prefix + 1, at);
+                    }
                     carry.restore(mark);
                 }
-                let expected = full(prefix);
-                let actual = carried(&mut carry, prefix);
-                assert_eq!(
-                    format!("{actual:?}"),
-                    format!("{expected:?}"),
-                    "{body}: case {case}, prefix {prefix}, stamps {stamps:?}, samples {samples:?}, throughs {throughs:?}"
-                );
+                for at in activations {
+                    let expected = full(prefix, at);
+                    let actual = carried(&mut carry, prefix, at);
+                    assert_eq!(
+                        format!("{actual:?}"),
+                        format!("{expected:?}"),
+                        "{activation} {body}: case {case}, prefix {prefix}, at {at}, stamps {stamps:?}, samples {samples:?}, throughs {throughs:?}, undefined {undefined_at:?}"
+                    );
+                }
             }
         }
     }

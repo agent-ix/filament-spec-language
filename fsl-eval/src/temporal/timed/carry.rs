@@ -266,7 +266,7 @@ impl TimedCarry {
 
     /// [`super::evaluate_formula_at`] over a finite trace, reading and valuing
     /// only the positions the earlier calls left open.
-    #[implements("FR-820-AC-2", "FR-1012-AC-17")]
+    #[implements("FR-820-AC-5")]
     pub(super) fn evaluate<L: TemporalLetters>(
         &mut self,
         formula: &CheckedFormula,
@@ -285,7 +285,7 @@ impl TimedCarry {
             .ok_or(PositionRefusal::OutsideTrace { position })?;
         // The call is charged for the whole table it reads from, though the rows
         // of the settled prefix are kept and not valued again.
-        let _storage = match super::prepare::reserve_table(formula.nodes().len(), len, ctx) {
+        let storage = match super::prepare::reserve_table(formula.nodes().len(), len, ctx) {
             Ok(leases) => leases,
             Err(stop) => return outcome_of(stop),
         };
@@ -302,6 +302,8 @@ impl TimedCarry {
                 outcome
             }
             Exit::Unsupported => {
+                // The full evaluation reserves its own table.
+                drop(storage);
                 self.state = State::Disabled;
                 super::evaluate_formula_at(formula, trace, position, letters, ctx, false)
             }

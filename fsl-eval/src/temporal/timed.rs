@@ -172,7 +172,7 @@ impl TimedTrace {
     /// # Errors
     ///
     /// What [`Self::new`] refuses.
-    #[implements("FR-1012-AC-19")]
+    #[implements("FR-820-AC-5")]
     pub fn new_carried(
         stamps: Vec<Rational>,
         carry: &mut TimedCarry,
@@ -841,7 +841,7 @@ pub fn evaluate_timed_at<L: TemporalLetters>(
 /// # Errors
 ///
 /// What [`evaluate_timed_at`] refuses.
-#[implements("FR-820-AC-2", "FR-1012-AC-17")]
+#[implements("FR-820-AC-5")]
 pub fn evaluate_timed_at_carried<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     trace: &TimedTrace,
@@ -854,6 +854,11 @@ pub fn evaluate_timed_at_carried<L: TemporalLetters>(
         return Err(TemporalRefusal::NotTimedProfile {
             profile: clause.profile(),
         });
+    }
+    // An atom that reads a capture reads the capture of the activation it is
+    // valued for, so the values of one activation are not the next one's.
+    if !clause.captures().is_empty() {
+        return evaluate_timed_at(clause, trace, position, letters, ctx);
     }
     carry.evaluate(clause.formula(), trace, position, letters, ctx)
 }
