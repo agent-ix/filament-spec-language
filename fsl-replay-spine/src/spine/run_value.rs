@@ -2697,6 +2697,16 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    /// A deep form that is dropped without recursion, also while a failed
+    /// assertion unwinds.
+    struct DeepForm(Json);
+
+    impl Drop for DeepForm {
+        fn drop(&mut self) {
+            fsl_foundation::node_wire::discard_node_json(self.0.take());
+        }
+    }
+
     fn forms() -> Forms<'static> {
         // An empty environment: the types below name no declaration.
         static TYPES: std::sync::OnceLock<TypeEnvironment> = std::sync::OnceLock::new();
@@ -2850,18 +2860,18 @@ mod tests {
                     crate::route::DEFAULT_BUILDER_BYTES,
                 );
                 let mut value_type = ValueType::Boolean;
-                let mut form = serde_json::json!({"boolean": true});
+                let mut form = DeepForm(serde_json::json!({"boolean": true}));
                 for _ in 0..100_000 {
                     value_type = ValueType::option(value_type, &bounds, &storage)
                         .expect("option descriptor is admitted");
-                    form = serde_json::json!({"present": form});
+                    form.0 = single("present", form.0.take());
                 }
                 assert!(forms.has_form(&value_type).unwrap());
-                let value = forms.read(&form, &value_type).expect("deep form reads");
-                let mut form = forms.write(&value).expect("the deep value is writable");
-                normalize_decimals(&mut form);
-                assert!(order_key(&form).len() > 100_000);
-                fsl_foundation::node_wire::discard_node_json(form);
+                let value = forms.read(&form.0, &value_type).expect("deep form reads");
+                let mut written =
+                    DeepForm(forms.write(&value).expect("the deep value is writable"));
+                normalize_decimals(&mut written.0);
+                assert!(order_key(&written.0).len() > 100_000);
             })
             .expect("the thread starts")
             .join()
