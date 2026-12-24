@@ -3611,6 +3611,15 @@ pub(crate) fn check_clause_admitted(
     ) {
         Ok(observations) => observations,
         Err(failure) => {
+            let failure = absent_member_incomplete(
+                match &selection.input {
+                    ClauseSelectionInput::Current { snapshot, .. } => {
+                        run.provisions.snapshots.get(snapshot).map(Vec::as_slice)
+                    }
+                    _ => None,
+                },
+                failure,
+            );
             return ClauseCheck {
                 report: run.report(admission_disposition(
                     ctx,
@@ -3739,22 +3748,56 @@ pub(crate) fn admission_disposition(
     }
 }
 
-/// The category of a refused snapshot admission. A declared member the
-/// snapshot's object does not carry is a fact the data lacks, so the run is
-/// incomplete (the caller can supply the fact); any other refusal takes its
-/// code's category, a defect in the request or snapshot.
+/// The category of a refused snapshot admission: its code's category, a defect
+/// in the request or snapshot.
 fn admission_category(
     record: &filament_semantic_value::admission::AdmissionRecord,
 ) -> filament_semantic_value::catalog::Category {
     use filament_semantic_value::catalog::Category;
-    let unobserved = record.catalog.cause() == "missing-member"
-        && record.fields.contains_key("object")
-        && record.fields.contains_key("population");
-    if unobserved {
-        return Category::Incomplete;
-    }
     fsl_foundation::diagnostic::Code::from_code(record.catalog.code())
         .map_or(Category::InternalFailure, |code| code.category())
+}
+
+/// A state clause run's admission failure with a declared member the
+/// snapshot's object does not carry made [`AdmissionFailure::Incomplete`]: the
+/// data lacks a fact the caller can supply, so the run is incomplete. Only a
+/// member genuinely absent from the object's `fields` counts; a member that is
+/// present but malformed stays a refusal, and so does every other failure.
+/// Other routes (temporal snapshot traces, monitor tapes) keep the refusal.
+pub(crate) fn absent_member_incomplete(
+    snapshot: Option<&[u8]>,
+    failure: AdmissionFailure,
+) -> AdmissionFailure {
+    let AdmissionFailure::Refused(record) = failure else {
+        return failure;
+    };
+    let absent = record.catalog.cause() == "missing-member"
+        && snapshot.is_some_and(|bytes| {
+            let (Some(population), Some(object), Some(member)) = (
+                record.fields.get("population"),
+                record.fields.get("object"),
+                record.fields.get("member"),
+            ) else {
+                return false;
+            };
+            serde_json::from_slice::<serde_json::Value>(bytes)
+                .ok()
+                .is_some_and(|document| {
+                    document["populations"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|entry| entry["population"] == population.as_str())
+                        .flat_map(|entry| entry["objects"].as_array().into_iter().flatten())
+                        .find(|candidate| candidate["key"] == object.as_str())
+                        .is_some_and(|candidate| candidate["fields"].get(member).is_none())
+                })
+        });
+    if absent {
+        AdmissionFailure::Incomplete(record)
+    } else {
+        AdmissionFailure::Refused(record)
+    }
 }
 
 /// The request's projected-node owner. The route's storage owner holds bytes.
@@ -4775,3 +4818,53 @@ include!("clause_type_spelling.rs");
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod absent_member_tests {
+    use super::{absent_member_incomplete, AdmissionFailure};
+    use filament_semantic_value::admission::AdmissionRecord;
+    use filament_semantic_value::catalog::CatalogCode;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    const SNAPSHOT: &[u8] = br#"{"populations":[{"population":"ix://t/b/changes","objects":[
+        {"key":"c","fields":{"closed":{"boolean":true}}}]}]}"#;
+
+    fn missing(member: &str, cause: &'static str) -> AdmissionFailure {
+        AdmissionFailure::Refused(Box::new(AdmissionRecord {
+            catalog: CatalogCode::new("invalid_runtime_input", cause),
+            fields: BTreeMap::from([
+                ("population", "ix://t/b/changes".to_owned()),
+                ("object", "c".to_owned()),
+                ("member", member.to_owned()),
+            ]),
+            path: Vec::new(),
+            kernel: None,
+        }))
+    }
+
+    /// FR-285-AC-14: only a member the object does not carry is a missing
+    /// fact; a member that is present but malformed, another cause, and a
+    /// run with no snapshot stay refusals.
+    #[test]
+    #[trace("FR-285-AC-14")]
+    fn only_a_member_absent_from_the_object_is_incomplete() {
+        let incomplete = |failure| matches!(failure, AdmissionFailure::Incomplete(_));
+        assert!(incomplete(absent_member_incomplete(
+            Some(SNAPSHOT),
+            missing("merged", "missing-member")
+        )));
+        assert!(!incomplete(absent_member_incomplete(
+            Some(SNAPSHOT),
+            missing("closed", "missing-member")
+        )));
+        assert!(!incomplete(absent_member_incomplete(
+            Some(SNAPSHOT),
+            missing("merged", "wrong-value-kind")
+        )));
+        assert!(!incomplete(absent_member_incomplete(
+            None,
+            missing("merged", "missing-member")
+        )));
+    }
+}
