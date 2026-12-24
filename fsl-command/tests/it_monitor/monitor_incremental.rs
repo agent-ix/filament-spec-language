@@ -346,6 +346,7 @@ fn limits(retained_positions: u64) -> MonitorLimits {
         },
         retained_positions,
         retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
+        spine: fsl_replay::spine::SpineLimits::default(),
     }
 }
 

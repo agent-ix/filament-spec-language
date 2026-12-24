@@ -568,8 +568,11 @@ certificate-check settings `certificate_check.max_certificate_edges`,
 `certificate_check.max_certificate_bytes`,
 `certificate_check.max_working_bytes` and `certificate_check.max_rank`.
 With routed analysis items, it also accepts `emit.output_bytes`, because
-that path emits the checked dependency package. Without routed items, these
-engine and emit settings are operation-unavailable. Monitor does not execute
+that path emits the checked dependency package. Without routed items, the
+engine settings are operation-unavailable, and the `emit.*` settings are
+accepted only for a clock-bearing trace (`progressed`, `timestamped`,
+`timed`), whose package is emitted for FR-522 authentication
+([FR-283](FR-283-monitor-a-supplied-trace-offline.md)). Monitor does not execute
 `plan_search.*`.
 
 A replay request's `stage_limits` carries the source, package, admission and

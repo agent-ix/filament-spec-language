@@ -388,11 +388,14 @@ pub enum MonitorRefusal {
     supplied: emission precedes the stage-`select` check, so a request
     whose first selection names no temporal clause reports these defects
     under that name, not `UnknownClause`.
-  - Cancellation during emission fails the request with
-    `StageFailure::Cancelled`. Any other emission refusal, including an
-    emit or import limit stop under the published default limits (the
-    request carries no limit for emission), is an internal failure,
-    `StageFailure::Fault`.
+  - Emission, the dependency closure and the strict read-back run under the
+    caller's `emit.*` and `i2.*` limits ([FR-255](FR-255-set-stage-limits-and-counter-modes.md)).
+    A ceiling one of them reaches is the limit failure FR-255 Behavior 1
+    gives, `StageFailure::Limit`, naming the setting, its bound and the
+    attempted count; it is never reported as a defect of `packages`. A kernel
+    stop with no setting is `StageFailure::Stopped`, and cancellation is
+    `StageFailure::Cancelled`. Any other emission refusal is an internal
+    failure, `StageFailure::Fault`.
 - `SourceNotSupplied`: a refused condition's locus, or a record's named
   atom, whose region names a source that no element of `sources` has as its
   reference, or whose matching source's bytes do not hold the region's span
@@ -589,6 +592,7 @@ results, refusal categories, basis, support positions or aggregate counts.
 | FR-283-AC-17 | Over the `Finite` trace `c.value` 0, 1, 2, FR-330-AC-1's `Bounded` (event-position) returns `violation` at position 0 with `truth` `false`, and FR-330-AC-2's `Reaches` (infinite-trace) returns `success` with `truth` `true`, its prefix being a good prefix (FR-328). The same records come back when the request also sets `limits.max_window_values` to 1 and when it passes an empty `temporal_selections`. A `Document` trace of the same snapshots carrying `"closed": true`, and one carrying `"open": true`, are each refused `invalid_runtime_input`/`unknown-member` naming that member, before any position is admitted. | Test (TC-2323) |
 | FR-283-AC-18 | On both source and checked-package routes, TC-1295 rows 45–47 give each consuming use its exact whole caller text and selected expression region for unique, byte-identical shared and differently spelled shared atoms. A repeat whose captured occurrence ordinals descend still follows its explicit root and visit; text equality and declaration containment select no occurrence. The original verdict or refusal, category and support positions remain unchanged. Missing caller sources and invalid selected spans retain `SourceNotSupplied`; no handoff or canonical-print fallback supplies them. | Test |
 | FR-283-AC-19 | TC-1295's aggregate controls retain each use's exact caller text and selected locus, including omitted versus explicit `min_count 1` and equivalent reformatted duration bounds. Both routes retain the original evaluator outcome and aggregate counts. Changing a window, filter, threshold, kind or normalized min_count changes the checked aggregate and is not collapsed by label identity; missing source or invalid spans retain `SourceNotSupplied`. | Test |
+| FR-283-AC-20 | A clock-bearing run whose emitted package is larger than the caller's `i2.input_bytes`, holds more nodes than `i2.nodes`, or needs more than `emit.output_bytes` fails with the limit failure naming that setting, its bound and the attempted count, and no clause record; the same request with the bound raised runs. A package over 1 MiB and under the published `i2.input_bytes` default runs in a stepping session with no limit given. The batch `monitor` reads back under the same ceilings. | Test |
 
 ## Dependencies
 

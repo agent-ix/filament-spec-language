@@ -23,6 +23,7 @@ mod monitor;
 mod monitor_aggregate_rendering;
 mod monitor_incremental;
 mod monitor_inputs;
+mod monitor_limits;
 mod monitor_plan_vectors;
 mod monitor_protocol_stream;
 #[path = "../it/negotiation.rs"]
