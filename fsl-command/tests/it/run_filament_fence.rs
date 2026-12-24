@@ -477,3 +477,50 @@ fn a_bundle_with_its_own_transition_type_keeps_it_and_its_clauses_run() {
     let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(code, 0, "{document}");
 }
+
+/// QSL-4967: in a bundle that declares its own `<machine>_transition` type, a
+/// clause that calls `<machine>_transitions()` meets an undeclared function,
+/// not a type error inside generated text.
+#[test]
+#[trace("FR-355-AC-17")]
+fn calling_the_transitions_function_of_a_machine_with_its_own_row_type_is_undeclared() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    std::fs::write(
+        directory.path().join("spec/functional/lifecycle.md"),
+        lifecycle_with_moves(),
+    )
+    .unwrap();
+    std::fs::write(
+        directory
+            .path()
+            .join("spec/functional/lifecycle_transition.md"),
+        ACCOUNT
+            .replace("id: account", "id: lifecycle_transition")
+            .replace("title: Account", "title: LifecycleTransition")
+            .replace("name: Account", "name: LifecycleTransition"),
+    )
+    .unwrap();
+    write_invocation(
+        directory.path(),
+        "ix://fixture/domain/lifecycle",
+        true,
+        true,
+    );
+    let inventory = json!({
+        "root": ".", "alias": "Accounts", "module_roots": [MODULE],
+        "artifacts": ["spec/spec.md", "spec/functional/account.md", "spec/functional/accounts.md",
+            "spec/functional/lifecycle.md", "spec/functional/lifecycle_transition.md"]
+    });
+    let path = lifecycle_request(directory.path(), inventory, "post");
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["program"]["clauses"][0]["clause"] = json!("Moves");
+    request["request"]["program"]["extraction"]["body"]["document"] = json!("Moves");
+    request["request"]["clause"]["selection"]["context"]["name"] = json!("Moves");
+    std::fs::write(&path, request.to_string()).unwrap();
+    let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(code, 20, "{document}");
+    let refusal = &document["disposition"]["refusal"];
+    assert_ne!(refusal["code"], "ill_typed", "{document}");
+    assert_eq!(refusal["code"], "missing_declaration", "{document}");
+}
