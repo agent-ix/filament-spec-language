@@ -2,7 +2,7 @@
 # Long lanes outside `ci` and `CI_CHECKS`: `fuzz-deep-input` and `proofs` (the
 # Kani harnesses, which need `cargo kani` on PATH). Run them by hand or from a
 # scheduled job.
-.PHONY: check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals trace-ids function-size checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans proofs fuzz-deep-input fuzz-snapshot_json fuzz-grammar_generated fuzz-typed_expression fuzz-eval_checked test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle check-test-support-off check-test-support-off-clippy check-root-features
+.PHONY: test check-no-committed-binaries seam-probe seam-probe-capability string-edge route-lint limit-literals trace-ids function-size checked-input clean-clone-check release-check tag-release canonical-types refinement-versioning refinement-layering qualify parity cargo-deny-bans proofs fuzz-deep-input fuzz-snapshot_json fuzz-grammar_generated fuzz-typed_expression fuzz-eval_checked test-deep-format test-deep-measurements explicit-limit-qualification ci ci-default-features ci-all-features ci-clean-build ci-docs conformance pre-push build-no-std external-oracle check-test-support-off check-test-support-off-clippy check-root-features
 
 # Fail when a tracked file is executable/binary content or exceeds
 # the size ceiling. See the script's own header for the detection method and
@@ -329,6 +329,17 @@ ci-default-features:
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-package --lib -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-package-write --lib -- -D warnings
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo clippy --locked -p fsl-replay --lib -- -D warnings
+
+# The repo's tests: the test lines of ci-default-features, without fmt and clippy.
+test: export CARGO_TARGET_DIR := $(or $(CI_DEFAULT_TARGET_DIR),$(or $(CARGO_TARGET_DIR),target)/test)
+test:
+	cargo run --locked --package xtask -- test-suites default-workspace --locked --workspace --exclude fsl-analyze
+	cargo test --locked -p fsl-analyze --lib
+	cargo test --locked -p fsl-analyze --test it --test it_package --test it_oracle --test it_monitor_protocol --test qsl_3680_timed_windows --test it_refinement_cx1
+	RUST_MIN_STACK=16777216 cargo test --locked -p fsl-analyze --test it_model_check --test it_state_graph --test it_timed --test it_zone --test it_protocol --test it_probabilistic --test it_probabilistic_product --test it_statistical --test it_hyper --test it_refinement
+	cargo test --locked -p fsl-analyze --doc
+	cargo run --locked --package xtask -- test-suites default-fsl-semantics --locked -p fsl-semantics -p fsl-semantics-check
+	cargo run --locked --package xtask -- test-suites default-fsl-cst --locked -p fsl-cst
 
 # One invocation per declaring crate prevents feature unification between
 # selected packages. Only fsl-bench and xtask also declare binary targets.
