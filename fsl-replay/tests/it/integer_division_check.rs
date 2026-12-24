@@ -9,13 +9,8 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
-use fsl_replay_spine::route::{route_bounds, route_ctx, test_bounds, test_limits};
+use fsl_replay_spine::route::{route_bounds, test_bounds, test_limits};
 use ix_trace_rs::trace;
-
-/// The evaluator context of a route over `bounds`, with default storage.
-fn uncancelled_ctx(bounds: &filament_exact::Bounds) -> fsl_eval::context::EvalContext<'_> {
-    route_ctx(bounds, filament_eval::StorageLimits::default())
-}
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction q using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a div b }\nfunction r using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a rem b }\n";
 
@@ -245,7 +240,8 @@ fn every_fence_takes_the_supplied_law() {
     let report = spine::check_native_fences(
         &request,
         Default::default(),
-        &mut uncancelled_ctx(&test_bounds()),
+        &test_bounds(),
+        fixture_storage(),
     )
     .unwrap()
     .into_value();
@@ -275,7 +271,8 @@ fn every_fence_takes_the_supplied_law() {
     let report = spine::check_native_fences(
         &request,
         Default::default(),
-        &mut uncancelled_ctx(&test_bounds()),
+        &test_bounds(),
+        fixture_storage(),
     )
     .unwrap()
     .into_value();
@@ -315,7 +312,8 @@ fn refused_fence_keeps_body_span_and_original_coordinates() {
             integer_division: None,
         },
         Default::default(),
-        &mut uncancelled_ctx(&test_bounds()),
+        &test_bounds(),
+        fixture_storage(),
     )
     .unwrap()
     .into_value();
@@ -384,7 +382,8 @@ fn native_fence_headings_accept_at_most_three_leading_spaces() {
                 integer_division: Some(&law),
             },
             Default::default(),
-            &mut uncancelled_ctx(&test_bounds()),
+            &test_bounds(),
+            fixture_storage(),
         )
         .unwrap()
         .into_value();
@@ -439,7 +438,8 @@ fn duplicate_and_headless_fences_refuse_independently_and_cancel_returns_no_repo
     let first = spine::check_native_fences(
         &request,
         Default::default(),
-        &mut uncancelled_ctx(&test_bounds()),
+        &test_bounds(),
+        fixture_storage(),
     )
     .unwrap()
     .into_value();
@@ -448,7 +448,8 @@ fn duplicate_and_headless_fences_refuse_independently_and_cancel_returns_no_repo
         spine::check_native_fences(
             &request,
             Default::default(),
-            &mut uncancelled_ctx(&test_bounds())
+            &test_bounds(),
+            fixture_storage()
         )
         .unwrap()
         .into_value()
@@ -474,11 +475,7 @@ fn duplicate_and_headless_fences_refuse_independently_and_cancel_returns_no_repo
     cancel.cancel(filament_exact::CancelCause::Requested);
     let cancelled = route_bounds(test_limits(), &cancel);
     assert!(matches!(
-        spine::check_native_fences(
-            &request,
-            Default::default(),
-            &mut uncancelled_ctx(&cancelled)
-        ),
+        spine::check_native_fences(&request, Default::default(), &cancelled, fixture_storage()),
         Err(fsl_foundation::diagnostic::StageFailure::Cancelled(
             filament_exact::CancelCause::Requested
         ))
