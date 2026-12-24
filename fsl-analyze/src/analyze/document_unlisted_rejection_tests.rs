@@ -52,7 +52,7 @@ mod unlisted_rejection_route_tests {
             &limits,
             None,
             None,
-            None,
+            Some(&exec),
         )
     }
 
