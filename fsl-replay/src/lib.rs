@@ -97,13 +97,15 @@
 //!     0,
 //!     &bounds,
 //!     &storage,
-//! )?;
+//! )
+//! .expect("the key is within the bounds");
 //! let bound = FiniteBound::integer_range(
 //!     Integer::from(0_i64),
 //!     Integer::from(9_i64),
 //!     &bounds,
 //!     &storage,
-//! )?;
+//! )
+//! .expect("the range is within the bounds");
 //! let domain = DomainKey::Node { node: parameter.clone(), path: Vec::new() };
 //! let declared = DeclaredDomain::new(ProofBound::new(domain, Some(DomainKind::Integer), bound)?);
 //! assert_eq!(declared.domain(), &DomainKey::Node { node: parameter, path: Vec::new() });

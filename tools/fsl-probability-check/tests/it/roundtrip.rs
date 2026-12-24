@@ -852,6 +852,7 @@ fn a_hostile_depth_certificate_identity_is_refused() {
     // The hostile identity is past the default text ceiling; admit it, so the
     // identity check is what refuses.
     request["limits"]["stages"]["value.text_input_bytes"] = json!(4_000_000);
+    request["limits"]["stages"]["value.text_scalars"] = json!(4_000_000);
     assert_refused(&request, &ProbabilityDocumentError::IdentityMismatch);
 }
 
