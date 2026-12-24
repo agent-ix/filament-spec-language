@@ -13,7 +13,7 @@ use crate::request::{ReplayPackage, ReplayRequest, ReplayRequestRefusal};
 use crate::spine::{
     self, CompileRefusal, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
 };
-use filament_exact::{Cancel, CancelCause, Stop};
+use filament_exact::{Cancel, CancelCause, StorageBudget, StorageClass, Stop};
 use fsl_foundation::exec::Exec;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::Setting;
@@ -731,11 +731,17 @@ fn recompile_input<W: SourceWriter, C: ParseCallCounter>(
     }
     check_recorded_modes(request.package().functions(), compiled.emitted.emission())?;
     crate::execute::recompile::poll(exec)?;
+    // The strict read holds its own live storage, bounded by
+    // `i2.read_storage_bytes` and not by the route's working storage.
+    let read_storage = StorageBudget::new(
+        StorageClass::Workspace,
+        limits.spine.imports.read_storage_bytes,
+    );
     let proved = request.package().admit_bounded(
         &evidence,
         limits.spine.imports,
         exec.bounds(),
-        exec.storage().budget(),
+        &read_storage,
     )
     .map_err(|refusal| ReplayRefusal::PackageWithIdentity {
         refusal,
