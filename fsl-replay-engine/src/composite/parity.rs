@@ -284,9 +284,9 @@ pub fn replay_composite_parity(
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<CompositeParityReport, ReplayRefusal> {
-    // The identity is built before anything is decoded, under the claim's
-    // own value limits over the caller's handle; a stop is carried.
-    let identity_bounds = fsl_replay_spine::route::route_bounds(claim.limits, cancel);
+    // The identity is built before anything is decoded, over the caller's
+    // handle; a stop is carried.
+    let identity_bounds = identity_bounds(cancel);
     let identity_ctx = fsl_replay_spine::route::route_ctx(
         &identity_bounds,
         filament_eval::StorageLimits::default(),
@@ -307,6 +307,27 @@ pub fn replay_composite_parity(
         Err(refusal) => CompositeParityResult::Refused(Box::new(refusal)),
     };
     Ok(CompositeParityReport::new(identity, result))
+}
+
+/// The bounds a claim's identity is built under before anything is decoded.
+/// It retains what the caller already holds, so the claim's exact-evaluation
+/// limits do not apply to it: every outcome carries the full claim, however
+/// tight those limits are. Its storage is bounded by the route's builder
+/// owner, and it observes `cancel`.
+fn identity_bounds(cancel: &Cancel) -> Bounds {
+    fsl_replay_spine::route::route_bounds(
+        ValueLimits {
+            integer_bits: u64::MAX,
+            decimal_digits: u64::MAX,
+            scale_expansion: u64::MAX,
+            text_input_bytes: u64::MAX,
+            text_scalars: u64::MAX,
+            normalized_scalars: u64::MAX,
+            unit_edges: u64::MAX,
+            value_occurrences: u64::MAX,
+        },
+        cancel,
+    )
 }
 
 /// The identity of a falsified `claim`, built under `ctx`; a stop of the
@@ -560,7 +581,7 @@ pub fn settle_verified_shadow(
     cancel: &Cancel,
 ) -> Result<VerifiedShadowReport, ReplayRefusal> {
     // As in `replay_composite_parity`: the identity precedes decoding.
-    let identity_bounds = fsl_replay_spine::route::route_bounds(claim.limits, cancel);
+    let identity_bounds = identity_bounds(cancel);
     let identity_ctx = fsl_replay_spine::route::route_ctx(
         &identity_bounds,
         filament_eval::StorageLimits::default(),
