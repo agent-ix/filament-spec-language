@@ -249,8 +249,28 @@ fn last_segment(identity: &str) -> &str {
     identity.rsplit('/').next().unwrap_or(identity)
 }
 
+/// Whether `types` holds a type of the author's own under the row type's
+/// identity: any type there that is not the generated row record.
+fn declares_own_row_type(types: &[serde_json::Value], identity: &str) -> bool {
+    const GENERATED: [&str; 4] = ["fromState", "toState", "trigger", "guard"];
+    types
+        .iter()
+        .filter(|declared| declared["identity"] == identity)
+        .any(|declared| {
+            let fields: Vec<&str> = declared["fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|field| field["name"].as_str())
+                .collect();
+            fields != GENERATED
+        })
+}
+
 /// The transition tables of the state machines of one package document: every
-/// type that declares transitions.
+/// type that declares transitions, except a machine whose package declares its
+/// own type under the machine's row-type name, which keeps the author's type
+/// and gets no generated table.
 pub fn transition_tables(document: &serde_json::Value) -> Vec<TransitionTable> {
     let Some(types) = document["types"].as_array() else {
         return Vec::new();
@@ -261,7 +281,11 @@ pub fn transition_tables(document: &serde_json::Value) -> Vec<TransitionTable> {
             let transitions = declared["transitions"]
                 .as_array()
                 .filter(|rows| !rows.is_empty())?;
-            let machine = last_segment(declared["identity"].as_str()?).to_owned();
+            let identity = declared["identity"].as_str()?;
+            let machine = last_segment(identity).to_owned();
+            if declares_own_row_type(types, &format!("{identity}{TRANSITION_ROW_SUFFIX}")) {
+                return None;
+            }
             let rows = transitions
                 .iter()
                 .map(|row| {

@@ -438,3 +438,42 @@ fn the_transition_table_reads_in_a_bundle_with_its_own_identity() {
     .unwrap();
     run_moves(directory.path(), "other/bundle");
 }
+
+/// QSL-4967: a bundle that declares its own `<machine>_transition` type gets no
+/// generated table for that machine, and a clause that reads no transitions
+/// still runs.
+#[test]
+#[trace("FR-355-AC-17")]
+fn a_bundle_with_its_own_transition_type_keeps_it_and_its_clauses_run() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    std::fs::write(
+        directory.path().join("spec/functional/lifecycle.md"),
+        LIFECYCLE,
+    )
+    .unwrap();
+    std::fs::write(
+        directory
+            .path()
+            .join("spec/functional/lifecycle_transition.md"),
+        ACCOUNT
+            .replace("id: account", "id: lifecycle_transition")
+            .replace("title: Account", "title: LifecycleTransition")
+            .replace("name: Account", "name: LifecycleTransition"),
+    )
+    .unwrap();
+    write_invocation(
+        directory.path(),
+        "ix://fixture/domain/lifecycle",
+        true,
+        true,
+    );
+    let inventory = json!({
+        "root": ".", "alias": "Accounts", "module_roots": [MODULE],
+        "artifacts": ["spec/spec.md", "spec/functional/account.md", "spec/functional/accounts.md",
+            "spec/functional/lifecycle.md", "spec/functional/lifecycle_transition.md"]
+    });
+    let path = lifecycle_request(directory.path(), inventory, "post");
+    let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(code, 0, "{document}");
+}
