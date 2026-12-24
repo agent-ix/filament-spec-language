@@ -198,13 +198,20 @@ fn a_helper_call_completes_and_stops_when_cancelled() {
     assert!(matches!(completed(output), Value::Boolean(false)));
     let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
     // A handle cancelled before the call is observed at Begin, before any
-    // dispatch: the call returns the typed cancellation and no value.
+    // dispatch: the slot returns the typed stopped result and no value.
     let output = package.evaluate_protocol_slot(&slot, &supply, &mut route::root(&cancelled));
     assert!(
         matches!(
             output,
-            Err(filament_eval::CallFailure::Cancelled(
-                filament_exact::CancelCause::Requested
+            Ok(ProtocolSlotEvaluation::Evaluated(
+                filament_eval::Evaluation {
+                    outcome: FamilyOutcome::Evaluated(Outcome::Stopped(
+                        filament_exact::Stop::Cancelled {
+                            cause: filament_exact::CancelCause::Requested
+                        }
+                    )),
+                    ..
+                }
             ))
         ),
         "{output:?}"

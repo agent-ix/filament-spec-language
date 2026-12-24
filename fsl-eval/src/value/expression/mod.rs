@@ -3452,7 +3452,11 @@ impl AdmittedEvaluationViewEvaluation
             slot.index,
         );
         let selected = self
-            .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
+            .select_protocol_slot(
+                &descriptor,
+                &bare::slot_read_bounds(ctx.bounds()),
+                ctx.builder(),
+            )
             .map_err(protocol_slot::resolve::selection_failure)?;
         selected
             .root()
@@ -4437,7 +4441,11 @@ impl CheckedPackageEvaluation for CheckedPackage {
             slot.index,
         );
         let selected = view
-            .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
+            .select_protocol_slot(
+                &descriptor,
+                &bare::slot_read_bounds(ctx.bounds()),
+                ctx.builder(),
+            )
             .map_err(protocol_slot::resolve::selection_failure)?;
         self.evaluate_selected_protocol_slot(&view, &selected, supply, ctx)
     }
@@ -4465,11 +4473,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 binder: source.binder(),
             })
             .collect::<Vec<_>>();
-        // A stop is an outcome, never an admission failure: admission runs under
-        // the same value limits and storage owner, and the machine observes the
-        // caller's handle.
-        let admission_bounds =
-            filament_exact::Bounds::new(*ctx.bounds().limits(), filament_exact::Cancel::new());
+        let admission_bounds = bare::slot_read_bounds(ctx.bounds());
         let slot_supply::AdmittedSupply {
             mut frame,
             reference_origins,

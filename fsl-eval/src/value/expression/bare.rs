@@ -833,7 +833,7 @@ pub(crate) fn evaluate_generated_package_protocol_slot(
         descriptor.index,
     );
     let selected = package
-        .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
+        .select_protocol_slot(&descriptor, &slot_read_bounds(ctx.bounds()), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_selected_protocol_slot_with(
         package,
@@ -862,7 +862,7 @@ pub(crate) fn evaluate_generated_package_protocol_slot_native_frame(
         descriptor.index,
     );
     let selected = package
-        .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
+        .select_protocol_slot(&descriptor, &slot_read_bounds(ctx.bounds()), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_selected_protocol_slot_with_mode::<true>(
         package,
@@ -1572,7 +1572,7 @@ fn evaluate_selected_protocol_slot_with_mode<const PRESERVE: bool>(
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolRun, CallFailure> {
     let projection = package
-        .project_protocol_slot(slot, ctx.bounds(), ctx.builder())
+        .project_protocol_slot(slot, &slot_read_bounds(ctx.bounds()), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_protocol_projection_with_mode::<PRESERVE>(
         package,
@@ -1595,7 +1595,7 @@ pub(crate) fn evaluate_generated_package_protocol_proof(
     ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolSlotEvaluation, CallFailure> {
     let projection = package
-        .project_protocol_proof(proof, ctx.bounds(), ctx.builder())
+        .project_protocol_proof(proof, &slot_read_bounds(ctx.bounds()), ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     evaluate_protocol_projection_with(
         package,
@@ -1649,8 +1649,9 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
         &ProtocolSupply<'_>,
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolRun, CallFailure> {
+    let read_bounds = slot_read_bounds(ctx.bounds());
     let world = package
-        .world(ctx.bounds(), ctx.builder())
+        .world(&read_bounds, ctx.builder())
         .map_err(|failure| refusal(package, failure))?;
     if binders
         .iter()
@@ -1669,11 +1670,6 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
             binder: source.binder(),
         })
         .collect::<Vec<_>>();
-    // A stop is an outcome, never an admission failure: admission runs under
-    // the same value limits and storage owner, and the machine observes the
-    // caller's handle.
-    let admission_bounds =
-        filament_exact::Bounds::new(*ctx.bounds().limits(), filament_exact::Cancel::new());
     let host = BareHost {
         package,
         world: &world,
@@ -1681,7 +1677,7 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
             .iter()
             .map(|source| (source.binder().to_owned(), source.level()))
             .collect(),
-        bounds: &admission_bounds,
+        bounds: &read_bounds,
         storage: ctx.builder(),
     };
     let AdmittedSupply {
@@ -1698,7 +1694,7 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
         .unwrap_or(&empty);
     let no_reads = BTreeMap::new();
     frame.resize_with(projection.frame_slots().max(frame.len()), || None);
-    let declarations = clock_declarations(package, ctx.bounds(), ctx.builder())?;
+    let declarations = clock_declarations(package, &read_bounds, ctx.builder())?;
     let machine = Machine::with_world(
         World::Bytes(&world),
         objects,
@@ -1812,6 +1808,14 @@ pub(super) fn call_stop(parameter: usize, stop: Stop) -> CallFailure {
         Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
         stop => CallFailure::Storage { parameter, stop },
     }
+}
+
+/// The bounds a protocol slot call reads and admits under before its machine
+/// runs: the caller's value limits over a handle nobody cancels. FR-390 gives
+/// a cancelled evaluation a typed stopped result, so only the machine observes
+/// the caller's handle.
+pub(super) fn slot_read_bounds(bounds: &filament_exact::Bounds) -> filament_exact::Bounds {
+    filament_exact::Bounds::new(*bounds.limits(), filament_exact::Cancel::new())
 }
 
 /// A selection failure as an evaluation: its stop ends the evaluation before
@@ -2648,7 +2652,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
         let descriptor =
             ProtocolSlotDescriptor::new(slot.node.clone(), slot.member.clone(), slot.index);
         let selected = self
-            .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
+            .select_protocol_slot(&descriptor, &slot_read_bounds(ctx.bounds()), ctx.builder())
             .map_err(|failure| refusal(self, failure))?;
         evaluate_selected_protocol_slot(self, &selected, supply, ctx)
     }

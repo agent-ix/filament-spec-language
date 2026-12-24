@@ -1409,13 +1409,20 @@ fn protocol_slot_calls_share_a_context_and_stop_when_cancelled() {
     ));
     let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
     // A handle cancelled before the call is observed at Begin, before any
-    // dispatch: the call returns the typed cancellation and no value.
+    // dispatch: the slot returns the typed stopped result and no value.
     let stopped = package.evaluate_protocol_slot(&slot, &supply, &mut route::root(&cancelled));
     assert!(
         matches!(
             stopped,
-            Err(filament_eval::CallFailure::Cancelled(
-                filament_exact::CancelCause::Deadline
+            Ok(ProtocolSlotEvaluation::Evaluated(
+                filament_eval::Evaluation {
+                    outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(
+                        filament_exact::Stop::Cancelled {
+                            cause: filament_exact::CancelCause::Deadline
+                        }
+                    )),
+                    ..
+                }
             ))
         ),
         "{stopped:?}"
