@@ -3638,7 +3638,8 @@ fn probabilistic(g: &mut Grammar) {
 
 /// FSpec FR-450's `abstraction-decl`. The four Rust positions are quoted
 /// strings, so a Rust spelling never meets this edition's lexical contract;
-/// `population`, `operation` and `receiver` are contextual words.
+/// `population`, `operation`, `receiver`, `field`, `source`, `target`,
+/// `source_position` and `target_position` are contextual words.
 #[implements("FSpec-FR-450-AC-8")]
 fn abstraction(g: &mut Grammar) {
     g.insert(
@@ -3665,7 +3666,7 @@ fn abstraction(g: &mut Grammar) {
             r(P::TypeName),
             x("to"),
             text(),
-            opt(s(vec![x("identity"), x("field"), text()])),
+            opt(s(vec![x("identity"), contextual("field"), text()])),
             opt(s(vec![x("{"), plus(r(P::FieldBinding)), x("}")])),
             x(";"),
         ]),
@@ -3705,12 +3706,12 @@ fn abstraction(g: &mut Grammar) {
         P::RelationshipSelector,
         s(vec![
             c(vec![
-                x("source"),
-                x("target"),
-                x("source_position"),
-                x("target_position"),
+                contextual("source"),
+                contextual("target"),
+                contextual("source_position"),
+                contextual("target_position"),
             ]),
-            x("field"),
+            contextual("field"),
             text(),
             x(";"),
         ]),
