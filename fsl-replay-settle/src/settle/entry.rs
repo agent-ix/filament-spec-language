@@ -110,7 +110,7 @@ impl ClaimKind {
 pub const MAX_COUNT: u64 = (1 << 53) - 1;
 use filament_exact::Needed;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
+use fsl_foundation::stop_record::{is_interruption, StopCause, StopNeeded, StopRecord, StopUnit};
 use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
 use fsl_replay_base::outcome::recording::{
     is_recording_result_entry, is_recording_result_member, read_recording_result_entry,
@@ -128,6 +128,7 @@ use fsl_replay_certificate_check::proof_result::plugin_read::{
 pub use fsl_route::ProviderParty;
 
 mod search;
+pub use search::entry_spelling;
 
 /// One FR-331 result entry as the planner holds it.
 #[derive(Debug)]
@@ -725,15 +726,9 @@ fn analyze_record(
                 },
             ));
         }
-        let searched = [
-            ModelCheckLimit::ValueCheckMaxCases,
-            ModelCheckLimit::MaxStates,
-            ModelCheckLimit::MaxTransitions,
-            ModelCheckLimit::MaxAutomatonStates,
-            ModelCheckLimit::SpillMemoryBytes,
-        ]
-        .into_iter()
-        .any(|limit| reached.setting == Some(limit.setting()));
+        let searched = SEARCHED_LIMITS
+            .into_iter()
+            .any(|limit| reached.setting == Some(limit.setting()));
         if !searched {
             return Err(fault(
                 "/cause/limit",
@@ -743,8 +738,41 @@ fn analyze_record(
             ));
         }
     }
+    // A native search stop is the one its limit produces: the written cause
+    // cannot contradict the written setting.
+    let stopped = record
+        .get("cause")
+        .and_then(|cause| cause.get("kind"))
+        .is_some_and(|kind| kind == "stopped");
+    if let Some(reached) = result
+        .stop
+        .as_ref()
+        .filter(|stop| stopped && !is_interruption(stop))
+    {
+        let mismatched = SEARCHED_LIMITS.into_iter().any(|limit| {
+            reached.setting == Some(limit.setting())
+                && limit.stop_record(0, None).cause != reached.cause
+        });
+        if mismatched {
+            return Err(fault(
+                "/cause/stop/setting",
+                EntryCause::UnsupportedFeature {
+                    feature: reached.setting.unwrap_or_default().to_owned(),
+                },
+            ));
+        }
+    }
     Ok(result)
 }
+
+/// The limits a native state search charges.
+const SEARCHED_LIMITS: [ModelCheckLimit; 5] = [
+    ModelCheckLimit::ValueCheckMaxCases,
+    ModelCheckLimit::MaxStates,
+    ModelCheckLimit::MaxTransitions,
+    ModelCheckLimit::MaxAutomatonStates,
+    ModelCheckLimit::SpillMemoryBytes,
+];
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]

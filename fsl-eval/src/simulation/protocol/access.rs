@@ -1763,7 +1763,7 @@ mod tests {
                         match class {
                             filament_exact::StorageClass::Workspace => "storage.workspace_bytes",
                             filament_exact::StorageClass::Builder => "storage.builder_bytes",
-                            filament_exact::StorageClass::Pending => "storage.pending_bytes",
+                            filament_exact::StorageClass::Pending => "storage.session_bytes",
                             filament_exact::StorageClass::Retained => "storage.retained_bytes",
                             filament_exact::StorageClass::Cache => "storage.cache_bytes",
                         },

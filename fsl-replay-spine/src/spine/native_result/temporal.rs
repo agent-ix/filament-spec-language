@@ -1899,7 +1899,7 @@ fn is_insufficient_data(reason: &str) -> bool {
 
 /// Whether an incomplete outcome's `limit` is `max_window_values`.
 #[ix_trace_rs::string_edge]
-fn is_window_limit(limit: &str) -> bool {
+pub(super) fn is_window_limit(limit: &str) -> bool {
     limit == MAX_WINDOW_VALUES
 }
 

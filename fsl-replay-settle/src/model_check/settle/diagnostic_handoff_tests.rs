@@ -22,7 +22,7 @@ fn native_model_terminal_handoff_keeps_stream_storage_and_verdict_phase() {
         filament_eval::StorageLimits::default(),
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let mut record = settle(
@@ -180,7 +180,7 @@ fn native_model_terminal_handoff_moves_zero_grant_stream_on_genuine_cancellation
         filament_eval::StorageLimits::default(),
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let mut record = settle(
@@ -258,7 +258,7 @@ fn native_model_terminal_handoff_keeps_genuine_verdict_cancellation() {
         filament_eval::StorageLimits::default(),
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let mut record = settle(
@@ -412,7 +412,7 @@ fn warning_precheck_stop_returns_original_holds_source_and_typed_stop() {
         filament_eval::StorageLimits::default(),
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let mut output_owner = unlimited_test_output_owner();

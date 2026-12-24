@@ -792,7 +792,7 @@ mod replay_rows {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let violation = payload(CounterexampleKind::Formula);
@@ -846,7 +846,7 @@ mod replay_rows {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         for (kind, basis) in [
@@ -1336,7 +1336,7 @@ mod tests {
             },
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         )
     }

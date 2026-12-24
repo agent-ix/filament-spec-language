@@ -133,7 +133,7 @@ impl From<Stop> for PolicyStateError {
             Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => match class {
                 StorageClass::Workspace => "storage.workspace_bytes",
                 StorageClass::Builder => "storage.builder_bytes",
-                StorageClass::Pending => "storage.pending_bytes",
+                StorageClass::Pending => "storage.session_bytes",
                 StorageClass::Retained => "storage.retained_bytes",
                 StorageClass::Cache => "storage.cache_bytes",
             },

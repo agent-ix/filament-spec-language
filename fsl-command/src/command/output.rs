@@ -342,6 +342,26 @@ pub(super) fn request_member_details(
     details
 }
 
+/// The run's message, with the node of a reached limit's locus spelled
+/// completely: the limit's `Display` has no bounds to spell it under.
+#[implements("FR-255-AC-1", "FSpec-FR-461-AC-1")]
+fn spelled_message(error: &RunError) -> String {
+    use fsl_foundation::diagnostic::{LimitExceeded, Locus, Spelling};
+    let message = error.to_string();
+    let RunCause::Spine(failure) = &error.cause else {
+        return message;
+    };
+    let Some(locus @ Locus::Occurrence(_)) = failure.refusal.limit().and_then(LimitExceeded::locus)
+    else {
+        return message;
+    };
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    match locus.render(&Spelling::new(bounds, storage)) {
+        Ok(spelled) => message.replace(&locus.to_string(), &spelled),
+        Err(_) => message,
+    }
+}
+
 #[implements("FR-026-AC-3")]
 #[implements("FR-026-AC-4")]
 #[implements("FR-267-AC-35")]
@@ -1018,8 +1038,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::UnknownExtensionCapability(_) => Some("unknown-feature"),
             _ => None,
         },
-        message: owner_diagnostic
-            .map_or_else(|| error.to_string(), |owner| owner.message().to_owned()),
+        message: owner_diagnostic.map_or_else(
+            || spelled_message(error),
+            |owner| owner.message().to_owned(),
+        ),
         details: owner_diagnostic
             .and_then(|owner| owner.details())
             .cloned()
@@ -2047,7 +2069,7 @@ mod tests {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         )
     }

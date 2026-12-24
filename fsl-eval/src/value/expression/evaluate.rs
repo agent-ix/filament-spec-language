@@ -7981,7 +7981,7 @@ mod clock_reference_tests {
             },
             StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let system = crate::simulation::model::ModelSystem::new(
@@ -8036,7 +8036,7 @@ mod clock_reference_tests {
             },
             StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let mut machine = Machine::new(

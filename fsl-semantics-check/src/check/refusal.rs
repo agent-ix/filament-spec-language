@@ -3053,6 +3053,7 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::ExactProbMaxRationalBits
             | Setting::ExactProbMaxPolicyIterations
             | Setting::ExactProbMaxWitnessPaths
+            | Setting::ExactProbMaxStateEdgeVisits
             | Setting::ExactProbMaxClocks
             | Setting::ExactProbMaxClockScale
             | Setting::ExactProbMaxClockCap
@@ -4706,7 +4707,9 @@ impl CheckCause {
             Self::Probabilistic(cause) => Some(cause.tag()),
             Self::RewardEvaluation(failure) => Some(failure.catalog.cause()),
             Self::ModelConformance(failure) => Some(failure.cause.as_str()),
-            Self::ModelIncomplete(_) => Some("search-limit"),
+            Self::ModelIncomplete(record) => {
+                Some(fsl_foundation::stop_record::stage_limit_code(record).cause())
+            }
             Self::TypeAdmission { cause, .. } => Some(cause),
             Self::EmptyPackage { .. } => Some("empty-package"),
             Self::TypeCheckStorage(filament_exact::PhysicalStop::Allocation { .. }) => {

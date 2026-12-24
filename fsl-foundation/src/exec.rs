@@ -193,7 +193,7 @@ impl<'bounds> Exec<'bounds> {
             Some(
                 "storage.workspace_bytes"
                     | "storage.builder_bytes"
-                    | "storage.pending_bytes"
+                    | "storage.session_bytes"
                     | "storage.retained_bytes"
                     | "storage.cache_bytes"
             )

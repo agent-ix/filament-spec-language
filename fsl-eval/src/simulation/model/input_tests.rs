@@ -194,7 +194,7 @@ mod tests {
         };
         let settings = StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         };
         let mut locations = Vec::new();
         for clause in clauses {

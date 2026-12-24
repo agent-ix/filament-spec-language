@@ -597,6 +597,9 @@ impl ProbabilisticLimits {
                 if let Some(bound) = engines.get(S::ExactProbMaxWitnessPaths) {
                     limits.max_witness_paths = bound;
                 }
+                if let Some(bound) = engines.get(S::ExactProbMaxStateEdgeVisits) {
+                    limits.max_state_edge_visits = bound;
+                }
                 if let Some(bound) = engines.get(S::ExactProbMaxClocks) {
                     limits.max_clocks = bound;
                 }
@@ -2928,7 +2931,7 @@ mod caller_limit_tests {
         use crate::exact_probabilistic::ExactProbLimits;
         let base = ExactProbLimits::default();
         type ExactLimitReader = fn(&ExactProbLimits) -> u64;
-        let rows: [(Setting, ExactLimitReader); 12] = [
+        let rows: [(Setting, ExactLimitReader); 13] = [
             (Setting::ExactProbMaxStates, |l| {
                 l.model.limits.max_states as u64
             }),
@@ -2950,6 +2953,9 @@ mod caller_limit_tests {
                 l.max_policy_iterations
             }),
             (Setting::ExactProbMaxWitnessPaths, |l| l.max_witness_paths),
+            (Setting::ExactProbMaxStateEdgeVisits, |l| {
+                l.max_state_edge_visits
+            }),
             (Setting::ExactProbMaxClocks, |l| l.max_clocks),
             (Setting::ExactProbMaxClockScale, |l| l.max_clock_scale),
             (Setting::ExactProbMaxClockCap, |l| l.max_clock_cap),

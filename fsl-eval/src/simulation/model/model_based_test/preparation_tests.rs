@@ -526,7 +526,7 @@ fn a_poisoned_preparation_cache_is_a_fault_before_root_admission() {
             },
             crate::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let result = catch_unwind(AssertUnwindSafe(|| {

@@ -22,7 +22,7 @@ fn with_storage<R>(
         },
         crate::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     run(&mut ctx)
@@ -47,7 +47,7 @@ pub(super) fn with_context<R>(run: impl FnOnce(&mut crate::context::EvalContext<
         },
         crate::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     run(&mut ctx)

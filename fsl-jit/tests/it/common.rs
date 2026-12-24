@@ -115,7 +115,7 @@ pub fn bounds(limits: ValueLimits) -> Bounds {
 /// The `storage.*` settings a storage stop of the test route names.
 const SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",
-    pending: "storage.pending_bytes",
+    pending: "storage.session_bytes",
 };
 
 /// The byte bound of each of the test route's storage owners.

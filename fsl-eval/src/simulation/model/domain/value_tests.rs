@@ -79,7 +79,7 @@ fn choose(domain: &Domain, builder_bytes: u64) -> Result<Option<Value>, ModelKey
         },
         StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     domain.nth_with_origins(0, &ctx).map(|value| {

@@ -143,7 +143,7 @@ pub fn run() {
         StorageLimits::default(),
         StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let session = registry

@@ -838,7 +838,7 @@ impl From<Stop> for TimedStop {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TimedSubjectRefusal {
     /// A caller-owned budget stopped placement before expansion.
-    #[error("timed placement failed: {0:?}")]
+    #[error("timed placement stopped: {0}")]
     Construction(ExpansionFailure),
     /// The original signal interrupted clock placement.
     #[error("timed placement was cancelled")]

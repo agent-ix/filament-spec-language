@@ -9,6 +9,7 @@ use filament_semantic_value::catalog::Category;
 use fsl_foundation::diagnostic::category_of;
 use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::NonEmptyVec;
+use ix_trace_rs::implements;
 
 /// One expanded state's successors and findings, as a `TransitionSystem`
 /// returns them. The engine orders `successors` itself (FR-101-AC-1) and
@@ -30,6 +31,15 @@ pub enum ExpansionFailure {
     Allocation { requested_bytes: usize },
     /// A semantic or physical invariant fault stopped expansion.
     Fault(CatalogCode),
+}
+
+/// The failure's catalog code, never its variant's debug form.
+impl core::fmt::Display for ExpansionFailure {
+    #[implements("FR-120-AC-6")]
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let code = self.catalog_code();
+        write!(f, "{}/{}", code.code(), code.cause())
+    }
 }
 
 impl From<Stop> for ExpansionFailure {
@@ -100,7 +110,7 @@ impl ExpansionFailure {
         if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit {
             return STORAGE_CLASSES
                 .into_iter()
-                .find(|class| storage_limit_name(*class) == setting)
+                .find(|class| fsl_foundation::stop_record::storage_setting(*class) == setting)
                 .map(ExpansionLimit::Storage);
         }
         None
@@ -117,7 +127,7 @@ impl ExpansionFailure {
         let setting = match &stop {
             Stop::ValueLimit { limit, .. } => fsl_foundation::stop_record::limit_setting(*limit),
             Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => {
-                storage_limit_name(*class)
+                fsl_foundation::stop_record::storage_setting(*class)
             }
             _ => fsl_foundation::Setting::ModelCheckSpillMemoryCeilingBytes.name(),
         };
@@ -195,9 +205,9 @@ pub fn kernel_stop(record: &StopRecord) -> Option<Stop> {
             needed: record.needed?.amount,
         }),
         StopCause::StorageLimit => Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
-            class: STORAGE_CLASSES
-                .into_iter()
-                .find(|class| record.setting == Some(storage_limit_name(*class)))?,
+            class: STORAGE_CLASSES.into_iter().find(|class| {
+                record.setting == Some(fsl_foundation::stop_record::storage_setting(*class))
+            })?,
             bound: record.bound?,
             requested: record.needed?.amount,
         })),
@@ -243,20 +253,9 @@ impl ExpansionLimit {
     pub fn limit_name(self) -> &'static str {
         match self {
             Self::ValueLimit(kind) => kind.as_str(),
-            Self::Storage(class) => storage_limit_name(class),
+            Self::Storage(class) => fsl_foundation::stop_record::storage_setting(class),
             Self::MaxCandidates => "max_candidates",
         }
-    }
-}
-
-/// The `storage.*` setting a stop at the live byte bound of `class` names.
-const fn storage_limit_name(class: StorageClass) -> &'static str {
-    match class {
-        StorageClass::Workspace => "storage.workspace_bytes",
-        StorageClass::Builder => "storage.builder_bytes",
-        StorageClass::Pending => "storage.pending_bytes",
-        StorageClass::Retained => "storage.retained_bytes",
-        StorageClass::Cache => "storage.cache_bytes",
     }
 }
 

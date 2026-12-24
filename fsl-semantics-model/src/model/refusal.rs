@@ -12,6 +12,7 @@
 //! Rust's compiler rejects (#163 re-review ruling 3) — only a real cyclic
 //! type/const definition would be.
 
+use super::accounting::model_stop;
 use ix_trace_rs::implements;
 
 use std::collections::BTreeSet;
@@ -1183,38 +1184,38 @@ impl ModelRefusalCause {
         }
     }
 
-    /// The named caller limit, when this refusal is a reached walk ceiling
-    /// or intake size limit.
-    pub fn stop_record(&self) -> Option<fsl_foundation::stop_record::StopRecord> {
+    /// The setting, bound and needed count of a reached walk ceiling or intake
+    /// size limit, and whether it bounds an input.
+    fn budget(&self) -> Option<(fsl_foundation::Setting, u64, u128, bool)> {
         match self {
             Self::AncestorSteps { limit, setting, .. }
             | Self::FamilySteps { limit, setting, .. } => {
-                Some(fsl_foundation::stop_record::StopRecord::search_limit(
-                    setting.name(),
-                    *limit,
-                    u128::from(*limit) + 1,
-                ))
+                Some((*setting, *limit, u128::from(*limit) + 1, false))
             }
             Self::IntakeLimitExceeded {
                 limit,
                 bound,
                 actual,
-            } => Some(fsl_foundation::stop_record::StopRecord::search_limit(
-                limit.setting().name(),
-                *bound,
-                u128::from(*actual),
-            )),
+            } => Some((limit.setting(), *bound, u128::from(*actual), true)),
             _ => None,
         }
     }
 
+    /// The named caller limit, when this refusal is a reached walk ceiling
+    /// or intake size limit.
+    pub fn stop_record(&self) -> Option<fsl_foundation::stop_record::StopRecord> {
+        self.budget()
+            .map(|(setting, bound, needed, input)| model_stop(setting, bound, needed, input))
+    }
+
     /// FR-096: the catalog payload of this cause, for a cause with a row in
-    /// FR-096's key table (the walk ceilings and intake size limits take
-    /// FR-255 Behavior 1's caller-budget record, [`Self::denial`]), else `None`: a cause with no row has no fields to
-    /// give, and an empty map would pass for a record with none required.
-    /// Read from the variant, never from `detail`. Matched exhaustively, so
-    /// a new cause forces a decision here.
+    /// FR-096's key table, else `None`: a cause with no row has no fields to
+    /// give, and an empty map would pass for a record with none required. A
+    /// walk ceiling or intake size limit carries FR-255's `setting`, `kind`,
+    /// `bound` and `actual`. Read from the variant, never from `detail`.
+    /// Matched exhaustively, so a new cause forces a decision here.
     #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FR-255-AC-6", "FR-226-AC-13")]
     pub fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
         match self {
             Self::AbsentKey { binding, key } => Some(std::collections::BTreeMap::from([
@@ -1228,10 +1229,19 @@ impl ModelRefusalCause {
                 ("supplied", supplied.clone()),
             ])),
             // A caller-budget ceiling (ADR-014 section 1): FR-255 Behavior 1's
-            // common stop record.
+            // caller-budget record.
             Self::AncestorSteps { .. }
             | Self::FamilySteps { .. }
-            | Self::IntakeLimitExceeded { .. } => None,
+            | Self::IntakeLimitExceeded { .. } => {
+                self.budget().map(|(setting, bound, needed, _)| {
+                    std::collections::BTreeMap::from([
+                        ("setting", setting.name().to_owned()),
+                        ("kind", setting.kind().catalog_cause().to_owned()),
+                        ("bound", bound.to_string()),
+                        ("actual", needed.to_string()),
+                    ])
+                })
+            }
             Self::UnclosedMethodSet { .. }
             | Self::UnknownOriginal { .. }
             | Self::UnknownCandidate { .. }
@@ -1331,7 +1341,16 @@ impl ModelRefusalCause {
             }
             Self::AncestorSteps { .. }
             | Self::FamilySteps { .. }
-            | Self::IntakeLimitExceeded { .. } => Ok(None),
+            | Self::IntakeLimitExceeded { .. } => {
+                let Some((setting, bound, needed, _)) = self.budget() else {
+                    return Ok(None);
+                };
+                output.text("setting", setting.name())?;
+                output.text("kind", setting.kind().catalog_cause())?;
+                output.field("bound", &mut |out| out.unsigned(u128::from(bound)))?;
+                output.field("actual", &mut |out| out.unsigned(needed))?;
+                Ok(Some(()))
+            }
             Self::UnclosedMethodSet { .. }
             | Self::UnknownOriginal { .. }
             | Self::UnknownCandidate { .. }

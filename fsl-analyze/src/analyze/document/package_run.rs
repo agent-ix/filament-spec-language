@@ -116,7 +116,7 @@ impl PendingPackageFamily {
         let at = self
             .node
             .as_ref()
-            .map_or_else(String::new, |node| format!(" at {node:?}"));
+            .map_or_else(String::new, |node| format!(" at {}", node_words(node)));
         match (self.item.as_ref().map(|item| item.index), self.family) {
             (Some(index), PendingFamily::ProbabilisticSourceModel) => format!(
                 ": items[{}] names the probabilistic claim {}, which cannot run on the package route: the model has source objects and the package rows carry no effects, fields or populations to step it{}",
@@ -282,7 +282,7 @@ pub enum PackageRunError {
     #[error("the package source operation effect row is invalid: {0}")]
     SourceOperationEffect(Box<fsl_package::SourceModelFault>),
     /// A selected clause's admitted facts could not rebuild its checked form.
-    #[error("package clause at {node:?} could not rebuild: {refusal}")]
+    #[error("package clause at {} could not rebuild: {refusal}", node_words(node))]
     ClauseBuild {
         /// The selected clause node.
         node: CheckedNodeId,
@@ -292,7 +292,10 @@ pub enum PackageRunError {
     /// A composition the default items select (FR-1044) could not be read
     /// from its admitted facts: the original projection refusal, a denied
     /// native charge included.
-    #[error("package composition at {node:?} could not be read: {refusal}")]
+    #[error(
+        "package composition at {} could not be read: {refusal}",
+        node_words(node)
+    )]
     Composition {
         /// The composition declaration node.
         node: CheckedNodeId,

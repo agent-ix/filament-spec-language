@@ -1148,7 +1148,7 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
         },
         fsl_eval::context::StorageSettings {
             builder: "storage.builder_bytes",
-            pending: "storage.pending_bytes",
+            pending: "storage.session_bytes",
         },
     );
     let model = ModelSystem::new(simulation, &mut ctx).expect("the subject admits");

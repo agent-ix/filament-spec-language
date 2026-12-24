@@ -605,7 +605,7 @@ fn actual_source_and_bare_equal_reference_application_keeps_native_keys_and_shad
             },
             StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         for system in [&source, &bare] {

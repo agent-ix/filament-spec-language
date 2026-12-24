@@ -734,6 +734,7 @@ impl CompileRefusal {
                 | Setting::ExactProbMaxRationalBits
                 | Setting::ExactProbMaxPolicyIterations
                 | Setting::ExactProbMaxWitnessPaths
+                | Setting::ExactProbMaxStateEdgeVisits
                 | Setting::ExactProbMaxClocks
                 | Setting::ExactProbMaxClockScale
                 | Setting::ExactProbMaxClockCap

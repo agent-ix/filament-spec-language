@@ -3213,9 +3213,29 @@ pub(crate) fn settle_items(
                                 owned.admitted(),
                             )
                         }
-                        Err(_) => {
+                        Err(failure) => {
+                            // A read the caller's bounds or storage stopped is
+                            // its items' incomplete result, not a package that
+                            // did not emit.
+                            let stop = match failure {
+                                NotAdmitted::Stopped(stop) => Some(stop),
+                                NotAdmitted::Other(Some(refusal)) => match *refusal {
+                                    fsl_package_base::EmitRefusal::Stopped(stop) => Some(*stop),
+                                    _ => None,
+                                },
+                                NotAdmitted::Other(None) | NotAdmitted::Refused(_) => None,
+                            };
                             for index in indices {
-                                settled.insert(index, Err(Refusal::NotEmitted));
+                                let refusal = match &stop {
+                                    None => Refusal::NotEmitted,
+                                    Some(stop) => Refusal::Incomplete(
+                                        exec.portable_stop(stop.clone(), None).map_or(
+                                            fsl_replay::IncompleteCause::ResourceExhausted,
+                                            |record| crate::analyze::stop_cause(&record),
+                                        ),
+                                    ),
+                                };
+                                settled.insert(index, Err(refusal));
                             }
                             continue;
                         }

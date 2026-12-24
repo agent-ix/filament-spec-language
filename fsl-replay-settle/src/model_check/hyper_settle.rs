@@ -1227,7 +1227,7 @@ mod replay_refusal_tests {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
@@ -1270,7 +1270,7 @@ mod replay_refusal_tests {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let first = HyperTrace {
@@ -1425,7 +1425,7 @@ mod holding_source_tests {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let reductions = vec![AppliedReduction::CopySwap {
@@ -1496,7 +1496,7 @@ mod holding_source_tests {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let mut output = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
@@ -1534,7 +1534,7 @@ mod holding_source_tests {
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let certificates = vec![
@@ -1690,7 +1690,7 @@ mod rejection_retention_tests {
             },
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         )
     }

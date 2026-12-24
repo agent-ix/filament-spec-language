@@ -480,7 +480,7 @@ mod tests {
                 builder_bytes: 1 << 20,
             },
             StorageSettings {
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
                 builder: "storage.builder_bytes",
             },
         );

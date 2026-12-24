@@ -4,6 +4,7 @@
 //! normalization and are independent of the kernel's value limits.
 
 use filament_exact::{Cancel, Stop};
+use ix_trace_rs::implements;
 
 /// `ModelNormalizationLimitsV1`. Every member is required; zero is a real
 /// limit and never means unlimited.
@@ -394,14 +395,35 @@ pub(crate) struct ModelStepLimit {
     pub(crate) actual: u128,
 }
 
+/// The FR-286 record of a reached model bound. The declaration records and the
+/// intake sizes are inputs to admission; a walk is a search over edges.
+#[implements("FR-255-AC-6", "FR-226-AC-13")]
+pub(super) fn model_stop(
+    setting: fsl_foundation::Setting,
+    bound: u64,
+    needed: u128,
+    input: bool,
+) -> fsl_foundation::stop_record::StopRecord {
+    use fsl_foundation::stop_record::{StopCause, StopRecord, StopUnit};
+    let cause = if input || setting == fsl_foundation::Setting::ModelDeclarationRecords {
+        StopCause::InputLimit
+    } else {
+        StopCause::SearchLimit
+    };
+    let unit = match setting.kind() {
+        fsl_foundation::diagnostic::LimitKind::EdgeCount => StopUnit::Edges,
+        fsl_foundation::diagnostic::LimitKind::InputBytes => StopUnit::Bytes,
+        _ => StopUnit::Count,
+    };
+    // A setting name is never empty, so the named constructor admits it.
+    StopRecord::named_limit(cause, setting.name(), bound, needed, unit)
+        .unwrap_or_else(|_| StopRecord::search_limit(setting.name(), bound, needed))
+}
+
 impl ModelStepLimit {
     /// The common FR-286 record for the named search bound.
     pub(crate) fn stop_record(&self) -> fsl_foundation::stop_record::StopRecord {
-        fsl_foundation::stop_record::StopRecord::search_limit(
-            self.limit_kind.setting().name(),
-            self.limit,
-            self.actual,
-        )
+        model_stop(self.limit_kind.setting(), self.limit, self.actual, false)
     }
 }
 

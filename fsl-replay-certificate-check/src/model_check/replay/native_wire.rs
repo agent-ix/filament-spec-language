@@ -1218,7 +1218,16 @@ impl NativeProtocolPrefixScope<'_> {
         if let Some(error) = self.refused.borrow().as_ref() {
             return Err(error.clone());
         }
-        result.map_err(NativeProtocolPrefixRefusal::Key)
+        result.map_err(|error| match error {
+            // A kernel stop stays the route's stop, at this locus.
+            fsl_eval::simulation::model::ModelKeyError::Stopped(record) => {
+                match fsl_eval::simulation::kernel_stop(&record) {
+                    Some(stop) => self.stop(stop),
+                    None => NativeProtocolPrefixRefusal::RecordedStop(Box::new(record)),
+                }
+            }
+            other => NativeProtocolPrefixRefusal::Key(other),
+        })
     }
     fn expansion<T>(
         &self,

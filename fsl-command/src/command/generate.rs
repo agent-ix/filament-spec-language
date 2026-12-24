@@ -3695,6 +3695,14 @@ fn generate_bytes_under_deadline<E: GenerateExecutor>(
     let inputs = match admitted_inputs {
         Ok(inputs) => inputs,
         Err(cause) => {
+            // A kernel stop is reported as the route's portable record, under
+            // the setting of the budget that refused (FR-255).
+            let cause = match cause {
+                super::RunCause::NativeStop(stop) => {
+                    super::stop_cause(stop, |stop| exec.stop_record(stop))
+                }
+                other => other,
+            };
             let original = super::RunError::new(
                 fsl_replay::Operation::Generate,
                 cause,

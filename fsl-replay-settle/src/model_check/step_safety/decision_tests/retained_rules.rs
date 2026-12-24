@@ -21,7 +21,7 @@ fn the_private_fold_checks_its_own_invariants_before_steps_rejections_and_other_
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         let entries = selected
@@ -244,7 +244,7 @@ fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_or
             filament_eval::StorageLimits::default(),
             fsl_eval::context::StorageSettings {
                 builder: "storage.builder_bytes",
-                pending: "storage.pending_bytes",
+                pending: "storage.session_bytes",
             },
         );
         for fault in [false, true] {

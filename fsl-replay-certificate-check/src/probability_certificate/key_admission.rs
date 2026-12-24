@@ -164,7 +164,7 @@ impl<'a, 'c> ProbabilityKeyAdmission<'a, 'c> {
             fsl_eval::simulation::model::ModelKeyExpansionError::Key(error) => self.refusal(error),
             fsl_eval::simulation::model::ModelKeyExpansionError::Expansion(stop) => match stop {
                 fsl_eval::simulation::ExpansionFailure::Stopped(record) => {
-                    ProbabilityDocumentError::Stopped(Box::new(record))
+                    self.meter.stop_record_error(record)
                 }
                 stop @ (fsl_eval::simulation::ExpansionFailure::Allocation { .. }
                 | fsl_eval::simulation::ExpansionFailure::Fault(_)) => {

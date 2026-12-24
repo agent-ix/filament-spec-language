@@ -26,7 +26,7 @@ use super::{CheckedPackageEvaluation, ClauseEvaluation, QualifiedName};
 /// The storage settings the test routes name in a storage stop.
 pub(super) const TEST_SETTINGS: StorageSettings = StorageSettings {
     builder: "storage.builder_bytes",
-    pending: "storage.pending_bytes",
+    pending: "storage.session_bytes",
 };
 
 /// Finite value limits wide enough for every fixture of the expression tests.

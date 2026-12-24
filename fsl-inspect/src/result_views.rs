@@ -15,20 +15,6 @@ use crate::{InspectLimits, View};
 #[cfg(test)]
 use fsl_foundation::diagnostic::Staged;
 
-fn occurrence_text(
-    occurrence: &OccurrenceKey,
-    bounds: &filament_exact::Bounds,
-    storage: &StorageBudget,
-) -> Result<String, Stop> {
-    let node = fsl_foundation::node_wire::node_key_to_text(occurrence.node(), bounds, storage)?;
-    Ok(alloc::format!(
-        "({}, {}, {})",
-        node.as_str(),
-        occurrence.origin().role().as_str(),
-        occurrence.origin().ordinal(),
-    ))
-}
-
 /// An outcome document and source loci resolved from its producing values.
 #[derive(Clone, Debug)]
 pub(crate) struct OutcomeView<'a> {
@@ -98,21 +84,21 @@ pub(crate) fn outcome_view<'a>(
                 ]
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), Some(key)) => {
-                if occurrence != &occurrence_text(key, bounds, storage)? {
+                if occurrence != &key.render(bounds, storage)? {
                     return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                         selector: String::from("outcome occurrence identity mismatch"),
                     }).into());
                 }
                 let Some(emission) = emission else {
                     return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                        selector: occurrence_text(key, bounds, storage)?,
+                        selector: key.render(bounds, storage)?,
                     }).into());
                 };
                 match Emission::source_map(emission).regions(key) {
                     Some(regions) => regions.to_vec(),
                     None => {
                         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                            selector: occurrence_text(key, bounds, storage)?,
+                            selector: key.render(bounds, storage)?,
                         }).into());
                     }
                 }

@@ -177,8 +177,11 @@ fn classify_clause_outcome(
             CallOutcome::Refused(refusal) => {
                 Err(DerivationRefusal::Refused(separation_refusal(refusal)))
             }
-            CallOutcome::Incomplete(_)
-            | CallOutcome::FamilyIncomplete(_)
+            // FR-269-AC-7: a bounded evaluation keeps its stop record.
+            CallOutcome::Incomplete(incomplete) => Err(DerivationRefusal::Replay(
+                ReplayRefusal::Stopped(Box::new(incomplete.stop)),
+            )),
+            CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
             | CallOutcome::RelationshipLimit(_) => Err(DerivationRefusal::Exhausted),
             CallOutcome::Undefined { reason, location } => location.map_or_else(
