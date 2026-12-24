@@ -4207,11 +4207,11 @@ fn tc_744_every_deciding_element_kind_round_trips() {
                 Quantity::new(
                     rational(1, 1),
                     UnitId::from_compound_terms(
-                        vec![(fsl_replay_base::test_support::fixture_node(5), fsl_replay_base::test_support::fixture_integer_value(1))],
+                        Vec::new(),
                         fixture.bounds(),
                         fixture.storage(),
                     )
-                    .expect("fixture compound unit admits"),
+                    .expect("the dimensionless unit admits"),
                 ),
             ),
         ),
@@ -4375,7 +4375,11 @@ fn tc_744_every_deciding_element_kind_round_trips() {
 /// A checked package whose unit table holds the declared unit `metre` of
 /// dimension `Length`, both keyed from their FSpec FR-142 preimages, and
 /// that unit's id.
-fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
+fn metre_package() -> (
+    fsl_package::CheckedPackage,
+    filament_exact::NodeKey,
+    filament_exact::NodeKey,
+) {
     use fsl_semantics::value::{
         admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage,
     };
@@ -4409,10 +4413,33 @@ fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
     let metre_key = metre
         .key(fixture.bounds(), fixture.storage())
         .expect("a unit declaration key");
+    let kilometre = UnitPreimage::from_json(json!({
+        "version": "filament.unit-node/v1",
+        "owner": owner,
+        "qualified_declaration": ["Example", "kilometre"],
+        "dimension_node_id": fsl_foundation::node_wire::node_key_to_json(
+            &length_key,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+            .expect("a structural dimension key"),
+        "target_unit_node_id": fsl_foundation::node_wire::node_key_to_json(
+            &metre_key,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+            .expect("a structural unit key"),
+        "scale": {"numerator": "1000", "denominator": "1"},
+        "offset": {"numerator": "0", "denominator": "1"},
+    }), fixture.bounds(), fixture.storage())
+    .expect("a scaled unit");
+    let kilometre_key = kilometre
+        .key(fixture.bounds(), fixture.storage())
+        .expect("a unit declaration key");
     let selection: NodeOwner = serde_json::from_value(owner).expect("an owner");
     let graph = admit_unit_graph(
         [(length, length_key)],
-        [(metre, metre_key)],
+        [(metre, metre_key.clone()), (kilometre, kilometre_key.clone())],
         &OwnerSelection::new([selection]),
         fixture.bounds(),
         fixture.storage(),
@@ -4424,7 +4451,6 @@ fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
         fixture.storage(),
     )
     .expect("the unit table admits");
-    let metre_id = units.ids().next().expect("the declared metre is in the unit table");
     let mut declarations = fsl_semantics::check::PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
@@ -4460,18 +4486,22 @@ fn metre_package() -> (fsl_package::CheckedPackage, filament_exact::UnitId) {
         .expect("the unit table checks");
     (
         fsl_package::CheckedPackage::link(graph),
-        metre_id,
+        metre_key,
+        kilometre_key,
     )
 }
 
-/// TC-744 step 3 (FR-269-AC-3): a quantity in a declared unit the package's
-/// unit table holds round-trips; the declared unit resolves by lookup.
+/// TC-744 step 3 (FR-269-AC-3): a quantity in a declared unit, or in a
+/// compound unit over a root unit, that the package's unit table holds
+/// round-trips; both resolve by lookup, and a compound term that is no root
+/// unit refuses.
 #[trace("TC-744", "FR-269-AC-3")]
 #[test]
 fn tc_744_a_declared_unit_quantity_round_trips() {
     let mut comparison_owner = fixture_output_owner();
     let unit = witness_unit();
-    let (package, metre) = metre_package();
+    let (package, metre_key, kilometre_key) = metre_package();
+    let metre = filament_exact::UnitId::Declared(metre_key.clone());
     let magnitude = fixture_rational(5_i64, 2_i64);
     let cause = cause_deciding(
         &unit,
@@ -4489,6 +4519,38 @@ fn tc_744_a_declared_unit_quantity_round_trips() {
         decode_cause(&text, &unit.compiled.package),
         Err(ValueWire(ValueWireError::Unresolved("unit")))
     ));
+
+    let fixture = FixtureContext::new();
+    let squared = |node: filament_exact::NodeKey| {
+        let unit_id = filament_exact::UnitId::from_compound_terms(
+            vec![(node, fsl_replay_base::test_support::fixture_integer_value(2))],
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the compound unit admits");
+        cause_deciding(
+            &unit,
+            Value::Quantity(filament_exact::Quantity::new(
+                fixture_rational(5_i64, 2_i64),
+                unit_id,
+            )),
+        )
+    };
+    let cause = squared(metre_key);
+    let text = encode_cause(&cause).unwrap();
+    let read = decode_cause(&text, &package).unwrap();
+    assert!(disagreements_equal(
+        Some(&(read)),
+        Some(&(cause)),
+        &mut comparison_owner
+    ));
+    assert_eq!(encode_cause(&read).unwrap(), text);
+    let scaled = encode_cause(&squared(kilometre_key)).unwrap();
+    let refused = decode_cause(&scaled, &package).map(|_| ());
+    assert!(
+        matches!(refused, Err(ValueWire(ValueWireError::Unresolved("unit")))),
+        "{refused:?}"
+    );
 }
 
 /// TC-744 step 3 (FR-269-AC-3): a value path with FSpec FR-207's member,
