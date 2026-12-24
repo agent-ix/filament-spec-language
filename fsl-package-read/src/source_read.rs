@@ -332,8 +332,17 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                 crate::IdentityJoinFailure::Rows(denial) => WitnessSupplyFailure::Rows(denial),
             })?;
         // Identity rows already carry source tuples. Complete the selection
-        // with model tuples and source units. Source enum rows use the same
-        // identity-file join as the bytes route.
+        // with model tuples, source units and source collection types, which
+        // IR's whole-witness validation requires. Source enum rows use the
+        // same identity-file join as the bytes route.
+        let join_failure = |error: filament_contract_model::ExactTypeProjectionBoundedError| match error {
+            filament_contract_model::ExactTypeProjectionBoundedError::Refused(_) => {
+                WitnessSupplyFailure::Fault
+            }
+            filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) => {
+                WitnessSupplyFailure::Rows(crate::row_ledger::stopped("source_witness")(stop))
+            }
+        };
         let identities = identities
             .with_admitted_type_rows_bounded(
                 admitted,
@@ -342,12 +351,28 @@ impl EvaluationWitnessSupplier for SourceWitnessSupplier {
                 bounds,
                 storage,
             )
-            .map_err(|error| match error {
-                filament_contract_model::ExactTypeProjectionBoundedError::Refused(_) =>
-                    WitnessSupplyFailure::Fault,
-                filament_contract_model::ExactTypeProjectionBoundedError::Stopped(stop) =>
-                    WitnessSupplyFailure::Rows(crate::row_ledger::stopped("source_witness")(stop)),
-            })?;
+            .map_err(join_failure)?;
+        let collections = self
+            .emission
+            .selected_source_collection_rows()
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                fsl_package_base::selected_source_collection_row_to_ir(
+                    row,
+                    bounds,
+                    storage,
+                    filament_contract_model::NativeJoinLocus {
+                        source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
+                        form: "selected_source_collection_row",
+                    },
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(WitnessSupplyFailure::Rows)?;
+        let identities = identities
+            .with_source_collection_rows_bounded(admitted, collections, bounds, storage)
+            .map_err(join_failure)?;
         Ok(EvaluationWitnesses {
             identities: Some(identities),
         })
