@@ -20,13 +20,14 @@ use ix_trace_rs::implements;
 
 use super::{
     atom_indices, broken, outcome_of, validate_stamps_from, Evaluator, Stop, TimedTrace, Tri,
+    Window,
 };
 use filament_exact::Rational;
 
 use crate::context::EvalContext;
 use crate::temporal::letters::{AtomReading, LetterStop, TemporalLetters};
 use crate::temporal::numbers::Numbers;
-use crate::temporal::outcome::{TemporalOutcome, TemporalRefusal};
+use crate::temporal::outcome::{TemporalOutcome, TemporalRefusal, UndefinedEvaluation};
 use crate::temporal::position::{PositionRefusal, TemporalPosition};
 
 /// The last position at which a node is known `False`, and known `True`.
@@ -90,6 +91,9 @@ pub struct TimedCarry {
     /// The first position a new table reads: an activation whose formula
     /// reads no past position starts at its own.
     from: usize,
+    /// Whether this is the carry of one activation of an `on each` clause: an
+    /// atom with no value at a position it reads decides it there.
+    of_activation: bool,
     /// The cursor and open activations of an `on each` clause.
     pub(in crate::temporal) each: EachCarry,
 }
@@ -127,6 +131,35 @@ struct Carried {
     atoms: usize,
     /// Per node, its last known values over the stable prefix.
     lasts: Vec<Last>,
+    /// Per node, the scan of a future operator over operands that hold no
+    /// temporal operator, from the position `scanned_at`.
+    scans: Vec<Scan>,
+    scanned_at: usize,
+}
+
+/// A future operator's scan of its operands from one position, resumed where
+/// the earlier calls stopped.
+#[derive(Clone, Copy, Debug)]
+struct Scan {
+    /// The first position not scanned.
+    next: usize,
+    /// Whether some scanned position is the witness, guarded so far.
+    acc: Tri,
+    /// Whether the guard holds over every scanned position.
+    held: Tri,
+    /// Whether a scanned position lies past the window.
+    closed: bool,
+}
+
+impl Default for Scan {
+    fn default() -> Self {
+        Self {
+            next: 0,
+            acc: Tri::False,
+            held: Tri::True,
+            closed: false,
+        }
+    }
 }
 
 impl Carried {
@@ -137,6 +170,8 @@ impl Carried {
             stable: 0,
             atoms: 0,
             lasts: vec![Last::default(); nodes],
+            scans: vec![Scan::default(); nodes],
+            scanned_at: 0,
         }
     }
 }
@@ -154,7 +189,17 @@ enum Mark {
         stable: usize,
         atoms: usize,
         lasts: Vec<Last>,
+        scans: Vec<Scan>,
+        scanned_at: usize,
     },
+}
+
+/// What reading a call's new atoms found.
+enum Atoms {
+    Read,
+    Undefined(UndefinedEvaluation),
+    /// A refused population: the carry does not keep why.
+    Unsupported,
 }
 
 enum Exit {
@@ -176,6 +221,8 @@ impl TimedCarry {
                     stable: carried.stable,
                     atoms: carried.atoms,
                     lasts: carried.lasts.clone(),
+                    scans: carried.scans.clone(),
+                    scanned_at: carried.scanned_at,
                 },
             },
             self.validated,
@@ -209,6 +256,8 @@ impl TimedCarry {
                     stable,
                     atoms,
                     lasts,
+                    scans,
+                    scanned_at,
                 },
                 State::Active(mut carried),
             ) => {
@@ -219,6 +268,8 @@ impl TimedCarry {
                 carried.stable = stable;
                 carried.atoms = atoms;
                 carried.lasts = lasts;
+                carried.scans = scans;
+                carried.scanned_at = scanned_at;
                 State::Active(carried)
             }
             _ => State::Fresh,
@@ -241,6 +292,7 @@ impl TimedCarry {
         });
         Self {
             from: if past { 0 } else { position },
+            of_activation: true,
             ..Self::default()
         }
     }
@@ -302,13 +354,15 @@ impl TimedCarry {
     }
 
     /// [`super::evaluate_formula_at`] over a finite trace, reading and valuing
-    /// only the positions the earlier calls left open.
+    /// only the positions the earlier calls left open. The letters of the
+    /// first `read` positions are read; a later position has a stamp and no
+    /// value yet, so it settles only what the stamps alone settle.
     #[implements("FR-820-AC-5")]
     pub(in crate::temporal) fn evaluate<L: TemporalLetters>(
         &mut self,
         formula: &CheckedFormula,
         trace: &TimedTrace,
-        position: TemporalPosition,
+        (position, read): (TemporalPosition, usize),
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
     ) -> Result<TemporalOutcome, TemporalRefusal> {
@@ -339,7 +393,15 @@ impl TimedCarry {
                 carried
             }
         };
-        match Self::evaluate_carried(&mut carried, formula, trace, (position, at), letters, ctx) {
+        let of_activation = self.of_activation;
+        match Self::evaluate_carried(
+            &mut carried,
+            formula,
+            trace,
+            (position, at, read.min(len), of_activation),
+            letters,
+            ctx,
+        ) {
             Exit::Done(outcome) => {
                 self.state = State::Active(carried);
                 outcome
@@ -357,7 +419,7 @@ impl TimedCarry {
         carried: &mut Carried,
         formula: &CheckedFormula,
         trace: &TimedTrace,
-        (position, at): (TemporalPosition, usize),
+        (position, at, read, of_activation): (TemporalPosition, usize, usize, bool),
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
     ) -> Exit {
@@ -374,10 +436,31 @@ impl TimedCarry {
             row.resize(len, Tri::Unknown);
         }
         carried.len = len;
-        match Self::read_new_atoms(carried, formula, len, letters, ctx) {
-            Ok(true) => {}
-            Ok(false) => return Exit::Unsupported,
+        match Self::read_new_atoms(carried, formula, read, letters, ctx) {
+            Ok(Atoms::Read) => {}
+            // An activation is read from its own position in order, so the
+            // first atom with no value met here is the one that decides it.
+            Ok(Atoms::Undefined(undefined)) if of_activation => {
+                return Exit::Done(Ok(TemporalOutcome::Undefined(undefined)));
+            }
+            Ok(Atoms::Undefined(_) | Atoms::Unsupported) => return Exit::Unsupported,
             Err(stop) => return Exit::Done(outcome_of(stop)),
+        }
+        if let Some(temporal) = shallow(formula) {
+            let mut evaluator = Evaluator {
+                stamps: trace.stamps.as_slice(),
+                tail: None,
+                trace_through: trace.through.as_ref(),
+                ctx,
+                values: std::mem::take(&mut carried.rows),
+                derived: Vec::new(),
+            };
+            let solved = Self::scan(carried, formula, &mut evaluator, &temporal, (at, read));
+            carried.rows = std::mem::take(&mut evaluator.values);
+            return Exit::Done(match solved {
+                Ok(value) => Ok(outcome(value, position)),
+                Err(stop) => outcome_of(stop),
+            });
         }
         let derived = derived_nodes(formula);
         let from = carried.stable;
@@ -396,26 +479,20 @@ impl TimedCarry {
         match solved {
             Ok(value) => {
                 Self::advance_stable(carried, formula, &derived, len);
-                Exit::Done(Ok(match value {
-                    Tri::False => TemporalOutcome::Violated { at: position },
-                    Tri::True => TemporalOutcome::Holds,
-                    Tri::Unknown => TemporalOutcome::Pending,
-                }))
+                Exit::Done(Ok(outcome(value, position)))
             }
             Err(stop) => Exit::Done(outcome_of(stop)),
         }
     }
 
-    /// Read the atoms of every position not read yet. `Ok(false)` when an
-    /// atom there has no value or the position is refused: the carry keeps
-    /// values, not the reasons a value is missing.
+    /// Read the atoms of the positions before `len` not read yet.
     fn read_new_atoms<L: TemporalLetters>(
         carried: &mut Carried,
         formula: &CheckedFormula,
         len: usize,
         letters: &mut L,
         ctx: &mut EvalContext<'_>,
-    ) -> Result<bool, Stop> {
+    ) -> Result<Atoms, Stop> {
         let atoms: Vec<usize> = atom_indices(formula).collect();
         while carried.atoms < len {
             let position = carried.atoms;
@@ -424,7 +501,7 @@ impl TimedCarry {
             );
             match crate::temporal::letters::enter_position(letters, at, ctx) {
                 Ok(()) => {}
-                Err(LetterStop::PopulationRefused { .. }) => return Ok(false),
+                Err(LetterStop::PopulationRefused { .. }) => return Ok(Atoms::Unsupported),
                 Err(LetterStop::Refused) => {
                     return Err(Stop::Refused(TemporalRefusal::ConditionRefused { at }))
                 }
@@ -438,7 +515,9 @@ impl TimedCarry {
                 let value = match letters.atom(id, at, ctx)? {
                     AtomReading::True => Tri::True,
                     AtomReading::False => Tri::False,
-                    AtomReading::Undefined(_) => return Ok(false),
+                    AtomReading::Undefined(cause) => {
+                        return Ok(Atoms::Undefined(UndefinedEvaluation { at, cause }));
+                    }
                 };
                 let slot = carried
                     .rows
@@ -449,7 +528,78 @@ impl TimedCarry {
             }
             carried.atoms += 1;
         }
-        Ok(true)
+        Ok(Atoms::Read)
+    }
+
+    /// The value at `at` of a formula whose temporal operators, `temporal`,
+    /// each read operands that hold none: each operator's scan resumes where
+    /// it stopped, so a call reads the positions it has not seen.
+    fn scan(
+        carried: &mut Carried,
+        formula: &CheckedFormula,
+        evaluator: &mut Evaluator<'_, '_>,
+        temporal: &[bool],
+        (at, read): (usize, usize),
+    ) -> Result<Tri, Stop> {
+        if carried.scanned_at != at {
+            carried.scans.fill(Scan::default());
+            carried.scanned_at = at;
+        }
+        let holds_temporal =
+            |index: usize| temporal.get(index).copied().unwrap_or(false);
+        // The connectives under the operators, at the positions not valued.
+        for (index, node) in formula.nodes().iter().enumerate().rev() {
+            if matches!(node, FormulaNode::Holds) || holds_temporal(index) {
+                continue;
+            }
+            for position in carried.stable..read {
+                let value = evaluator.node(node, position)?;
+                evaluator.set(index, position, value)?;
+            }
+        }
+        carried.stable = carried.stable.max(read);
+        for (index, node) in formula.nodes().iter().enumerate().rev() {
+            if !holds_temporal(index) {
+                continue;
+            }
+            let (window, guard, witness, dual) = match node {
+                FormulaNode::Unary {
+                    operator,
+                    interval,
+                    operand,
+                } => (
+                    Window::of(interval.as_ref())?,
+                    None,
+                    operand.index(),
+                    matches!(operator, UnaryTemporal::Always),
+                ),
+                FormulaNode::Binary {
+                    operator,
+                    interval,
+                    left,
+                    right,
+                } => (
+                    Window::of(interval.as_ref())?,
+                    Some(left.index()),
+                    right.index(),
+                    matches!(operator, BinaryTemporal::Release),
+                ),
+                // A connective over an operator is valued at `at` only.
+                _ => {
+                    let value = evaluator.node(node, at)?;
+                    evaluator.set(index, at, value)?;
+                    continue;
+                }
+            };
+            let slot = carried
+                .scans
+                .get_mut(index)
+                .ok_or_else(|| broken("scan-slot-allocated"))?;
+            let value =
+                evaluator.resume(slot, (at, read), window, (guard, witness, dual))?;
+            evaluator.set(index, at, value)?;
+        }
+        evaluator.value(formula.root().index(), at)
     }
 
     /// Value every stored node at the positions from `from`, operands first,
@@ -479,14 +629,13 @@ impl TimedCarry {
                 }
                 continue;
             }
+            if let Some((guard, witness, dual)) = unbounded_future(node) {
+                evaluator.backwards(index, (from, len), (guard, witness, dual))?;
+                continue;
+            }
             for position in from..len {
                 let value = evaluator.node(node, position)?;
-                let slot = evaluator
-                    .values
-                    .get_mut(index)
-                    .and_then(|values| values.get_mut(position))
-                    .ok_or_else(|| broken("node-slot-allocated"))?;
-                *slot = value;
+                evaluator.set(index, position, value)?;
             }
         }
         Ok(())
@@ -528,6 +677,169 @@ impl TimedCarry {
             }
         }
         carried.stable = stable;
+    }
+}
+
+/// The operands of an unbounded future operator, and whether it is the dual.
+fn unbounded_future(node: &FormulaNode) -> Option<(Option<usize>, usize, bool)> {
+    match node {
+        FormulaNode::Unary {
+            operator: operator @ (UnaryTemporal::Eventually | UnaryTemporal::Always),
+            interval: None,
+            operand,
+        } => Some((
+            None,
+            operand.index(),
+            matches!(operator, UnaryTemporal::Always),
+        )),
+        FormulaNode::Binary {
+            operator: operator @ (BinaryTemporal::Until | BinaryTemporal::Release),
+            interval: None,
+            left,
+            right,
+        } => Some((
+            Some(left.index()),
+            right.index(),
+            matches!(operator, BinaryTemporal::Release),
+        )),
+        _ => None,
+    }
+}
+
+/// Which nodes hold a temporal operator, for a formula whose temporal
+/// operators are all future ones over operands that hold none; `None` for
+/// every other formula.
+fn shallow(formula: &CheckedFormula) -> Option<Vec<bool>> {
+    let nodes = formula.nodes();
+    let mut temporal = vec![false; nodes.len()];
+    for (index, node) in nodes.iter().enumerate().rev() {
+        let below = |operand: usize| temporal.get(operand).copied().unwrap_or(false);
+        let holds = match node {
+            FormulaNode::Constant(_) | FormulaNode::Holds | FormulaNode::Aggregate => false,
+            FormulaNode::Not(operand) => below(operand.index()),
+            FormulaNode::And(left, right)
+            | FormulaNode::Or(left, right)
+            | FormulaNode::Implies(left, right) => below(left.index()) || below(right.index()),
+            FormulaNode::Unary {
+                operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                operand,
+                ..
+            } if !below(operand.index()) => true,
+            FormulaNode::Binary {
+                operator: BinaryTemporal::Until | BinaryTemporal::Release,
+                left,
+                right,
+                ..
+            } if !below(left.index()) && !below(right.index()) => true,
+            FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => return None,
+        };
+        *temporal.get_mut(index)? = holds;
+    }
+    Some(temporal)
+}
+
+fn outcome(value: Tri, at: TemporalPosition) -> TemporalOutcome {
+    match value {
+        Tri::False => TemporalOutcome::Violated { at },
+        Tri::True => TemporalOutcome::Holds,
+        Tri::Unknown => TemporalOutcome::Pending,
+    }
+}
+
+impl Evaluator<'_, '_> {
+    fn set(&mut self, node: usize, position: usize, value: Tri) -> Result<(), Stop> {
+        let slot = self
+            .values
+            .get_mut(node)
+            .and_then(|values| values.get_mut(position))
+            .ok_or_else(|| broken("node-slot-allocated"))?;
+        *slot = value;
+        Ok(())
+    }
+
+    /// Value the unbounded future operator `node` at the positions
+    /// `from..len` in one pass from the last: its value at a position follows
+    /// from its operands there and its value at the next, `Unknown` past the
+    /// trace.
+    fn backwards(
+        &mut self,
+        node: usize,
+        (from, len): (usize, usize),
+        (guard, witness, dual): (Option<usize>, usize, bool),
+    ) -> Result<(), Stop> {
+        let mut next = Tri::Unknown;
+        for position in (from..len).rev() {
+            self.dispatch()?;
+            let held = match guard {
+                Some(guard) => self.value(guard, position)?.flip(dual),
+                None => Tri::True,
+            };
+            next = self.value(witness, position)?.flip(dual).max(held.min(next));
+            self.set(node, position, next.flip(dual))?;
+        }
+        Ok(())
+    }
+
+    /// The value at `at` of a future operator, its scan resumed from where it
+    /// stopped. A position past the first `read` has a stamp and no value: it
+    /// can close the window and no more.
+    fn resume(
+        &mut self,
+        scan: &mut Scan,
+        (at, read): (usize, usize),
+        window: Window<'_>,
+        (guard, witness, dual): (Option<usize>, usize, bool),
+    ) -> Result<Tri, Stop> {
+        let here = self.stamp(at)?;
+        let len = self.stamps.len();
+        let decided = |scan: &Scan| scan.closed || scan.acc == Tri::True || scan.held == Tri::False;
+        let mut position = scan.next.max(at);
+        while !decided(scan) && position < len {
+            self.dispatch()?;
+            let offset = self.difference(position, here, true)?;
+            if !self.reaches(window, &offset)? {
+                scan.closed = true;
+                break;
+            }
+            if position >= read {
+                break;
+            }
+            if self.within_lower(window, &offset)? {
+                let found = self.value(witness, position)?.flip(dual);
+                scan.acc = scan.acc.max(found.min(scan.held));
+            }
+            if let Some(guard) = guard {
+                scan.held = scan.held.min(self.value(guard, position)?.flip(dual));
+            }
+            position += 1;
+            scan.next = position;
+        }
+        if decided(scan) {
+            return Ok(scan.acc.flip(dual));
+        }
+        // What the trace does not show yet: a position without its value, or
+        // one after the last.
+        let mut open = position < len;
+        if !open {
+            let last = len
+                .checked_sub(1)
+                .ok_or_else(|| broken("trace-not-empty"))?;
+            let last = self.difference(last, here, true)?;
+            let complete = match self.trace_through {
+                Some(through) => {
+                    let remaining = self.number(|numbers| numbers.sub(through, here))?;
+                    self.complete_by(window, &remaining)?
+                }
+                None => false,
+            };
+            open = self.reaches(window, &last)? && !complete;
+        }
+        let acc = if open {
+            scan.acc.max(scan.held.min(Tri::Unknown))
+        } else {
+            scan.acc
+        };
+        Ok(acc.flip(dual))
     }
 }
 

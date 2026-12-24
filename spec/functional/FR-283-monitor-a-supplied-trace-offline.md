@@ -389,7 +389,7 @@ pub enum MonitorRefusal {
     whose first selection names no temporal clause reports these defects
     under that name, not `UnknownClause`.
   - Emission, the dependency closure and the strict read-back run under the
-    caller's `emit.*` and `i2.*` limits ([FR-255](FR-255-set-stage-limits-and-counter-modes.md)).
+    caller's `emit.*` and `i2.*` limits ([FR-255](FR-255-name-the-setting-that-raises-a-reached-limit.md)).
     A ceiling one of them reaches is the limit failure FR-255 Behavior 1
     gives, `StageFailure::Limit`, naming the setting, its bound and the
     attempted count; it is never reported as a defect of `packages`. A kernel

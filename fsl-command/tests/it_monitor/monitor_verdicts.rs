@@ -11,6 +11,12 @@ use fsl_command::command::{self, MonitorProviders, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+/// The request member `program` of every unit here.
+fn program() -> Value {
+    json!({"source": {"file": "unit.fsl", "authority": "test",
+        "identity": "verdicts", "document": "Verdicts", "formal_revision": 1}})
+}
+
 /// One streaming run of the clause `name` of `source` under `clocks` and
 /// `trace`: the exit code and the summary, or the outcome document of a
 /// refusal.
@@ -22,29 +28,38 @@ pub(crate) fn stream(
     records: &[String],
 ) -> (u8, Value) {
     let directory = tempfile::tempdir().expect("a private working directory");
-    stream_in(directory.path(), source, name, clocks, trace, None, records)
+    let (exit, document, _) = stream_in(
+        directory.path(),
+        source,
+        name,
+        clocks,
+        trace,
+        json!({}),
+        records,
+    );
+    (exit, document)
 }
 
-/// [`stream`] in `directory`, resuming from the checkpoint file `state` there.
+/// [`stream`] in `directory`, with the further request members `members`, and
+/// the step events it wrote.
 fn stream_in(
     directory: &std::path::Path,
     source: &str,
     name: &str,
     clocks: Value,
     trace: Value,
-    state: Option<&str>,
+    members: Value,
     records: &[String],
-) -> (u8, Value) {
+) -> (u8, Value, Vec<Value>) {
     std::fs::write(directory.join("unit.fsl"), source).expect("the source is written");
     let mut request = json!({"format": "native-monitor/1", "request": {
         "models": [],
-        "program": {"source": {"file": "unit.fsl", "authority": "test",
-            "identity": "verdicts", "document": "Verdicts", "formal_revision": 1}},
+        "program": program(),
         "clocks": clocks,
         "clauses": [{"name": name}],
         "trace": trace}});
-    if let Some(state) = state {
-        request["request"]["state"] = json!(state);
+    for (member, value) in members.as_object().expect("the members are an object") {
+        request["request"][member] = value.clone();
     }
     let path = directory.join("monitor.json");
     std::fs::write(&path, request.to_string()).expect("the request is written");
@@ -54,10 +69,11 @@ fn stream_in(
         work: 16_777_216,
         storage: 268_435_456,
     });
+    let mut events = Vec::new();
     let result = command::monitor(
         &path,
         std::io::Cursor::new(lines.into_bytes()).split(b'\n'),
-        &mut |_| {},
+        &mut |event| events.push(event.as_value().clone()),
         MonitorProviders {
             negotiate: &mut crate::negotiation::Fr290,
             providers: Vec::new(),
@@ -68,7 +84,39 @@ fn stream_in(
         &Cancel::new(),
     );
     match result {
-        Ok(summary) => (summary.exit_code, summary.as_value().clone()),
+        Ok(summary) => (summary.exit_code, summary.as_value().clone(), events),
+        Err(error) => (
+            error.category().exit_code(),
+            serde_json::from_slice(
+                &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+                    .expect("the outcome serializes"),
+            )
+            .expect("the outcome is JSON"),
+            events,
+        ),
+    }
+}
+
+/// One `run` of the clause `name` of `source` over the whole `trace`.
+fn run_once(source: &str, name: &str, clocks: &Value, trace: Value) -> (u8, Value) {
+    let directory = tempfile::tempdir().expect("a private working directory");
+    std::fs::write(directory.path().join("unit.fsl"), source).expect("the source is written");
+    let request = json!({"format": "native-run/1", "request": {
+        "models": [],
+        "program": program(),
+        "clocks": clocks,
+        "clause": {"selection": {"temporal": {"name": name, "trace": trace}},
+            "observations": {}}}});
+    let path = directory.path().join("run.json");
+    std::fs::write(&path, request.to_string()).expect("the request is written");
+    match command::run(&mut command::RunRequest::new(
+        &path,
+        &mut crate::negotiation::Fr290,
+    )) {
+        Ok(result) => (
+            result.exit_code,
+            serde_json::from_str(&result.value.to_string()).expect("the result is JSON"),
+        ),
         Err(error) => (
             error.category().exit_code(),
             serde_json::from_slice(
@@ -160,22 +208,43 @@ fn answered(profile: &str) -> String {
     )
 }
 
-/// FR-643-AC-16: a satisfied `on each` rule is pending while a later position
-/// may still activate it, and succeeds only once the scope is closed.
+/// FR-643-AC-16: a satisfied `on each` rule is pending while observations
+/// arrive, never settles at a step, and succeeds only once the scope is closed and the records are complete through
+/// the window of the newest position.
 #[trace("FR-643-AC-16")]
 #[test]
 fn a_satisfied_on_each_rule_succeeds_only_over_a_closed_scope() {
-    for (scope, expected) in [("open", "pending"), ("closed", "success")] {
-        let (_, document) = stream(
+    for (through, scope, expected) in [
+        (5, "open", "pending"),
+        (4, "closed", "pending"),
+        (5, "closed", "success"),
+    ] {
+        let directory = tempfile::tempdir().expect("a private working directory");
+        let (_, document, events) = stream_in(
+            directory.path(),
             &answered(EVENTS),
             "Answered",
             json!({"c": {"kind": "event_position", "sequence_authority": "c"}}),
             json!({"kind": "progressed", "lower_boundary": "authoritative-origin",
                 "binding": {"profile": EVENTS, "clock": "c",
                     "parameters": {"kind": "event_position", "sequence_authority": "c"}}}),
-            &[record(1, 1, false, None), progress(0, scope)],
+            json!({}),
+            &[record(1, 1, false, None), progress(through, scope)],
         );
-        assert_eq!(document["clauses"][0]["category"], expected, "{document}");
+        assert_eq!(
+            document["clauses"][0]["category"], expected,
+            "{through} {scope} {document}"
+        );
+        // The observation's step is pending: a later position may still
+        // activate the rule. The progress step reports the batch result over
+        // the records so far, and no step settles the clause.
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert_eq!(events[0]["category"], "pending", "{events:?}");
+        assert_eq!(events[1]["category"], expected, "{events:?}");
+        assert!(
+            events.iter().all(|event| event["settled"] == false),
+            "{events:?}"
+        );
     }
 }
 
@@ -186,6 +255,8 @@ fn a_satisfied_on_each_rule_succeeds_only_over_a_closed_scope() {
 fn a_satisfied_on_each_rule_needs_complete_input() {
     for (through, scope, expected) in [
         (100, "closed", "pending"),
+        (500, "closed", "pending"),
+        (504, "closed", "pending"),
         (505, "closed", "success"),
         (505, "open", "pending"),
     ] {
@@ -206,6 +277,31 @@ fn a_satisfied_on_each_rule_needs_complete_input() {
             document["clauses"][0]["category"], expected,
             "{through} {scope} {document}"
         );
+        let observation = |start: u8, done: u8, stamp: u64| {
+            json!({"position": {"sample": {"start": {"integer": start.to_string()},
+                "done": {"integer": done.to_string()}, "stop": {"boolean": false}}},
+                "stamp": stamp})
+        };
+        let (_, whole) = run_once(
+            &answered(TIMESTAMPED),
+            "Answered",
+            &json!({"c": {"kind": "timestamped_event", "timestamp_unit": "ms"}}),
+            json!({"timestamped": {
+                "observations": [observation(1, 1, 0), observation(0, 0, 500)],
+                "progress": {"watermark": through,
+                    "completeness": {"complete": {"through": through}},
+                    "scope": scope, "execution": scope},
+                "lower_boundary": "authoritative-origin",
+                "binding": {"profile": TIMESTAMPED, "clock": "c",
+                    "parameters": {"kind": "timestamped_event", "timestamp_unit": "ms"}}}}),
+        );
+        // `run` refuses progress whose watermark is behind its observations.
+        if through >= 500 {
+            assert_eq!(
+                whole["disposition"]["category"], expected,
+                "{through} {scope} {whole}"
+            );
+        }
     }
 }
 
@@ -226,25 +322,41 @@ fn a_timed_recording_never_reports_success_for_an_on_each_rule() {
             "stamp": stamp})
         .to_string()
     };
-    let run = |records: &[String]| {
-        stream(
+    let clocks = json!({"c": {"kind": "timed", "unit": "ms"}});
+    for (rows, expected) in [
+        (vec![(true, false, "0"), (false, true, "150")], "pending"),
+        (vec![(false, false, "0")], "pending"),
+        (vec![(true, false, "0"), (false, true, "250")], "violation"),
+    ] {
+        let mut records: Vec<String> = rows
+            .iter()
+            .map(|(req, ack, stamp)| sample(*req, *ack, stamp))
+            .collect();
+        records.push(json!({"through": "600"}).to_string());
+        let (_, finished) = stream(
             source,
             "Ack",
-            json!({"c": {"kind": "timed", "unit": "ms"}}),
+            clocks.clone(),
             json!({"kind": "timed"}),
-            records,
-        )
-        .1
-    };
-    let answered = run(&[sample(true, false, "0"), sample(false, true, "150")]);
-    assert_eq!(answered["clauses"][0]["category"], "pending", "{answered}");
-    let untriggered = run(&[sample(false, false, "0")]);
-    assert_eq!(
-        untriggered["clauses"][0]["category"], "pending",
-        "{untriggered}"
-    );
-    let late = run(&[sample(true, false, "0"), sample(false, true, "250")]);
-    assert_eq!(late["clauses"][0]["category"], "violation", "{late}");
+            &records,
+        );
+        assert_eq!(finished["refused"], 0, "{finished}");
+        assert_eq!(finished["clauses"][0]["category"], expected, "{finished}");
+        let prefix: Vec<Value> = rows
+            .iter()
+            .map(|(req, ack, stamp)| {
+                json!({"position": {"sample": {"req": {"boolean": req},
+                    "ack": {"boolean": ack}}}, "stamp": stamp})
+            })
+            .collect();
+        let (_, whole) = run_once(
+            source,
+            "Ack",
+            &clocks,
+            json!({"timed": {"prefix": prefix, "through": "600"}}),
+        );
+        assert_eq!(whole["disposition"]["category"], expected, "{whole}");
+    }
 }
 
 /// An `on each` rule that reads two helper functions.
@@ -268,7 +380,8 @@ fn helped(first: &str, second: &str, bound: u8) -> String {
 fn a_saved_state_refuses_changed_content_under_unchanged_names() {
     let directory = tempfile::tempdir().expect("a private working directory");
     let run = |source: &str, state: Option<&str>, records: &[String]| {
-        stream_in(
+        let members = state.map_or_else(|| json!({}), |state| json!({"state": state}));
+        let (exit, document, _) = stream_in(
             directory.path(),
             source,
             "Helped",
@@ -276,9 +389,10 @@ fn a_saved_state_refuses_changed_content_under_unchanged_names() {
             json!({"kind": "progressed", "lower_boundary": "authoritative-origin",
                 "binding": {"profile": EVENTS, "clock": "c",
                     "parameters": {"kind": "event_position", "sequence_authority": "c"}}}),
-            state,
+            members,
             records,
-        )
+        );
+        (exit, document)
     };
     let original = helped("x > 0", "x = 1", 5);
     let (_, saved) = run(
@@ -304,6 +418,169 @@ fn a_saved_state_refuses_changed_content_under_unchanged_names() {
             "{refused}"
         );
     }
+    let path = directory.path().join("saved.json");
+    let saved = std::fs::read_to_string(&path).expect("the state is written");
+    let older = saved.replace("filament.monitor-state/2", "filament.monitor-state/1");
+    assert_ne!(saved, older);
+    std::fs::write(&path, older).expect("the state is rewritten");
+    let (_, refused) = run(&original, Some("saved.json"), &next);
+    assert!(
+        refused.to_string().contains("monitor-state-mismatch"),
+        "{refused}"
+    );
+}
+
+/// FR-643-AC-17: a change to a library the checkpoint's package was checked
+/// from refuses, as a change to the program does.
+#[trace("FR-643-AC-17")]
+#[test]
+fn a_saved_state_refuses_a_changed_library() {
+    let directory = tempfile::tempdir().expect("a private working directory");
+    let library = |body: &str| {
+        let source = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             function Done using v(x: Int[0, 9]): Boolean pure {{ {body} }}\n"
+        );
+        std::fs::write(directory.path().join("lib.fsl"), source).expect("the library is written");
+    };
+    let unit = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.value.complete/v1\";\n\
+         profile e = \"{EVENTS}\";\n\
+         import \"test/lib\" as l;\n\
+         record R {{ start: Int[0, 9]; done: Int[0, 9]; stop: Boolean; }}\n\
+         temporal Helped using e over (o: R) clock \"c\" on each (a: R) when (a.start > 0) {{\n  \
+           eventually[0,5] holds(l::Done(o.done))\n}}\n"
+    );
+    let run = |state: Option<&str>, records: &[String]| {
+        let mut members = json!({"libraries": [{"identity": "test/lib",
+            "source": {"file": "lib.fsl", "authority": "test", "identity": "lib",
+                "document": "Library", "formal_revision": 1}}]});
+        if let Some(state) = state {
+            members["state"] = json!(state);
+        }
+        stream_in(
+            directory.path(),
+            &unit,
+            "Helped",
+            json!({"c": {"kind": "event_position", "sequence_authority": "c"}}),
+            json!({"kind": "progressed", "lower_boundary": "authoritative-origin",
+                "binding": {"profile": EVENTS, "clock": "c",
+                    "parameters": {"kind": "event_position", "sequence_authority": "c"}}}),
+            members,
+            records,
+        )
+        .1
+    };
+    library("x = 1");
+    let saved = run(
+        None,
+        &[
+            record(1, 0, false, None),
+            json!({"checkpoint": "saved.json"}).to_string(),
+        ],
+    );
+    assert_eq!(saved["refused"], 0, "{saved}");
+    let next = [record(0, 1, false, None)];
+    let resumed = run(Some("saved.json"), &next);
+    assert_eq!(resumed["refused"], 0, "{resumed}");
+    library("x = 2");
+    let refused = run(Some("saved.json"), &next);
+    assert!(
+        refused.to_string().contains("monitor-state-mismatch"),
+        "{refused}"
+    );
+}
+
+/// FR-643-AC-17: the timestamp cover and the clock selections a checkpoint was
+/// read under are part of its identity.
+#[trace("FR-643-AC-17")]
+#[test]
+fn a_saved_state_refuses_a_changed_cover_or_clock_selection() {
+    let directory = tempfile::tempdir().expect("a private working directory");
+    let run = |source: &str,
+               name: &str,
+               clocks: Value,
+               trace: Value,
+               members: Value,
+               records: &[String]| {
+        stream_in(
+            directory.path(),
+            source,
+            name,
+            clocks,
+            trace,
+            members,
+            records,
+        )
+        .1
+    };
+    let checkpoint = json!({"checkpoint": "saved.json"}).to_string();
+    let resume = json!({"state": "saved.json"});
+    let stamped = |cover: Option<u64>| {
+        let mut trace = json!({"kind": "timestamped", "lower_boundary": "authoritative-origin",
+            "binding": {"profile": TIMESTAMPED, "clock": "c",
+                "parameters": {"kind": "timestamped_event", "timestamp_unit": "ms"}}});
+        if let Some(uncertainty) = cover {
+            trace["cover"] = json!({"counter": {"uncertainty": uncertainty}});
+        }
+        trace
+    };
+    let clocks = json!({"c": {"kind": "timestamped_event", "timestamp_unit": "ms"}});
+    let saved = run(
+        &answered(TIMESTAMPED),
+        "Answered",
+        clocks.clone(),
+        stamped(None),
+        json!({}),
+        &[record(1, 1, false, Some(0)), checkpoint.clone()],
+    );
+    assert_eq!(saved["refused"], 0, "{saved}");
+    let refused = run(
+        &answered(TIMESTAMPED),
+        "Answered",
+        clocks,
+        stamped(Some(1)),
+        resume.clone(),
+        &[],
+    );
+    assert!(
+        refused.to_string().contains("monitor-state-mismatch"),
+        "{refused}"
+    );
+
+    let timed = "language \"ix:native\" edition \"1-draft\";\n\
+        profile t = \"filament.temporal.timed/v1\";\n\
+        dimension Time;\n\
+        unit s: Time = rational(1, 1);\n\
+        unit ms: Time = rational(1, 1000) * s;\n\
+        record R { ack: Boolean; }\n\
+        temporal Ack using t over (o: R) clock \"c\" on origin {\n  \
+          eventually[0 ms, 200 ms] holds(o.ack)\n}\n";
+    let selected = |unit: &str| json!({"c": {"kind": "timed", "unit": unit}});
+    let sample = json!({"observation": {"sample": {"ack": {"boolean": false}}}, "stamp": "0"});
+    let saved = run(
+        timed,
+        "Ack",
+        selected("ms"),
+        json!({"kind": "timed"}),
+        json!({}),
+        &[sample.to_string(), checkpoint],
+    );
+    assert_eq!(saved["refused"], 0, "{saved}");
+    let refused = run(
+        timed,
+        "Ack",
+        selected("s"),
+        json!({"kind": "timed"}),
+        resume,
+        &[],
+    );
+    assert!(
+        refused.to_string().contains("monitor-state-mismatch"),
+        "{refused}"
+    );
 }
 
 /// An access is audited before the window closes, by its own actor and item.
@@ -393,15 +670,17 @@ fn a_late_unaudited_access_is_still_a_violation() {
 fn a_resumed_session_keeps_its_open_activations() {
     let directory = tempfile::tempdir().expect("a private working directory");
     let run = |state: Option<&str>, records: &[String]| {
-        stream_in(
+        let members = state.map_or_else(|| json!({}), |state| json!({"state": state}));
+        let (exit, document, _) = stream_in(
             directory.path(),
             ACCESS,
             "Audited",
             json!({"c": {"kind": "timed", "unit": "position"}}),
             json!({"kind": "timed"}),
-            state,
+            members,
             records,
-        )
+        );
+        (exit, document)
     };
     let line = |kind: u8, item: u16, stamp: u64| {
         json!({"observation": {"sample": {"kind": {"integer": kind.to_string()},
@@ -424,4 +703,46 @@ fn a_resumed_session_keeps_its_open_activations() {
     assert_eq!(exit, 0, "{document}");
     let (exit, document) = run(Some("open.json"), &[line(2, 0, 3)]);
     assert_eq!(exit, 10, "{document}");
+}
+
+/// FR-820-AC-8: with a fixed number of activations left open the time per
+/// record does not grow with the log. A call that revalues every position of
+/// every open activation takes minutes on the longer log.
+#[trace("FR-820-AC-8")]
+#[test]
+fn open_activations_cost_a_fixed_amount_per_record() {
+    let unaudited: Vec<usize> = (900..910).collect();
+    for audited in [200, 400] {
+        let mut records: Vec<String> = unaudited
+            .iter()
+            .enumerate()
+            .map(|(at, item)| {
+                json!({"observation": {"sample": {"kind": {"integer": "0"},
+                    "actor": {"integer": "1"}, "item": {"integer": item.to_string()}}},
+                    "stamp": at.to_string()})
+                .to_string()
+            })
+            .collect();
+        for item in 0..audited {
+            for kind in [0, 1] {
+                records.push(
+                    json!({"observation": {"sample": {"kind": {"integer": kind.to_string()},
+                        "actor": {"integer": "1"}, "item": {"integer": item.to_string()}}},
+                        "stamp": records.len().to_string()})
+                    .to_string(),
+                );
+            }
+        }
+        let started = std::time::Instant::now();
+        let (_, document) = monitor_accesses(&records);
+        let elapsed = started.elapsed();
+        println!("{} records, 10 open: {elapsed:?}", records.len());
+        assert_eq!(document["refused"], 0, "{document}");
+        assert_eq!(document["clauses"][0]["category"], "pending", "{document}");
+        assert!(
+            elapsed < std::time::Duration::from_secs(40),
+            "{} records took {elapsed:?}",
+            records.len()
+        );
+    }
 }

@@ -210,21 +210,13 @@ impl TimedTrace {
         }
     }
 
-    /// Run `read` over the trace before its newest position, complete through
-    /// that position's stamp: what the stamp says before the values there are
-    /// read. `None` for a trace of one position.
-    pub(in crate::temporal) fn before_newest<T>(
+    /// Take the completeness boundary off, or put one back: what the stamps
+    /// say before the values at the newest one are read is read without it.
+    pub(in crate::temporal) fn replace_through(
         &mut self,
-        read: impl FnOnce(&Self) -> T,
-    ) -> Option<T> {
-        if self.stamps.len() < 2 {
-            return None;
-        }
-        let through = std::mem::replace(&mut self.through, self.stamps.pop());
-        let result = read(self);
-        let newest = std::mem::replace(&mut self.through, through);
-        self.stamps.extend(newest);
-        Some(result)
+        through: Option<Rational>,
+    ) -> Option<Rational> {
+        std::mem::replace(&mut self.through, through)
     }
 
     /// [`Self::new`] for the growing trace `carry` follows: `stamps` are the
@@ -922,7 +914,8 @@ pub fn evaluate_timed_at_carried<L: TemporalLetters>(
     if !clause.captures().is_empty() {
         return evaluate_timed_at(clause, trace, position, letters, ctx);
     }
-    carry.evaluate(clause.formula(), trace, position, letters, ctx)
+    let read = trace.stamps.len();
+    carry.evaluate(clause.formula(), trace, (position, read), letters, ctx)
 }
 
 /// [`evaluate_timed_at`] over a formula checked under the timed profile

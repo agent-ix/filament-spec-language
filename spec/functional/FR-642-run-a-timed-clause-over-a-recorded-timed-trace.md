@@ -129,8 +129,9 @@ and a lasso keep their verdicts.
   plus the loop span, so the evaluator reads finitely many repetitions.
 
 An `on each` clause over a finite recording is read position by position.
-At each position the stamp counts first: a time bound that the stamp alone
-expires decides before any value there is read. Then the values are read, for
+At each position the stamp counts first, for every open activation: one that
+the stamp alone decides, true or violated, is decided before any value there is
+read, and reads no value there. Then the values are read, for
 each open activation in position order and then for the activation the position
 starts (guard, captures, atoms). The first violation or undefined value reached
 decides the clause; an activation decided true reads nothing further, and no

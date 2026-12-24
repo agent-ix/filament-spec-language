@@ -357,8 +357,8 @@ fn enter_activation<L: TemporalLetters + NoteUndefined>(
 }
 
 /// An `on each` clause over a finite timed trace, read by one cursor: at each
-/// position the stamp counts first, then the values there, for each open
-/// activation in order and then the one the position starts. The first
+/// position the stamp counts first, for every open activation; then the values
+/// there, for each still open in order and then the one the position starts. The first
 /// violation or undefined value reached decides the clause; an activation
 /// decided true is dropped and reads nothing further. `carry` keeps the cursor
 /// and the open activations, so a later call reads only what is new (FR-642,
@@ -403,6 +403,16 @@ fn read_positions<L: TemporalLetters + NoteUndefined>(
     for length in first..=represented {
         step.grow(rest, length);
         let new = (carry.each.cursor < length).then(|| length - 1);
+        if let Some(newest) = new {
+            // The stamp of this position alone: it closes windows, deciding
+            // an open activation true or violated, and no value is read.
+            let through = step.replace_through(None);
+            let settled = read_open(clause, step, newest, letters, ctx, carry);
+            step.replace_through(through);
+            if let Some(outcome) = settled? {
+                return Ok(outcome);
+            }
+        }
         let open: Vec<usize> = carry.each.open.keys().copied().chain(new).collect();
         for index in open {
             let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
@@ -415,24 +425,10 @@ fn read_positions<L: TemporalLetters + NoteUndefined>(
             }
             let mut activation =
                 held.unwrap_or_else(|| super::TimedCarry::activation(clause.formula(), index));
-            let outcome = activation.evaluate(clause.formula(), step, at, &mut *letters, ctx)?;
-            match outcome {
+            match activation.evaluate(clause.formula(), step, (at, length), &mut *letters, ctx)? {
                 TemporalOutcome::Holds => {}
                 TemporalOutcome::Pending => {
                     carry.each.open.insert(index, activation);
-                }
-                // The stamp counts before the values at its position: a
-                // bound it alone expires decides first.
-                TemporalOutcome::Undefined(undefined) => {
-                    let settled = step.before_newest(|earlier| {
-                        super::evaluate_timed_at(clause, earlier, at, &mut *letters, ctx)
-                    });
-                    if let Some(settled) = settled.transpose()? {
-                        if matches!(settled, TemporalOutcome::Violated { .. }) {
-                            return Ok(settled);
-                        }
-                    }
-                    return Ok(TemporalOutcome::Undefined(undefined));
                 }
                 result => return Ok(result),
             }
@@ -440,6 +436,39 @@ fn read_positions<L: TemporalLetters + NoteUndefined>(
         carry.each.cursor = length;
     }
     Ok(TemporalOutcome::Pending)
+}
+
+/// Read every open activation with the letters of the positions before
+/// `newest` and the stamp at it, dropping those it decides true. The first it
+/// violates is the outcome.
+fn read_open<L: TemporalLetters + NoteUndefined>(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    step: &super::TimedTrace,
+    newest: usize,
+    letters: &mut L,
+    ctx: &mut EvalContext<'_>,
+    carry: &mut super::TimedCarry,
+) -> Result<Option<TemporalOutcome>, TemporalRefusal> {
+    let open: Vec<usize> = carry.each.open.keys().copied().collect();
+    for index in open {
+        let at = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
+        match enter_activation(clause, &mut *letters, at, false, ctx)? {
+            None => continue,
+            Some(Some(outcome)) => return Ok(Some(outcome)),
+            Some(None) => {}
+        }
+        let Some(activation) = carry.each.open.get_mut(&index) else {
+            continue;
+        };
+        match activation.evaluate(clause.formula(), step, (at, newest), &mut *letters, ctx)? {
+            TemporalOutcome::Holds => {
+                carry.each.open.remove(&index);
+            }
+            TemporalOutcome::Pending => {}
+            result => return Ok(Some(result)),
+        }
+    }
+    Ok(None)
 }
 
 /// The outcome of the timed clause `clause` over the stamps of a trace, its

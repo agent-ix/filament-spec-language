@@ -180,6 +180,7 @@ impl<'a> MonitorSession<'a> {
 }
 
 use crate::run_package_temporal;
+use filament_semantic_value::checking::CheckMode;
 use crate::run_package_temporal_with_cancel;
 
 mod limit_views;
@@ -271,6 +272,11 @@ fn world() -> World {
 }
 
 fn world_source(source: &str) -> World {
+    world_source_mode(source, None)
+}
+
+/// [`world_source`] checked in `check_mode`.
+fn world_source_mode(source: &str, check_mode: Option<CheckMode>) -> World {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
@@ -313,6 +319,7 @@ fn world_source(source: &str) -> World {
             execution_points: Some(&StateClauseExecutionPoints::new()),
         },
         fsl_replay::spine::UnitCheckOptions {
+            check_mode,
             temporal_selections: &selections,
             ..fsl_replay::spine::UnitCheckOptions::new(
                 "fixture".to_owned(),

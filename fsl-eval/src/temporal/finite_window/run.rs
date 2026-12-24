@@ -1411,10 +1411,11 @@ impl<L: TemporalLetters> Run<'_, '_, L> {
             .max()
             .copied()
             .or(self.trace.last_observed.map(i128::from));
-        last.is_some_and(|last| {
+        let reach = self.reach.get(self.plan.root).copied();
+        last.zip(reach).is_some_and(|(last, reach)| {
             covers(
                 self.trace.asserted.completeness,
-                last.saturating_add(self.margin),
+                last.saturating_add(reach).saturating_add(self.margin),
             )
         })
     }
