@@ -3947,7 +3947,12 @@ fn run_extracted_clause_bytes(
         read_clause_run_request_bytes(directory, bytes, Some(dependent_bytes), overrides, cancel)?;
     let accounting = request.accounting;
     require_interpreter(execution_backend)?;
-    let (extraction, map) = extraction_record(&request.source, &value)?;
+    let extraction = match &request.source {
+        fsl_replay::spine::ClauseRunSource::Extracted(_) => {
+            Some(extraction_record(&request.source, &value)?)
+        }
+        _ => None,
+    };
     let mut output_owner = package_run::output_owner();
     let (report, selection) = fsl_replay_clause::spine::clause::run_clause_retaining_selection(
         request, cancel,
@@ -3956,6 +3961,10 @@ fn run_extracted_clause_bytes(
         member: "clause".to_owned(),
         reason: error.to_string(),
     })?;
+    let Some((extraction, map)) = extraction else {
+        return output::clause_report(report, &selection, &mut output_owner, accounting, cancel)
+            .map(Some);
+    };
     output::clause_report_with_extraction(
         report,
         &selection,
@@ -4217,6 +4226,66 @@ fn require_fence_inventory(module_roots: &[&str], artifact_paths: &[&str]) -> Re
     Ok(())
 }
 
+/// One artifact of a bundle inventory, read from under the bundle root.
+#[cfg(feature = "filament-extraction")]
+struct LoadedArtifact {
+    path: String,
+    bytes: Vec<u8>,
+}
+
+/// Resolve the bundle root against `directory` and read each named artifact
+/// from under it; an artifact path may not leave the root.
+#[cfg(feature = "filament-extraction")]
+fn load_fence_artifacts(
+    directory: &Path,
+    root: &str,
+    artifact_paths: &[&str],
+    cancel: &filament_exact::Cancel,
+) -> Result<(PathBuf, Vec<LoadedArtifact>)> {
+    let root = Path::new(root);
+    let root = if root.is_absolute() {
+        root.to_path_buf()
+    } else {
+        directory.join(root)
+    };
+    let mut loaded = Vec::with_capacity(artifact_paths.len());
+    for path in artifact_paths {
+        let relative = Path::new(path);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+        {
+            return Err(RunCause::ClauseRequest {
+                member: "artifacts".to_owned(),
+                reason: format!("artifact path {path:?} must stay under --root"),
+            });
+        }
+        let bytes = read_file_with_cancel(&root.join(relative), TOTAL_BYTES, cancel)?;
+        loaded.push(LoadedArtifact {
+            path: relative.to_string_lossy().into_owned(),
+            bytes,
+        });
+    }
+    Ok((root, loaded))
+}
+
+/// The Quire module roots, resolved against `directory`.
+#[cfg(feature = "filament-extraction")]
+fn resolve_module_roots(directory: &Path, module_roots: &[&str]) -> Vec<PathBuf> {
+    module_roots
+        .iter()
+        .map(|path| {
+            let path = Path::new(path);
+            if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                directory.join(path)
+            }
+        })
+        .collect()
+}
+
 /// Check the named artifacts' Filament fences and retain the typed outcome.
 ///
 /// Resolve relative roots against `directory` and artifact paths against `root`.
@@ -4263,47 +4332,9 @@ fn fence_check(
     artifact_paths: &[&str],
     cancel: &filament_exact::Cancel,
 ) -> std::result::Result<RunResult, RunCause> {
-    struct LoadedArtifact {
-        path: String,
-        bytes: Vec<u8>,
-    }
     require_fence_inventory(module_roots, artifact_paths)?;
-    let root = Path::new(root);
-    let root = if root.is_absolute() {
-        root.to_path_buf()
-    } else {
-        directory.join(root)
-    };
-    let mut loaded = Vec::with_capacity(artifact_paths.len());
-    for path in artifact_paths {
-        let relative = Path::new(path);
-        if relative.is_absolute()
-            || relative
-                .components()
-                .any(|part| part == std::path::Component::ParentDir)
-        {
-            return Err(RunCause::ClauseRequest {
-                member: "artifacts".to_owned(),
-                reason: format!("artifact path {path:?} must stay under --root"),
-            });
-        }
-        let bytes = read_file_with_cancel(&root.join(relative), TOTAL_BYTES, cancel)?;
-        loaded.push(LoadedArtifact {
-            path: relative.to_string_lossy().into_owned(),
-            bytes,
-        });
-    }
-    let module_roots: Vec<_> = module_roots
-        .iter()
-        .map(|path| {
-            let path = Path::new(path);
-            if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                directory.join(path)
-            }
-        })
-        .collect();
+    let (root, loaded) = load_fence_artifacts(directory, root, artifact_paths, cancel)?;
+    let module_roots = resolve_module_roots(directory, module_roots);
     let intake_artifacts: Vec<_> = loaded
         .iter()
         .map(|artifact| fsl_model_intake::ArtifactInput {
@@ -4869,6 +4900,21 @@ fn read_clause_run_request_bytes(
             Ok(extracted) => extracted,
             Err(error) => return Err(extraction_failure(error)?),
         };
+        if extracted.language() == "filament" {
+            return read_filament_clause(
+                directory,
+                &mut intake,
+                &request,
+                clause,
+                program,
+                &source,
+                &extracted,
+                overrides.spine_limits(),
+                value_limits,
+                observation_override,
+                cancel,
+            );
+        }
         return clause::read_extracted(
             &mut intake,
             &request,
@@ -4890,6 +4936,139 @@ fn read_clause_run_request_bytes(
         clause,
         source,
         overrides.spine_limits(),
+        value_limits,
+        observation_override,
+    )
+}
+
+/// A clause the Quire record authors in a `filament` fence, run over its
+/// bundle's model: the bundle is lowered to its domain package as `check
+/// --fences` lowers it, and the fence's expression is run as the invariant of
+/// the record's object type, with the request's own `clause` selecting the
+/// object and snapshot.
+#[cfg(feature = "filament-extraction")]
+#[implements("FR-355-AC-4")]
+fn read_filament_clause(
+    directory: &Path,
+    intake: &mut Intake<'_>,
+    request: &wire::Request,
+    clause: &wire::ClauseRun,
+    program: &wire::Program,
+    source: &FormalSource,
+    extracted: &fsl_source::ExtractedSource,
+    limits: SpineLimits,
+    value_limits: filament_exact::ValueLimits,
+    observation_override: Option<fsl_semantics::model::observation::ObservationLimits>,
+    cancel: &filament_exact::Cancel,
+) -> Result<fsl_replay::spine::ClauseRunRequest> {
+    let member = "program.inventory";
+    let inventory = program
+        .inventory
+        .as_ref()
+        .ok_or_else(|| RunCause::ClauseRequest {
+            member: member.to_owned(),
+            reason: "a filament clause runs over its bundle: name the bundle's root, alias, \
+                     module_roots and artifacts"
+                .to_owned(),
+        })?;
+    let artifact_paths: Vec<&str> = inventory.artifacts.iter().map(String::as_str).collect();
+    let module_roots: Vec<&str> = inventory.module_roots.iter().map(String::as_str).collect();
+    require_fence_inventory(&module_roots, &artifact_paths)?;
+    let (root, loaded) = load_fence_artifacts(directory, &inventory.root, &artifact_paths, cancel)?;
+    let module_roots = resolve_module_roots(directory, &module_roots);
+    let intake_artifacts: Vec<_> = loaded
+        .iter()
+        .map(|artifact| fsl_model_intake::ArtifactInput {
+            path: &artifact.path,
+            bytes: &artifact.bytes,
+        })
+        .collect();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let admitted = fsl_model_intake::package_input_from_inventory(
+        &root,
+        &intake_artifacts,
+        &module_roots,
+        fsl_replay::spine::CheckLimits::default()
+            .spine
+            .model
+            .intake
+            .input_bytes,
+        cancel,
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(|failure| match failure {
+        fsl_model_intake::InventoryPackageFailure::Stopped(stop) => ctx_stop(&ctx, stop),
+        failure => RunCause::ClauseRequest {
+            member: member.to_owned(),
+            reason: failure.to_string(),
+        },
+    })?;
+    let record = admitted
+        .artifacts
+        .get(&program.source.file)
+        .ok_or_else(|| RunCause::ClauseRequest {
+            member: member.to_owned(),
+            reason: format!(
+                "program.source.file {:?} is not one of the inventory's artifacts",
+                program.source.file
+            ),
+        })?;
+    let owner = format!("ix://{}/{}", admitted.identity, record.id);
+    let object_type = admitted
+        .input
+        .iter()
+        .find_map(|(_, document)| {
+            document
+                .tree()
+                .get("types")?
+                .as_array()?
+                .iter()
+                .find(|declared| {
+                    declared.get("identity").and_then(serde_json::Value::as_str) == Some(&owner)
+                })?
+                .get("displayName")?
+                .as_str()
+                .map(str::to_owned)
+        })
+        .ok_or_else(|| RunCause::ClauseRequest {
+            member: member.to_owned(),
+            reason: format!("the bundle declares no object type {owner} for the clause's record"),
+        })?;
+    let binding = program
+        .clauses
+        .first()
+        .ok_or(RunCause::ExtractionClauseCount { actual: 0 })?;
+    let parser = fsl_cst::ParserContext::new();
+    if !parser.admits_identifier(&inventory.alias) || !parser.admits_identifier(&binding.clause) {
+        return Err(RunCause::ClauseRequest {
+            member: "program.clauses[0].clause".to_owned(),
+            reason: "the inventory alias and the clause heading are each one FSL identifier"
+                .to_owned(),
+        });
+    }
+    let unit = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model {alias} = {package:?};\n\
+         invariant {name} using v on {alias}::{object_type} at current {{\n{body}\n}}\n",
+        alias = inventory.alias,
+        package = admitted.identity,
+        name = binding.clause,
+        body = extracted.map().body().text(),
+    );
+    clause::read_inventory_unit(
+        intake,
+        request,
+        clause,
+        source,
+        unit,
+        admitted.input,
+        limits,
         value_limits,
         observation_override,
     )

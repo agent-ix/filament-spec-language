@@ -79,6 +79,40 @@ pub(super) fn read_extracted(
     )
 }
 
+/// A clause run over `unit`, a native program text written from a Filament
+/// clause, against `packages`, the domain package its bundle lowers to.
+#[cfg(feature = "filament-extraction")]
+pub(super) fn read_inventory_unit(
+    intake: &mut Intake<'_>,
+    request: &wire::Request,
+    clause: &wire::ClauseRun,
+    source: &FormalSource,
+    unit: String,
+    packages: fsl_semantics::model::intake::ModelPackageInput,
+    limits: SpineLimits,
+    value_limits: filament_exact::ValueLimits,
+    observation_override: Option<fsl_semantics::model::observation::ObservationLimits>,
+) -> Result<ClauseRunRequest> {
+    let source_identity = source.source().identity().clone();
+    let run_source = ClauseRunSource::Program {
+        identity: source_identity.clone(),
+        path: source.source().path().to_owned(),
+        bytes: unit.into_bytes(),
+    };
+    let mut run = read_with_source(
+        intake,
+        request,
+        clause,
+        source_identity,
+        run_source,
+        limits,
+        value_limits,
+        observation_override,
+    )?;
+    run.packages = packages;
+    Ok(run)
+}
+
 pub(super) struct ObservationInputs {
     pub packages: fsl_semantics::model::intake::ModelPackageInput,
     pub dependencies: DependencyInput,

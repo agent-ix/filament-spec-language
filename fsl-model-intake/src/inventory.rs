@@ -44,13 +44,13 @@ pub enum InventoryPackageFailure {
     #[error("FCD limits are invalid: {0}")]
     Limits(#[source] agent_ix_extraction_frontend::limits::LimitsError),
     /// FCD's lowering emitted blocking diagnostics.
-    #[error("{} blocking lowering diagnostic(s)", .0.len())]
+    #[error("{} blocking lowering diagnostic(s): {}", .0.len(), describe_diagnostics(.0))]
     Lowering(Vec<Diagnostic>),
     /// FCD could not assemble its lowered package document.
     #[error("could not assemble inventory package: {0}")]
     Assemble(#[source] serde_json::Error),
     /// The assembled package failed FCD's Semantic IR validation.
-    #[error("{} package validation diagnostic(s)", .0.len())]
+    #[error("{} package validation diagnostic(s): {}", .0.len(), describe_diagnostics(.0))]
     Validation(Vec<Diagnostic>),
     /// FSL intake refused the validated Semantic IR document.
     #[error("package intake refused: {0:?}")]
@@ -58,6 +58,30 @@ pub enum InventoryPackageFailure {
     /// The caller's bounds, cancellation or storage stopped intake.
     #[error("package intake was stopped: {0:?}")]
     Stopped(filament_exact::Stop),
+}
+
+/// Each blocking diagnostic as `CODE at path:line: message`, so a refused
+/// inventory names what blocked it. A non-blocking diagnostic is left out
+/// unless nothing blocks.
+fn describe_diagnostics(diagnostics: &[Diagnostic]) -> String {
+    let blocking = diagnostics.iter().filter(|diagnostic| diagnostic.blocking);
+    let rendered: Vec<String> = blocking
+        .map(|diagnostic| {
+            let place = diagnostic.locus.as_ref().map_or_else(String::new, |locus| {
+                format!(" at {}:{}", locus.path, locus.start_line)
+            });
+            format!("{}{place}: {}", diagnostic.code, diagnostic.message)
+        })
+        .collect();
+    if rendered.is_empty() {
+        diagnostics
+            .iter()
+            .map(|diagnostic| format!("{}: {}", diagnostic.code, diagnostic.message))
+            .collect::<Vec<_>>()
+            .join("; ")
+    } else {
+        rendered.join("; ")
+    }
 }
 
 /// The FR-056 package produced from one exact FCD inventory, with its
