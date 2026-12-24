@@ -146,7 +146,7 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
         };
         let mut terminal = TerminalRecord::from_nonrefuting_value(
             RequestIndex::new(0),
-            fsl_foundation::BackendId::new("diagnostic-fixture"),
+            fsl_foundation::BackendId::new("en-1"),
             value,
         )
         .expect("the original failed observation is nonrefuting")
