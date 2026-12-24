@@ -760,7 +760,7 @@ fn try_early_bounded_always_refutation(
         Ok(system) => system,
         Err(failure) => {
             return Some(build_refusal(
-                ProductRefusal::Admission(failure),
+                ProductRefusal::admission(failure),
                 subject,
                 exec,
             ))
@@ -770,7 +770,7 @@ fn try_early_bounded_always_refutation(
         Some(Ok(checker)) => checker,
         Some(Err(failure)) => {
             return Some(build_refusal(
-                ProductRefusal::Admission(failure),
+                ProductRefusal::admission(failure),
                 subject,
                 exec,
             ))
@@ -1430,12 +1430,12 @@ fn run_timed<'a>(
     }
     let system = match admitted {
         Ok(system) => system,
-        Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject, exec),
+        Err(failure) => return build_refusal(ProductRefusal::admission(failure), subject, exec),
     };
     let checker = match checker {
         Some(Ok(checker)) => checker,
         Some(Err(failure)) => {
-            return build_refusal(ProductRefusal::Admission(failure), subject, exec)
+            return build_refusal(ProductRefusal::admission(failure), subject, exec)
         }
         None => return broken(),
     };
@@ -2764,12 +2764,12 @@ fn run_timed_mean<'a>(
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
     let system = match ModelSystem::new(simulation.clone(), &mut exec.ctx_mut()) {
         Ok(system) => system,
-        Err(failure) => return build_refusal(ProductRefusal::Admission(failure), subject, exec),
+        Err(failure) => return build_refusal(ProductRefusal::admission(failure), subject, exec),
     };
     let checker = match check_subject(&simulation, exec) {
         Some(Ok(checker)) => checker,
         Some(Err(failure)) => {
-            return build_refusal(ProductRefusal::Admission(failure), subject, exec)
+            return build_refusal(ProductRefusal::admission(failure), subject, exec)
         }
         None => return broken(),
     };
@@ -3427,7 +3427,7 @@ fn stop_issue(
     stop: ProductStop,
 ) -> Result<ExactProbBuildIssue, Box<fsl_foundation::stop_record::StopRecord>> {
     match stop {
-        ProductStop::NativeConstruction(stop) => Ok(ExactProbBuildIssue::Expansion(stop)),
+        ProductStop::NativeConstruction(stop) => Ok(ExactProbBuildIssue::Expansion(*stop)),
         ProductStop::Limit { limit, value } => Ok(ExactProbBuildIssue::Limit { limit, value }),
         ProductStop::Record(record) => Err(record),
         ProductStop::Cancelled(cause) => Ok(ExactProbBuildIssue::Cancelled(cause)),
@@ -4081,7 +4081,7 @@ fn admit_subjects<'a>(
             Ok(system) => system,
             Err(error) => {
                 return stop(build_refusal(
-                    ProductRefusal::Admission(error),
+                    ProductRefusal::admission(error),
                     subject,
                     exec,
                 ))
@@ -4120,7 +4120,7 @@ fn admit_subjects<'a>(
             Ok(system) => system,
             Err(error) => {
                 return stop(build_refusal(
-                    ProductRefusal::Admission(error),
+                    ProductRefusal::admission(error),
                     subject,
                     exec,
                 ))
@@ -6429,7 +6429,7 @@ fn document_failure(
             Fail::Kernel(_) => broken(),
         },
         ProbabilityDocumentError::Subject(error) => {
-            build_refusal(ProductRefusal::Admission(*error), subject, exec)
+            build_refusal(ProductRefusal::admission(*error), subject, exec)
         }
         ProbabilityDocumentError::Cancelled(cause) => {
             settled(ExactProbBuildIssue::Cancelled(cause), subject, exec)
@@ -8460,7 +8460,7 @@ fn finish_replay(
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
         }
         Err(ProbabilityWitnessError::Subject(error)) => {
-            build_refusal(ProductRefusal::Admission(*error), subject, exec)
+            build_refusal(ProductRefusal::admission(*error), subject, exec)
         }
         Err(ProbabilityWitnessError::Build(issue)) => settled(*issue, subject, exec),
         Err(ProbabilityWitnessError::CertificateRejected(rejection)) => checked_report(

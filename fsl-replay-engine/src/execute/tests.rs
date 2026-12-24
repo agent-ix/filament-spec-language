@@ -1764,10 +1764,6 @@ fn transitive_only_library_source_reaches_replay() {
         .iter()
         .any(|(_, identity, _)| identity == "test:c"));
     recompile_wire(wire).expect("transitive C reaches the recompiled package");
-    let compiled = spine(
-        &a,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-    );
     let mut wire = request(
         a.as_bytes(),
         &compiled,

@@ -193,7 +193,7 @@ fn key_error(item: &ItemExec<'_>, error: ModelKeyError) -> BuildError {
             ProductRefusal::Stopped(super::ProductStop::Record(Box::new(stop))).into()
         }
         ModelKeyError::KernelFailure(failure) => {
-            ProductRefusal::Stopped(super::ProductStop::NativeConstruction(
+            ProductRefusal::Stopped(super::ProductStop::native_construction(
                 fsl_eval::simulation::ExpansionFailure::from_stop(failure.0),
             ))
             .into()
@@ -219,7 +219,7 @@ fn key<N: ProbabilityOperations>(
 
 pub fn timed_error(error: TimedStop, item: &ItemExec<'_>) -> BuildError {
     match error {
-        TimedStop::Expansion(error) => ProductRefusal::Expansion(error).into(),
+        TimedStop::Expansion(error) => ProductRefusal::expansion(error).into(),
         TimedStop::PredicateStopped(stop) => {
             super::build::kernel_failure_refusal(item, stop).into()
         }
@@ -602,12 +602,12 @@ fn initial_states<N: ProbabilityOperations>(
     let item = budget.item;
     let initial = timed
         .initial(&item.ctx())
-        .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?;
+        .map_err(|stop| BuildError::Refused(ProductRefusal::expansion(stop)))?;
     for state in initial {
         for (at, place) in timed.places().iter().enumerate() {
             let live = timed
                 .live(place, state.discrete(), &item.ctx())
-                .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?;
+                .map_err(|stop| BuildError::Refused(ProductRefusal::expansion(stop)))?;
             if live && state.clocks().get(at).is_none_or(|value| !value.is_zero()) {
                 // initial live ages must be zero.
                 return Err(BuildError::OutsideStage);
@@ -729,7 +729,7 @@ fn check_live_resets(
     for (at, place) in timed.places().iter().enumerate() {
         let live = timed
             .live(place, step.post(), &item.ctx())
-            .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?;
+            .map_err(|stop| BuildError::Refused(ProductRefusal::expansion(stop)))?;
         if live
             && !step
                 .resets()

@@ -216,7 +216,8 @@ mod admitted_declaration_tests {
         let view = bare
             .composition(&named.declaration, budget.bounds(), budget.storage())
             .expect("bounded authenticated composition");
-        PackageComposition::from_view(bare, &view, budget.bounds(), budget.storage()).expect("actual paid projection")
+        PackageComposition::from_view(bare, &view, budget.bounds(), budget.storage())
+            .expect("actual paid projection")
     }
 
     fn same_declaration(actual: &PlannerDeclaration, expected: &PlannerDeclaration) {
@@ -282,8 +283,9 @@ mod admitted_declaration_tests {
                 PlannerDeclaration::from_package(&fixture.source, projected.node()).unwrap();
             let package_buffer = projected.package.as_ptr();
             let supply_buffer = projected.supplies.as_ptr();
-            let actual = PlannerDeclaration::from_admitted(projected, budget.bounds(), budget.storage())
-                .unwrap();
+            let actual =
+                PlannerDeclaration::from_admitted(projected, budget.bounds(), budget.storage())
+                    .unwrap();
             same_declaration(&actual, &expected);
             assert_eq!(actual.role, ItemRole::Composition);
             assert_eq!(actual.rule.as_deref(), Some("assume-guarantee"));
@@ -329,6 +331,7 @@ mod admitted_declaration_tests {
             let fixture = AdmittedCompositionFixture::new(case);
             let budget = execution(10_000_000);
             let bare = fixture.bare(budget.bounds(), budget.storage()).unwrap();
+            let before = budget.storage().live();
             let projected = projection(&bare, &budget);
             assert_eq!(projected.cycles().len(), 1);
             assert!(projected.slots().is_empty());
@@ -337,8 +340,8 @@ mod admitted_declaration_tests {
                 .iter()
                 .all(|clause| clause.form.is_none()));
             let source = PlannerDeclaration::from_package(&fixture.source, projected.node());
-            let before = budget.storage().live();
-            let actual = PlannerDeclaration::from_admitted(projected, budget.bounds(), budget.storage());
+            let actual =
+                PlannerDeclaration::from_admitted(projected, budget.bounds(), budget.storage());
             if nonlocal {
                 assert!(matches!(
                     source,
@@ -359,7 +362,7 @@ mod admitted_declaration_tests {
             assert_eq!(
                 budget.storage().live(),
                 before,
-                "guards do not prepare mismatch facts or outputs"
+                "the guard releases the projection and prepares no mismatch facts or outputs"
             );
         }
     }
@@ -376,16 +379,11 @@ mod admitted_declaration_tests {
         let cancel = filament_exact::Cancel::new();
         let bounds =
             filament_exact::Bounds::new(fsl_replay_spine::route::test_limits(), cancel.clone());
-        let owner = filament_exact::StorageBudget::new(
-            filament_exact::StorageClass::Workspace,
-            10_000_000,
-        );
+        let owner =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000);
         let projected = projection(&bare, &setup);
         cancel.cancel(filament_exact::CancelCause::Deadline);
-        let refusal = PlannerDeclaration::from_admitted(
-            projected, &bounds, &owner,
-        )
-        .unwrap_err();
+        let refusal = PlannerDeclaration::from_admitted(projected, &bounds, &owner).unwrap_err();
         let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
             panic!("the stop is kept as a composition stop");
         };
@@ -409,10 +407,9 @@ mod admitted_declaration_tests {
         // storage stop, never an allocation or member refusal.
         let no_room = execution(0);
         let projected = projection(&bare, &setup);
-        let refusal = PlannerDeclaration::from_admitted(
-            projected, no_room.bounds(), no_room.storage(),
-        )
-        .unwrap_err();
+        let refusal =
+            PlannerDeclaration::from_admitted(projected, no_room.bounds(), no_room.storage())
+                .unwrap_err();
         let AdmittedDeclarationRefusal::Composition(refusal) = refusal else {
             panic!("the stop is kept as a composition stop");
         };

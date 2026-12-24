@@ -57,7 +57,7 @@ pub(super) fn run<'exec>(
     };
     let checker = match checker {
         Some(Ok(checker)) => checker,
-        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject, exec),
+        Some(Err(error)) => return build_refusal(ProductRefusal::admission(error), subject, exec),
         None => return broken(),
     };
     let built = materialize(&system, claim, &path, monitor, limits, cancel, exec);
@@ -166,7 +166,7 @@ pub(super) fn failure(
 ) -> EngineReport {
     match error {
         ProbabilityWitnessError::Subject(error) => {
-            build_refusal(ProductRefusal::Admission(*error), subject, exec)
+            build_refusal(ProductRefusal::admission(*error), subject, exec)
         }
         ProbabilityWitnessError::Build(issue) => settled(*issue, subject, exec),
         ProbabilityWitnessError::Limit { limit, value } => {

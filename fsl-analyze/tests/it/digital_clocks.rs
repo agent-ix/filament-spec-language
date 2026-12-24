@@ -157,7 +157,7 @@ fn build_with_limits(
 fn product_or_stop(result: Result<ProbBuild, ProductRefusal>, context: &str) -> ProbProduct {
     match result {
         Ok(ProbBuild::Built(product)) => product,
-        Err(ProductRefusal::Expansion(expansion)) => std::panic::panic_any(expansion),
+        Err(ProductRefusal::Expansion(expansion)) => std::panic::panic_any(*expansion),
         Err(ProductRefusal::NotMarkov(cause)) => panic!(
             "{context}: NotMarkov at {:?} draw {:?} random {:?} yielded {} post states",
             cause.transition, cause.drawn_transition, cause.random, cause.post_states,
@@ -171,7 +171,7 @@ fn assert_construction_limit(result: Result<ProbBuild, ProductRefusal>, setting:
     let (limit, value) = match result {
         Err(ProductRefusal::Stopped(ProductStop::Limit { limit, value })) => (limit, value),
         Err(ProductRefusal::Stopped(stop)) => std::panic::panic_any(stop),
-        Err(ProductRefusal::Expansion(expansion)) => std::panic::panic_any(expansion),
+        Err(ProductRefusal::Expansion(expansion)) => std::panic::panic_any(*expansion),
         Err(error) => std::panic::panic_any(error),
         Ok(other) => panic!("expected {setting}={bound}, got {other:?}"),
     };

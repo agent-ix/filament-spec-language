@@ -198,7 +198,7 @@ pub fn admit_in_scope<'a>(
         }
         match failure {
             fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
-                ProductRefusal::Expansion(stop)
+                ProductRefusal::expansion(stop)
             }
             fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(
                 AdmissionFailure::Stopped(stop),
@@ -207,7 +207,7 @@ pub fn admit_in_scope<'a>(
                 AdmissionFailure::Recorded(record),
             ) => kernel_stop_refusal(record),
             fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
-                ProductRefusal::Admission(failure)
+                ProductRefusal::admission(failure)
             }
             fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(stop) => {
                 kernel_stop_refusal(stop)
@@ -862,7 +862,7 @@ impl Builder<'_, '_, '_, '_> {
         let initial = self
             .system
             .try_initial(&mut self.item.ctx_mut())
-            .map_err(ProductRefusal::Expansion)?;
+            .map_err(ProductRefusal::expansion)?;
         for (position, state) in initial.into_iter().enumerate() {
             let at = u32::try_from(position)
                 .map_err(|_| crate::exact_probabilistic::product_fault("initial-states-count"))?;
@@ -994,7 +994,7 @@ impl Builder<'_, '_, '_, '_> {
                 crate::exact_probabilistic::product_fault("state-key-encodes").into()
             }
             StateKeyError::NotAStop(stop) => {
-                ProductRefusal::Expansion(fsl_eval::simulation::ExpansionFailure::from_stop(stop.0))
+                ProductRefusal::expansion(fsl_eval::simulation::ExpansionFailure::from_stop(stop.0))
                     .into()
             }
         }
@@ -1020,7 +1020,7 @@ impl Builder<'_, '_, '_, '_> {
     fn expansion_error(error: ModelKeyExpansionError) -> Halt {
         match error {
             ModelKeyExpansionError::Key(error) => Halt::Key(error),
-            ModelKeyExpansionError::Expansion(stop) => ProductRefusal::Expansion(stop).into(),
+            ModelKeyExpansionError::Expansion(stop) => ProductRefusal::expansion(stop).into(),
         }
     }
 
@@ -1053,7 +1053,7 @@ impl Builder<'_, '_, '_, '_> {
             .system
             .state_predicates(state, &predicates, &mut self.item.ctx_mut());
         self.poll()?;
-        let readings = readings.map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
+        let readings = readings.map_err(|stop| Halt::Refusal(ProductRefusal::expansion(stop)))?;
         let mut truths = Vec::with_capacity(readings.len());
         for ((read, _), reading) in self.reads.iter().zip(readings) {
             match reading {
@@ -1718,7 +1718,7 @@ impl Builder<'_, '_, '_, '_> {
                     None => self
                         .system
                         .weighted_steps(model, workload, &mut self.item.ctx_mut())
-                        .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
+                        .map_err(|stop| Halt::Refusal(ProductRefusal::expansion(stop))),
                 };
                 self.poll().map_err(SweptStop::Halt)?;
                 match result.map_err(SweptStop::Halt)? {
@@ -1751,7 +1751,7 @@ impl Builder<'_, '_, '_, '_> {
                     None => self
                         .system
                         .actions(model, &mut self.item.ctx_mut())
-                        .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
+                        .map_err(|stop| Halt::Refusal(ProductRefusal::expansion(stop))),
                 };
                 self.poll().map_err(SweptStop::Halt)?;
                 match result.map_err(SweptStop::Halt)? {
@@ -1883,7 +1883,7 @@ impl Builder<'_, '_, '_, '_> {
             None => self
                 .system
                 .weighted_steps(model, workload, &mut self.item.ctx_mut())
-                .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
+                .map_err(|stop| Halt::Refusal(ProductRefusal::expansion(stop))),
         };
         self.poll()?;
         let steps = match result? {
@@ -1945,7 +1945,7 @@ impl Builder<'_, '_, '_, '_> {
             None => self
                 .system
                 .actions(model, &mut self.item.ctx_mut())
-                .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop))),
+                .map_err(|stop| Halt::Refusal(ProductRefusal::expansion(stop))),
         };
         self.poll()?;
         let actions = match result? {

@@ -44,7 +44,7 @@ pub(super) fn build_configured<'i, N: ProbabilityOperations>(
         }
         Err(TimedSubjectRefusal::NoTimedModel { .. }) => {}
         Err(TimedSubjectRefusal::Construction(stop)) => {
-            return Err(ProductRefusal::Expansion(stop).into());
+            return Err(ProductRefusal::expansion(stop).into());
         }
         Err(TimedSubjectRefusal::Cancelled(source)) => {
             return Err(ProductRefusal::Stopped(

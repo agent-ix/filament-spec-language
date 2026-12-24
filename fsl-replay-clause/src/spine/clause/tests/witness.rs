@@ -4157,7 +4157,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         .next()
         .expect("ConfigVersion is declared")
         .key();
-    let reference_type = ValueType::Reference(object_type);
+    let reference_type = ValueType::Reference(object_type.clone());
     let int = integer;
     let digit = ValueType::Int(
         IntegerInterval::construct(
@@ -4290,7 +4290,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
             Value::Reference(
                 ObjectReference::construct(
                     crate::fixture_ids::universe(2),
-                    crate::fixture_ids::effective(3),
+                    object_type,
                     ObjectId::construct("root".to_owned(), fixture.bounds(), fixture.storage())
                         .expect("fixture object id admits"),
                     fixture.bounds(),

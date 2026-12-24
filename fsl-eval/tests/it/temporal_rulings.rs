@@ -567,7 +567,10 @@ fn every_stop_is_an_ok_incomplete_result_that_returns_the_requests_ledgers() {
     .expect("an Ok result");
     let Some(EvidenceIncomplete::Stopped { record, .. }) = result.result().incomplete.as_ref()
     else {
-        panic!("expected the execution deadline: {:?}", result.result().incomplete);
+        panic!(
+            "expected the execution deadline: {:?}",
+            result.result().incomplete
+        );
     };
     assert_eq!(record.cause, StopCause::Deadline);
     assert_eq!(result.result().activation, ActivationState::Unavailable);
@@ -1453,9 +1456,12 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         .expect("the first named clause")
         .declaration
         .clone();
-    let evidence =
-        EvidencePackage::from_read(&read, &crate::support::route::bounds(), &crate::support::route::builder(crate::support::route::STORAGE_BYTES))
-            .expect("the evaluator reads package rows");
+    let evidence = EvidencePackage::from_read(
+        &read,
+        &crate::support::route::bounds(),
+        &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
+    )
+    .expect("the evaluator reads package rows");
     let subject = evidence
         .subject(&declaration, Some(&claim(3)), &crate::ctx())
         .expect("ordinal 3 is a declared occurrence");
@@ -1941,6 +1947,10 @@ fn the_declared_population_never_wraps_or_saturates() {
                     let p = env.atom("p");
                     let mut asked = exact_silent_request(&env, p);
                     asked.positions[0].valuations.insert(p, Valuation::True);
+                    // The interval bounds are the sweep's subject, so the
+                    // history-span ceiling is raised past them.
+                    asked.limits = TemporalEvidenceLimits::default()
+                        .with_ceiling(EvidenceCounter::HistorySpan, u64::MAX);
                     match call(&env, &env.subject(&[]), &asked) {
                         Ok(result) if result.result().truth.is_some() => valued += 1,
                         Ok(result) => {

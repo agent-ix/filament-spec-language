@@ -1052,7 +1052,7 @@ pub enum ProbBuild {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ProductStop {
     /// The original native construction failed physically.
-    NativeConstruction(fsl_eval::simulation::ExpansionFailure),
+    NativeConstruction(Box<fsl_eval::simulation::ExpansionFailure>),
     /// An EN-5 product budget (FR-203): `max_states`, `max_transitions` or
     /// `max_automaton_states`, named by its `ExactProb*` limit, with the
     /// value that was reached.
@@ -1074,13 +1074,13 @@ pub enum ProductStop {
 pub enum ProductRefusal {
     /// The subject does not admit (FR-120).
     #[error("the subject does not admit: {0:?}")]
-    Admission(AdmissionFailure),
+    Admission(Box<AdmissionFailure>),
     /// The `over` parameter's instances are not bounded (FR-125).
     #[error("the claim's instances are not bounded: {0:?}")]
     NotSimulated(NotSimulated),
     /// A state's expansion stopped (FR-120).
     #[error("expansion stopped: {0:?}")]
-    Expansion(ExpansionFailure),
+    Expansion(Box<ExpansionFailure>),
     /// A drawn vector has no post-state, or several under a workload
     /// (ADR-024 PM-3).
     #[error("not a Markov chain: {0:?}")]
@@ -1197,6 +1197,28 @@ pub(crate) fn product_fault(invariant: &'static str) -> ProductRefusal {
         "exact-probabilistic",
         invariant,
     ))
+}
+
+impl ProductStop {
+    /// [`Self::NativeConstruction`] of `failure`.
+    #[must_use]
+    pub fn native_construction(failure: fsl_eval::simulation::ExpansionFailure) -> Self {
+        Self::NativeConstruction(Box::new(failure))
+    }
+}
+
+impl ProductRefusal {
+    /// [`Self::Admission`] of `failure`.
+    #[must_use]
+    pub fn admission(failure: AdmissionFailure) -> Self {
+        Self::Admission(Box::new(failure))
+    }
+
+    /// [`Self::Expansion`] of `failure`.
+    #[must_use]
+    pub fn expansion(failure: ExpansionFailure) -> Self {
+        Self::Expansion(Box::new(failure))
+    }
 }
 
 impl From<item::Fail> for ProductRefusal {

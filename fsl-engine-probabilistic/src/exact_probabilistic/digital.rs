@@ -266,7 +266,7 @@ pub(super) fn probe_window_keys<'s, 'a, 'i, N: ProbabilityOperations>(
     let initial = builder
         .timed
         .initial(&item.ctx())
-        .map_err(ProductRefusal::Expansion)?
+        .map_err(ProductRefusal::expansion)?
         .into_iter()
         .next()
         .ok_or_else(|| fault("a-key-probe-has-an-initial-state"))?;
@@ -2121,9 +2121,11 @@ fn plain_key_refusal(item: &ItemExec<'_>, error: ModelKeyError) -> ProductRefusa
         ModelKeyError::Stopped(stop) => {
             ProductRefusal::Stopped(super::ProductStop::Record(Box::new(stop)))
         }
-        ModelKeyError::KernelFailure(failure) => ProductRefusal::Stopped(
-            super::ProductStop::NativeConstruction(fsl_eval::simulation::ExpansionFailure::from_stop(failure.0)),
-        ),
+        ModelKeyError::KernelFailure(failure) => {
+            ProductRefusal::Stopped(super::ProductStop::native_construction(
+                fsl_eval::simulation::ExpansionFailure::from_stop(failure.0),
+            ))
+        }
         _ => fault("a-model-key-operation-reads-the-admitted-subject"),
     }
 }
@@ -3160,7 +3162,7 @@ pub(super) struct ProductBinding {
 fn timed_refusal(stop: TimedStop) -> Halt {
     match stop {
         TimedStop::Expansion(ExpansionFailure::Stopped(record)) => stop_halt(Box::new(record)),
-        TimedStop::Expansion(stop) => Halt::Refusal(ProductRefusal::Expansion(stop)),
+        TimedStop::Expansion(stop) => Halt::Refusal(ProductRefusal::expansion(stop)),
         _ => Halt::Refusal(fault("timed-moves-decide")),
     }
 }
@@ -3185,7 +3187,7 @@ pub(super) fn source_admission_refusal(error: ProbabilityDocumentError) -> Produ
                 ExpansionFailure::Stopped(record),
             ) => ProductRefusal::Stopped(ProductStop::Record(Box::new(record))),
             fsl_replay_base::exact_probabilistic::ExactProbBuildIssue::Expansion(stop) => {
-                ProductRefusal::Expansion(stop)
+                ProductRefusal::expansion(stop)
             }
             _ => fault("admitted-source-expansion-has-an-original-stop"),
         },
@@ -3543,10 +3545,8 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             return ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into();
         }
         match stop {
-            TimedStop::Expansion(ExpansionFailure::Stopped(record)) => {
-                stop_halt(Box::new(record))
-            }
-            TimedStop::Expansion(stop) => ProductRefusal::Expansion(stop).into(),
+            TimedStop::Expansion(ExpansionFailure::Stopped(record)) => stop_halt(Box::new(record)),
+            TimedStop::Expansion(stop) => ProductRefusal::expansion(stop).into(),
             TimedStop::PredicateReadingRefused(original) => {
                 ProductRefusal::PredicateShared(original).into()
             }
@@ -4477,7 +4477,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             None => self
                 .system
                 .actions(model, &mut self.item.ctx_mut())
-                .map_err(ProductRefusal::Expansion)?
+                .map_err(ProductRefusal::expansion)?
                 .map_err(|undecided| {
                     Halt::from(ProductRefusal::UndecidedSuccessor(Box::new(undecided)))
                 })?,
@@ -4968,7 +4968,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                                 .collect()
                         })
                 }
-                .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
+                .map_err(|stop| Halt::Refusal(ProductRefusal::expansion(stop)))?;
                 let readings = Rc::new(readings);
                 self.readings.insert((binding, model), Rc::clone(&readings));
                 readings
@@ -5051,7 +5051,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 &[(guard, over, vec![Value::Reference(instance.clone())])],
                 &mut self.item.ctx_mut(),
             )
-            .map_err(|stop| Halt::Refusal(ProductRefusal::Expansion(stop)))?;
+            .map_err(|stop| Halt::Refusal(ProductRefusal::expansion(stop)))?;
         match readings.as_slice() {
             [PredicateReading::True] => Ok(Ok(true)),
             [PredicateReading::False] => Ok(Ok(false)),
@@ -5338,7 +5338,7 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 None => self
                     .timed
                     .initial(&self.item.ctx())
-                    .map_err(ProductRefusal::Expansion)?,
+                    .map_err(ProductRefusal::expansion)?,
             },
         };
         for (position, initial) in initial_states.into_iter().enumerate() {

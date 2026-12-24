@@ -1033,7 +1033,7 @@ fn a_bound_step_relation_has_a_code_claim_beside_its_model_claim() {
             receiver: RustReceiver::SelfValue,
             parameters: [(
                 crate::kernel::identifier("i").expect("an identifier"),
-                RustParameter::new("input"),
+                RustParameter::new("i"),
             )]
             .into_iter()
             .collect(),

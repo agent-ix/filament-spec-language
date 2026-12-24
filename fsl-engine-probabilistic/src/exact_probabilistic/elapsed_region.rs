@@ -46,7 +46,7 @@ type SourceKey = Vec<u8>;
 fn subject_refusal(error: fsl_eval::simulation::model::TimedSubjectRefusal) -> ProductRefusal {
     use fsl_eval::simulation::model::TimedSubjectRefusal as Refused;
     match error {
-        Refused::Construction(stop) => ProductRefusal::Expansion(stop),
+        Refused::Construction(stop) => ProductRefusal::expansion(stop),
         Refused::Cancelled(cause) => ProductRefusal::Stopped(super::ProductStop::Cancelled(cause)),
         Refused::NotSimulated(refusal) => ProductRefusal::NotSimulated(refusal),
         Refused::NoTimedModel { .. } | Refused::Unbounded { .. } => {
@@ -333,10 +333,7 @@ fn project_admitted<'fund>(
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
-fn choices(
-    product: &ProbProduct,
-    item: &ItemExec<'_>,
-) -> Result<Vec<Vec<Choice>>, ProductRefusal> {
+fn choices(product: &ProbProduct, item: &ItemExec<'_>) -> Result<Vec<Vec<Choice>>, ProductRefusal> {
     let mut poll = || {
         item.poll()
             .map_err(|record| ProductRefusal::Stopped(super::ProductStop::Record(record)))

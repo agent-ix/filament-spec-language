@@ -141,7 +141,7 @@ pub(crate) fn settle_product_refusal(
             "runtime_invariant",
             "established-invariant-broken",
         ))),
-        ProductRefusal::Expansion(stop) => ExactProbBuildIssue::Expansion(stop),
+        ProductRefusal::Expansion(stop) => ExactProbBuildIssue::Expansion(*stop),
         ProductRefusal::NotMarkov(cause) => ExactProbBuildIssue::NotMarkov(cause),
         ProductRefusal::UndecidedSuccessor(_) => ExactProbBuildIssue::UndecidedSuccessor,
         ProductRefusal::PredicateRefused(outcome) => ExactProbBuildIssue::Predicate(*outcome),
@@ -150,7 +150,7 @@ pub(crate) fn settle_product_refusal(
             ExactProbBuildIssue::BrokenInvariant
         }
         ProductRefusal::Stopped(ProductStop::NativeConstruction(stop)) => {
-            ExactProbBuildIssue::Expansion(stop)
+            ExactProbBuildIssue::Expansion(*stop)
         }
         ProductRefusal::Stopped(ProductStop::Limit { limit, value }) => {
             ExactProbBuildIssue::Limit { limit, value }
@@ -259,7 +259,7 @@ mod tests {
         ));
 
         let expansion = settle_product_refusal(
-            ProductRefusal::Expansion(fsl_eval::simulation::ExpansionFailure::Stopped(
+            ProductRefusal::expansion(fsl_eval::simulation::ExpansionFailure::Stopped(
                 fsl_foundation::stop_record::StopRecord {
                     cause: fsl_foundation::stop_record::StopCause::SearchLimit,
                     setting: Some(ModelCheckLimit::MaxCandidates.setting()),

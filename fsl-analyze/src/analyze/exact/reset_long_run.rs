@@ -191,7 +191,7 @@ pub(super) fn run<'i>(
                     None => return broken(),
                 },
                 Err(error) => {
-                    return build_refusal(ProductRefusal::Expansion(error), subject, exec)
+                    return build_refusal(ProductRefusal::expansion(error), subject, exec)
                 }
             }
         }
@@ -727,7 +727,7 @@ fn product_key(
         let cap = source.caps[index];
         let live = timed
             .live(place, &root.model, &exec.ctx())
-            .map_err(|error| BuildError::Refused(ProductRefusal::Expansion(error)))?;
+            .map_err(|error| BuildError::Refused(ProductRefusal::expansion(error)))?;
         let (position, corner) = if !live {
             (fsl_replay::ClockPlace::Integer(0), 0)
         } else if approach < 0 && point > 0 && point < cap {

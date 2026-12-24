@@ -14,8 +14,7 @@ use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::ExplorationLimits as ExploreLimits;
 use fsl_eval::temporal::evidence::TemporalEvidenceLimits;
 use fsl_foundation::{
-    value_limit_field, Setting, SettingLimits, UsageCause, UsageRefusal,
-    VALUE_SETTINGS,
+    value_limit_field, Setting, SettingLimits, UsageCause, UsageRefusal, VALUE_SETTINGS,
 };
 use fsl_semantics::library::bundle::ResolvedPackageLimits as LibraryLimits;
 use fsl_semantics::model::observation::ObservationLimits;
@@ -392,7 +391,10 @@ impl SettingLimits for EngineLimits {
             (Setting::SmtMaxSolverSteps, self.smt.max_solver_steps),
             (Setting::SmtMaxSolverTime, self.smt.max_solver_time),
             (Setting::PlanSearchMaxStates, self.plan_search[0]),
-            (Setting::PlanSearchMaxCertificateEntries, self.plan_search[1]),
+            (
+                Setting::PlanSearchMaxCertificateEntries,
+                self.plan_search[1],
+            ),
             (Setting::PlanSearchMaxStateKeyBytes, self.plan_search[2]),
         ]);
         bounds.extend(STORAGE_SETTINGS.into_iter().zip(self.storage));
@@ -1155,19 +1157,21 @@ mod tests {
                 .model
                 .intake;
         let (bounds, storage) = crate::shared_wire::serde_context();
-        let parse = |bytes: &[u8], intake| {
-            fsl_model_intake::parse_document(bytes, intake, bounds, storage)
-        };
+        let parse =
+            |bytes: &[u8], intake| fsl_model_intake::parse_document(bytes, intake, bounds, storage);
         for intake in [by_builder, by_operand, by_request] {
             assert_eq!(intake.sequence_maximum, 3);
             let Err(fsl_model_intake::ReadFailure::Refused(refusal)) = parse(&package(4), intake)
             else {
                 panic!("a declared maximum above the limit refuses");
             };
-            let fields = refusal.cause.catalog_fields().unwrap();
-            assert_eq!(fields["bound"], "3");
-            assert_eq!(fields["actual"], "4");
-            assert_eq!(fields["setting"], "model.sequence_maximum");
+            let record = refusal.cause.stop_record().unwrap();
+            assert_eq!(record.setting, Some("model.sequence_maximum"));
+            assert_eq!(record.bound, Some(3));
+            assert_eq!(
+                record.needed.map(|needed| needed.amount),
+                Some(filament_exact::Needed::Exact(4))
+            );
             assert!(parse(&package(3), intake).is_ok());
         }
         let widest = CallerLimits::from_operands(["model.sequence_maximum=4294967295"]).unwrap();
