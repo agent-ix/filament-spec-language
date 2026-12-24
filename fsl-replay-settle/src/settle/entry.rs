@@ -1399,7 +1399,11 @@ fn read_incomplete(value: &Value) -> Result<CauseValue, Defect> {
                 false,
             ))
         }
-        "timed-out" => Ok(interrupted(CancelCause::Deadline)),
+        "timed-out" => Ok(CauseValue::Incomplete(
+            IncompleteCause::TimedOut,
+            None,
+            false,
+        )),
         "cancelled" => {
             let source = member_of(members, "source", "/cause")?;
             match source.as_str() {

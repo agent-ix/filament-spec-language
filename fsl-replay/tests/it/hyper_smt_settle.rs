@@ -406,7 +406,7 @@ fn solver_unknown_timeout_cancellation_and_fault_keep_their_distinct_rows() {
     .unwrap();
     assert!(matches!(
         (timed_out.value()).native_value(),
-        TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
+        TerminalValue::Incomplete(IncompleteCause::TimedOut)
     ));
     assert_eq!(timed_out.method(), "smt-unrolling");
 

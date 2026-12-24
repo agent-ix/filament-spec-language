@@ -629,6 +629,7 @@ impl IncompleteCause {
             | Self::RetainedFamilySemanticIncomplete(_)
             | Self::SharedFamilySemanticIncomplete(_) => "family-semantic-incomplete",
             Self::Stopped { .. } | Self::KernelStopped(_) => "stopped",
+            Self::TimedOut => "timed-out",
             Self::ResourceExhausted => "limit-reached",
             Self::PrecisionBudget { .. } => "precision-budget",
             Self::IdleTailUndecided(_) => crate::result::terminal_data::IdleTailUndecided::CAUSE,
@@ -668,6 +669,7 @@ impl IncompleteCauseExt for IncompleteCause {
                 unreachable!("family causes returned above")
             }
             Self::Stopped { .. }
+            | Self::TimedOut
             | Self::KernelStopped(_)
             | Self::ResourceExhausted
             | Self::UnresolvedDynamics
@@ -3475,7 +3477,9 @@ impl<A> TerminalStorage<A> {
                 | TerminalValue::Declined { .. }
                 | TerminalValue::Unsupported(UnavailabilityCause::Disposition)
                 | TerminalValue::Incomplete(
-                    IncompleteCause::ResourceExhausted | IncompleteCause::Stopped { .. },
+                    IncompleteCause::TimedOut
+                    | IncompleteCause::ResourceExhausted
+                    | IncompleteCause::Stopped { .. },
                 )
                 | TerminalValue::Failed => false,
                 TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {

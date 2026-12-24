@@ -5,7 +5,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
 use filament_exact::{
-    Bounds, Cancel, CancelCause, Integer, Stop, StorageBudget, StorageClass, Value,
+    Bounds, Cancel, Integer, Stop, StorageBudget, StorageClass, Value,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -994,7 +994,9 @@ fn plugin_record(settlement: PluginSettlement) -> TerminalRecord {
     let index = RequestIndex::new(0);
     let backend = BackendId::new("fsl.test-plugin");
     let cause = match settlement {
-        PluginSettlement::TimedOut => CancelCause::Deadline,
+        PluginSettlement::TimedOut => {
+            return TerminalRecord::incomplete(index, backend, IncompleteCause::TimedOut);
+        }
         PluginSettlement::Cancelled(source) => source,
         PluginSettlement::Failed(failure) => {
             return TerminalRecord::tool_failed(index, backend, failure);
@@ -1004,7 +1006,7 @@ fn plugin_record(settlement: PluginSettlement) -> TerminalRecord {
         Stop::Cancelled { cause },
         fsl_foundation::setting::Setting::StorageBuilderBytes.name(),
     )
-    .expect("a deadline or cancellation is an FR-286 stop");
+    .expect("a cancellation is an FR-286 stop");
     TerminalRecord::incomplete(
         index,
         backend,

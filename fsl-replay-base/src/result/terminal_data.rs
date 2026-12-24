@@ -215,6 +215,9 @@ pub enum IncompleteCause {
         /// The common stop record.
         stop: Box<fsl_foundation::stop_record::StopRecord>,
     },
+    /// A solver or provider ran out of its own time budget (FSpec FR-331
+    /// `timed-out`). The caller's expired deadline is a `Stopped` record.
+    TimedOut,
     /// The original kernel stop when it cannot be represented by the common
     /// route stop record. It remains incomplete and is never a verdict.
     KernelStopped(Stop),

@@ -699,6 +699,7 @@ fn kept_cause(
         TerminalValue::Incomplete(cause) => {
             let copied = match cause {
                 IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
+                IncompleteCause::TimedOut => IncompleteCause::TimedOut,
                 IncompleteCause::Stopped { stop } => {
                     IncompleteCause::Stopped { stop: stop.clone() }
                 }

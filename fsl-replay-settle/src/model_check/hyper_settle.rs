@@ -1025,11 +1025,7 @@ pub fn settle_hyper_smt(
                 HyperSmtResult::Unknown { depth, .. } => {
                     row_inconclusive(InconclusiveCause::InductionNotClosed { depth: *depth })
                 }
-                HyperSmtResult::TimedOut { .. } => row_incomplete(IncompleteCause::Stopped {
-                    stop: Box::new(crate::settling::cancellation_stop(
-                        filament_exact::CancelCause::Deadline,
-                    )),
-                }),
+                HyperSmtResult::TimedOut { .. } => row_incomplete(IncompleteCause::TimedOut),
                 HyperSmtResult::LimitStopped { limit, .. } => {
                     if ![
                         ModelCheckLimit::SmtMaxSolverSteps,

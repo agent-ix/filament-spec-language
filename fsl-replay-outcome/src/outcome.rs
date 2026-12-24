@@ -2139,7 +2139,9 @@ impl RecordingHeaderStorage {
                     fsl_replay_base::shared_wire::diagnostic::kernel_stop_catalog(stop);
                 (Some(cause), Some(code.as_str()), None)
             }
-            TerminalValue::Incomplete(cause @ IncompleteCause::ResourceExhausted) => {
+            TerminalValue::Incomplete(
+                cause @ (IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted),
+            ) => {
                 (Some(cause.as_str()), None, None)
             }
             TerminalValue::Inconclusive(
@@ -5175,7 +5177,7 @@ fn incomplete_item_cause(cause: &IncompleteCause) -> ItemCause {
             item.code = Some(code.as_str().to_owned());
             item.kind = Some(cause);
         }
-        IncompleteCause::ResourceExhausted => {}
+        IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
         IncompleteCause::FamilySemanticIncomplete(_)
         | IncompleteCause::RetainedFamilySemanticIncomplete(_)
         | IncompleteCause::SharedFamilySemanticIncomplete(_) => {}

@@ -2324,6 +2324,7 @@ pub(super) fn copy_incomplete_cause(cause: &IncompleteCause) -> IncompleteCause 
         },
         IncompleteCause::KernelStopped(stop) => IncompleteCause::KernelStopped(stop.clone()),
         IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
+        IncompleteCause::TimedOut => IncompleteCause::TimedOut,
         _ => IncompleteCause::ResourceExhausted,
     }
 }

@@ -105,9 +105,9 @@ pub(super) fn answer(
     }
     let body = exchanged.map_err(|error| match error {
         HybridExchangeError::ToolFailure(failure) => tool_failed(failure),
-        HybridExchangeError::TimedOut => EngineReport::Refused(Refusal::Incomplete(
-            crate::analyze::interrupted_cause(filament_exact::CancelCause::Deadline),
-        )),
+        HybridExchangeError::TimedOut => {
+            EngineReport::Refused(Refusal::Incomplete(fsl_replay::IncompleteCause::TimedOut))
+        }
         HybridExchangeError::Cancelled { source } => EngineReport::Refused(Refusal::Incomplete(
             crate::analyze::interrupted_cause(source),
         )),

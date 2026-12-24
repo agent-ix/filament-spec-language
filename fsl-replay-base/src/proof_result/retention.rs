@@ -316,6 +316,7 @@ impl TerminalValue {
                 IncompleteCause::KernelStopped(stop) => {
                     IncompleteCause::KernelStopped(stop.clone())
                 }
+                IncompleteCause::TimedOut => IncompleteCause::TimedOut,
                 IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
                 IncompleteCause::UnresolvedDynamics => IncompleteCause::UnresolvedDynamics,
                 IncompleteCause::CertificateUnchecked => IncompleteCause::CertificateUnchecked,

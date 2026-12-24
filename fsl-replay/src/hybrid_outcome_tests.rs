@@ -467,7 +467,7 @@ fn every_method_and_outcome_settles_as_the_table_states() {
             }
             TimedOut => {
                 assert!(
-                    matches!(value, TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) if stop.cause == fsl_foundation::stop_record::StopCause::Deadline),
+                    matches!(value, TerminalValue::Incomplete(IncompleteCause::TimedOut)),
                     "{method:?} {outcome:?}"
                 );
                 assert_eq!(basis, SettlementBasis::Unavailable);
