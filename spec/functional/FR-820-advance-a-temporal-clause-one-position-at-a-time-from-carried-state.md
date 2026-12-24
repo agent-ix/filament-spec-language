@@ -139,13 +139,21 @@ impl ClauseState {
   The state SHALL carry the future obligations of open activations as
   residual obligations and past operators as running values, holding no
   position for either.
-- **Timed values.** For a clause under the timed profile over a finite trace,
-  the state SHALL keep the value each formula node settled to at each
-  position (`true` or `false`: a longer trace or a later `through` boundary
-  never changes it), and a call SHALL value only the positions at which some
-  node is still unknown, reading an unbounded `eventually` or `always` from
-  its operand's last settled value. A call's work over the formula SHALL not
-  grow with the positions already settled.
+- **Timed values.** A clause under the timed profile over a finite trace is
+  the one exception to "Summarized positions": it keeps, for each formula node
+  and each position, the value the node settled to (`true` or `false`: a longer
+  trace or a later `through` boundary never changes it), and the stamps of the
+  trace, so a call copies only the stamps it was not given before. A call SHALL
+  value only the positions from the first at which some stored node is still
+  unknown (the stable prefix ends there), reading an unbounded `eventually` or
+  `always` from its operand's last settled value. For a clause activated at the
+  origin and reading no capture, a call's work over the formula SHALL not grow
+  with the positions already settled. A clause that is activated at each
+  position, that declares a capture, or whose nested unbounded operator never
+  settles keeps a cost that grows with the trace; a clause that declares a
+  capture is valued as a full evaluation, because an atom that reads a capture
+  reads the one of the activation it is valued for. A lasso, a trace with a
+  time lock and an undefined atom are valued as a full evaluation.
 - **Identities.** A counterexample and a decisive record cite positions by
   identity and index (FR-330, FSpec FR-364), not by value. The state SHALL
   keep the identity of each position a counterexample it may still report
@@ -176,7 +184,7 @@ impl ClauseState {
 | FR-820-AC-2 | Over 1,000 sample positions whose `level` cycles 0 to 8, `retained()` stays 0 for the infinite-trace `always holds(r.level < 9)` and for `eventually holds(r.level = 9)`, and is exactly `min(k, 4)` after position `k` for `always[0,999] count where holds(r.level = 2) over past[0, 3] min_count 0 <= 1` while its activation is open; the reports still equal FR-330's over each prefix, the window clause's `success`; over levels 2, 0, 2 the window clause's report is `violation` at position 2, equal to FR-330's. | Test (TC-2320) |
 | FR-820-AC-3 | A state written by `to_bytes` after position 2 and read by `from_bytes` gives, for positions 3 and 4, the reports of the uninterrupted state; a cancelled `advance` leaves `to_bytes()` unchanged. | Test (TC-2320) |
 | FR-820-AC-4 | For `E` (`eventually[0,2] holds(r.level = 2)`, event-position) over a `Finite` trace, `advance` over levels 0, 1 returns `report` `violation` (the closed reading) and no `decided`, and over level 2 next returns `decided` `success` with basis `decisive-witness`; a fixed-sample `Progressed` state after `assert_progress` with watermark 3 and no new position returns FR-504-AC-1's `Completed(false)` report; a `HistoryCutoff` lower boundary given to `open` gives FR-504-AC-6's `MissingHistory` report. | Test (TC-2320) |
-| FR-820-AC-5 | Over a `Timed` trace of 2,000 observations stamped 1,000 ms apart, `always holds(s.open_calls <= 5)` is read one observation at a time under the default limits without settling a limit, and its last 500 steps over 4,000 observations take under 1.6 times its last 500 over 1,000, a step copying only the stamps it was not given before; a carried timed evaluation equals the full evaluation at every prefix of recorded traces for `always`, `eventually` and `once` clauses, with and without a `through` boundary and after a step is taken back. | Test |
+| FR-820-AC-5 | Over a `Timed` trace of 2,000 observations stamped 1,000 ms apart, `always holds(s.open_calls <= 5)` is read one observation at a time under the default limits without settling a limit, and, for that clause activated at the origin, its last 500 steps over 4,000 observations take under 1.6 times its last 500 over 1,000, a step copying only the stamps it was not given before; a carried timed evaluation equals the full evaluation at every prefix of recorded traces for `always`, `eventually` and `once` clauses, at every activation of an `on origin` and an `on each` clause, over until, since, release and nested unbounded operators, over a clause that reads a capture and over an undefined atom, with and without a `through` boundary and after a step is taken back. | Test |
 
 ## Dependencies
 
