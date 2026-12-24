@@ -333,13 +333,11 @@ pub fn run_package_state_clause(
         (None, Err(failure)) => undecided_report(super::admission_disposition(
             &ctx,
             super::absent_member_incomplete(
-                match &selection.input {
-                    ClauseSelectionInput::Current { snapshot, .. }
-                    | ClauseSelectionInput::PreCall { snapshot, .. } => {
-                        request.snapshots.get(snapshot).map(Vec::as_slice)
-                    }
-                    _ => None,
-                },
+                &super::selection_snapshots(
+                    &selection.input,
+                    request.snapshots,
+                    request.invocations,
+                ),
                 failure,
             ),
             |failure| match &selection.input {

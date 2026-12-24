@@ -3612,13 +3612,11 @@ pub(crate) fn check_clause_admitted(
         Ok(observations) => observations,
         Err(failure) => {
             let failure = absent_member_incomplete(
-                match &selection.input {
-                    ClauseSelectionInput::Current { snapshot, .. }
-                    | ClauseSelectionInput::PreCall { snapshot, .. } => {
-                        run.provisions.snapshots.get(snapshot).map(Vec::as_slice)
-                    }
-                    _ => None,
-                },
+                &selection_snapshots(
+                    &selection.input,
+                    run.provisions.snapshots,
+                    run.provisions.invocations,
+                ),
                 failure,
             );
             return ClauseCheck {
@@ -3759,6 +3757,43 @@ fn admission_category(
         .map_or(Category::InternalFailure, |code| code.category())
 }
 
+/// The snapshot documents a selection reads an object from: the one snapshot
+/// of a `Current` or `PreCall` selection, and the `pre` and `post` snapshots
+/// an `invocation` document names. A `Context` selection names a machine, not
+/// an object, so it has none.
+pub(crate) fn selection_snapshots<'a>(
+    input: &ClauseSelectionInput,
+    snapshots: &'a BTreeMap<DocumentRef, Vec<u8>>,
+    invocations: &BTreeMap<DocumentRef, Vec<u8>>,
+) -> Vec<&'a [u8]> {
+    match input {
+        ClauseSelectionInput::Current { snapshot, .. }
+        | ClauseSelectionInput::PreCall { snapshot, .. } => {
+            snapshots.get(snapshot).map(Vec::as_slice).into_iter().collect()
+        }
+        ClauseSelectionInput::Invocation { invocation } => {
+            let Some(document) = invocations
+                .get(invocation)
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+            else {
+                return Vec::new();
+            };
+            ["pre", "post"]
+                .into_iter()
+                .filter_map(|side| {
+                    let identity = &document[side]["identity"];
+                    let reference = DocumentRef {
+                        authority: identity["authority"].as_str()?.to_owned(),
+                        identity: identity["identity"].as_str()?.to_owned(),
+                    };
+                    snapshots.get(&reference).map(Vec::as_slice)
+                })
+                .collect()
+        }
+        ClauseSelectionInput::Context { .. } => Vec::new(),
+    }
+}
+
 /// A state clause run's admission failure with a declared member the
 /// snapshot's object does not carry made [`AdmissionFailure::Incomplete`]: the
 /// data lacks a fact the caller can supply, so the run is incomplete. Only a
@@ -3766,7 +3801,7 @@ fn admission_category(
 /// present but malformed stays a refusal, and so does every other failure.
 /// Other routes (temporal snapshot traces, monitor tapes) keep the refusal.
 pub(crate) fn absent_member_incomplete(
-    snapshot: Option<&[u8]>,
+    snapshots: &[&[u8]],
     failure: AdmissionFailure,
 ) -> AdmissionFailure {
     let AdmissionFailure::Refused(record) = failure else {
@@ -3776,7 +3811,7 @@ pub(crate) fn absent_member_incomplete(
     // a value-level refusal names a part of one member's value.
     let absent = record.catalog.cause() == "missing-member"
         && record.fields.contains_key("missing")
-        && snapshot.is_some_and(|bytes| {
+        && snapshots.iter().any(|bytes| {
             let (Some(population), Some(object), Some(member)) = (
                 record.fields.get("population"),
                 record.fields.get("object"),
@@ -4856,19 +4891,19 @@ mod absent_member_tests {
     fn only_a_member_absent_from_the_object_is_incomplete() {
         let incomplete = |failure| matches!(failure, AdmissionFailure::Incomplete(_));
         assert!(incomplete(absent_member_incomplete(
-            Some(SNAPSHOT),
+            &[SNAPSHOT],
             missing("merged", "missing-member")
         )));
         assert!(!incomplete(absent_member_incomplete(
-            Some(SNAPSHOT),
+            &[SNAPSHOT],
             missing("closed", "missing-member")
         )));
         assert!(!incomplete(absent_member_incomplete(
-            Some(SNAPSHOT),
+            &[SNAPSHOT],
             missing("merged", "wrong-value-kind")
         )));
         assert!(!incomplete(absent_member_incomplete(
-            None,
+            &[],
             missing("merged", "missing-member")
         )));
         // A value-level refusal names a part of a member's value, which the
@@ -4878,7 +4913,7 @@ mod absent_member_tests {
         };
         value_level.fields.remove("missing");
         assert!(!incomplete(absent_member_incomplete(
-            Some(SNAPSHOT),
+            &[SNAPSHOT],
             AdmissionFailure::Refused(value_level)
         )));
     }

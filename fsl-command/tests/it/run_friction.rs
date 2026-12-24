@@ -248,6 +248,66 @@ fn a_precondition_over_a_pre_snapshot_missing_a_member_is_incomplete() {
     assert_eq!(results[1]["category"], "incomplete", "{}", results[1]);
 }
 
+/// QSL-4972: a precondition selected by an `invocation` document reads its
+/// pre snapshot, and an object there that lacks a declared member is incomplete
+/// too.
+#[test]
+#[trace("FR-285-AC-14")]
+fn a_precondition_selected_by_an_invocation_missing_a_member_is_incomplete() {
+    let directory = tempfile::tempdir().unwrap();
+    let identity = |name: &str| json!({"authority": "t", "identity": format!("t:{name}")});
+    let side = |name: &str, fields: Value| {
+        snapshot(&[("c", fields)])
+            .replace("\"current\"", &format!("\"{name}\""))
+            .replace("\"t:b\"", &format!("\"t:{name}\""))
+    };
+    let invocation = json!({
+        "format": "filament.state.invocation/v1",
+        "identity": identity("invocation"),
+        "model": {"identity": "t/b"},
+        "context": "ix://t/b/Change",
+        "operation": "touch",
+        "self": {"population": "ix://t/b/changes", "key": "c"},
+        "pre": {"identity": identity("pre")},
+        "post": {"identity": identity("post")},
+        "parameters": {"n": integer(4)},
+        "result": null,
+        "created": [],
+        "deleted": [],
+    });
+    let present =
+        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)});
+    let absent = json!({"merged": boolean(true), "closed": boolean(true)});
+    let mut categories = Vec::new();
+    for pre in [present.clone(), absent] {
+        std::fs::write(
+            directory.path().join("invocation.json"),
+            invocation.to_string(),
+        )
+        .unwrap();
+        std::fs::write(directory.path().join("pre.json"), side("pre", pre)).unwrap();
+        std::fs::write(
+            directory.path().join("post.json"),
+            side("post", present.clone()),
+        )
+        .unwrap();
+        let path = write_request(
+            directory.path(),
+            String::new(),
+            "clause",
+            json!({"selection": {"clause": {"name": "PushBefore", "observation": "i"}},
+                   "observations": {"i": "invocation.json", "pre": "pre.json", "post": "post.json"}}),
+        );
+        let outcome = run_text(&path).2;
+        categories.push(outcome["category"].clone());
+    }
+    assert_eq!(
+        categories,
+        [json!("success"), json!("incomplete")],
+        "{categories:?}"
+    );
+}
+
 /// QSL-4970: every member the clause reads and the object lacks is named, not
 /// only the first.
 #[test]
