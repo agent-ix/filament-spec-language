@@ -2547,7 +2547,7 @@ fn finite_reference_arguments_drain_two_servers_and_survive_replay() {
             PlanLengths::new(0, 2).unwrap(),
             ObjectiveKind::StepSum,
         ),
-        Err(fsl_engine_plan::plan_search::PlanSearchError::ReplayRejected(_))
+        Err(fsl_engine_plan::plan_search::PlanSearchError::ReplayFailed { step: 0, .. })
     ),
         "another server argument violates drain's receiver-equality contract and the recorded transition");
 }
