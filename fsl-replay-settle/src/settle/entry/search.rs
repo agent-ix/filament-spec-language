@@ -44,7 +44,7 @@ fn counter(value: &Value, pointer: &str) -> Result<u64, Defect> {
     let invalid = || Defect::invalid(pointer.to_owned());
     match value.as_str() {
         Some("0") => return Ok(0),
-        Some(text) if text.len() <= 20 && !text.is_empty() && !text.starts_with('0') => {}
+        Some(text) if text.len() <= 20 => {}
         _ => return Err(invalid()),
     }
     let text = value.as_str().ok_or_else(invalid)?;

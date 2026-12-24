@@ -29,7 +29,6 @@
 
 use filament_contract_model::Std001Code;
 use filament_exact::CancelCause;
-use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, Code, RequestIndex};
 use fsl_replay_base::shared_wire::{StateLocus, WireDefectKind};
@@ -1260,18 +1259,11 @@ fn read_stop_record(value: &Value, pointer: &str) -> Result<StopRecord, Defect> 
                 .iter()
                 .copied()
                 .find(|setting| setting.name() == name);
-            let known =
-                known.ok_or_else(|| Defect::unsupported(child(pointer, "setting"), name))?;
-            // FR-255: only a byte bound stops with `storage-limit`.
-            if cause == StopCause::StorageLimit
-                && !matches!(
-                    known.kind(),
-                    LimitKind::InputBytes | LimitKind::LogicalStorage
-                )
-            {
-                return Err(Defect::unsupported(child(pointer, "setting"), name));
-            }
-            Some(known.name())
+            Some(
+                known
+                    .ok_or_else(|| Defect::unsupported(child(pointer, "setting"), name))?
+                    .name(),
+            )
         }
         Some(_) => return Err(Defect::wrong_kind(child(pointer, "setting"))),
     };
