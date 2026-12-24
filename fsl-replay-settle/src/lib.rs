@@ -145,7 +145,15 @@ pub use settling::hybrid_plugin_proof_record;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3")]
 /// fn nonrefuting_contract() {
-///     for value in [TerminalValue::Refuted, TerminalValue::Shared(std::sync::Arc::new(TerminalValue::Refuted))] {
+/// #   let bounds = fsl_replay_spine::route::route_bounds(
+/// #       fsl_replay_base::limits::default_value_limits(),
+/// #       &filament_exact::Cancel::new(),
+/// #   );
+/// #   let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20);
+///     let shared = fsl_replay_base::proof_result::RetainedOutput::admit(TerminalValue::Refuted, &bounds, &storage)
+///         .ok()
+///         .unwrap();
+///     for value in [TerminalValue::Refuted, TerminalValue::Shared(shared)] {
 ///         assert!(matches!(TerminalRecord::from_nonrefuting_value(RequestIndex::new(0), BackendId::new("provider"), value),
 ///             Err(TerminalRecordRefusal::RefutedWithoutCounterexample)));
 ///     }

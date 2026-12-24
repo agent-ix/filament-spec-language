@@ -306,23 +306,11 @@ fn producer_native_join_refusal(
 /// # use fsl_replay_certificate_check::request::decoder::{decode, ReplayRequestWire};
 /// # use fsl_replay_engine::execute::{replay, ReplayJob};
 /// # use fsl_replay_engine::spine::call_site;
-/// # use fsl_replay_spine::spine::call_site::CallSiteUnit;
+/// # use fsl_replay_spine::spine::call_site::{CallSiteInputs, CallSiteUnit};
 /// # use fsl_replay_spine::spine::{DependencyInput, RequestClocks};
 /// # let unit = "language \"ix:native\" edition \"1-draft\";\n\
 /// #     profile v = \"filament.value.complete/v1\";\n\
 /// #     function small using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
-/// # let small = QualifiedName::new(vec![Identifier::new("small").unwrap()]).unwrap();
-/// # let parser = fsl_cst::ParserContext::new();
-/// # let site = call_site(
-/// #     &parser,
-/// #     SourceIdentity::new("a", "u"),
-/// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
-/// #     &fsl_semantics::model::intake::ModelPackageInput::new(),
-/// #     &DependencyInput::default(),
-/// #     &RequestClocks::default(),
-/// #     &small,
-/// # )
-/// # .unwrap();
 /// # let unlimited = ValueLimits {
 /// #     integer_bits: u64::MAX,
 /// #     decimal_digits: u64::MAX,
@@ -332,10 +320,26 @@ fn producer_native_join_refusal(
 /// #     normalized_scalars: u64::MAX,
 /// #     unit_edges: u64::MAX,
 /// #     value_occurrences: u64::MAX,
-/// #     steps: u64::MAX,
-/// #     retained_bytes: u64::MAX,
-/// #     projection_bytes: u64::MAX,
 /// # };
+/// # let cancel = filament_exact::Cancel::new();
+/// # let bounds = fsl_replay_spine::route::route_bounds(unlimited, &cancel);
+/// # let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 28);
+/// # let name = Identifier::construct("small".to_owned(), &bounds, &storage).unwrap();
+/// # let small = QualifiedName::new(vec![name]).unwrap();
+/// # let parser = fsl_cst::ParserContext::new();
+/// # let site = call_site(
+/// #     &parser,
+/// #     SourceIdentity::new("a", "u"),
+/// #     CallSiteUnit::new("fixture", "u", unit.as_bytes()),
+/// #     CallSiteInputs {
+/// #         packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+/// #         dependencies: &DependencyInput::default(),
+/// #         clocks: &RequestClocks::default(),
+/// #     },
+/// #     &small,
+/// #     &fsl_replay_spine::route::route_exec(&bounds),
+/// # )
+/// # .unwrap();
 /// # let key = site.site.declaration.clone();
 /// # let invocation_document = br#"{"format":"filament.state.invocation/v1","identity":{"authority":"test","identity":"ix://test/invocation"},"context":"test/context","operation":"small","self":null,"pre":{"identity":{"authority":"test","identity":"ix://test/pre"}},"parameters":{},"post":{"identity":{"authority":"test","identity":"ix://test/post"}},"result":null,"created":[],"deleted":[]}"#.to_vec();
 /// # let pre_snapshot = br#"{"format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"ix://test/pre"},"observation":"pre","invocation":{"authority":"test","identity":"ix://test/invocation"},"populations":[]}"#.to_vec();
@@ -361,11 +365,11 @@ fn producer_native_join_refusal(
 /// #   profile_selections: vec![],
 /// #   package: ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap(),
 /// #   dependencies: Vec::new(),
-/// #   source: ReplaySource::Input(vec![CanonicalAssignment {
+/// #   source: std::sync::Arc::new(ReplaySource::Input(vec![CanonicalAssignment {
 /// #       parameter: site.site.parameters[0].1.clone(),
 /// #       value: WitnessValue::Integer(7),
-/// #   }]),
-/// #   obligation_identity: fsl_package_base::ObligationIdentity::new(NodeKey::new("fixture", vec![filament_exact::PathSegment::Text("0".to_owned())], 0).unwrap(), None, 0),
+/// #   }])),
+/// #   obligation_identity: fsl_package_base::ObligationIdentity::new(NodeKey::construct("fixture".to_owned(), vec![PathSegment::Text("0".to_owned())], 0, &bounds, &storage).unwrap(), None, 0),
 /// #   backend: "kani-backend-1".to_owned(),
 /// #   state_environment: StateEnvironment::new(vec![]),
 /// #   value_limits: unlimited,
@@ -384,11 +388,14 @@ fn producer_native_join_refusal(
 /// #         projected_nodes: u64::MAX,
 /// #     },
 /// # );
+/// # let mut ctx = fsl_replay_spine::route::route_ctx_with_owner(&bounds, storage.clone(), &cancel);
 /// let replayed = replay(ReplayJob::new(
 ///     decode(wire, ReplayLimits::default()),
 ///     &fsl_semantics::model::intake::ModelPackageInput::new(),
 ///     ReplayLimits::default(),
+///     &mut ctx,
 ///     &mut output_admission,
+///     &storage,
 /// ));
 /// assert!(replayed.is_ok(), "{replayed:?}");
 /// ```

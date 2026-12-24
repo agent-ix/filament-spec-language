@@ -132,9 +132,11 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     assert!(
         matches!(
             &result,
-            Err(ProbabilityDocumentError::Stopped(record))
-                if record.cause == StopCause::ValueLimit
-                    && record.setting == Some("value.integer_bits")
+            Err(ProbabilityDocumentError::Build(issue))
+                if matches!(&**issue, fsl_replay::ExactProbBuildIssue::Expansion(
+                    fsl_eval::simulation::ExpansionFailure::Stopped(record)
+                ) if record.cause == StopCause::ValueLimit
+                    && record.setting == Some("value.integer_bits"))
         ),
         "one-bit representation admission result: {result:?}"
     );

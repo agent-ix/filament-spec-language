@@ -104,6 +104,7 @@ fn checked_with_clocks(
     fsl_replay::spine::AdmittedModels,
     fsl_semantics::model::intake::ModelPackageInput,
     fsl_replay::spine::CheckedUnit,
+    Cancel,
 ) {
     let fixture = FixtureContext::new();
     let (parsed, models, packages) = prepared_unit();
@@ -128,7 +129,8 @@ fn checked_with_clocks(
     )
     .expect("S3 and S4 check the timestamped clause")
     .into_value();
-    (parsed, models, packages, checked)
+    let cancel = fixture.bounds().cancel().clone();
+    (parsed, models, packages, checked, cancel)
 }
 
 /// The one node of the emitted semantic graph whose `node_id` is `id`.
@@ -158,7 +160,7 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
         timestamped_clock(),
     )]))
     .expect("the explicit timestamp role is well formed");
-    let (parsed, _models, packages, checked) = checked_with_clocks(&clocks);
+    let (parsed, _models, packages, checked, cancel) = checked_with_clocks(&clocks);
     let selections = fsl_replay::spine::request_package_selections(&clocks, &checked, &[&parsed])
         .expect("the explicit role is used by the temporal clause");
     assert_eq!(selections.len(), 1);
@@ -166,7 +168,7 @@ fn timestamped_role_readback_identity_and_selection_refusals_are_exact() {
         &checked,
         &selections,
         PackageEmissionLimits::default(),
-        &Cancel::new(),
+        &cancel,
     )
     .expect("whole package emission admits the selected clock")
     .into_value();

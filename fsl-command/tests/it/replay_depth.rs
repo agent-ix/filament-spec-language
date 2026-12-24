@@ -100,6 +100,11 @@ fn cases() -> Vec<(&'static str, String, &'static str)> {
             at_value,
         ),
         ("source", r#"{"kind":@}"#.into(), "/source/kind"),
+        (
+            "evaluation_bounds",
+            r#"{"x":@}"#.into(),
+            "/evaluation_bounds/x",
+        ),
         ("stage_limits", r#"{"x":@}"#.into(), "/stage_limits/x"),
         ("supplied_limits", "@".into(), "/supplied_limits"),
         ("object_environment", "@".into(), "/object_environment"),
@@ -119,7 +124,7 @@ fn cases() -> Vec<(&'static str, String, &'static str)> {
     ]
 }
 
-/// The thirteen members of a request whose every member decodes, with
+/// The fourteen members of a request whose every member decodes, with
 /// `member` replaced by `value`.
 fn request(member: &str, value: &str) -> String {
     let package = format!(r#"{{"semantic_graph":{{"nodes":[{{"node_id":{ID}}}]}}}}"#);
@@ -136,6 +141,7 @@ fn request(member: &str, value: &str) -> String {
         ("obligation_identity", &obligation),
         ("backend", r#""x""#),
         ("state_environment", "[]"),
+        ("evaluation_bounds", "{}"),
         ("stage_limits", "{}"),
         ("supplied_limits", "null"),
         ("object_environment", "null"),

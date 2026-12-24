@@ -5054,11 +5054,16 @@ fn a_deep_hierarchy_is_judged_by_the_callers_ancestor_steps_not_a_fixed_ceiling(
         ancestor_steps: 60,
         ..fsl_semantics::model::accounting::ModelNormalizationLimits::default()
     };
-    let record = assert_tc465_refused(run(tight), "stage_limit_exceeded", "node-count-exceeded");
-    let field = |name: &str| record.fields.get(name).map(String::as_str);
-    assert_eq!(field("setting"), Some("model.ancestor_steps"));
-    assert_eq!(field("limit"), Some("60"));
-    assert_eq!(field("actual"), Some("61"));
+    let Err(fsl_semantics::model::observation::AdmissionFailure::Recorded(stop)) = run(tight)
+    else {
+        panic!("the walk stops at the caller's ancestor_steps");
+    };
+    assert_eq!(stop.setting, Some("model.ancestor_steps"));
+    assert_eq!(stop.bound, Some(60));
+    assert_eq!(
+        stop.needed.map(|needed| needed.amount),
+        Some(filament_exact::Needed::Exact(61))
+    );
 }
 
 /// Row 39 (check 11.1 over 11.2): `Sub` specializes `ConfigVersion` and is
@@ -5370,7 +5375,7 @@ fn tc465_row35_missing_parameter_refuses_missing_member() {
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
-        Some("/parameters/target")
+        Some("/parameters/subject")
     );
 }
 
@@ -5414,7 +5419,7 @@ fn tc465_row37_wrong_parameter_kind_refuses_wrong_value_kind() {
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
-        Some("/parameters/target")
+        Some("/parameters/subject")
     );
 }
 
@@ -5480,7 +5485,7 @@ fn tc465_row43_dangling_reference_parameter_refuses_dangling_reference() {
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
-        Some("/parameters/target")
+        Some("/parameters/subject")
     );
 }
 

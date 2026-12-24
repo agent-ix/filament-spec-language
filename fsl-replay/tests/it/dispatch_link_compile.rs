@@ -673,7 +673,7 @@ fn unit_compile_refuses_a_family_past_the_callers_family_steps() {
     };
     assert_eq!(cause.code, Code::StageLimitExceeded);
     assert_eq!(cause.catalog.code(), "stage_limit_exceeded");
-    assert_eq!(cause.catalog.cause(), "node-count-exceeded");
+    assert_eq!(cause.catalog.cause(), "search-limit");
     assert_eq!(
         cause.operation.node,
         operation_name("ConfigVersion", "size")

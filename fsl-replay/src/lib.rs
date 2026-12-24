@@ -76,13 +76,34 @@
 //! use fsl_replay::{
 //!     DeclaredDomain, DomainKey, DomainKind, FiniteBound, Integer, ProofBound, NodeKey,
 //! };
+//! # let bounds = fsl_replay_spine::route::route_bounds(
+//! #     filament_exact::ValueLimits {
+//! #         integer_bits: 64,
+//! #         decimal_digits: 64,
+//! #         scale_expansion: 64,
+//! #         text_input_bytes: 1 << 10,
+//! #         text_scalars: 1 << 10,
+//! #         normalized_scalars: 1 << 10,
+//! #         unit_edges: 16,
+//! #         value_occurrences: 1 << 10,
+//! #     },
+//! #     &filament_exact::Cancel::new(),
+//! # );
+//! # let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20);
 //!
-//! let parameter = NodeKey::new(
-//!     "package",
+//! let parameter = NodeKey::construct(
+//!     "package".to_owned(),
 //!     vec![filament_exact::PathSegment::Text("x".to_owned())],
 //!     0,
+//!     &bounds,
+//!     &storage,
 //! )?;
-//! let bound = FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64))?;
+//! let bound = FiniteBound::integer_range(
+//!     Integer::from(0_i64),
+//!     Integer::from(9_i64),
+//!     &bounds,
+//!     &storage,
+//! )?;
 //! let domain = DomainKey::Node { node: parameter.clone(), path: Vec::new() };
 //! let declared = DeclaredDomain::new(ProofBound::new(domain, Some(DomainKind::Integer), bound)?);
 //! assert_eq!(declared.domain(), &DomainKey::Node { node: parameter, path: Vec::new() });
@@ -391,7 +412,9 @@
 //! #     &filament_exact::Cancel::new(),
 //! # );
 //! # let exec = fsl_replay_spine::route::route_exec(&bounds);
-//! let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
+//! # let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20);
+//! let name = Identifier::construct("f".to_owned(), &bounds, &storage).unwrap();
+//! let f = QualifiedName::new(vec![name]).unwrap();
 //! let parser = fsl_cst::ParserContext::new();
 //! let site = call_site(
 //!     &parser,
@@ -430,7 +453,9 @@
 //! #     &filament_exact::Cancel::new(),
 //! # );
 //! # let exec = fsl_replay_spine::route::route_exec(&bounds);
-//! let f = QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap();
+//! # let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20);
+//! let name = Identifier::construct("f".to_owned(), &bounds, &storage).unwrap();
+//! let f = QualifiedName::new(vec![name]).unwrap();
 //! let parser = fsl_cst::ParserContext::new();
 //! let site = call_site(
 //!     &parser,

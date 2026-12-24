@@ -16,13 +16,15 @@ fn fixture() -> tempfile::TempDir {
         br#"{"function":"Keep","arguments":[],"value_limits":{}}"#,
     )
     .unwrap();
-    std::fs::write(root.path().join("native.json"), br#"{"format":"native-run/1","request":{"program":{"source":{"file":"good.native","authority":"test","identity":"native","document":"Native","formal_revision":1}},"models":[],"call":{"function":"Keep","arguments":[],"accounting":{}}}}"#).unwrap();
+    std::fs::write(root.path().join("native.json"), br#"{"format":"native-run/1","request":{"program":{"source":{"file":"good.native","authority":"test","identity":"native","document":"Native","formal_revision":1}},"models":[],"call":{"function":"Keep","arguments":[]}}}"#).unwrap();
     let vector = |id, files| json!({"id":id,"subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":files},"expected":{"disposition":"value","value":null}});
     let mut native = vector(
         "outside-native",
         json!([{"kind":"input","path":"native.json"},{"kind":"source","path":"good.native"}]),
     );
-    native["expected"]["value"] = json!({"format":"filament-outcome/1","category":"success","operation":"execute","last_stage":"S6a","artifacts":[],"diagnostics":[],"items":[],"result":{"kind":"completed","value":{"boolean":false}}});
+    // Parity runs a native request itself only where an incomplete outcome is
+    // expected; this run completes, so its outcome differs.
+    native["expected"]["value"] = json!({"format":"filament-outcome/1","category":"incomplete","operation":"execute","last_stage":"S6a","artifacts":[],"diagnostics":[],"items":[],"result":{"kind":"completed","value":{"boolean":false}}});
     let document = json!({"vectors":[
         vector("selected-function",json!([{"kind":"source","path":"good.native"},{"kind":"call","path":"call.json"}])),
         {"id":"selected-nonfunction","subject":{"consumer_type":"tool","operation":"format"}},

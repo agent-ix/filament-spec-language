@@ -290,14 +290,13 @@ fn cancellation(cause: CancelCause) {
         assert_eq!(stages.first().map(|s| s.stage), Some(Stage::Before));
         assert_eq!(stages.last().map(|s| s.stage), Some(Stage::Refused), "dense declaration admission must poll the original {cause:?} token and refuse before committing types; a later cancellation refusal is insufficient");
         assert_eq!(cancel.tripped(), Some(cause));
+        let stop_cause = match cause {
+            CancelCause::Requested => fsl_foundation::stop_record::StopCause::Cancelled,
+            CancelCause::Deadline => fsl_foundation::stop_record::StopCause::Deadline,
+        };
         assert!(matches!(
             result,
-            Err(PendingPackageForm::Preparation(ref failure)) if matches!(
-                **failure,
-                fsl_package_read::input_preparation::InputPreparationFailure::Stop(
-                    filament_exact::Stop::Cancelled { cause: tripped }
-                ) if tripped == cause
-            )
+            Err(PendingPackageForm::Stopped(ref record)) if record.cause == stop_cause
         ));
         assert_eq!(stages[0].objects, stages[1].objects);
         assert!(
