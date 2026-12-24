@@ -270,7 +270,7 @@ fn pre_tripped_cancel_settles_incomplete_cancelled() {
     cancel.cancel(CancelCause::Requested);
     let root = crate::test_context::TestRoot::with_cancel(&cancel);
     let exec = root.exec();
-    let (terminal, _) = schedule
+    let (terminal, _, _) = schedule
         .settle(evidence(2), &exec)
         .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_parts();
