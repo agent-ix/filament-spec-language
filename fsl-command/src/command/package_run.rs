@@ -1621,14 +1621,13 @@ fn admit_core<'d>(
                     ));
                 }
             }
-            let equality =
-                read_equality_file(
-                    directory,
-                    &mut intake,
-                    equality_file.as_deref(),
-                    &admitted,
-                    &budget,
-                )?;
+            let equality = read_equality_file(
+                directory,
+                &mut intake,
+                equality_file.as_deref(),
+                &admitted,
+                &budget,
+            )?;
             (admitted, None, equality, budget, Vec::new())
         }
     };
@@ -1893,7 +1892,9 @@ fn execute_inner(
             let identity_bytes = identities
                 .to_bytes(bare.package(), budget.bounds(), budget.storage())
                 .map_err(|original| match original {
-                    fsl_package::IdentityFileRefusal::Stopped(stop) => super::native_join_stop(stop),
+                    fsl_package::IdentityFileRefusal::Stopped(stop) => {
+                        super::native_join_stop(stop)
+                    }
                     fsl_package::IdentityFileRefusal::Rows(rows) => rows
                         .stop()
                         .cloned()
@@ -1920,7 +1921,9 @@ fn execute_inner(
                 .map(|rows| rows.to_bytes(bare.package(), budget.bounds(), budget.storage()))
                 .transpose()
                 .map_err(|original| match original {
-                    fsl_package::EqualityFileRefusal::Stopped(stop) => super::native_join_stop(stop),
+                    fsl_package::EqualityFileRefusal::Stopped(stop) => {
+                        super::native_join_stop(stop)
+                    }
                     other => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
                             "package-plan",
@@ -2829,12 +2832,7 @@ fn prepare_claim(
         snapshot: snapshot.clone(),
         supplied,
     };
-    let mut call = fsl_replay::spine::Call::new(
-        name,
-        Vec::new(),
-        value_limits,
-        supplied,
-    );
+    let mut call = fsl_replay::spine::Call::new(name, Vec::new(), value_limits, supplied);
     call.wire_arguments = wire_arguments;
     call.canonical_values = true;
     call.snapshot = Some(fsl_replay::spine::CallSnapshot {

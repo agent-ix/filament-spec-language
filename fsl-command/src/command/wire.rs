@@ -570,7 +570,10 @@ impl Call {
     /// that states it, or the FR-255 default. `None` when both `bounds` and
     /// `evaluation` state it.
     pub(super) fn live_occurrences(&self) -> Option<u64> {
-        match (self.bounds.live_occurrences, self.evaluation.live_occurrences) {
+        match (
+            self.bounds.live_occurrences,
+            self.evaluation.live_occurrences,
+        ) {
             (Some(_), Some(_)) => None,
             (Some(limit), None) => Some(limit),
             (None, _) => Some(self.evaluation.live_occurrences()),

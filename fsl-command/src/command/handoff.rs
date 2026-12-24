@@ -804,7 +804,7 @@ mod tests {
 
     #[test]
     #[trace("FR-850-AC-15", "TC-2410")]
-    fn strict_reads_and_witness_joins_share_the_live_storage_owner() {
+    fn every_witness_join_of_a_closure_shares_one_live_storage_owner() {
         use filament_exact::{PhysicalStop, Stop};
 
         let directory = tempfile::tempdir().unwrap();
@@ -838,16 +838,20 @@ mod tests {
         let bare = fsl_package::BarePackage::new(&loaded.package)
             .with_dependency_artifacts(&loaded.dependencies, bounds, storage)
             .expect("the dependency witnesses join");
-        let owner = intake.storage();
-        let full = owner.reserve(owner.bound() - owner.live()).unwrap();
-        assert_eq!(storage.live(), owner.bound());
+        // The intake owner is another owner: filling it denies no join.
+        let intake_owner = intake.storage();
+        let intake_full = intake_owner
+            .reserve(intake_owner.bound() - intake_owner.live())
+            .unwrap();
+        assert_eq!(storage.bound(), 1 << 24);
+        let full = storage.reserve(storage.bound() - storage.live()).unwrap();
         let Err(error) = bare.with_supply(supply(), bounds, storage) else {
-            panic!("the exhausted intake owner must stop the root witness join");
+            panic!("the exhausted join owner must stop the root witness join");
         };
         assert!(matches!(
             error.into_stop(),
             Ok(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, .. }))
-                if bound == owner.bound()
+                if bound == storage.bound()
         ));
 
         drop(full);
@@ -859,5 +863,6 @@ mod tests {
             .unwrap()
             .identities()
             .is_some());
+        drop(intake_full);
     }
 }

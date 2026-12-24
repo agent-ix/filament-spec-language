@@ -1230,7 +1230,8 @@ impl OpenRequest {
     ) -> Option<Self> {
         let mut request = decode(bytes, family).ok()?;
         let engine_set = read_engine_set(request.engine_set.take()).ok()?;
-        let engines = engines_with(providers, &request_provider_options(engine_set, options)).ok()?;
+        let engines =
+            engines_with(providers, &request_provider_options(engine_set, options)).ok()?;
         let limits = request_limits(&request, caller);
         Some(Self::new(
             request.items.as_deref(),

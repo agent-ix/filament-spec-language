@@ -393,8 +393,8 @@ fn settle_admitted_call(
     )?;
     // The witness joins of the pass share the caller's one join allowance.
     let join = limits.read.native_join_owner();
-    let supply = fsl_package::source_supply(read, route_ctx.bounds(), &join)
-        .map_err(supply_cause)?;
+    let supply =
+        fsl_package::source_supply(read, route_ctx.bounds(), &join).map_err(supply_cause)?;
     let bare = supply
         .bare(read, route_ctx.bounds(), &join)
         .map_err(super::analyze::dependency_join_cause)?;

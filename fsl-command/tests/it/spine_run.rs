@@ -1019,7 +1019,7 @@ fn native_run_integer_bits_limit_reaches_evaluation() {
     let fixture = std::fs::read_to_string(RUN_FIXTURE).unwrap();
     let literal_directory = tempfile::tempdir().unwrap();
     let mut literal_call = call("seven", json!([]));
-    literal_call["accounting"] = json!({"integer_bits": 0});
+    literal_call["bounds"] = json!({"integer_bits": 0});
     spine_run_request(literal_directory.path(), fixture.as_bytes(), literal_call);
     let literal_output = run(literal_directory.path());
     assert_eq!(literal_output.status.code(), Some(0));
@@ -1036,7 +1036,7 @@ fn native_run_integer_bits_limit_reaches_evaluation() {
     assert_ne!(program, fixture, "the fixture's seven body must be updated");
     let directory = tempfile::tempdir().unwrap();
     let mut request = call("seven", json!([]));
-    request["accounting"] = json!({"integer_bits": 0});
+    request["bounds"] = json!({"integer_bits": 0});
     spine_run_request(directory.path(), program.as_bytes(), request);
 
     let output = run(directory.path());
@@ -1054,6 +1054,53 @@ fn native_run_integer_bits_limit_reaches_evaluation() {
             "setting": "value.integer_bits"
         })
     );
+}
+
+/// FR-100-AC-13: the storage and live-occurrence members bound the run and
+/// name their settings; a limit stated twice, an unknown member and a value
+/// that is no count refuse `invalid-request`.
+#[test]
+#[trace("TC-921", "FR-100-AC-13")]
+fn native_run_bounds_reach_storage_and_frames_and_refuse_malformed_members() {
+    let fixture = std::fs::read_to_string(RUN_FIXTURE).unwrap();
+    let run_with = |bounds: Value, evaluation: Option<Value>| {
+        let directory = tempfile::tempdir().unwrap();
+        let mut request = call("seven", json!([]));
+        request["bounds"] = bounds;
+        if let Some(evaluation) = evaluation {
+            request["evaluation"] = evaluation;
+        }
+        spine_run_request(directory.path(), fixture.as_bytes(), request);
+        let output = run(directory.path());
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (output.status.code(), text)
+    };
+    let (exit, text) = run_with(
+        json!({"builder_bytes": 1 << 20, "live_occurrences": 64}),
+        None,
+    );
+    assert_eq!(exit, Some(0), "{text}");
+    let (exit, text) = run_with(json!({"live_occurrences": 0}), None);
+    assert_eq!(exit, Some(22), "{text}");
+    assert!(text.contains("evaluation.live_occurrences"), "{text}");
+    for (bounds, evaluation) in [
+        (
+            json!({"live_occurrences": 8}),
+            Some(json!({"live_occurrences": 8})),
+        ),
+        (json!({"max_states": 1}), None),
+        (json!({"integer_bits": -1}), None),
+        (json!({"integer_bits": null}), None),
+        (json!([]), None),
+    ] {
+        let (exit, text) = run_with(bounds.clone(), evaluation);
+        assert_eq!(exit, Some(20), "{bounds}: {text}");
+        assert!(text.contains("invalid-request"), "{bounds}: {text}");
+    }
 }
 
 /// FR-100-AC-4 (TC-451 step 4): an argument `value` of `true`, `"7"`, `1.5`

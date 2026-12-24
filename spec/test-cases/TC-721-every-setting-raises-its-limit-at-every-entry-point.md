@@ -66,6 +66,8 @@ Scope: FR-255-AC-4, FR-255-AC-5, FR-255-AC-6, FR-255-AC-15 to FR-255-AC-20, FR-2
     `monitor.max_activations` is operation-unavailable while the preparation
     settings cause no preparation. Verify `replay.input_bytes` reaches the
     replay-reader argument and is not accepted in request `stage_limits`.
+    Run a replay request whose `stage_limits` holds `evaluation.deadline_ms` 0,
+    then 600000: the first stops with cause `deadline`, the second completes.
 13. For FR-644-AC-16's timed monitor request with a valid target and
     `max_event_rate: null`, measure plan-preparation work W and storage S.
     Run with work W and storage S; then independently run with work W-1 and

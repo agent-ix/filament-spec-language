@@ -8483,12 +8483,12 @@ fn read_call(call: &wire::Call, request: &wire::Request) -> Result<fsl_replay::s
     spine_call.wire_arguments = wire_arguments;
     spine_call.canonical_values = true;
     spine_call.storage = call.bounds.storage(spine_call.storage);
-    spine_call.live_occurrences = call.live_occurrences().ok_or_else(|| {
-        RunCause::ClauseRequest {
-            member: "/call/bounds/live_occurrences".to_owned(),
-            reason: "bounds and evaluation both state the live-occurrence limit".to_owned(),
-        }
-    })?;
+    spine_call.live_occurrences =
+        call.live_occurrences()
+            .ok_or_else(|| RunCause::ClauseRequest {
+                member: "/call/bounds/live_occurrences".to_owned(),
+                reason: "bounds and evaluation both state the live-occurrence limit".to_owned(),
+            })?;
     Ok(spine_call)
 }
 

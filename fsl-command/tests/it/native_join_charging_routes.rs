@@ -91,10 +91,7 @@ fn admit(request: &Path, bound: u64) -> Result<usize, Box<command::RunError>> {
     admit_under(request, &[(Setting::I2NativeJoinStorage, bound)])
 }
 
-fn admit_under(
-    request: &Path,
-    bounds: &[(Setting, u64)],
-) -> Result<usize, Box<command::RunError>> {
+fn admit_under(request: &Path, bounds: &[(Setting, u64)]) -> Result<usize, Box<command::RunError>> {
     let mut caller = command::CommandLimits::analyze();
     assert!(caller.set_bound(Setting::ReplayInputBytes, 1 << 20));
     for (setting, bound) in bounds {
@@ -161,7 +158,10 @@ fn each_i2_storage_setting_denies_its_own_work_while_the_other_is_large() {
     for (denied, large) in [(settings[0], settings[1]), (settings[1], settings[0])] {
         let refusal = admit_under(&request, &[(denied, 0), (large, 1 << 28)])
             .expect_err("a zero bound denies the first charge");
-        let document = refusal.value().expect("the refusal has a document").to_string();
+        let document = refusal
+            .value()
+            .expect("the refusal has a document")
+            .to_string();
         assert!(
             document.contains(denied.name()) || refusal.to_string().contains(denied.name()),
             "{}: {document}",
