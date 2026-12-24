@@ -6315,6 +6315,9 @@ fn with_settlement<'a, R>(
                                 super::AnalyzeRefusal::Binding(failure),
                             ));
                         }
+                        Err(super::simulation_item::SimulationFault::AdmissionStopped(error)) => {
+                            return Err(*error);
+                        }
                         Err(super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
                             return Err(AnalyzeDocumentError::ReferenceOutput(cause));
                         }

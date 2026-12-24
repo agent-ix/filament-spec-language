@@ -15,7 +15,9 @@ use fsl_semantics::model::intake::ModelPackageInput;
 
 use super::parity_identity::{parity_obligation, Domain, ParityArgument, ParityPreimage};
 use super::scalar_site::{applies, check_node_operands, in_body};
-use super::{function_target, lookup, recompile, request_limits, ReplayRefusal};
+use super::{
+    function_target, lookup, recompile_under_published_limits, request_limits, ReplayRefusal,
+};
 use crate::scalar::{
     evaluated, scalar_agreement, Evaluated, GeneratedFault, NativeOutcome, OperandRefusal,
     OperatorClaim, OperatorIdentity, ScalarClaim, ScalarOperation, ScalarOutcome,
@@ -390,8 +392,12 @@ fn settle(
         ctx,
         ctx.builder(),
     )?;
-    let compiled =
-        recompile::<fsl_package::UseEmissionBudget>(request, packages, &limits, ctx.route())?;
+    let compiled = recompile_under_published_limits::<fsl_package::UseEmissionBudget>(
+        request,
+        packages,
+        &limits,
+        ctx.bounds().cancel(),
+    )?;
     let package = compiled.package.clone();
     let checked_graph = compiled.checked.package().checker_record();
     let graph = checked_graph.semantic_graph();

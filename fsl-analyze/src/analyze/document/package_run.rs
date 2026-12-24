@@ -1570,6 +1570,9 @@ fn with_package_settlement<R>(
                         )
                         .into());
                     }
+                    Err(super::super::simulation_item::SimulationFault::AdmissionStopped(error)) => {
+                        return Err((*error).into());
+                    }
                     Err(super::super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
                         return Err(AnalyzeDocumentError::ReferenceOutput(cause).into());
                     }

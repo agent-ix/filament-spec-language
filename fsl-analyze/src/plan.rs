@@ -1462,6 +1462,17 @@ fn simulate(
                 }),
             });
         }
+        // The run's owner stopped this step's subject admission: the step is
+        // unfinished, not declined.
+        Err(SimulationFault::AdmissionStopped(_)) => {
+            return Ok(PlanDisposition {
+                status: PlanStatus::Incomplete,
+                method: node.method.name.clone(),
+                evidence: None,
+                blocked_by: None,
+                result: None,
+            });
+        }
         Err(SimulationFault::ReferenceOutput(error)) => {
             let code = error.catalog_code();
             let category = fsl_foundation::Code::from_code(code.code())

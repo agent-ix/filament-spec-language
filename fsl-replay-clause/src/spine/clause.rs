@@ -1694,9 +1694,18 @@ fn run_compiling(
         }
     }
 
-    // The route root: the request's value limits and the caller's cancel
-    // bound every stage, and one evaluation context carries them.
+    // Two route roots under the caller's cancel: the compile runs under the
+    // published value limits, and the request's value limits bound admission
+    // and evaluation (FR-098-AC-9).
     let cancel = cancel_override.unwrap_or(&request.cancel);
+    let compile_bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
+    let compile_ctx = fsl_replay_spine::route::route_ctx(
+        &compile_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let bounds = fsl_replay_spine::route::route_bounds(request.accounting, cancel);
     let mut ctx =
         fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
@@ -1720,8 +1729,8 @@ fn run_compiling(
             &parsed,
             &request.packages,
             request.limits.model,
-            &bounds,
-            ctx.builder(),
+            &compile_bounds,
+            compile_ctx.builder(),
         )?
         .into_value();
         let by_name = temporal_selections.is_empty();
@@ -1740,8 +1749,8 @@ fn run_compiling(
                     &models,
                     &request.dependencies,
                     request.limits,
-                    &bounds,
-                    ctx.builder(),
+                    &compile_bounds,
+                    compile_ctx.builder(),
                 )
             },
             function_modes,
@@ -2313,8 +2322,12 @@ fn compile_clause_program(
     needs_temporal: bool,
     cancel: &Cancel,
 ) -> Result<CompiledClauseProgram, Box<ClauseRunReport>> {
-    // The shared compile's route root: the first request's value limits.
-    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, cancel);
+    // The shared compile's route root: the published value limits. Each
+    // item's own limits bound its admission and evaluation.
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        cancel,
+    );
     let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     compile_program_parts(
         ProgramSource {

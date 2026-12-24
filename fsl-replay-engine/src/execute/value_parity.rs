@@ -27,8 +27,8 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::argument::{self, Stopped};
 use super::{
-    arguments, call_failure_to_replay_refusal, function_target, recompile, request_limits, select,
-    Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
+    arguments, call_failure_to_replay_refusal, function_target, recompile_under_published_limits,
+    request_limits, select, Claim, ReplayRefusal, ScalarIdentityMismatch, Selected,
 };
 use crate::scalar::{
     evaluated, scalar_agreement, Evaluated, ScalarClaim, ScalarOutcome, ValueClaim, ValueIdentity,
@@ -263,8 +263,12 @@ fn settle(
         ctx,
         ctx.builder(),
     )?;
-    let compiled =
-        recompile::<fsl_package::UseEmissionBudget>(&request, packages, &limits, ctx.route())?;
+    let compiled = recompile_under_published_limits::<fsl_package::UseEmissionBudget>(
+        &request,
+        packages,
+        &limits,
+        ctx.bounds().cancel(),
+    )?;
     let package = compiled.checked.package();
     let call = select(compiled.own(), function, Claim::ValueParity, ctx)?;
     check_identity(&request, package, &call, function, ctx)?;

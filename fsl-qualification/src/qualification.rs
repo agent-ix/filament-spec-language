@@ -1006,11 +1006,14 @@ fn execute_prepared(
         if !selection.contains(&vector.id) {
             continue;
         }
-        if let Some(cause) = cancel.cause() {
+        // Each vector starts with a poll. A cancel no poll has seen leaves
+        // the finished vector's result standing.
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
             return Err(Error::Cancelled(cause));
         }
         let (report, bytes) = run_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
-        if let Some(cause) = cancel.cause() {
+        if let Some(cause) = cancel.tripped() {
             return Err(Error::Cancelled(cause));
         }
         vector_counts

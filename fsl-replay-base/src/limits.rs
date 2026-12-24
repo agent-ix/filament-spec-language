@@ -713,6 +713,11 @@ impl SettingLimits for CallerLimits {
 
     #[implements("FR-255-AC-59")]
     fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        // The source step counter belongs to the removed work-budget
+        // interface: no command or replay request sets it.
+        if setting == Setting::S1Steps {
+            return false;
+        }
         if self.value.set_bound(setting, bound) {
             return true;
         }

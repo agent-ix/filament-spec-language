@@ -141,6 +141,9 @@ pub(crate) enum SimulationFault {
     NativeConstructionShared(std::sync::Arc<ClauseOutcome>),
     /// The subject does not admit: the whole request refuses (FR-624).
     Binding(AdmissionFailure),
+    /// The request owner stopped the subject admission: the run's stop, not
+    /// a refusal of the subject.
+    AdmissionStopped(Box<super::document::AnalyzeDocumentError>),
     /// The original reference owner or output policy refused conversion.
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// A family incomplete result reached output before its funded field projection.
@@ -279,11 +282,18 @@ pub(crate) fn simulate(
     let binding = own.as_ref().unwrap_or(binding);
     let root = limits.route_root(cancel);
     let mut exec = root.exec();
-    let system = ModelSystem::new(
+    let system = match ModelSystem::new(
         super::request::simulation(input, binding, limits),
         &mut exec,
-    )
-    .map_err(SimulationFault::Binding)?;
+    ) {
+        Ok(system) => system,
+        Err(AdmissionFailure::Stopped(stop)) => {
+            return Err(SimulationFault::AdmissionStopped(Box::new(
+                super::document::stopped(&exec, stop),
+            )));
+        }
+        Err(failure) => return Err(SimulationFault::Binding(failure)),
+    };
     // FR-255: the caller's `simulation.max_steps` stands in for the item's
     // own member; a request that states both is refused before this runs
     // ([`EngineBounds::conflict`]).
