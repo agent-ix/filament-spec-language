@@ -2203,12 +2203,27 @@ mod tests {
 
     #[test]
     #[trace("TC-748", "FR-273-AC-6")]
-    fn normalization_incomplete_is_reported_until_renamed() {
-        renamed_namesake_is_reported_then_cleared(
-            "Incomplete",
-            "NormalizationVisitFailure",
-            "fsl-semantics-model/src/model/accounting.rs",
+    fn normalization_incomplete_is_reported_and_absent() {
+        let mut fixture = Fixture::new();
+        fixture
+            .member(
+                "filament-exact",
+                "/// filament:canonical\npub struct Incomplete { pub value: u8 }\n",
+            )
+            .member("fsl-namesake", "pub struct Incomplete;\n");
+        assert_eq!(
+            fixture.findings(),
+            vec![finding(
+                Rule::Identifier,
+                "Incomplete",
+                Some(site("filament-exact/src/lib.rs", 2)),
+                site("fsl-namesake/src/lib.rs", 1),
+            )],
         );
+        let production = include_str!("../../fsl-semantics-model/src/model/accounting.rs");
+        for item in ["struct Incomplete", "enum Incomplete", "type Incomplete"] {
+            assert!(!production.contains(item), "{item}");
+        }
     }
 
     #[test]
