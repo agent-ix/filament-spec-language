@@ -907,10 +907,7 @@ impl ClauseDisposition {
             | Self::ExtractionClauseCount { .. }
             | Self::MissingName { .. }
             | Self::NotAPredicate { .. } => Category::Refusal,
-            Self::Admit(AdmissionFailure::Refused(record)) => {
-                fsl_foundation::diagnostic::Code::from_code(record.catalog.code())
-                    .map_or(Category::InternalFailure, |code| code.category())
-            }
+            Self::Admit(AdmissionFailure::Refused(record)) => admission_category(record),
             Self::Admit(AdmissionFailure::Incomplete(_)) => Category::Incomplete,
             Self::PackageAdmission(failure) => match failure.as_ref() {
                 filament_eval::CallAdmissionFailure::Refused(record) => {
@@ -922,8 +919,7 @@ impl ClauseDisposition {
             Self::SnapshotAdmission {
                 failure: AdmissionFailure::Refused(record),
                 ..
-            } => fsl_foundation::diagnostic::Code::from_code(record.catalog.code())
-                .map_or(Category::InternalFailure, |code| code.category()),
+            } => admission_category(record),
             Self::SnapshotAdmission {
                 failure: AdmissionFailure::Incomplete(_),
                 ..
@@ -3619,6 +3615,24 @@ pub(crate) fn admission_disposition(
         | AdmissionFailure::Incomplete(_)
         | AdmissionFailure::Fault(_)) => refused(failure),
     }
+}
+
+/// The category of a refused snapshot admission. A declared member the
+/// snapshot's object does not carry is a fact the data lacks, so the run is
+/// incomplete (the caller can supply the fact); any other refusal takes its
+/// code's category, a defect in the request or snapshot.
+fn admission_category(
+    record: &filament_semantic_value::admission::AdmissionRecord,
+) -> filament_semantic_value::catalog::Category {
+    use filament_semantic_value::catalog::Category;
+    let unobserved = record.catalog.cause() == "missing-member"
+        && record.fields.contains_key("object")
+        && record.fields.contains_key("population");
+    if unobserved {
+        return Category::Incomplete;
+    }
+    fsl_foundation::diagnostic::Code::from_code(record.catalog.code())
+        .map_or(Category::InternalFailure, |code| code.category())
 }
 
 /// The request's projected-node owner. The route's storage owner holds bytes.

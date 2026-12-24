@@ -40,7 +40,7 @@ binary.
 | undefined | 10 |
 | refusal | 20 |
 | unsupported | 21 |
-| incomplete (limit, cancellation, deadline, budget) | 22 |
+| incomplete (limit, cancellation, deadline, budget; a state-clause run whose snapshot object lacks a declared member) | 22 |
 | inconclusive: a proof or `analyze` item | 22 |
 | pending: a supplied-trace clause still pending when the trace ends | 0 |
 | indeterminate: a finite-window clause (FR-501) whose window is closed and whose evidence stays unresolved | 11 |
@@ -158,6 +158,7 @@ One exit code.
 | FR-285-AC-11 | The label and exit of a finite-window `Pending` and `Indeterminate` outcome equal the catalog's `Category::Pending.as_str()` and `exit_code()` (`pending`, 0) and `Category::Indeterminate.as_str()` and `exit_code()` (`indeterminate`, 11), and FSL production source holds no local mapping: it contains no literal `("pending", 0)` or `("indeterminate", 11)` label and exit pair and no `match` over a temporal or trace outcome (`TemporalCategory`, `ClauseDisposition` or an equivalent) that yields a label or an exit code, every label and exit being obtained by calling the catalog's `as_str`, `exit_code` or `trace_exit_code` on a `Category` value. | Test (TC-769) |
 | FR-285-AC-12 | A finite-window `Pending`, `Indeterminate`, `Completed(true)`, `Completed(false)` and `Incomplete` outcome has the label and exit `pending`/0, `indeterminate`/11, `success`/0, `violation`/10 and `incomplete`/22. | Test (TC-769) |
 | FR-285-AC-13 | A `run` of a state clause over a snapshot whose selected object lacks declared members refuses `invalid_runtime_input`/`missing-member`; the item cause's `fields` name the population, the object key, the first missing member (`member`) and every missing member (`missing`, comma-separated, in declaration order), and the text output prints them on an `at:` line (`at: population ix://t/b/changes, object c, missing last_push_at`). | Test |
+| FR-285-AC-14 | A `run` of a state clause over a snapshot whose selected object lacks a declared member is `incomplete` and exits 22; the same request naming a clause the program does not declare is a `refusal` (`missing_declaration`) and exits 20. The two exit codes differ, so a caller that maps them tells a fact the data lacks from a request that is wrong. | Test |
 
 ## Dependencies
 

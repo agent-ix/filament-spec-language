@@ -140,6 +140,29 @@ fn every_missing_member_is_named_in_one_run() {
     assert!(text.contains("closed, last_push_at"), "{text}");
 }
 
+/// QSL-4972: a fact the snapshot lacks and a clause the program lacks exit
+/// differently, so a caller that maps exit codes can tell data from request.
+#[test]
+#[trace("FR-285-AC-14")]
+fn a_missing_fact_and_a_missing_clause_exit_differently() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing_fact = request(
+        directory.path(),
+        "CloseAfterMerge",
+        json!({"merged": boolean(true), "closed": boolean(true)}),
+    );
+    let (fact_exit, _, fact) = run_text(&missing_fact);
+    let missing_clause = request(
+        directory.path(),
+        "NoSuchClause",
+        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)}),
+    );
+    let (clause_exit, _, clause) = run_text(&missing_clause);
+    assert_eq!(fact_exit, Category::Incomplete.exit_code(), "{fact}");
+    assert_eq!(clause_exit, Category::Refusal.exit_code(), "{clause}");
+    assert_ne!(fact_exit, clause_exit);
+}
+
 pub(crate) fn snapshot(objects: &[(&str, Value)]) -> String {
     json!({
         "format": "filament.state.snapshot/v1",
