@@ -30,7 +30,7 @@ const BODY: &str = "body ok using v on Config::ConfigVersion::size() { 1 }";
 const CALL: &str = "pre c using v on Config::ConfigVersion::probe { self.size() > 0 }";
 const NOOP: &str = "function noop using v(): Boolean pure { true }";
 const ABSTRACTION: &str = "abstraction A using v {\n\
-    type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n\
+    type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 1000]; };\n\
     population Config::config_history to \"store::history\";\n\
     operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n\
     }";
@@ -647,7 +647,16 @@ fn an_abstraction_declaration_needs_the_model_profile() {
         .check_abstraction(&authored, fixture.bounds(), fixture.storage())
         .expect("the bindings check")
         .with_sites(relation.sites().to_vec());
-    assert_eq!(*relation, expected);
+    // The hand-written bindings carry no value view, so compare the bindings
+    // and check the view the source wrote separately.
+    assert!(relation.iter().eq(expected.iter()), "{relation:?}");
+    let views = relation
+        .value_views(&authored[0].key())
+        .expect("the object binding records its views");
+    assert_eq!(
+        views.fields.keys().collect::<Vec<_>>(),
+        [&ident("versionNumber")]
+    );
     assert_eq!(
         relation
             .iter()
@@ -710,7 +719,9 @@ fn two_abstraction_declarations_make_one_relation() {
         };
         assert!(matches!(key, AbstractionKey::Object(_)), "{label}");
         let rust_type = |binding: &AuthoredBinding| match binding {
-            AuthoredBinding::Object { value, .. } => value.rust_type.as_str().to_owned(),
+            AuthoredBinding::Object { value, .. } | AuthoredBinding::ObjectWithViews { value, .. } => {
+                value.rust_type.as_str().to_owned()
+            }
             other => panic!("an object binding, not {other:?}"),
         };
         assert_eq!(rust_type(first), "store::Version", "{label}");
