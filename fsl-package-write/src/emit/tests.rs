@@ -170,7 +170,7 @@ use crate::V2ReadLimits;
 mod abstraction;
 use emission::{
     emit_checked, emit_checked_with_limits, emit_checked_with_typed_graph, emit_package,
-    protocol_results,
+    emit_package_with_limits, protocol_results,
 };
 mod admission_corpus;
 mod bare_world;
@@ -420,6 +420,16 @@ fn tree() -> CheckedPackage {
             )
             .expect("Tree checks"),
     )
+}
+
+/// A finite storage bound for a test whose own size exceeds the published
+/// default, which stays as it is.
+const LARGE_STORAGE: u64 = 1 << 32;
+
+/// [`ceiling`] with consuming-use storage funded for a large package.
+fn large_ceiling() -> crate::EmitLimits {
+    let limits = ceiling();
+    limits.with_use_location_limits(limits.use_location_steps, LARGE_STORAGE)
 }
 
 /// The explicit finite emit ceiling every fixture emission runs under.
@@ -4070,7 +4080,7 @@ fn normalization_refusals_and_limits_stop_intake_at_the_declaration() {
         limited.cause.code(),
         fsl_foundation::Code::StageLimitExceeded
     );
-    assert_eq!(limited.cause.cause(), Some("node-count-exceeded"));
+    assert_eq!(limited.cause.cause(), Some("search-limit"));
     assert!(fixture[limited.span.start..limited.span.end].starts_with("model M = "));
 
     let mut cyclic: Value = serde_json::from_slice(SPINE_MODEL_DOCUMENT).unwrap();

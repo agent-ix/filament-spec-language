@@ -413,11 +413,13 @@ fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
                 let package = CheckedPackage::link(graph);
                 let emitted = crate::emit(
                     &package,
-                    &crate::EmitRequest::new(crate::EmitLimits::new(if label == "sum" {
-                        1 << 27
-                    } else {
-                        1 << 32
-                    })),
+                    &crate::EmitRequest::new(
+                        large_ceiling().with_output_bytes(if label == "sum" {
+                            1 << 27
+                        } else {
+                            1 << 32
+                        }),
+                    ),
                 );
                 if label == "sum" {
                     // Compact deltas remove the quadratic path payload. The
@@ -519,8 +521,8 @@ fn a_2000_term_sum_reads_back_verifies_clones_compares_and_drops_on_a_small_stac
                 occurrences: u64::MAX,
                 diagnostics: u64::MAX,
                 work: u64::MAX,
-                storage: 1 << 24,
-                read_storage_bytes: 16_777_216,
+                storage: LARGE_STORAGE,
+                read_storage_bytes: LARGE_STORAGE,
             };
             let read = crate::read::read_checked_package_v2(
                 bytes,

@@ -1155,7 +1155,9 @@ fn deep_projection(
                 )
                 .expect("the deep unit checks");
             let package = CheckedPackage::link(graph);
-            let emission = std::sync::Arc::new(emit_checked(&package).expect("the deep unit emits"));
+            let emission = std::sync::Arc::new(
+                emit_checked_with_limits(&package, large_ceiling()).expect("the deep unit emits"),
+            );
             let name = emission.package().name().to_owned();
             let limits = V2ReadLimits {
                 artifact_bytes: emission.package().bytes().len(),
@@ -1173,7 +1175,7 @@ fn deep_projection(
                 LibraryName::new(name).unwrap(),
                 &packages,
                 limits,
-                crate::EmitLimits::fixture(),
+                large_ceiling(),
                 crate::SourceWitnessSupplier::new(&emission),
             )
             .expect("the I2 reader admits the deep package");
@@ -1306,7 +1308,10 @@ fn nested_lets_2000_deep_project_on_the_next_frame_slots_on_a_small_stack() {
             );
             reader_view_over_with_limits(
                 &source,
-                V2ReadLimits::fixture().with_work(1 << 30),
+                V2ReadLimits::fixture()
+                    .with_work(1 << 30)
+                    .with_storage(LARGE_STORAGE)
+                    .with_read_storage_bytes(LARGE_STORAGE),
                 |_| {},
                 |slots| {
                     let slots = slots.expect("the admitted nested lets are projected");
