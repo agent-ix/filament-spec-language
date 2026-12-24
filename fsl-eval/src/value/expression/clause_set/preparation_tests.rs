@@ -112,6 +112,7 @@ invariant BetaTrue using v on M::ConfigVersion at current { true }
                 operation: None,
                 operations: Default::default(),
                 named_populations: fsl_semantics::source::state_clause_named_reads(clause),
+                read_members: None,
             },
             &models,
             ModelNormalizationLimits::default(),

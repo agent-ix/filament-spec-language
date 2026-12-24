@@ -5,7 +5,7 @@ description: A small FCD module for FR-355 Check tests.
 semantic:
   contract_version: 1.0.0
   package: fixture/domain
-  exports: [entity, enumeration, domain, value_object, state_machine]
+  exports: [entity, enumeration, domain, value_object, state_machine, population]
   imports: {}
   targets: [json-schema]
   mappings: [typed-table, presence, relationships, located-relationships]
@@ -163,4 +163,31 @@ object_types:
             required: true
             assert:
               columns: [From, To, Trigger, Guard, Emits]
+              min_rows: 1
+  - name: population
+    construct:
+      identity: none
+      shape: record
+      members: {fields: forbidden, operations: forbidden}
+      rules: []
+      meaning: filament.meaning.model.population/v1
+    allowed_links: {}
+    data_schema:
+      schema: schemas/Population.json
+    body_extraction:
+      yield_pattern:
+        match:
+          id: *id
+          title: *title
+          type: *type
+          extent:
+            from: frontmatter_field
+            path: [extent]
+            required: true
+          population:
+            from: table_row
+            under_section: Members
+            required: true
+            assert:
+              columns: [Type]
               min_rows: 1

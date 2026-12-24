@@ -256,6 +256,8 @@ pub(crate) use result_views::{
 };
 
 mod fault;
+mod counterexample_text;
+pub use counterexample_text::counterexample_lines;
 mod render;
 pub(crate) use render::render_view;
 pub use render::{render_outcome, stage_word, RenderCause, RenderForm, RenderSources, Rendered};

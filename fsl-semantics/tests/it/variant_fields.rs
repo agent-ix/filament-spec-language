@@ -1873,6 +1873,7 @@ impl Replay {
             }),
             operations: Default::default(),
             named_populations: Vec::new(),
+            read_members: None,
         }
     }
 

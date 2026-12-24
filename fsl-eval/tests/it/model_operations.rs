@@ -183,6 +183,7 @@ fn admit_invocation(
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(checked),
+        read_members: None,
     };
     admit_observations(
         package.checked().model_selections(),

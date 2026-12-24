@@ -795,14 +795,27 @@ impl<'a> MonitorSession<'a> {
             None => return Err(observation("stamp", "missing-member")),
             Some(_) => return Err(observation("stamp", "invalid-value")),
         };
-        let previous = self
+        // A through record closes its stamp: a later observation must be
+        // strictly above it, while an earlier observation's stamp may repeat.
+        if let Some(through) = self
             .through
             .filter(|through| exact_cmp(stamp, *through).is_le())
-            .or_else(|| {
-                self.timed_newest
-                    .filter(|last| exact_cmp(stamp, *last).is_lt())
-            });
-        if let Some(previous) = previous {
+        {
+            return Err(self.timed_refusal(
+                "timed-stamps-decrease",
+                format!(
+                    "stamp {} at position {} is not above the through {} that closed the stamps up to it",
+                    MonitorStamp::Exact(stamp),
+                    self.seen,
+                    MonitorStamp::Exact(through)
+                ),
+                Some(self.seen),
+            ));
+        }
+        if let Some(previous) = self
+            .timed_newest
+            .filter(|last| exact_cmp(stamp, *last).is_lt())
+        {
             return Err(self.timed_refusal(
                 "timed-stamps-decrease",
                 format!(

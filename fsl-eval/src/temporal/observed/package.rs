@@ -52,7 +52,7 @@ fn evaluate_package_timed_with_context(
     ctx: &mut EvalContext<'_>,
     context: Option<PackageUseContext<'_>>,
 ) -> ObservedRun {
-    let shape = timed_shape(&stamps, loop_start.as_ref());
+    let shape = timed_shape(stamps.len(), loop_start.as_ref());
     let mut letters = PackageLetters {
         aggregates: None,
         context,
@@ -71,7 +71,7 @@ fn evaluate_package_timed_with_context(
         active: None,
     };
     let closed = loop_start.is_some() || through.is_some();
-    let result = timed_result(clause, &mut letters, (stamps, loop_start, through), ctx);
+    let result = timed_result(clause, &mut letters, (stamps, loop_start, through), ctx, None);
     let stopped = match (letters.stopped, &result) {
         (Some(HoldsStop::Refused { .. } | HoldsStop::RefusedUse { .. }), Ok(_)) => None,
         (stopped, _) => stopped,

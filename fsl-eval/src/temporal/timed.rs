@@ -54,7 +54,11 @@ use super::outcome::{
 use super::plan::fault;
 use super::position::{PositionRefusal, TemporalPosition};
 
+mod carry;
 mod prepare;
+
+pub use carry::{TimedCarry, TimedCarryMark};
+use carry::Derived;
 
 /// A finite timed trace (FR-231 "Inputs"): the time stamp of each position,
 /// in the clause binding's unit, non-negative and non-decreasing. It is a
@@ -155,6 +159,61 @@ impl TimedTrace {
                 .map_err(|stop| super::visit::refusal(ctx, stop))?;
             if before {
                 return Err(TemporalRefusal::ThroughBeforeLastStamp);
+            }
+        }
+        trace.through = Some(through);
+        Ok(trace)
+    }
+
+    /// [`Self::new`] for the growing trace `carry` follows: `stamps` are the
+    /// stamps after the ones `carry` holds, and only they are checked. The
+    /// trace holds every stamp until `carry` takes them back.
+    ///
+    /// # Errors
+    ///
+    /// What [`Self::new`] refuses.
+    #[implements("FR-820-AC-5")]
+    pub fn new_carried(
+        stamps: Vec<Rational>,
+        carry: &mut TimedCarry,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, TemporalRefusal> {
+        let stamps = carry.check_out(stamps, ctx)?;
+        Ok(Self {
+            stamps,
+            through: None,
+            looping: None,
+            locked: None,
+        })
+    }
+
+    /// [`Self::through`] for the growing trace `carry` follows.
+    ///
+    /// # Errors
+    ///
+    /// What [`Self::through`] refuses.
+    pub fn through_carried(
+        stamps: Vec<Rational>,
+        through: Rational,
+        carry: &mut TimedCarry,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, TemporalRefusal> {
+        let held = carry.stamp_count();
+        let mut trace = Self::new_carried(stamps, carry, ctx)?;
+        if let Some(last) = trace.stamps.last() {
+            let before = Numbers::of(ctx)
+                .holds(OrderingOperator::Less, &through, last)
+                .map_err(|stop| super::visit::refusal(ctx, stop));
+            match before {
+                Ok(false) => {}
+                Ok(true) => {
+                    carry.take_back_to(std::mem::take(&mut trace.stamps), held);
+                    return Err(TemporalRefusal::ThroughBeforeLastStamp);
+                }
+                Err(refusal) => {
+                    carry.take_back_to(std::mem::take(&mut trace.stamps), held);
+                    return Err(refusal);
+                }
             }
         }
         trace.through = Some(through);
@@ -377,6 +436,9 @@ struct Evaluator<'a, 'c> {
     ctx: &'a mut EvalContext<'c>,
     /// The value of each formula node at each position, once computed.
     values: Vec<Vec<Tri>>,
+    /// The nodes valued from their operand's last known values rather than
+    /// stored: empty for an evaluation that stores every node.
+    derived: Vec<Option<Derived>>,
 }
 
 impl<'a> Evaluator<'a, '_> {
@@ -396,6 +458,9 @@ impl<'a> Evaluator<'a, '_> {
     }
 
     fn value(&self, node: usize, position: usize) -> Result<Tri, Stop> {
+        if let Some(Some(derived)) = self.derived.get(node) {
+            return Ok(derived.value(position));
+        }
         self.values
             .get(node)
             .and_then(|values| values.get(position))
@@ -770,6 +835,34 @@ pub fn evaluate_timed_at<L: TemporalLetters>(
     evaluate_timed_formula_at(clause.formula(), trace, position, letters, ctx)
 }
 
+/// [`evaluate_timed_at`] over a trace that grows from one call to the next,
+/// reading only the positions `carry` has not settled.
+///
+/// # Errors
+///
+/// What [`evaluate_timed_at`] refuses.
+#[implements("FR-820-AC-5")]
+pub fn evaluate_timed_at_carried<L: TemporalLetters>(
+    clause: &CheckedTemporalClause,
+    trace: &TimedTrace,
+    position: TemporalPosition,
+    letters: &mut L,
+    ctx: &mut EvalContext<'_>,
+    carry: &mut TimedCarry,
+) -> Result<TemporalOutcome, TemporalRefusal> {
+    if clause.profile() != TemporalProfile::Timed {
+        return Err(TemporalRefusal::NotTimedProfile {
+            profile: clause.profile(),
+        });
+    }
+    // An atom that reads a capture reads the capture of the activation it is
+    // valued for, so the values of one activation are not the next one's.
+    if !clause.captures().is_empty() {
+        return evaluate_timed_at(clause, trace, position, letters, ctx);
+    }
+    carry.evaluate(clause.formula(), trace, position, letters, ctx)
+}
+
 /// [`evaluate_timed_at`] over a formula checked under the timed profile
 /// that no clause carries, such as a probabilistic claim's event.
 ///
@@ -879,6 +972,7 @@ fn evaluate_formula_at<L: TemporalLetters>(
         trace_through: trace.through.as_ref(),
         ctx,
         values: table.rows,
+        derived: Vec::new(),
     };
     match evaluate(
         formula,
@@ -969,9 +1063,20 @@ fn validate_stamps(
     stamps: &[Rational],
     numbers: &Numbers<'_>,
 ) -> Result<Option<TemporalRefusal>, filament_exact::Stop> {
+    validate_stamps_from(stamps, 0, numbers)
+}
+
+/// [`validate_stamps`] for the stamps from position `from` on, the ones before
+/// it already checked.
+fn validate_stamps_from(
+    stamps: &[Rational],
+    from: usize,
+    numbers: &Numbers<'_>,
+) -> Result<Option<TemporalRefusal>, filament_exact::Stop> {
     let zero = numbers.zero()?;
-    let mut previous = &zero;
-    for (index, stamp) in stamps.iter().enumerate() {
+    let from = from.min(stamps.len());
+    let mut previous = from.checked_sub(1).and_then(|before| stamps.get(before)).unwrap_or(&zero);
+    for (index, stamp) in stamps.iter().enumerate().skip(from) {
         if numbers.holds(OrderingOperator::Less, stamp, previous)? {
             let position = TemporalPosition::new(u64::try_from(index).unwrap_or(u64::MAX));
             return Ok(Some(
@@ -1044,6 +1149,7 @@ mod through_tests {
                     trace_through: trace.through.as_ref(),
                     ctx,
                     values: vec![vec![Tri::False]],
+                    derived: Vec::new(),
                 };
                 assert_eq!(
                     evaluator
@@ -1069,6 +1175,7 @@ mod through_tests {
                 trace_through: None,
                 ctx,
                 values: Vec::new(),
+                derived: Vec::new(),
             };
             assert!(matches!(
                 evaluator.complete_by(Window(Some(&interval)), &rational(1, 1)),

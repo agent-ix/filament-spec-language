@@ -200,6 +200,19 @@ pub(super) struct Table {
     _leases: (StorageLease, StorageLease),
 }
 
+/// The reservation of the storage of the table [`table`] builds, for a carried
+/// evaluation that keeps its rows between calls: a call is charged for the
+/// whole table it reads from, as a call over the whole trace is.
+pub(super) fn reserve_table(
+    nodes: usize,
+    positions: usize,
+    ctx: &EvalContext<'_>,
+) -> Result<(StorageLease, StorageLease), Stop> {
+    let rows = reserve::<Vec<Tri>>(ctx, nodes)?;
+    let cells = nodes.checked_mul(positions).ok_or_else(too_long)?;
+    Ok((rows, reserve::<Tri>(ctx, cells)?))
+}
+
 /// The value table of `nodes` formula nodes over `positions` positions, every
 /// value unknown.
 pub(super) fn table(

@@ -29,6 +29,7 @@ fn refusal_document(entry: UnsupportedEntry) -> serde_json::Value {
         usage: ClauseRunUsage::default(),
         basis: SettlementBasis::Unavailable,
         witness: None,
+        member_reads: Vec::new(),
         state_clause_counterexample: None,
         frame_field_values: None,
         consequent_source_events: Default::default(),

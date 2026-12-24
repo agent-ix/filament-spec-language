@@ -226,6 +226,7 @@ impl Unit {
                 .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
                 .expect("the route bounds admit the copy"),
             named_populations: fsl_semantics::source::state_clause_named_reads(clause),
+            read_members: None,
         };
         admit_observations(
             self.graph().checked().model_selections(),
