@@ -346,12 +346,15 @@ fn build_stops_and_refusals_have_the_fr203_terminal_map() {
             None,
         ),
         (
-            // A value limit with no kernel stop beside it names no configured
-            // budget.
+            // A value-limit record naming no setting is kept as it is.
             ExactProbBuildIssue::Expansion(ExpansionFailure::Stopped(unlocated_record(
                 fsl_foundation::stop_record::StopCause::ValueLimit,
             ))),
-            TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+            TerminalValue::Incomplete(IncompleteCause::Stopped {
+                stop: Box::new(unlocated_record(
+                    fsl_foundation::stop_record::StopCause::ValueLimit,
+                )),
+            }),
             None,
         ),
         (

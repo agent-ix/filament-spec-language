@@ -1377,7 +1377,7 @@ fn native_run_live_occurrence_limit_stops_deep_recursion() {
     assert_eq!(
         document["outcome"],
         json!({
-            "kind": "incomplete", "limit": "evaluation.live_occurrences", "value": "1048576",
+            "kind": "incomplete", "limit": "live-frames", "value": "1048576",
             "setting": "evaluation.live_occurrences"
         })
     );
@@ -1408,7 +1408,7 @@ fn native_run_live_occurrence_limit_defaults_and_refusals() {
     assert_eq!(
         document["outcome"],
         json!({
-            "kind": "incomplete", "limit": "evaluation.live_occurrences", "value": "0",
+            "kind": "incomplete", "limit": "live-frames", "value": "0",
             "setting": "evaluation.live_occurrences"
         })
     );

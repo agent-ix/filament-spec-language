@@ -54,8 +54,12 @@ use ix_trace_rs::implements;
 /// use fsl_foundation::{BackendId, RequestIndex};
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3", "FR-192-AC-1")]
-/// fn native(outcome: StatisticalOutcome, limits: SubjectLimits<'_>) {
-///     if let Ok(record) = settle_statistical(outcome, limits) {
+/// fn native(
+///     outcome: StatisticalOutcome,
+///     limits: SubjectLimits<'_>,
+///     exec: &fsl_foundation::exec::Exec<'_>,
+/// ) {
+///     if let Ok(record) = settle_statistical(outcome, limits, exec) {
 ///         let _ = (record.value(), record.diagnostic(), record.measured());
 ///         let _ = statistical_terminal_record(record, RequestIndex::new(0), BackendId::new("en-4"));
 ///     }

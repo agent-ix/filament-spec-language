@@ -192,7 +192,7 @@ fn is_ancestor_steps(outcome: &LookupOutcome, limit: u64) -> bool {
     matches!(
         outcome,
         LookupOutcome::Refused(refusal)
-            if refusal.code == Code::ResourceExhausted
+            if refusal.code == Code::StageLimitExceeded
                 && matches!(& refusal.cause, ModelRefusalCause::AncestorSteps { limit: l, .. } if *l == limit)
     )
 }
@@ -378,7 +378,7 @@ fn divergence_chain_within_the_ceiling_agrees_at_check_and_at_evaluation() {
 /// Divergence row 3, one past the ceiling: the same chain under a ceiling of
 /// `depth - 1`. The model still normalizes it (its longest path is `depth`
 /// steps) but refuses the walk from `c.0` to `z`, which follows `depth`
-/// edges, with `resource_exhausted`/`insufficient-next-charge`. Check time stops at an edge-count stage limit naming the
+/// edges, with `stage_limit_exceeded`. Check time stops at an edge-count stage limit naming the
 /// same ceiling (FR-082, ADR-014 B-3) rather than answering `false` from a
 /// closure the model cannot compute.
 #[trace("TC-220", "FR-082-AC-3", "FR-082-AC-6")]

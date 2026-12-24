@@ -77,6 +77,11 @@ impl RunEnd {
     }
 
     #[cfg(test)]
+    pub(crate) fn shared_cause_bytes() -> usize {
+        super::shared_storage_bytes::<RetainedOutput<IncompleteCause>>()
+    }
+
+    #[cfg(test)]
     pub(crate) fn shared_stop_bytes() -> usize {
         super::shared_storage_bytes::<RetainedOutput<StopRecord>>()
             .max(super::shared_storage_bytes::<RetainedOutput<IncompleteCause>>())

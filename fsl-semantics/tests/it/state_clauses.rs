@@ -5372,7 +5372,7 @@ fn tc465_row35_missing_parameter_refuses_missing_member() {
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
-        Some("/parameters/target")
+        Some("/parameters/subject")
     );
 }
 
@@ -5416,7 +5416,7 @@ fn tc465_row37_wrong_parameter_kind_refuses_wrong_value_kind() {
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
-        Some("/parameters/target")
+        Some("/parameters/subject")
     );
 }
 
@@ -5482,7 +5482,7 @@ fn tc465_row43_dangling_reference_parameter_refuses_dangling_reference() {
     );
     assert_eq!(
         record.fields.get("path").map(String::as_str),
-        Some("/parameters/target")
+        Some("/parameters/subject")
     );
 }
 

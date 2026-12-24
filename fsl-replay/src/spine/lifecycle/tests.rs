@@ -3985,13 +3985,11 @@ fn reached<T>(outcome: Result<Staged<T>, FrontEndFailure>) -> Reached {
     match outcome {
         Ok(_) => Reached::Output,
         Err(StageFailure::Limit(limit)) => Reached::Limit(limit),
-        Err(StageFailure::Refused(refusal)) if refusal.code() == Code::ResourceExhausted => {
-            Reached::Budget(
-                refusal
-                    .stop_record()
-                    .expect("a caller-budget refusal carries its stop record"),
-            )
-        }
+        Err(StageFailure::Refused(refusal)) => Reached::Budget(
+            refusal
+                .stop_record()
+                .unwrap_or_else(|| panic!("expected an output or a limit, got {refusal:?}")),
+        ),
         Err(other) => panic!("expected an output or a limit, got {other:?}"),
     }
 }

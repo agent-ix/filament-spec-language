@@ -3873,6 +3873,8 @@ struct MixedUnitClock {
     packages: fsl_semantics::model::intake::ModelPackageInput,
     selections: Vec<fsl_package_base::TemporalClockSelection>,
     millisecond: String,
+    /// The handle the unit was checked under; its emissions run under it.
+    cancel: filament_exact::Cancel,
 }
 
 fn mixed_unit_clock(checked_with_selections: bool) -> MixedUnitClock {
@@ -3997,6 +3999,7 @@ fn mixed_unit_clock_with_declarations(
         packages,
         selections,
         millisecond,
+        cancel: fixture.bounds().cancel().clone(),
     }
 }
 
@@ -4016,9 +4019,9 @@ fn the_spine_converts_a_duration_window_to_the_selected_clock_unit() {
         checked,
         selections,
         millisecond,
+        cancel,
         ..
     } = mixed_unit_clock(true);
-    let cancel = filament_exact::Cancel::new();
     let emitted = package_with_temporal_selections(
         &checked,
         &selections,
@@ -4394,6 +4397,7 @@ fn event_path_forwards_clock_in(library: &str) {
         packages,
         selections,
         millisecond,
+        ..
     } = mixed_unit_clock_in(library, true);
     let request = || ClauseRunRequest {
         source: ClauseRunSource::Program {
@@ -4741,6 +4745,7 @@ fn the_identity_path_places_the_clock_unit_in_its_owning_package() {
         packages,
         selections,
         millisecond,
+        ..
     } = mixed_unit_clock_in(OTHER_LIBRARY, true);
     let package = checked.package();
     let fixture = FixtureContext::new();

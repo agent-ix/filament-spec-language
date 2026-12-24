@@ -750,7 +750,7 @@ fn compile_admits_one_thousand_enum_declarations_at_the_model_record_bound() {
         panic!("expected the normalization limit, got {:?}", refusal.cause);
     };
     assert_limit_record(limit, Setting::ModelDeclarationRecords, 999, 1_000);
-    assert_eq!(refusal.cause.cause(), Some("node-count-exceeded"));
+    assert_eq!(refusal.cause.cause(), Some("search-limit"));
 }
 
 /// The two 1,000-edge model link variants retain their distinct exact

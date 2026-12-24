@@ -160,9 +160,13 @@ enum Observations {
 /// use fsl_replay_settle::settle::protocol_analysis::ProtocolAnalysisArtifact;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3")]
-/// fn read(issued: &ProtocolAnalysisArtifact) {
+/// fn read(
+///     issued: &ProtocolAnalysisArtifact,
+///     bounds: &filament_exact::Bounds,
+///     storage: &filament_exact::StorageBudget,
+/// ) {
 ///     let _ = issued.settlement();
-///     let _ = issued.record();
+///     let _ = issued.record(bounds, storage);
 /// }
 /// ```
 #[derive(Debug)]
