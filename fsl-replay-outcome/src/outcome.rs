@@ -5757,7 +5757,11 @@ impl OutcomeDocumentRead {
             match accounting.validate_references_in(graph, bounds, storage) {
                 Ok(()) => {}
                 Err(accounting::AccountingReadError::Stopped(stop)) => return Err(stop),
-                Err(error) => {
+                Err(
+                    error @ (accounting::AccountingReadError::Graph(_)
+                    | accounting::AccountingReadError::Member(_)
+                    | accounting::AccountingReadError::Contract(_)),
+                ) => {
                     return Ok(Err(OutcomeReadError::Schema(LocatedReason::new(
                         format!("/items/{position}/accounting"),
                         error.to_string(),
