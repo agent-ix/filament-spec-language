@@ -134,6 +134,7 @@ limit, and `StageFailure::Cancelled` when the run is cancelled.
 | FR-355-AC-14 | `check --fences ... --output <file>` writes the checked package of a successful check, with each record's id by artifact path; a run whose `program.inventory` names `{alias, package: <file>}` reads that package instead of lowering the bundle again, with the same outcomes. | Test |
 | FR-355-AC-15 | A run of a clause a state machine record authors compiles it as an invariant of the record's machine, as an entity record's clause compiles on its object type; selecting the machine's invariant takes a `context` selection with an invocation. | Test |
 | FR-355-AC-16 | A run of a state machine record's clause with a `context` selection over an invocation and its pre and post snapshots evaluates the machine's invariant on the chosen side: success when it holds, violation when it does not, refusal for a clause the machine does not declare. | Test |
+| FR-355-AC-17 | A run of a clause of a state machine record reads the machine's transitions as data: the function `<machine>_transitions()` returns a closed set of rows `{fromState, toState, trigger, guard?}` taken from the lowered machine, so a rule checks a move against the table without the table being copied into the snapshot. | Test |
 
 ## Dependencies
 

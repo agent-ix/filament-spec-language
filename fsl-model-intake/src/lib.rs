@@ -28,7 +28,8 @@ pub mod hybrid;
 mod inventory;
 mod model_unit;
 pub use inventory::{
-    package_input_from_inventory, InventoryArtifact, InventoryPackage, InventoryPackageFailure,
+    package_input_from_inventory, transition_tables, InventoryArtifact, InventoryPackage,
+    InventoryPackageFailure, TransitionRow, TransitionTable, TRANSITION_ROW_SUFFIX,
 };
 pub use model_unit::{
     compile_model_unit, compile_model_unit_with_causes, is_model_unit_source,

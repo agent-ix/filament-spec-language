@@ -5197,6 +5197,7 @@ fn read_filament_clause(
                 binding.clause
             ),
         })?;
+    let tables = transition_table_functions(&parser, &inventory.alias, &package);
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -5218,6 +5219,48 @@ fn read_filament_clause(
         value_limits,
         observation_override,
     )
+}
+
+/// One `<machine>_transitions()` function per state machine of the package:
+/// the machine's transitions as a closed set of rows a clause reads as data.
+#[cfg(feature = "filament-extraction")]
+fn transition_table_functions(
+    parser: &fsl_cst::ParserContext,
+    alias: &str,
+    package: &fsl_model_intake::ModelPackageInput,
+) -> String {
+    use fsl_model_intake::{transition_tables, TRANSITION_ROW_SUFFIX};
+    let mut functions = String::new();
+    for (_, document) in package.iter() {
+        for table in transition_tables(document.tree()) {
+            if !parser.admits_identifier(&table.machine) {
+                continue;
+            }
+            let row_type = format!("{alias}::{}{TRANSITION_ROW_SUFFIX}", table.machine);
+            let rows: Vec<String> = table
+                .rows
+                .iter()
+                .map(|row| {
+                    let guard = row
+                        .guard
+                        .as_ref()
+                        .map(|guard| format!(", guard: {guard:?}"))
+                        .unwrap_or_default();
+                    format!(
+                        "{row_type} {{ fromState: {:?}, toState: {:?}, trigger: {:?}{guard} }}",
+                        row.source, row.target, row.trigger
+                    )
+                })
+                .collect();
+            functions.push_str(&format!(
+                "function {machine}_transitions using v(): Set<{row_type}>[0, {bound}] pure {{ set[{rows}] }}\n",
+                machine = table.machine,
+                bound = rows.len().max(1),
+                rows = rows.join(", "),
+            ));
+        }
+    }
+    functions
 }
 
 #[cfg(feature = "filament-extraction")]

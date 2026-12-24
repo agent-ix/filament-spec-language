@@ -281,7 +281,8 @@ fn a_state_machine_record_resolves_as_the_clause_owner() {
 /// The invocation of the machine's `finish` operation and its two snapshots,
 /// with the machine's `ready` property `pre` before and `post` after.
 fn write_invocation(root: &Path, machine: &str, pre: bool, post: bool) {
-    let identity = |name: &str| json!({"authority": "t", "identity": format!("t:lifecycle:{name}")});
+    let identity =
+        |name: &str| json!({"authority": "t", "identity": format!("t:lifecycle:{name}")});
     let side = |name: &str, ready: bool| {
         json!({
             "format": "filament.state.snapshot/v1",
@@ -369,4 +370,33 @@ fn a_state_machine_clause_runs_over_its_invocation() {
     std::fs::write(&path, request.to_string()).unwrap();
     let (code, document) = run(&path).unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(code, 20, "{document}");
+}
+
+/// QSL-4967: a clause reads the state machine's transitions as data, to check
+/// a move against the table.
+#[test]
+#[trace("FR-355-AC-17")]
+fn a_clause_checks_a_move_against_the_machines_transition_table() {
+    let directory = tempfile::tempdir().unwrap();
+    write_bundle(directory.path());
+    std::fs::write(
+        directory.path().join("spec/functional/lifecycle.md"),
+        LIFECYCLE.replace(
+            "self.ready\n```\n\n## Operations",
+            "self.ready\n```\n\n### Moves\n\n```filament\nexists(t in lifecycle_transitions(): t.fromState = \"Open\" and t.toState = \"Closed\" and t.trigger = \"finish\")\n```\n\n### Backwards\n\n```filament\nexists(t in lifecycle_transitions(): t.fromState = \"Closed\" and t.toState = \"Open\")\n```\n\n## Operations",
+        ),
+    )
+    .unwrap();
+    let machine = "ix://fixture/domain/lifecycle";
+    write_invocation(directory.path(), machine, true, true);
+    for (clause, exit) in [("Moves", 0), ("Backwards", 10)] {
+        let path = lifecycle_request(directory.path(), lifecycle_inventory(), "post");
+        let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        request["request"]["program"]["clauses"][0]["clause"] = json!(clause);
+        request["request"]["program"]["extraction"]["body"]["document"] = json!(clause);
+        request["request"]["clause"]["selection"]["context"]["name"] = json!(clause);
+        std::fs::write(&path, request.to_string()).unwrap();
+        let (code, document) = run(&path).unwrap_or_else(|error| panic!("{clause}: {error}"));
+        assert_eq!(code, exit, "{clause}: {document}");
+    }
 }
