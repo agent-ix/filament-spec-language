@@ -216,7 +216,7 @@ fn duration_wire_payloads_keep_exact_magnitudes_and_require_the_declared_unit() 
             panic!("quantity call must complete: {outcome:?}")
         };
         assert_eq!(
-            value,
+            *value.as_json(),
             json!({"kind":"quantity","unit":"s","magnitude":{"kind":"rational","numerator":expected_n.to_string(),"denominator":expected_d.to_string()}})
         );
     }

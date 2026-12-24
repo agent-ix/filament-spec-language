@@ -390,21 +390,23 @@ impl Walk {
                     ticks.push(owned(exec, &tick)?);
                     ticks_q.push(tick);
                 }
-                match &self.window {
+                // Both realisers answer in ticks.
+                let delay = match &self.window {
                     Some(run) => {
                         let Some(member) = window_member(post) else {
                             return Ok(None);
                         };
-                        let delay = run
-                            .delay_into(&ticks_q, &target.caps, &target.places, &member, exec)
-                            .map_err(WalkFailure::Arithmetic)?;
-                        let Some(delay) = delay else { return Ok(None) };
-                        Ok(arithmetic(exec.div(&delay, &scale))?
-                            .map(|value| owned(exec, &value))
-                            .transpose()?)
+                        run.delay_into(&ticks_q, &target.caps, &target.places, &member, exec)
+                            .map_err(WalkFailure::Arithmetic)?
+                            .map(|delay| owned(exec, &delay))
+                            .transpose()?
                     }
-                    None => realise_delay(exec, &ticks, &target.caps, &target.places),
-                }
+                    None => realise_delay(exec, &ticks, &target.caps, &target.places)?,
+                };
+                let Some(delay) = delay else { return Ok(None) };
+                Ok(arithmetic(exec.div(&delay, &scale))?
+                    .map(|value| owned(exec, &value))
+                    .transpose()?)
             }
             ProductAction::FreeDelays(rows)
                 if rows.iter().any(|row| {

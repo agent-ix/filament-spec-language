@@ -10,6 +10,7 @@ mod cli_contract;
 mod compile_limits;
 #[path = "../../../examples/config-version/spine_corpus.rs"]
 pub mod config_version_spine;
+mod deep_result;
 mod dependency_handoff;
 mod diagnostic_message_text;
 mod dispatch_field_compare;

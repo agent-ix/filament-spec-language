@@ -1167,9 +1167,9 @@ mod tests {
                 assert!(!plans[0]._alternatives.is_empty(),"all legal causal post completions remain existential alternatives in the same history");
             } else {
                 let half = delayed(&timed, &initial, &fraction(1, 2), meter);
-                let mut ctx = meter.ctx_mut();
+                // The borrow must end here: the plans below read the context.
                 assert!(
-                    !timed.steps(&half, &mut ctx).unwrap().is_empty(),
+                    !timed.steps(&half, &mut meter.ctx_mut()).unwrap().is_empty(),
                     "the favourable actual draw has a genuine physical post at1/2"
                 );
                 assert!(plans.is_empty(),"the fixed observed proposal1/2 cannot satisfy the other positive draw, whose post invariant requires proposal0");
