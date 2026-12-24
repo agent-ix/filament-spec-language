@@ -3470,6 +3470,75 @@ pub(crate) struct FrameCheck<'a> {
     pub(crate) admitted: Option<AdmittedInvocation<'a>>,
 }
 
+/// The members of the selected object that a refuted clause reads, each with
+/// its typed value in the selected snapshot, in the order `names` first gives
+/// them and once each. A member the object does not carry, or an object the
+/// selection does not name, contributes nothing.
+pub(crate) fn snapshot_member_reads(
+    snapshots: &fsl_semantics::model::observation::DocumentProvision,
+    input: &ClauseSelectionInput,
+    names: impl IntoIterator<Item = String>,
+) -> Vec<(String, serde_json::Value)> {
+    let ClauseSelectionInput::Current {
+        snapshot,
+        self_object: Some(object),
+        ..
+    } = input
+    else {
+        return Vec::new();
+    };
+    let Some(bytes) = snapshots.get(snapshot) else {
+        return Vec::new();
+    };
+    let Ok(document) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Vec::new();
+    };
+    let Some(fields) = document
+        .get("populations")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|population| {
+            population
+                .get("population")
+                .and_then(serde_json::Value::as_str)
+                == Some(object.population.as_str())
+        })
+        .filter_map(|population| population.get("objects")?.as_array())
+        .flatten()
+        .find(|candidate| {
+            candidate.get("key").and_then(serde_json::Value::as_str) == Some(object.key.as_str())
+        })
+        .and_then(|candidate| candidate.get("fields"))
+    else {
+        return Vec::new();
+    };
+    let mut reads: Vec<(String, serde_json::Value)> = Vec::new();
+    for name in names {
+        if !reads.iter().any(|(read, _)| *read == name) {
+            if let Some(value) = fields.get(&name) {
+                reads.push((name, value.clone()));
+            }
+        }
+    }
+    reads
+}
+
+/// The members a checked source clause's body reads off the selected object.
+fn source_member_names(clause: &CheckedStateClause) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut stack = vec![clause.body().root()];
+    while let Some(node) = stack.pop() {
+        if let NodeKind::Field { field, .. } = node.kind() {
+            names.push(field.name().to_owned());
+        }
+        let mut children: Vec<_> = node.children_iter().collect();
+        children.reverse();
+        stack.extend(children);
+    }
+    names
+}
+
 /// [`check_clause`], keeping the admitted observations and the meter.
 #[implements(
     "FR-107-AC-4",
@@ -3588,7 +3657,7 @@ pub(crate) fn check_clause_admitted(
         }
         Err(failure) => state_clause_failure(failure, ctx),
     };
-    let report = settle_state_clause_report(
+    let mut report = settle_state_clause_report(
         run.report(disposition),
         StateClauseSettlement {
             derived,
@@ -3598,6 +3667,13 @@ pub(crate) fn check_clause_admitted(
         },
         ctx,
     );
+    if report.disposition.truth() == Some(false) {
+        report.member_reads = snapshot_member_reads(
+            &run.provisions.snapshots,
+            &selection.input,
+            source_member_names(clause),
+        );
+    }
     ClauseCheck {
         report,
         documents,

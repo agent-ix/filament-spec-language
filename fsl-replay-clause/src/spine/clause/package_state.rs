@@ -363,54 +363,15 @@ fn refuted_member_reads(
     projection: &fsl_package::ReaderProtocolProjection,
     request: &PackageStateClauseRequest<'_, '_>,
 ) -> Vec<(String, serde_json::Value)> {
-    let ClauseSelectionInput::Current {
-        snapshot,
-        self_object: Some(object),
-        ..
-    } = &request.selection.input
-    else {
-        return Vec::new();
-    };
-    let Some(bytes) = request.snapshots.get(snapshot) else {
-        return Vec::new();
-    };
-    let Ok(document) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-        return Vec::new();
-    };
-    let fields = document
-        .get("populations")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|population| {
-            population
-                .get("population")
-                .and_then(serde_json::Value::as_str)
-                == Some(object.population.as_str())
-        })
-        .filter_map(|population| population.get("objects")?.as_array())
-        .flatten()
-        .find(|candidate| {
-            candidate.get("key").and_then(serde_json::Value::as_str) == Some(object.key.as_str())
-        })
-        .and_then(|candidate| candidate.get("fields"));
-    let Some(fields) = fields else {
-        return Vec::new();
-    };
-    let mut reads: Vec<(String, serde_json::Value)> = Vec::new();
+    let mut names = Vec::new();
     let mut stack = vec![projection.root()];
     while let Some(node) = stack.pop() {
         if let Some(NodeKind::Attribute { field, .. }) = projection.kind(node) {
-            let name = field.name.as_str();
-            if !reads.iter().any(|(read, _)| read == name) {
-                if let Some(value) = fields.get(name) {
-                    reads.push((name.to_owned(), value.clone()));
-                }
-            }
+            names.push(field.name.to_string());
         }
         stack.extend(projection.children(node).unwrap_or_default().iter().rev());
     }
-    reads
+    super::snapshot_member_reads(&request.snapshots, &request.selection.input, names)
 }
 
 /// FR-391 "Evaluation": each domain-package population the clause body names,
@@ -514,9 +475,7 @@ impl super::ConsequentNodes for ProjectionConsequentNodes<'_, '_> {
     }
 
     fn children(&self, node: usize) -> Vec<usize> {
-        self.projection
-            .children(node)
-            .unwrap_or_default().to_vec()
+        self.projection.children(node).unwrap_or_default().to_vec()
     }
 
     fn implication_regions(
