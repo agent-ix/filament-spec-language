@@ -383,7 +383,7 @@ fn admit_handoff_package_with_reader(
 /// limit it reached, which names the setting, its bound and the attempted
 /// count. Any other refusal is unchanged.
 #[implements("FR-255-AC-58")]
-pub fn place_storage_stop(refusal: ReplayRefusal, setting: Setting) -> ReplayRefusal {
+pub(crate) fn place_storage_stop(refusal: ReplayRefusal, setting: Setting) -> ReplayRefusal {
     let ReplayRefusal::ValueMaterialization(stop) = &refusal else {
         return refusal;
     };

@@ -226,7 +226,7 @@ impl LimitExceeded {
         };
         let actual = match requested {
             Needed::Exact(needed) | Needed::AtLeast(needed) => u128::from(*needed),
-            Needed::Unrepresentable => u128::from(u64::MAX) + 1,
+            Needed::Unrepresentable => 1 << 64,
         };
         Some(Self::new(setting, *bound, actual))
     }
