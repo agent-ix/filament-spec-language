@@ -221,6 +221,7 @@ pub(super) fn observations(
             )
         },
         named_populations: fsl_semantics::source::state_clause_named_reads(declaration),
+        read_members: None,
     };
     observations_from(
         clause_name,

@@ -622,6 +622,7 @@ impl Replay {
                 operation: Some(self.operation(operation)),
                 operations: Default::default(),
                 named_populations: Vec::new(),
+                read_members: None,
             },
             &self.packages,
             ModelNormalizationLimits::default(),

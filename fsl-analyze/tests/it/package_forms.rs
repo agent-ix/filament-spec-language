@@ -1353,6 +1353,7 @@ fn admit_clause(
             .checked_copy(fixture_bounds(), fixture_storage())
             .expect("bounded operation table"),
         named_populations: fsl_semantics::source::state_clause_named_reads(clause),
+        read_members: None,
     };
     admit_observations(
         graph.checked().model_selections(),

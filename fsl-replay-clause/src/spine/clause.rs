@@ -907,10 +907,7 @@ impl ClauseDisposition {
             | Self::ExtractionClauseCount { .. }
             | Self::MissingName { .. }
             | Self::NotAPredicate { .. } => Category::Refusal,
-            Self::Admit(AdmissionFailure::Refused(record)) => {
-                fsl_foundation::diagnostic::Code::from_code(record.catalog.code())
-                    .map_or(Category::InternalFailure, |code| code.category())
-            }
+            Self::Admit(AdmissionFailure::Refused(record)) => admission_category(record),
             Self::Admit(AdmissionFailure::Incomplete(_)) => Category::Incomplete,
             Self::PackageAdmission(failure) => match failure.as_ref() {
                 filament_eval::CallAdmissionFailure::Refused(record) => {
@@ -922,8 +919,7 @@ impl ClauseDisposition {
             Self::SnapshotAdmission {
                 failure: AdmissionFailure::Refused(record),
                 ..
-            } => fsl_foundation::diagnostic::Code::from_code(record.catalog.code())
-                .map_or(Category::InternalFailure, |code| code.category()),
+            } => admission_category(record),
             Self::SnapshotAdmission {
                 failure: AdmissionFailure::Incomplete(_),
                 ..
@@ -1126,6 +1122,9 @@ pub struct ClauseRunReport {
     /// The admitted before/after field slots for an unauthorized frame write,
     /// retained for the FR-286 outcome item's frame witness.
     pub frame_field_values: Option<(String, String)>,
+    /// The members of the selected object a refuted state clause reads, with
+    /// the typed value each has in the observed snapshot, in body order.
+    pub member_reads: Vec<(String, serde_json::Value)>,
     /// Per-implication consequent observations from a completed native
     /// Boolean clause evaluation, in checked expression order.
     pub consequent_source_events: ConsequentSourceEvents,
@@ -1373,6 +1372,7 @@ pub(crate) fn admit_clause_observations(
         operation,
         operations: graph.scope().operations().checked_copy(bounds, storage)?,
         named_populations: fsl_semantics::source::state_clause_named_reads(clause),
+        read_members: source_read_members(clause),
     };
     admit_observations(
         graph.model_inputs(),
@@ -1674,6 +1674,7 @@ fn run_compiling(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         disposition,
         usage: ClauseRunUsage::default(),
         consequent_source_events: ConsequentSourceEvents::Unavailable,
@@ -2710,6 +2711,7 @@ fn compile_program_parts(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         disposition,
         usage: ClauseRunUsage::default(),
         consequent_source_events: ConsequentSourceEvents::Unavailable,
@@ -2876,6 +2878,7 @@ fn evaluate_compiled_selection(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         disposition,
         usage: ClauseRunUsage::default(),
         consequent_source_events: ConsequentSourceEvents::Unavailable,
@@ -3070,6 +3073,7 @@ fn undecided_report(disposition: ClauseDisposition) -> ClauseRunReport {
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         disposition,
         usage: ClauseRunUsage::default(),
         consequent_source_events: ConsequentSourceEvents::Unavailable,
@@ -3467,6 +3471,111 @@ pub(crate) struct FrameCheck<'a> {
     pub(crate) admitted: Option<AdmittedInvocation<'a>>,
 }
 
+/// The members of the selected object that a refuted clause reads, each with
+/// its typed value in the selected snapshot, in the order `names` first gives
+/// them and once each. A member the object does not carry, or an object the
+/// selection does not name, contributes nothing.
+pub(crate) fn snapshot_member_reads(
+    snapshots: &fsl_semantics::model::observation::DocumentProvision,
+    input: &ClauseSelectionInput,
+    names: impl IntoIterator<Item = String>,
+) -> Vec<(String, serde_json::Value)> {
+    let ClauseSelectionInput::Current {
+        snapshot,
+        self_object: Some(object),
+        ..
+    } = input
+    else {
+        return Vec::new();
+    };
+    let Some(bytes) = snapshots.get(snapshot) else {
+        return Vec::new();
+    };
+    let Ok(document) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return Vec::new();
+    };
+    let Some(fields) = document
+        .get("populations")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|population| {
+            population
+                .get("population")
+                .and_then(serde_json::Value::as_str)
+                == Some(object.population.as_str())
+        })
+        .filter_map(|population| population.get("objects")?.as_array())
+        .flatten()
+        .find(|candidate| {
+            candidate.get("key").and_then(serde_json::Value::as_str) == Some(object.key.as_str())
+        })
+        .and_then(|candidate| candidate.get("fields"))
+    else {
+        return Vec::new();
+    };
+    let mut reads: Vec<(String, serde_json::Value)> = Vec::new();
+    for name in names {
+        if !reads.iter().any(|(read, _)| *read == name) {
+            if let Some(value) = fields.get(&name) {
+                reads.push((name, value.clone()));
+            }
+        }
+    }
+    reads
+}
+
+/// The members a checked source clause's body reads: every one, and those read
+/// on the clause's own `self`, each in body order.
+struct SourceMemberReads {
+    all: Vec<String>,
+    own: Vec<String>,
+}
+
+/// Whether `operand` is the clause's `self`, its first parameter.
+pub(crate) fn is_clause_self<Child, Literal>(operand: &NodeKind<Child, Literal>) -> bool {
+    matches!(operand, NodeKind::Local(0))
+}
+
+/// The members a checked source clause's body reads, or `None` when the body
+/// calls something whose reads this walk does not see.
+fn source_member_reads(clause: &CheckedStateClause) -> Option<SourceMemberReads> {
+    let mut reads = SourceMemberReads {
+        all: Vec::new(),
+        own: Vec::new(),
+    };
+    let mut stack = vec![clause.body().root()];
+    while let Some(node) = stack.pop() {
+        let name = match node.kind() {
+            NodeKind::Field { field, .. } => Some(field.name().to_owned()),
+            NodeKind::Attribute { field, .. } => Some(field.name.to_string()),
+            NodeKind::Call { .. } | NodeKind::ImportedCall { .. } | NodeKind::Dispatch { .. } => {
+                return None;
+            }
+            _ => None,
+        };
+        let mut children: Vec<_> = node.children_iter().collect();
+        if let Some(name) = name {
+            if children
+                .first()
+                .is_some_and(|operand| is_clause_self(operand.kind()))
+            {
+                reads.own.push(name.clone());
+            }
+            reads.all.push(name);
+        }
+        children.reverse();
+        stack.extend(children);
+    }
+    Some(reads)
+}
+
+/// The members the clause reads anywhere, as the set admission lets an object
+/// lack every other declared member of.
+fn source_read_members(clause: &CheckedStateClause) -> Option<std::collections::BTreeSet<String>> {
+    source_member_reads(clause).map(|reads| reads.all.into_iter().collect())
+}
+
 /// [`check_clause`], keeping the admitted observations and the meter.
 #[implements(
     "FR-107-AC-4",
@@ -3502,6 +3611,15 @@ pub(crate) fn check_clause_admitted(
     ) {
         Ok(observations) => observations,
         Err(failure) => {
+            let failure = absent_member_incomplete(
+                match &selection.input {
+                    ClauseSelectionInput::Current { snapshot, .. } => {
+                        run.provisions.snapshots.get(snapshot).map(Vec::as_slice)
+                    }
+                    _ => None,
+                },
+                failure,
+            );
             return ClauseCheck {
                 report: run.report(admission_disposition(
                     ctx,
@@ -3585,7 +3703,7 @@ pub(crate) fn check_clause_admitted(
         }
         Err(failure) => state_clause_failure(failure, ctx),
     };
-    let report = settle_state_clause_report(
+    let mut report = settle_state_clause_report(
         run.report(disposition),
         StateClauseSettlement {
             derived,
@@ -3595,6 +3713,15 @@ pub(crate) fn check_clause_admitted(
         },
         ctx,
     );
+    if report.disposition.truth() == Some(false) {
+        report.member_reads = snapshot_member_reads(
+            &run.provisions.snapshots,
+            &selection.input,
+            source_member_reads(clause)
+                .map(|reads| reads.own)
+                .unwrap_or_default(),
+        );
+    }
     ClauseCheck {
         report,
         documents,
@@ -3618,6 +3745,58 @@ pub(crate) fn admission_disposition(
         failure @ (AdmissionFailure::Refused(_)
         | AdmissionFailure::Incomplete(_)
         | AdmissionFailure::Fault(_)) => refused(failure),
+    }
+}
+
+/// The category of a refused snapshot admission: its code's category, a defect
+/// in the request or snapshot.
+fn admission_category(
+    record: &filament_semantic_value::admission::AdmissionRecord,
+) -> filament_semantic_value::catalog::Category {
+    use filament_semantic_value::catalog::Category;
+    fsl_foundation::diagnostic::Code::from_code(record.catalog.code())
+        .map_or(Category::InternalFailure, |code| code.category())
+}
+
+/// A state clause run's admission failure with a declared member the
+/// snapshot's object does not carry made [`AdmissionFailure::Incomplete`]: the
+/// data lacks a fact the caller can supply, so the run is incomplete. Only a
+/// member genuinely absent from the object's `fields` counts; a member that is
+/// present but malformed stays a refusal, and so does every other failure.
+/// Other routes (temporal snapshot traces, monitor tapes) keep the refusal.
+pub(crate) fn absent_member_incomplete(
+    snapshot: Option<&[u8]>,
+    failure: AdmissionFailure,
+) -> AdmissionFailure {
+    let AdmissionFailure::Refused(record) = failure else {
+        return failure;
+    };
+    let absent = record.catalog.cause() == "missing-member"
+        && snapshot.is_some_and(|bytes| {
+            let (Some(population), Some(object), Some(member)) = (
+                record.fields.get("population"),
+                record.fields.get("object"),
+                record.fields.get("member"),
+            ) else {
+                return false;
+            };
+            serde_json::from_slice::<serde_json::Value>(bytes)
+                .ok()
+                .is_some_and(|document| {
+                    document["populations"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|entry| entry["population"] == population.as_str())
+                        .flat_map(|entry| entry["objects"].as_array().into_iter().flatten())
+                        .find(|candidate| candidate["key"] == object.as_str())
+                        .is_some_and(|candidate| candidate["fields"].get(member).is_none())
+                })
+        });
+    if absent {
+        AdmissionFailure::Incomplete(record)
+    } else {
+        AdmissionFailure::Refused(record)
     }
 }
 
@@ -4316,6 +4495,7 @@ fn run_function(
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         disposition,
         usage: ClauseRunUsage::default(),
         consequent_source_events: ConsequentSourceEvents::Unavailable,
@@ -4638,3 +4818,53 @@ include!("clause_type_spelling.rs");
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod absent_member_tests {
+    use super::{absent_member_incomplete, AdmissionFailure};
+    use filament_semantic_value::admission::AdmissionRecord;
+    use filament_semantic_value::catalog::CatalogCode;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    const SNAPSHOT: &[u8] = br#"{"populations":[{"population":"ix://t/b/changes","objects":[
+        {"key":"c","fields":{"closed":{"boolean":true}}}]}]}"#;
+
+    fn missing(member: &str, cause: &'static str) -> AdmissionFailure {
+        AdmissionFailure::Refused(Box::new(AdmissionRecord {
+            catalog: CatalogCode::new("invalid_runtime_input", cause),
+            fields: BTreeMap::from([
+                ("population", "ix://t/b/changes".to_owned()),
+                ("object", "c".to_owned()),
+                ("member", member.to_owned()),
+            ]),
+            path: Vec::new(),
+            kernel: None,
+        }))
+    }
+
+    /// FR-285-AC-14: only a member the object does not carry is a missing
+    /// fact; a member that is present but malformed, another cause, and a
+    /// run with no snapshot stay refusals.
+    #[test]
+    #[trace("FR-285-AC-14")]
+    fn only_a_member_absent_from_the_object_is_incomplete() {
+        let incomplete = |failure| matches!(failure, AdmissionFailure::Incomplete(_));
+        assert!(incomplete(absent_member_incomplete(
+            Some(SNAPSHOT),
+            missing("merged", "missing-member")
+        )));
+        assert!(!incomplete(absent_member_incomplete(
+            Some(SNAPSHOT),
+            missing("closed", "missing-member")
+        )));
+        assert!(!incomplete(absent_member_incomplete(
+            Some(SNAPSHOT),
+            missing("merged", "wrong-value-kind")
+        )));
+        assert!(!incomplete(absent_member_incomplete(
+            None,
+            missing("merged", "missing-member")
+        )));
+    }
+}

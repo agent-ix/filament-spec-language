@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! `fsl run` of a clause on observed facts: what a refusal and a violation tell the caller.
+
+use filament_semantic_value::catalog::Category;
+use fsl_command::command;
+use fsl_inspect::{render_outcome, RenderForm};
+use fsl_replay::RenderLimits;
+use ix_trace_rs::trace;
+use serde_json::{json, Value};
+use std::path::Path;
+
+const MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    domain \"t/b\";\n\
+    object Change {\n\
+      merged: Boolean;\n\
+      closed: Boolean;\n\
+      last_push_at: Integer;\n\
+      closed_at: Integer?;\n\
+    }\n\
+    population changes: Change;\n";
+
+const RULES: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile P = \"filament.model.complete/v1\";\n\
+    model M = \"t/b\";\n\
+    invariant CloseAfterMerge using P on M::Change at current {\n\
+      self.closed implies self.merged\n\
+    }\n\
+    invariant PushIsPositive using P on M::Change at current {\n\
+      self.last_push_at >= 0\n\
+    }\n\
+    invariant ClosedPushIsPositive using P on M::Change at current {\n\
+      self.closed implies self.last_push_at >= 0\n\
+    }\n\
+    function nonNegative using P(n: Integer): Boolean pure { n >= 0 }\n\
+    invariant ClosedAtIsSet using P on M::Change at current {\n\
+      present(self.closed_at)\n\
+    }\n\
+    invariant PushThroughFunction using P on M::Change at current {\n\
+      nonNegative(self.last_push_at)\n\
+    }\n\
+    invariant SomeChangeIsMerged using P on M::Change at current {\n\
+      self.closed implies exists(o in M::changes : o.merged)\n\
+    }\n";
+
+pub(crate) fn source(file: &str) -> Value {
+    json!({"file": file, "authority": "t", "identity": format!("t:{file}"),
+           "document": file, "formal_revision": 1})
+}
+
+pub(crate) fn selection(clause: &str, key: &str) -> Value {
+    json!({"clause": {
+        "name": clause,
+        "observation": "current",
+        "self": {"population": "ix://t/b/changes", "key": key},
+        "anchor": {"kind": "handler", "name": "validate"}
+    }})
+}
+
+pub(crate) fn write_request(
+    directory: &Path,
+    snapshot: String,
+    member: &str,
+    body: Value,
+) -> std::path::PathBuf {
+    std::fs::write(directory.join("model.fsl"), MODEL).unwrap();
+    std::fs::write(directory.join("rules.fsl"), RULES).unwrap();
+    std::fs::write(directory.join("snap.json"), snapshot).unwrap();
+    let request = json!({
+        "format": "native-run/1",
+        "request": {
+            "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
+            "program": {"source": source("rules.fsl")},
+            member: body
+        }
+    });
+    let path = directory.join("run.json");
+    std::fs::write(&path, request.to_string()).unwrap();
+    path
+}
+
+pub(crate) fn request(directory: &Path, clause: &str, fields: Value) -> std::path::PathBuf {
+    write_request(
+        directory,
+        snapshot(&[("c", fields)]),
+        "clause",
+        json!({"selection": selection(clause, "c"),
+               "observations": {"current": "snap.json"}}),
+    )
+}
+
+pub(crate) fn run_text(path: &Path) -> (u8, String, Value) {
+    let result = command::run(&mut command::RunRequest::new(
+        path,
+        &mut crate::negotiation::Fr290,
+    ))
+    .expect("the run completes with an outcome");
+    let document = result.outcome.as_ref().expect("outcome");
+    let context = fsl_replay::test_support::FixtureContext::new();
+    let text = render_outcome(
+        document,
+        RenderForm::Text,
+        &fsl_command::render_sources(result.sources()),
+        RenderLimits::default(),
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("text renders");
+    let outcome = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(document).expect("outcome encodes"),
+    )
+    .expect("outcome is JSON");
+    (result.exit_code, text.value().as_str().to_owned(), outcome)
+}
+
+pub(crate) fn boolean(value: bool) -> Value {
+    json!({"boolean": value})
+}
+
+pub(crate) fn integer(value: i64) -> Value {
+    json!({"integer": value.to_string()})
+}
+
+/// QSL-4970: a snapshot object that lacks a declared member refuses, and the
+/// text output names the member and the object that lacks it.
+#[test]
+#[trace("FR-285-AC-13")]
+fn text_output_names_the_missing_member_and_its_object() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = request(
+        directory.path(),
+        "PushIsPositive",
+        json!({"merged": boolean(true), "closed": boolean(true)}),
+    );
+    let (_, text, outcome) = run_text(&path);
+    assert!(text.contains("last_push_at"), "{text}");
+    assert!(text.contains("object c"), "{text}");
+    assert_eq!(
+        outcome["items"][0]["cause"]["fields"]["member"],
+        "last_push_at"
+    );
+}
+
+/// QSL-4970: a clause evaluates on an object that lacks an optional member it
+/// never reads; only a member the clause reads refuses.
+#[test]
+#[trace("FR-285-AC-15")]
+fn a_clause_runs_over_an_object_missing_an_optional_member_it_never_reads() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = request(
+        directory.path(),
+        "CloseAfterMerge",
+        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)}),
+    );
+    let (exit, _, outcome) = run_text(&path);
+    assert_eq!(exit, Category::Success.exit_code(), "{outcome}");
+}
+
+/// QSL-4970: the other clauses of FR-285-AC-15. An optional member the clause
+/// reads, a required member, and every member of a clause that calls a
+/// function are each required of the object, and each missing one is named.
+#[test]
+#[trace("FR-285-AC-15")]
+fn a_member_the_clause_reads_or_a_called_function_may_read_is_required() {
+    let complete = || {
+        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)})
+    };
+    for (clause, fields, missing) in [
+        // An optional member the clause reads.
+        ("ClosedAtIsSet", complete(), "closed_at"),
+        // A required member the clause reads.
+        (
+            "PushIsPositive",
+            json!({"merged": boolean(true), "closed": boolean(true)}),
+            "last_push_at",
+        ),
+        // A clause that calls a function requires every declared member,
+        // the optional one it does not read included.
+        ("PushThroughFunction", complete(), "closed_at"),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = request(directory.path(), clause, fields);
+        let (exit, text, outcome) = run_text(&path);
+        let cause = &outcome["items"][0]["cause"];
+        assert_eq!(exit, Category::Incomplete.exit_code(), "{clause}: {outcome}");
+        assert_eq!(cause["code"], "invalid_runtime_input", "{clause}: {outcome}");
+        assert_eq!(cause["kind"], "missing-member", "{clause}: {outcome}");
+        assert_eq!(cause["fields"]["member"], missing, "{clause}: {outcome}");
+        assert_eq!(cause["fields"]["object"], "c", "{clause}: {outcome}");
+        assert!(text.contains(missing), "{clause}: {text}");
+    }
+}
+
+/// QSL-4970: every member the clause reads and the object lacks is named, not
+/// only the first.
+#[test]
+#[trace("FR-285-AC-13")]
+fn every_missing_member_is_named_in_one_run() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = request(
+        directory.path(),
+        "ClosedPushIsPositive",
+        json!({"merged": boolean(true)}),
+    );
+    let (_, text, _) = run_text(&path);
+    assert!(text.contains("closed, last_push_at"), "{text}");
+}
+
+/// QSL-4972: a fact the snapshot lacks and a clause the program lacks exit
+/// differently, so a caller that maps exit codes can tell data from request.
+#[test]
+#[trace("FR-285-AC-14")]
+fn a_missing_fact_and_a_missing_clause_exit_differently() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing_fact = request(
+        directory.path(),
+        "PushIsPositive",
+        json!({"merged": boolean(true), "closed": boolean(true)}),
+    );
+    let (fact_exit, _, fact) = run_text(&missing_fact);
+    let missing_clause = request(
+        directory.path(),
+        "NoSuchClause",
+        json!({"merged": boolean(true), "closed": boolean(true), "last_push_at": integer(1)}),
+    );
+    let (clause_exit, _, clause) = run_text(&missing_clause);
+    assert_eq!(fact_exit, Category::Incomplete.exit_code(), "{fact}");
+    assert_eq!(clause_exit, Category::Refusal.exit_code(), "{clause}");
+    assert_ne!(fact_exit, clause_exit);
+}
+
+pub(crate) fn snapshot(objects: &[(&str, Value)]) -> String {
+    json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "t", "identity": "t:b"},
+        "observation": "current",
+        "anchor": {"kind": "handler", "name": "validate"},
+        "model": {"identity": "t/b"},
+        "populations": [{
+            "population": "ix://t/b/changes",
+            "complete": true,
+            "objects": objects.iter().map(|(key, fields)| {
+                json!({"key": key, "type": "ix://t/b/Change", "fields": fields})
+            }).collect::<Vec<_>>()
+        }]
+    })
+    .to_string()
+}

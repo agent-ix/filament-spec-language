@@ -1123,6 +1123,7 @@ fn observations_for(
         }),
         operations: Default::default(),
         named_populations: fsl_semantics::source::state_clause_named_reads(clause),
+        read_members: None,
     };
     let selection = ClauseSelection {
         name: name.to_owned(),

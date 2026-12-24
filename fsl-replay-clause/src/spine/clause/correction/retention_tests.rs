@@ -21,6 +21,7 @@ fn report(shared: bool) -> ClauseRunReport {
         witness: None,
         state_clause_counterexample: None,
         frame_field_values: None,
+        member_reads: Vec::new(),
         consequent_source_events: Default::default(),
         ledger: None,
         finite_window: Some(FiniteWindowReportView::Owned(FiniteWindowReport {

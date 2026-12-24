@@ -120,7 +120,10 @@ pub use tick_monitor::{
     TickResult, TickStep, TickStepError,
 };
 pub use tick_shape::{operator_parts, temporal_leaves, NodeShape, TickShape};
-pub use timed::{evaluate_timed_at, evaluate_timed_formula_at, TimedTrace};
+pub use timed::{
+    evaluate_timed_at, evaluate_timed_at_carried, evaluate_timed_formula_at, TimedCarry,
+    TimedCarryMark, TimedTrace,
+};
 pub(crate) use timed_clause::evaluate_timed_clause;
 pub use timed_idle::{idle_tail_fraction, idle_tail_stutters};
 pub use timed_measure::{

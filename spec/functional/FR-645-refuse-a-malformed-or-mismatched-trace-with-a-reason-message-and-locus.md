@@ -68,7 +68,7 @@ outcome at stage `evaluate`) with code and cause `invalid_runtime_input`/
 | `empty-finite-trace` | a `finite`, `progressed` or finite `timed` trace with no position | `a <kind> trace needs at least one position` |
 | `empty-lasso-loop` | a `lasso`, `model` or timed lasso with an empty loop | `a lasso needs at least one loop position` |
 | `trace-kind-mismatch` | a trace kind the clause's profile does not read | `clause "<name>" uses profile <profile>, which reads a <expected> trace; the request supplies a <supplied> trace` |
-| `timed-stamps-decrease` | a timed stamp below the one before it | `stamp <s> at position <i> is below the stamp <t> before it` |
+| `timed-stamps-decrease` | a timed stamp below the one before it, or not above a `through` before it | `stamp <s> at position <i> is below the stamp <t> before it`, or `stamp <s> at position <i> is not above the through <t> that closed the stamps up to it` |
 | `timed-period-too-short` | a timed lasso period not positive or below the loop span | `the loop period <p> must be positive and at least the loop span <d>` |
 | `timed-member-misplaced` | `through` on a lasso or `period` on a finite timed trace | `<member> is not a member of a <finite or lasso> timed trace` |
 | `timed-through-before-last-stamp` | `through` below the last stamp | `through <x> is below the last stamp <t>` |
