@@ -1991,8 +1991,7 @@ fn a_timed_out_verdict_settles_incomplete_timed_out_through_both_entries() {
     let (analyzed, mut served) = process_failure_result(ProviderVerdict::TimedOut);
     assert!(matches!(
         analyzed.records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::Stopped { stop })
-            if stop.cause == fsl_foundation::stop_record::StopCause::Deadline
+        TerminalValue::Incomplete(IncompleteCause::TimedOut)
     ));
     let document = served
         .document()

@@ -256,7 +256,7 @@ mod family_incomplete_call_wire_tests {
         let incomplete = CallOutcome::Incomplete(CallIncomplete {
             stop: fsl_foundation::stop_record::StopRecord {
                 cause: fsl_foundation::stop_record::StopCause::SearchLimit,
-                setting: Some("monitor.max_window_values"),
+                setting: Some("search.max_states"),
                 bound: Some(1),
                 needed: Some(fsl_foundation::stop_record::StopNeeded {
                     amount: filament_exact::Needed::Exact(2),
@@ -276,9 +276,9 @@ mod family_incomplete_call_wire_tests {
         assert!(matches!(
             record.outcome(),
             Some(NativeRunOutcome::Incomplete {
-                limit: "monitor.max_window_values",
+                limit: "search.max_states",
                 value: Some("2"),
-                setting: Some("monitor.max_window_values"),
+                setting: Some("search.max_states"),
             })
         ));
 

@@ -146,6 +146,10 @@ fn edge_index_set_preserves_concrete_owner_first_work_storage_and_deadline_cause
     for case in 0..2 {
         // Storage is exhausted in every case; cancel precedes reserve.
         let item = limited(17, Cancel::new());
+        let _exhausted = item
+            .storage()
+            .reserve(item.storage().bound() - item.storage().live())
+            .expect("the free bytes reserve");
         if case == 1 {
             item.cancel().cancel(CancelCause::Deadline);
             item.cancel().cancel(CancelCause::Requested);

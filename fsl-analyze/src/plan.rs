@@ -527,6 +527,13 @@ pub fn plan_consumers(
                 if bounded_tester {
                     let bound = system
                         .model_based_test_value_bits(&exec)
+                        .or_else(|failure| {
+                            if value_bits_interrupted(&failure) {
+                                Ok(ModelBasedTestValueBits::Unsupported)
+                            } else {
+                                Err(failure)
+                            }
+                        })
                         .map_err(|failure| match failure {
                             fsl_eval::simulation::model::ModelBasedTestError::Fault(fault) => {
                                 StageFailure::Fault(fault)
@@ -549,6 +556,9 @@ pub fn plan_consumers(
                     }
                 }
             }
+            // An interrupted admission decides nothing about the snapshot:
+            // the step it belongs to settles the stop.
+            Err(cause) if admission_interrupted(&cause) => admitted_initial = true,
             Err(cause) if !binding.initial.is_empty() => {
                 initial_failure.get_or_insert(cause);
             }
@@ -561,6 +571,37 @@ pub fn plan_consumers(
         }
     }
     Ok(consumers)
+}
+
+/// Whether reading a tester's value bits met a cancel or deadline: as its
+/// own stop from the classification, or as the expansion's record from the
+/// member domains read before it.
+fn value_bits_interrupted(failure: &fsl_eval::simulation::model::ModelBasedTestError) -> bool {
+    use fsl_eval::simulation::model::ModelBasedTestError;
+    use fsl_eval::simulation::ExpansionFailure;
+    match failure {
+        ModelBasedTestError::Stopped(stop) => {
+            matches!(**stop, filament_exact::Stop::Cancelled { .. })
+        }
+        ModelBasedTestError::Expansion(ExpansionFailure::Stopped(record)) => {
+            fsl_foundation::stop_record::is_interruption(record)
+        }
+        _ => false,
+    }
+}
+
+/// Whether an admission failure is a cancel or deadline interruption.
+fn admission_interrupted(failure: &fsl_semantics::model::observation::AdmissionFailure) -> bool {
+    use fsl_semantics::model::observation::AdmissionFailure;
+    match failure {
+        AdmissionFailure::Stopped(filament_exact::Stop::Cancelled { .. }) => true,
+        AdmissionFailure::Recorded(record) => matches!(
+            record.cause,
+            fsl_foundation::stop_record::StopCause::Cancelled
+                | fsl_foundation::stop_record::StopCause::Deadline
+        ),
+        _ => false,
+    }
 }
 
 fn consumes_initial(
@@ -1857,5 +1898,35 @@ mod clock_reference_tests {
         .expect("an empty environment admits");
         let consumes = types_consume_value_bits(vec![&ValueType::ClockReference], &types, &exec);
         assert!(matches!(consumes, Ok(false)));
+    }
+}
+
+#[cfg(test)]
+mod value_bits_interruption_tests {
+    use super::value_bits_interrupted;
+    use filament_exact::{CancelCause, Stop};
+    use fsl_eval::simulation::model::ModelBasedTestError;
+    use fsl_eval::simulation::ExpansionFailure;
+    use fsl_foundation::stop_record::StopRecord;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-753-AC-4")]
+    #[test]
+    fn a_value_bits_interruption_is_read_from_either_stop_form() {
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            assert!(value_bits_interrupted(&ModelBasedTestError::Stopped(
+                Box::new(Stop::Cancelled { cause })
+            )));
+            assert!(value_bits_interrupted(&ModelBasedTestError::Expansion(
+                ExpansionFailure::Stopped(StopRecord::interruption(cause))
+            )));
+        }
+        assert!(!value_bits_interrupted(&ModelBasedTestError::Expansion(
+            ExpansionFailure::Stopped(StopRecord::search_limit(
+                "model_check.max_states",
+                1,
+                2
+            ))
+        )));
     }
 }

@@ -255,7 +255,7 @@ fn compare_rows(
 mod tests {
     use super::*;
     use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
-    use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityKeyAdmission};
+    use crate::{ProbabilityDocumentError, ProbabilityKeyAdmission};
     use filament_exact::{CancelCause, ObjectId};
     use ix_trace_rs::trace;
 
@@ -268,7 +268,7 @@ mod tests {
     ) -> Result<T, ProbabilityDocumentError> {
         let limits = crate::ProbabilityDocumentLimits {
             bytes: u64::MAX,
-            storage_bytes: u64::MAX,
+            storage_bytes: storage_bound,
             states: 1024,
             edges: 1024,
             scalar_bits: 1 << 20,
@@ -335,11 +335,13 @@ mod tests {
             funded(0, IdentityLimits::default(), u64::MAX, &cancel, |scope| {
                 project(scope, operation, &receiver, 0, source)
             }),
-            Err(ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::StorageBytes,
-                ..
-            })
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting == Some("exact_prob.storage_bytes")
+                    && record.bound == Some(0)
         ));
+        // Projection takes no stage visit: an exhausted visit count does not
+        // stop it, and the invalid source facts are refused for their shape.
         let no_work = 0;
         assert!(matches!(
             funded(
@@ -349,7 +351,7 @@ mod tests {
                 &cancel,
                 |scope| project(scope, operation, &receiver, 0, source)
             ),
-            Err(ProbabilityDocumentError::Stopped(_))
+            Err(ProbabilityDocumentError::Unsupported)
         ));
         assert!(matches!(
             funded(
@@ -370,7 +372,8 @@ mod tests {
                 &cancel,
                 |scope| { project(scope, operation, &receiver, 0, source) }
             ),
-            Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+            Err(ProbabilityDocumentError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
     }
 }

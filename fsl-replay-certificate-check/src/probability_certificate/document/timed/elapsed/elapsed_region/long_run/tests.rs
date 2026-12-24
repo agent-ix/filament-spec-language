@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use super::owner_bound;
 use super::*;
 use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
 use crate::probability_certificate::ProbabilityBounds;
@@ -90,7 +91,8 @@ fn native_guarded_query_uses_original_spent_prefix_and_cancel_owner() {
     cancel.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
         physical_expansion(&frame, &timed, &mut budget),
-        Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        Err(Error::Stopped(record))
+        if record.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(
         *budget.storage, spent,
@@ -155,23 +157,26 @@ fn native_undefined_post_candidate_key_keeps_first_storage_stop_and_cancel() {
     );
     assert!(finding.refused.is_none());
     let spent = *budget.storage;
-    budget.limits.storage_bytes = spent;
+    let check = budget.meter;
+    let fill = owner_bound::leave(check, 0);
     let error = match physical_expansion(&frame, &timed, &mut budget) {
         Err(error) => error,
-        Ok(_) => panic!("candidate-key acquisition must stop at its original spent ceiling"),
+        Ok(_) => panic!("candidate-key acquisition must stop at the owner's byte bound"),
     };
     assert!(
-        matches!(&error, Error::Limit {
-            limit: crate::ProbabilityDocumentLimit::StorageBytes, bound, actual
-        } if *bound == spent && *actual > spent),
+        matches!(&error, Error::Stopped(record)
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && record.bound == Some(check.storage().bound())),
         "native candidate-key first stop: {error:?}"
     );
     assert_eq!(*budget.storage, spent, "denied key buffer is not retained");
+    drop(fill);
     cancel.cancel(filament_exact::CancelCause::Deadline);
     cancel.cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
         physical_expansion(&frame, &timed, &mut budget),
-        Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        Err(Error::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Deadline
     ));
     assert_eq!(*budget.storage, spent);
 }
@@ -335,7 +340,8 @@ fn general_actual_ready_frame_retains_original_spent_prefix_and_cancellation() {
             cancel.cancel(filament_exact::CancelCause::Deadline);
             assert!(matches!(
                 Frame::at_point(timed, &actual, &[2], 1, &mut budget),
-                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+                Err(Error::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Deadline
             ));
             assert_eq!(*budget.storage, prefix);
         },
@@ -683,25 +689,23 @@ fn general_template_buffer_growth_preserves_spent_prefix_and_full_requested_capa
             .unwrap()
             .max(values.len() + additional);
         let requested = u64::try_from(target * std::mem::size_of::<u64>()).unwrap();
-        budget.limits.storage_bytes = prefix + requested - 1;
-        let error = budget.reserve_vector(&mut values, additional).unwrap_err();
-        assert!(matches!(error, Error::Limit {
-                limit: crate::ProbabilityDocumentLimit::StorageBytes,
-                bound,
-                ..
-            } if bound == prefix + requested - 1));
+        let check = budget.meter;
+        let fill = owner_bound::leave(check, requested - 1);
+        let record = owner_bound::stop(check, budget.reserve_vector(&mut values, additional));
+        assert_eq!(
+            owner_bound::needed(&record),
+            Some(check.storage().bound() + 1)
+        );
         assert_eq!(values, [11, 17]);
         assert_eq!(values.as_ptr(), original);
         assert_eq!(*budget.storage, prefix);
-        budget.limits.storage_bytes = prefix + requested;
+        drop(fill);
+        let fill = owner_bound::leave(check, requested);
         budget.reserve_vector(&mut values, additional).unwrap();
+        drop(fill);
         values.push(23);
         assert_eq!(values, [11, 17, 23]);
-        assert_eq!(
-            *budget.storage,
-            prefix + requested,
-            "the full requested replacement is paid without refunding the old buffer"
-        );
+        assert_eq!(*budget.storage, prefix);
         cancel.cancel(crate::CancelCause::Deadline);
         budget.limits.storage_bytes = *budget.storage;
         let error = budget.reserve_vector(&mut values, 0).unwrap_err();
@@ -710,7 +714,7 @@ fn general_template_buffer_growth_preserves_spent_prefix_and_full_requested_capa
             Error::Cancelled(crate::CancelCause::Deadline)
         ));
         assert_eq!(values, [11, 17, 23]);
-        assert_eq!(*budget.storage, prefix + requested);
+        assert_eq!(*budget.storage, prefix);
     });
 }
 
@@ -743,22 +747,21 @@ fn general_source_clock_cache_preserves_distinct_and_known_whole_keys() {
         let before = *budget.storage;
         let fresh = SourceContext::new(source.timed, source.caps, source.scale);
         assert_eq!(&node.frame.key(&fresh, node, budget).unwrap(), key);
-        assert!(
-            *budget.storage - before > warm_bytes,
-            "fresh metadata reconstruction is a separate original request"
+        assert!(fresh.clock_identities.get().is_some());
+        assert_eq!(
+            *budget.storage - before,
+            warm_bytes,
+            "identity bytes belong to the check's owner, not the caller's count"
         );
         let original_bound = budget.limits.storage_bytes;
         budget.limits.storage_bytes = *budget.storage + warm_bytes;
         assert_eq!(&node.frame.key(source, node, budget).unwrap(), key);
-        budget.limits.storage_bytes = *budget.storage + warm_bytes;
         let fresh = SourceContext::new(source.timed, source.caps, source.scale);
-        assert!(matches!(
-            node.frame.key(&fresh, node, budget),
-            Err(Error::Limit {
-                limit: crate::ProbabilityDocumentLimit::StorageBytes,
-                ..
-            })
-        ));
+        let check = budget.meter;
+        let fill = owner_bound::leave(check, 0);
+        owner_bound::stop(check, node.frame.key(&fresh, node, budget));
+        assert!(fresh.clock_identities.get().is_none());
+        drop(fill);
         budget.limits.storage_bytes = original_bound;
         let identities = source
             .identities(budget, |_, budget| budget.work(1))
@@ -790,56 +793,60 @@ fn general_source_clock_cache_retains_spent_storage_work_and_precancel() {
             budget.retain(17).unwrap();
             let prefix = *budget.storage;
             assert!(prefix > 17);
-            if case == 0 {
-                budget.limits.storage_bytes = prefix;
-            }
-            if case == 3 {
-                let descriptors = std::alloc::Layout::array::<Vec<u8>>(source.caps.len())
+            let check = budget.meter;
+            let descriptors = u64::try_from(
+                std::alloc::Layout::array::<Vec<u8>>(source.caps.len())
                     .unwrap()
-                    .size();
-                budget.limits.storage_bytes = prefix + u64::try_from(descriptors).unwrap();
-            }
+                    .size(),
+            )
+            .unwrap();
+            // Case 0 refuses the outer descriptors; case 3 admits them and
+            // refuses the first identity's encoding.
+            let fill = match case {
+                0 => Some(owner_bound::leave(check, descriptors - 1)),
+                3 => Some(owner_bound::leave(check, descriptors)),
+                _ => None,
+            };
             if case == 1 {
                 while budget.meter.visit().is_ok() {}
             }
             if case == 2 {
                 cancel.cancel(CancelCause::Deadline);
             }
-            let bound = budget.limits.storage_bytes;
-            let error = source
-                .identities(budget, |_, budget| budget.work(1))
-                .unwrap_err();
-            match (case, error) {
-                (
-                    0 | 3,
-                    Error::Limit {
-                        limit: crate::ProbabilityDocumentLimit::StorageBytes,
-                        bound: actual_bound,
-                        ..
-                    },
-                ) => assert_eq!(actual_bound, bound),
-                (1, Error::Stopped(record)) => {
+            let live = check.storage().live();
+            let result = source.identities(budget, |_, budget| budget.work(1));
+            match case {
+                0 => {
+                    let record = owner_bound::stop(check, result);
                     assert_eq!(
-                        record.setting,
-                        Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
-                    )
+                        owner_bound::needed(&record),
+                        Some(check.storage().bound() + 1)
+                    );
                 }
-                (2, Error::Cancelled(CancelCause::Deadline)) => (),
-                (_, error) => panic!("the original metadata refusal survives: {error:?}"),
+                3 => {
+                    owner_bound::stop(check, result);
+                }
+                1 => assert!(matches!(
+                    result,
+                    Err(Error::Stopped(record)) if record.setting
+                        == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
+                )),
+                _ => assert!(matches!(
+                    result,
+                    Err(Error::Cancelled(CancelCause::Deadline))
+                )),
             }
             assert!(source.clock_identities.get().is_none());
-            if case == 3 {
-                assert_eq!(
-                    *budget.storage, bound,
-                    "the outer descriptors were paid; identity encoding then refused"
-                );
-                assert!(*budget.storage > prefix);
-            } else {
-                assert_eq!(
-                    *budget.storage, prefix,
-                    "denial precedes the cache allocation"
-                );
-            }
+            assert_eq!(
+                *budget.storage, prefix,
+                "identity bytes belong to the check's owner, not the caller's count"
+            );
+            assert_eq!(
+                check.storage().live(),
+                live,
+                "a refusal releases what it took"
+            );
+            drop(fill);
         });
     }
 }
@@ -884,32 +891,6 @@ fn general_source_clock_cache_stops_a_slot_visit_before_the_next_identity() {
     };
     let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
     assert_eq!(grid.caps.len(), 2, "two actual timed places");
-    {
-        timed
-            .clock_place_identity_bytes_with_budget(
-                0,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &budget.meter.ctx(),
-            )
-            .unwrap();
-    }
-    let before = *budget.storage;
-    {
-        timed
-            .clock_place_identity_bytes_with_budget(
-                0,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &budget.meter.ctx(),
-            )
-            .unwrap();
-    }
-    let first_identity = *budget.storage - before;
-    assert!(first_identity > 0);
-    let descriptors = std::alloc::Layout::array::<Vec<u8>>(grid.caps.len())
-        .unwrap()
-        .size();
-    let prefix = *budget.storage;
-    budget.limits.storage_bytes = prefix + first_identity + u64::try_from(descriptors).unwrap();
     let source = SourceContext::new(&timed, &grid.caps, grid.scale);
     let mut visited = Vec::new();
     let error = source
@@ -924,7 +905,34 @@ fn general_source_clock_cache_stops_a_slot_visit_before_the_next_identity() {
     );
     assert_eq!(visited, vec![0]);
     assert!(source.clock_identities.get().is_none());
-    assert!(*budget.storage > prefix && *budget.storage <= budget.limits.storage_bytes);
+
+    // The stage's visit count stops the run before the next identity: one
+    // visit for the request and one for the first slot.
+    let mut two_visits = early;
+    two_visits.state_edge_visits = 2;
+    let bounded_bounds = ProbabilityBounds::new(&two_visits, &cancel);
+    let bounded = ProbabilityCheck::start(&bounded_bounds);
+    let mut storage = 0;
+    let mut budget = Budget {
+        limits,
+        cancel: &cancel,
+        meter: &bounded,
+        storage: &mut storage,
+    };
+    let source = SourceContext::new(&timed, &grid.caps, grid.scale);
+    let mut visited = Vec::new();
+    let result = source.identities(&mut budget, |slot, _| {
+        visited.push(slot);
+        Ok(())
+    });
+    assert!(matches!(
+        result,
+        Err(Error::Stopped(record)) if record.setting
+            == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
+            && record.bound == Some(2)
+    ));
+    assert_eq!(visited, vec![0]);
+    assert!(source.clock_identities.get().is_none());
 }
 
 #[trace("FR-204-AC-45")]
@@ -1441,21 +1449,21 @@ fn general_source_action_fork_preserves_owned_fields_and_original_spent_prefix()
 fn general_source_action_fork_keeps_first_denial_and_precancel() {
     let cancel = crate::Cancel::new();
     original_action_copy_source(&cancel, |timed, action, budget| {
-        let original_ceiling = budget.limits.storage_bytes;
+        let ProductAction::PostState(key) = &action.choice else {
+            panic!("the fixture action copies a post-state key first");
+        };
+        let requested = u64::try_from(key.as_bytes().len()).unwrap();
         let spent = *budget.storage;
-        budget.limits.storage_bytes = spent;
-        assert!(
-            matches!(
-                action.fork(budget),
-                Err(Error::Limit {
-                    limit: crate::ProbabilityDocumentLimit::StorageBytes,
-                    ..
-                })
-            ),
+        let check = budget.meter;
+        let fill = owner_bound::leave(check, 0);
+        let record = owner_bound::stop(check, action.fork(budget));
+        assert_eq!(
+            owner_bound::needed(&record),
+            Some(check.storage().bound() + requested),
             "the first byte request fails before the later Schedule parser"
         );
         assert_eq!(*budget.storage, spent);
-        budget.limits.storage_bytes = original_ceiling;
+        drop(fill);
         cancel.cancel(filament_exact::CancelCause::Requested);
         assert!(matches!(
             action.fork(budget),

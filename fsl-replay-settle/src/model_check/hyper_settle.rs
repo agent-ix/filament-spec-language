@@ -1025,11 +1025,7 @@ pub fn settle_hyper_smt(
                 HyperSmtResult::Unknown { depth, .. } => {
                     row_inconclusive(InconclusiveCause::InductionNotClosed { depth: *depth })
                 }
-                HyperSmtResult::TimedOut { .. } => row_incomplete(IncompleteCause::Stopped {
-                    stop: Box::new(crate::settling::cancellation_stop(
-                        filament_exact::CancelCause::Deadline,
-                    )),
-                }),
+                HyperSmtResult::TimedOut { .. } => row_incomplete(IncompleteCause::TimedOut),
                 HyperSmtResult::LimitStopped { limit, .. } => {
                     if ![
                         ModelCheckLimit::SmtMaxSolverSteps,
@@ -1702,9 +1698,11 @@ mod rejection_retention_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn certificate_rejection_retention_keeps_the_owner_and_original_on_denial() {
-        let bytes = u64::try_from(SharedCertificateLocus::fixture_retained_bytes()).unwrap();
-        let mut ctx = eval(bytes);
         let point = "/proof/first".to_owned();
+        // The retained locus owns the shared header and the pointer's buffer.
+        let bytes = u64::try_from(SharedCertificateLocus::fixture_retained_bytes() + point.capacity())
+            .unwrap();
+        let mut ctx = eval(bytes);
         let original = point.as_ptr();
         let cause = certificate_rejection_cause(
             fsl_replay_base::certificate::closure::vocabulary::CertificateRejection {

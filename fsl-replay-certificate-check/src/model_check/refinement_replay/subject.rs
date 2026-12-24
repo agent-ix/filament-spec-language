@@ -407,6 +407,7 @@ mod cancellation_tests {
                             Err(failure) => failure,
                         };
                     cancel.cancel(cause);
+                    assert!(cancel.poll(), "the later cancellation is observed");
                     Err(ReplayRefusal::Admission(failure))
                 },
             );

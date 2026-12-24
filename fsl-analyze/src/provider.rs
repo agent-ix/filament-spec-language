@@ -256,7 +256,7 @@ pub fn run(
                 StageFailure::Stopped(stop) => {
                     fsl_foundation::stop_record::StopRecord::from_kernel(
                         stop.clone(),
-                        "provider.stage",
+                        fsl_replay_spine::route::BUILDER_BYTES_SETTING,
                     )
                     .ok()
                 }
@@ -3661,11 +3661,7 @@ fn scalar_smt_inconclusive_record(
             TerminalRecord::tool_failed(index, backend, fsl_replay::ToolFailure::Crash)
         }
         ScalarQueryInconclusiveCause::Solver(SolverStatus::StoppedAtWallClockLimit) => {
-            TerminalRecord::incomplete(
-                index,
-                backend,
-                crate::analyze::interrupted_cause(filament_exact::CancelCause::Deadline),
-            )
+            TerminalRecord::incomplete(index, backend, fsl_replay::IncompleteCause::TimedOut)
         }
         ScalarQueryInconclusiveCause::Solver(
             SolverStatus::StoppedAtInputLimit | SolverStatus::StoppedAtOutputLimit,
@@ -4028,11 +4024,7 @@ pub(crate) fn settle_record(
         ),
         ProviderReport::Failed(cause) => (TerminalRecord::tool_failed(index, backend, cause), None),
         ProviderReport::TimedOut => (
-            TerminalRecord::incomplete(
-                index,
-                backend,
-                crate::analyze::interrupted_cause(filament_exact::CancelCause::Deadline),
-            ),
+            TerminalRecord::incomplete(index, backend, fsl_replay::IncompleteCause::TimedOut),
             None,
         ),
         ProviderReport::Replayed(report) => {

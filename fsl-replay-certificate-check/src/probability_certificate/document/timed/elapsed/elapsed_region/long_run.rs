@@ -2900,4 +2900,6 @@ fn schedule_of_transition(
 }
 
 #[cfg(test)]
+mod owner_bound;
+#[cfg(test)]
 mod tests;

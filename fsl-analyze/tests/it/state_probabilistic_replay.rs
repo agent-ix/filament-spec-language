@@ -227,10 +227,10 @@ fn cancellation_and_caller_storage_arithmetic_limits_return_no_token() {
         limits.document.storage_bytes = 1;
         assert!(matches!(
             replay(&world, &witness, &limits, &Cancel::new()),
-            Err(ProbabilityWitnessError::Limit {
-                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
-                value: 1,
-            })
+            Err(ProbabilityWitnessError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting == Some("exact_prob.storage_bytes")
+                    && record.bound == Some(1)
         ));
         let limits = ExactProbLimits {
             max_rational_bits: 1,

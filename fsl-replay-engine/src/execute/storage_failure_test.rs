@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/// A membership query stopped by storage settles as a typed storage stop,
-/// preserving whether allocation or capacity was the cause.
+/// A membership query stopped by storage settles `resource_exhausted` with the
+/// allocator-denial or size-overflow cause, carrying the original physical stop:
+/// never a configured limit, and never an `Input` wrong-value-kind refusal.
 #[test]
 fn storage_failure_settles_resource_exhausted_with_its_cause() {
     use filament_exact::{Needed, PhysicalStop, Stop};
-    use fsl_foundation::stop_record::{StopCause, StopUnit};
     let bounds = fsl_replay_base::test_support::fixture_bounds();
     let ctx = fsl_eval::context::EvalContext::route_root(
         bounds,
@@ -14,28 +14,30 @@ fn storage_failure_settles_resource_exhausted_with_its_cause() {
             pending: "storage.pending_bytes",
         },
     );
-    for (stop, needed) in [
+    for (stop, cause) in [
         (
             Stop::Physical(PhysicalStop::Allocation { requested_bytes: 6 }),
-            Needed::Exact(6),
+            "allocation-failed",
         ),
         (
             Stop::Physical(PhysicalStop::Capacity {
                 requested: Needed::Unrepresentable,
             }),
-            Needed::Unrepresentable,
+            "reservation-size-overflow",
         ),
     ] {
         let refusal = call_failure_to_replay_refusal(
-            CallFailure::Storage { parameter: 3, stop },
+            CallFailure::Storage {
+                parameter: 3,
+                stop: stop.clone(),
+            },
             &ctx,
         );
         assert_eq!(refusal.code(), Code::ResourceExhausted);
-        let ReplayRefusal::Stopped(record) = refusal else {
+        assert_eq!(refusal.cause(), Some(cause));
+        let ReplayRefusal::ValueMaterialization(carried) = refusal else {
             panic!("a storage failure must remain a typed stop");
         };
-        assert_eq!(record.cause, StopCause::StorageLimit);
-        assert_eq!(record.needed.map(|needed| needed.amount), Some(needed));
-        assert_eq!(record.needed.map(|needed| needed.unit), Some(StopUnit::Bytes));
+        assert_eq!(carried, stop);
     }
 }

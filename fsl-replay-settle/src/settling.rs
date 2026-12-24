@@ -34,10 +34,8 @@ pub(crate) fn reserve_transfer_context(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     binding: &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     abstract_initial: Option<&[fsl_semantics::model::observation::DocumentRef]>,
-    bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<filament_exact::StorageLease, filament_exact::Stop> {
-    bounds.poll()?;
     let mut bytes = fsl_replay_base::proof_result::shared_storage_bytes::<TransferContext>()
         .saturating_add(package.len())
         .saturating_add(claim.origin().role().as_str().len());
@@ -47,14 +45,12 @@ pub(crate) fn reserve_transfer_context(
         .chain(binding.universe_selectors.iter())
         .chain(abstract_initial.into_iter().flatten())
     {
-        bounds.poll()?;
         bytes = bytes
             .saturating_add(std::mem::size_of_val(document))
             .saturating_add(document.authority.len())
             .saturating_add(document.identity.len());
     }
     for (document, value) in binding.snapshots {
-        bounds.poll()?;
         bytes = bytes
             .saturating_add(std::mem::size_of_val(document))
             .saturating_add(document.authority.len())
@@ -63,13 +59,11 @@ pub(crate) fn reserve_transfer_context(
             .saturating_add(value.len());
     }
     for universe in &binding.universes {
-        bounds.poll()?;
         bytes = bytes
             .saturating_add(std::mem::size_of_val(universe))
             .saturating_add(universe.population.package.len())
             .saturating_add(universe.population.node.len());
         for key in &universe.keys {
-            bounds.poll()?;
             bytes = bytes
                 .saturating_add(std::mem::size_of_val(key))
                 .saturating_add(key.len());

@@ -89,7 +89,6 @@ pub fn settle_package_component_refutation(
         claim,
         binding,
         None,
-        bounds,
         storage,
     )?;
     let context = crate::settling::transfer_context(
@@ -215,7 +214,6 @@ pub fn settle_source_component_refutation(
         claim,
         binding,
         None,
-        bounds,
         storage,
     )?;
     let context = crate::settling::transfer_context(

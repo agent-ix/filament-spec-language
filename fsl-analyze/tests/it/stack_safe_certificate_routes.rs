@@ -291,9 +291,11 @@ impl Counter {
 
     fn identity_limits(&self, system: &ModelSystem<'_>) -> ModelCheckLimits {
         assert_identity_state_bound(&self.clause);
+        // The owner bound for emitting and reading back the 100,000-deep
+        // source: the readback alone was measured past 375 MiB.
         let identity_storage = filament_exact::StorageBudget::new(
             filament_exact::StorageClass::Workspace,
-            320 << 20,
+            1 << 30,
         );
         let identity = ClauseIdentity::resolve_for_run(
             fsl_package::provide_package,

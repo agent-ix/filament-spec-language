@@ -357,13 +357,17 @@ fn direct_context_map_exact_short_growth_and_storage_exhausted_removal_use_origi
         let item = shared(Cancel::new());
         let mut map = SourceMap::new(true);
         let mut admission = scenario.operations().admission(item);
+        // The stored value and the one compared with it lease their own bytes.
+        let value = item.small(3, 1).expect("three fits the test bounds");
+        let expected = item.small(3, 1).expect("three fits the test bounds");
         // PORT-JUDGEMENT: the bound was `23 + slot - short` over a 23-byte prefix,
         // leaving `slot` free bytes, or one fewer when short. The item's builder
         // budget has no prefix, so the test leases all but that many free bytes.
         let exhausted = exhaust_leaving(item, slot - u64::from(short));
         let live_before = item.storage().live();
-        let value = item.small(3, 1).expect("three fits the test bounds");
-        match (short, direct_insert(&mut map, 3, value, &mut admission)) {
+        // The clone allocates nothing and keeps the value's lease held when a
+        // refused insert drops its argument.
+        match (short, direct_insert(&mut map, 3, value.clone(), &mut admission)) {
             (false, Ok(None)) => {}
             (true, Err(error)) if is_storage_limit(&error) => {}
             (_, other) => std::panic::panic_any(other),
@@ -376,7 +380,7 @@ fn direct_context_map_exact_short_growth_and_storage_exhausted_removal_use_origi
             assert_eq!(
                 map.remove_by_with(&3, &mut admission, source_collection_work, direct_compare)
                     .unwrap(),
-                Some(item.small(3, 1).expect("three fits the test bounds"))
+                Some(expected.clone())
             );
             let SourceMap::Admitted(values) = &map else {
                 unreachable!()

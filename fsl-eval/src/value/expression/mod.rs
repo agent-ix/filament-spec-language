@@ -2526,13 +2526,15 @@ pub fn admit_arguments(
     bounds: &filament_exact::Bounds,
     storage: &filament_exact::StorageBudget,
 ) -> Result<(), CallFailure> {
-    // FR-401-AC-10: admission observes the supplied-value run's handle first,
-    // so a run cancelled before the call is the call's cancellation on every
-    // route, whether or not any argument is admitted.
-    run.bounds().poll().map_err(|stop| match stop {
-        Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
-        stop => CallFailure::Storage { parameter: 0, stop },
-    })?;
+    // FR-401-AC-10: a run cancelled before the call is the call's cancellation
+    // on every route. An argument's admission observes it and records the stop
+    // in the run (FR-277-AC-5); a call with no argument is polled here.
+    if parameters.is_empty() {
+        run.bounds().poll().map_err(|stop| match stop {
+            Stop::Cancelled { cause } => CallFailure::Cancelled(cause),
+            stop => CallFailure::Storage { parameter: 0, stop },
+        })?;
+    }
     admit_argument_values(parameters, arguments, objects, types, run)?;
     // FR-049-AC-2: the object environment is caller input too, admitted
     // whole against the package's own declarations before any dispatch. A
@@ -3450,7 +3452,11 @@ impl AdmittedEvaluationViewEvaluation
             slot.index,
         );
         let selected = self
-            .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
+            .select_protocol_slot(
+                &descriptor,
+                &bare::slot_read_bounds(ctx.bounds()),
+                ctx.builder(),
+            )
             .map_err(protocol_slot::resolve::selection_failure)?;
         selected
             .root()
@@ -4435,7 +4441,11 @@ impl CheckedPackageEvaluation for CheckedPackage {
             slot.index,
         );
         let selected = view
-            .select_protocol_slot(&descriptor, ctx.bounds(), ctx.builder())
+            .select_protocol_slot(
+                &descriptor,
+                &bare::slot_read_bounds(ctx.bounds()),
+                ctx.builder(),
+            )
             .map_err(protocol_slot::resolve::selection_failure)?;
         self.evaluate_selected_protocol_slot(&view, &selected, supply, ctx)
     }
@@ -4463,6 +4473,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
                 binder: source.binder(),
             })
             .collect::<Vec<_>>();
+        let admission_bounds = bare::slot_read_bounds(ctx.bounds());
         let slot_supply::AdmittedSupply {
             mut frame,
             reference_origins,
@@ -4472,7 +4483,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             &slot_supply::CheckedHost {
                 package: self,
                 selected,
-                bounds: ctx.bounds(),
+                bounds: &admission_bounds,
                 storage: ctx.builder(),
             },
             &sources,

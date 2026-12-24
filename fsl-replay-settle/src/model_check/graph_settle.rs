@@ -374,7 +374,6 @@ pub(super) fn retain_graph_binding_context(
         occurrence,
         binding,
         None,
-        ctx.bounds(),
         ctx.builder(),
     )
     .map_err(ReplayRefusal::ValueMaterialization)?;

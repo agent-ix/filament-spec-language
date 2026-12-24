@@ -554,9 +554,13 @@ mod tests {
     #[trace("FR-203-AC-29")]
     #[test]
     fn cancellation_and_deadline_are_stops_never_a_verdict_or_a_visit_limit() {
-        for (cause, expected) in [
-            (CancelCause::Requested, StopCause::Cancelled),
-            (CancelCause::Deadline, StopCause::Deadline),
+        for (cause, expected, setting) in [
+            (CancelCause::Requested, StopCause::Cancelled, None),
+            (
+                CancelCause::Deadline,
+                StopCause::Deadline,
+                Some("evaluation.deadline_ms"),
+            ),
         ] {
             let cancel = Cancel::new();
             let bounds = ProbabilityBounds::new(&limits(1_000), &cancel);
@@ -566,7 +570,7 @@ mod tests {
             cancel.cancel(cause);
             let record = stopped(check.poll());
             assert_eq!(record.cause, expected);
-            assert_eq!(record.setting, None);
+            assert_eq!(record.setting, setting);
             assert_eq!(stopped(check.visit()).cause, expected);
 
             match check.add(&one, &one) {

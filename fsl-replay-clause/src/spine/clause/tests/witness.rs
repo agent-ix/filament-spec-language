@@ -869,6 +869,13 @@ fn native_result_two_reader_rejects_invalid_witness_scalar_and_path() {
 #[trace("TC-742", "FR-267-AC-1")]
 #[test]
 fn native_result_two_writes_decisive_closed_and_unavailable_reports() {
+    let mut bounded = clause_request("AllBelow", Snapshot::High, "mid");
+    bounded.accounting.integer_bits = 0;
+    let bounded = run_clause(bounded).unwrap();
+    assert_eq!(
+        bounded.disposition.category(),
+        filament_semantic_value::catalog::Category::Incomplete
+    );
     for (report, basis, has_witness) in [
         (
             run("AllBelow", Snapshot::High, "mid"),
@@ -880,11 +887,7 @@ fn native_result_two_writes_decisive_closed_and_unavailable_reports() {
             "closed-scope",
             false,
         ),
-        (
-            run_clause(clause_request("AllBelow", Snapshot::High, "mid")).unwrap(),
-            "unavailable",
-            false,
-        ),
+        (bounded, "unavailable", false),
     ] {
         let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
         let document = filament_canonical::read(&bytes, u64::MAX).unwrap();

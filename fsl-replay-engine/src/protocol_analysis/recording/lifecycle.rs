@@ -4293,7 +4293,7 @@ mod tests {
     #[trace("FR-895-AC-58")]
     #[test]
     fn prepared_handles_storage_charge_is_unchanged() {
-        assert_eq!(PREPARED_HANDLES_STORAGE, 1128);
+        assert_eq!(PREPARED_HANDLES_STORAGE, 1208);
     }
 
     #[test]

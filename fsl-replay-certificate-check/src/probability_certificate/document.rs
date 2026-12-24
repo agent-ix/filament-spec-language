@@ -1076,8 +1076,8 @@ fn ratio_checked(
         }
     }
     // A canonical spelling is the one the kernel reads; any other is malformed.
-    let numerator = canonical_integer(&wire.numerator, meter)?;
-    let denominator = canonical_integer(&wire.denominator, meter)?;
+    let numerator = canonical_integer(&wire.numerator, bits, meter)?;
+    let denominator = canonical_integer(&wire.denominator, bits, meter)?;
     if denominator <= Integer::from(0_i64) {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -1130,12 +1130,27 @@ pub(super) fn wire_read<T>(
 /// spelling is malformed, and a bound stop keeps its record.
 fn canonical_integer(
     text: &str,
+    bits: u64,
     meter: &ProbabilityCheck<'_>,
 ) -> Result<Integer, ProbabilityDocumentError> {
     Integer::parse_canonical(text, meter.bounds(), meter.storage()).map_err(|stop| match stop {
         filament_exact::Stop::Semantic(filament_exact::SemanticStop::IntegerSpelling) => {
             ProbabilityDocumentError::Malformed
         }
+        // A refusal at the document's own scalar ceiling is that ceiling's
+        // limit; a narrower caller check keeps its stop record.
+        filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::IntegerBits,
+            bound,
+            needed,
+        } if bound == bits => exceeded(
+            ProbabilityDocumentLimit::RationalBits,
+            bound,
+            match needed {
+                filament_exact::Needed::Exact(n) | filament_exact::Needed::AtLeast(n) => n,
+                filament_exact::Needed::Unrepresentable => u64::MAX,
+            },
+        ),
         stop => meter.stop_error(stop),
     })
 }
@@ -3361,7 +3376,7 @@ fn check_document_equalities(
         control,
     } = input;
     for (key, state) in &graph.states {
-        poll(cancel)?;
+        super::reward::visit(cancel, meter)?;
         if !named.contains(key) {
             continue;
         }
@@ -3377,6 +3392,7 @@ fn check_document_equalities(
                 }
                 let mut expected: Option<Rational> = None;
                 for (choice_index, choice) in state.choices.iter().enumerate() {
+                    meter.visit_edges(choice.len())?;
                     let sum = action_sum(
                         key,
                         choice_index,
@@ -4409,21 +4425,24 @@ mod tests {
             scheduler_actions: Default::default(),
         };
         let values = BTreeMap::from([(root.clone(), rational(1)), (target.clone(), rational(1))]);
-        let check = |limits: ProbabilityDocumentLimits| {
+        let named = BTreeSet::from([root.clone(), target.clone()]);
+        let check = |graph: &CheckerGraph,
+                     limits: ProbabilityDocumentLimits,
+                     values: &BTreeMap<ProbabilityProductKey, Rational>,
+                     named: &BTreeSet<ProbabilityProductKey>| {
             let cancel = Cancel::new();
             let own_bounds = ProbabilityBounds::new(&limits, &cancel);
             let own_check = ProbabilityCheck::start(&own_bounds);
             let meter = &own_check;
             let control = super::super::reward::RewardControl::new(&cancel);
-            let named = BTreeSet::from([root.clone(), target.clone()]);
             let bound = Bound::AtLeast(rational(1));
             check_document_equalities(EqualityCheck {
-                graph: &graph,
-                values: &values,
+                graph,
+                values,
                 objective: ProbabilityObjective::Minimum,
                 bound: &bound,
                 relation: ValueRelation::Exact,
-                named: &named,
+                named,
                 reward: None,
                 limits,
                 cancel: &cancel,
@@ -4432,23 +4451,67 @@ mod tests {
             })
         };
         assert!(matches!(
-            check(limits()).unwrap(),
+            check(&graph, limits(), &values, &named).unwrap(),
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
         let mut work = limits();
         work.state_edge_visits = 0;
+        assert!(
+            matches!(
+                check(&graph, work, &values, &named),
+                Err(ProbabilityDocumentError::Stopped(record))
+                    if record.setting == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
+                        && record.bound == Some(0)
+            ),
+            "the equality stage's visit count must stop"
+        );
+        // A terminal state has no edge, and is a visit of its own.
+        let terminal_graph = CheckerGraph {
+            initial_states: vec![target.clone()],
+            initial: target.clone(),
+            actions_by_state: None,
+            states: BTreeMap::from([(
+                target.clone(),
+                CheckerState {
+                    terminal: Some(true),
+                    choices: Vec::new(),
+                },
+            )]),
+            scheduler_actions: Default::default(),
+        };
+        assert!(
+            matches!(
+                check(&terminal_graph, work, &values, &BTreeSet::from([target.clone()])),
+                Err(ProbabilityDocumentError::Stopped(record))
+                    if record.setting == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)
+                        && record.bound == Some(0)
+            ),
+            "a terminal state is counted"
+        );
+        // A successor value beyond the inline integer range: copying it takes
+        // bytes from the check's storage owner. Only the root is named, so the
+        // copy is the first thing the pass does with that value.
+        let large = filament_exact::Rational::from_parts(
+            &fsl_replay_base::test_support::fixture_integer(
+                "1606938044258990275541962092341162602522202993782792835301376",
+            ),
+            &filament_exact::Integer::one(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture rational is admissible");
+        let large_values = BTreeMap::from([(root.clone(), rational(1)), (target.clone(), large)]);
         let mut storage = limits();
         storage.storage_bytes = 0;
-        for limits in [work, storage] {
-            assert!(
-                matches!(
-                    check(limits),
-                    Err(ProbabilityDocumentError::Stopped(_)
-                        | ProbabilityDocumentError::Limit { .. })
-                ),
-                "the shared arithmetic and visit bounds must stop"
-            );
-        }
+        assert!(
+            matches!(
+                check(&graph, storage, &large_values, &BTreeSet::from([root.clone()])),
+                Err(ProbabilityDocumentError::Stopped(record))
+                    if record.setting == Some("exact_prob.storage_bytes")
+                        && record.bound == Some(0)
+            ),
+            "the check's storage owner must stop"
+        );
     }
 
     #[trace("FR-201-AC-9")]

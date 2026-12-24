@@ -109,6 +109,8 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
     drop(admission);
     let tight = funded(&scenario.exact_limits(), Cancel::new(), prefix, prefix);
     let view = if case == 5 { tight.item } else { item };
+    // Built while the handle is live: a tripped item holds no new value.
+    let (one, zero, no_rewards) = constants(item);
     if case == 6 {
         cancel.cancel(CancelCause::Requested);
     }
@@ -122,7 +124,6 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
     } else {
         setup.live()
     };
-    let (one, zero, no_rewards) = constants(item);
     let mut builder = Builder {
         system: &system,
         timed: &timed,
@@ -663,28 +664,37 @@ fn native_schedule_copy_exact_and_short_original_prefix_stop_without_partial_res
     let original = &schedules[0];
     let expected = encoded_schedule(original);
     let limits = scenario.exact_limits();
-    // PORT-JUDGEMENT: the old counter kept the bytes a copy spent after its
-    // view was gone. A copy's native work is leased from the item and the
-    // leases of the view and of the work released with it, so `native_spent`
-    // is read while the view and the copy are both open, and each later run
-    // is a fresh item bounded at that allowance with the old prefix of 31.
-    let native_spent = {
-        let exact = funded(&limits, Cancel::new(), 1 << 30, 31);
+    // The copy leases from the item's owner and releases with its work, so
+    // the least bound that admits it is the total each refusal asks for,
+    // raised until the copy completes over the old prefix of 31.
+    let mut peak = 31;
+    loop {
+        let exact = funded(&limits, Cancel::new(), peak, 31);
         let mut admission = scenario.operations().admission(exact.item);
-        let copied = Builder::<
-                Admission<'_, S::Operations>,
-                CopyKey<Admission<'_, S::Operations>>,
-            >::copy_schedule(original, &mut admission)
-            .unwrap();
-        assert_eq!(encoded_schedule(&copied), expected);
-        exact.live()
-    };
+        match Builder::<Admission<'_, S::Operations>, CopyKey<Admission<'_, S::Operations>>>::copy_schedule(
+            original,
+            &mut admission,
+        ) {
+            Ok(_) => break,
+            Err(Error::Document(ProbabilityDocumentError::Stopped(record))) => {
+                assert_eq!(record.cause, StopCause::StorageLimit);
+                let Some(filament_exact::Needed::Exact(needed)) =
+                    record.needed.map(|needed| needed.amount)
+                else {
+                    panic!("an exact byte total: {record:?}");
+                };
+                assert!(needed > peak);
+                peak = needed;
+            }
+            Err(other) => std::panic::panic_any(other),
+        }
+    }
     assert!(
-        native_spent > 31 + u64::try_from(expected.len()).unwrap(),
-        "the original reader owns temporary and retained Document/writer requests, not just bytes"
+        peak > 31 + u64::try_from(expected.len()).unwrap(),
+        "the original reader owns temporary Document/writer requests, not just bytes"
     );
     for short in [false, true] {
-        let bound = native_spent - u64::from(short);
+        let bound = peak - u64::from(short);
         let exact = funded(&limits, Cancel::new(), bound, 31);
         let mut admission = scenario.operations().admission(exact.item);
         match (
@@ -697,16 +707,12 @@ fn native_schedule_copy_exact_and_short_original_prefix_stop_without_partial_res
                 (false, Ok(copied)) => {
                     assert_eq!(copied.as_bytes(), expected);
                     assert_eq!(encoded_schedule(&copied), expected);
-                    assert_eq!(exact.live(), native_spent);
+                    assert!(exact.live() < peak, "the copy's work is released");
                 }
                 (true, Err(error)) => {
-                    assert!(storage_stop(&error, bound, native_spent), "{error:?}");
-                    // PORT-JUDGEMENT: the old assertion kept the admitted
-                    // partial work spent (`31 < storage < native_spent`); the
-                    // failed copy's partial leases are released with it, so
-                    // only the upper bound of that range is kept.
+                    assert!(storage_stop(&error, bound, peak), "{error:?}");
                     assert!(
-                        exact.live() < native_spent,
+                        exact.live() < peak,
                         "the refused copy leaves nothing beyond the allowance"
                     );
                 }

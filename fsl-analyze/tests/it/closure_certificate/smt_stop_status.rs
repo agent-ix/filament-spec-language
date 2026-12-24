@@ -18,9 +18,39 @@ use fsl_replay::{
 use fsl_route::request::ExtentClassification;
 use ix_trace_rs::trace;
 
+/// The FR-290 negotiator, expiring the run's deadline as it answers when
+/// asked to: the item is then still open, so it settles `incomplete`
+/// (FR-276), where a handle expired before the call stops the whole run.
+struct DeadlineAtNegotiation(bool);
+
+impl fsl_analyze::analyze::document::Negotiate for DeadlineAtNegotiation {
+    fn negotiate(
+        &mut self,
+        item: &ClaimItem,
+        candidates: &fsl_route::CandidateOutcome,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        (
+            fsl_route::routing::RouteDisposition,
+            Option<fsl_analyze::analyze::DispositionDiagnostic>,
+        ),
+        filament_exact::Stop,
+    > {
+        use fsl_analyze::analyze::document::Negotiate as _;
+        let answer = crate::analyze_cli_support::Fr290
+            .negotiate(item, candidates, bounds, storage, cancel);
+        if self.0 {
+            cancel.cancel(filament_exact::CancelCause::Deadline);
+        }
+        answer
+    }
+}
+
 fn settle_under_statuses(
     limit: i64,
-    pre_cancelled: bool,
+    deadline: bool,
     statuses: &[SolverStatus],
 ) -> (
     TerminalValue,
@@ -138,16 +168,10 @@ fn settle_under_statuses(
         invocation: None,
     };
 
-    let fixture = if pre_cancelled {
-        fsl_replay_base::test_support::FixtureContext::new().with_deadline()
-    } else {
-        fsl_replay_base::test_support::FixtureContext::new()
-    };
-    let cancel = fixture.bounds().cancel();
     let base = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
         make_run(),
-        &mut crate::analyze_cli_support::Fr290,
-        cancel,
+        &mut DeadlineAtNegotiation(deadline),
+        &filament_exact::Cancel::new(),
         Vec::new(),
     )
     .expect("the base temporal run settles");
@@ -171,8 +195,8 @@ fn settle_under_statuses(
         .expect("the observed solver status is recorded");
         let result = crate::analyze_cli_support::settle_run_with_temporal_smt_outcomes_for_test(
             make_run(),
-            &mut crate::analyze_cli_support::Fr290,
-            cancel,
+            &mut DeadlineAtNegotiation(deadline),
+            &filament_exact::Cancel::new(),
             vec![evidence],
         );
         outcomes.push((

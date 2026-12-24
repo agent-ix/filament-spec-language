@@ -2603,7 +2603,7 @@ pub fn run_bare_value_invariants(
                 fsl_eval::value::BareValueInvariantFailure::Stopped(stop) => {
                     match fsl_foundation::stop_record::StopRecord::from_kernel(
                         stop,
-                        "value.invariants",
+                        fsl_replay_spine::route::BUILDER_BYTES_SETTING,
                     ) {
                         Ok(record) => ValueInvariantsBatchFailure::Stopped(record),
                         Err(fsl_foundation::stop_record::NotAStop(_)) => {

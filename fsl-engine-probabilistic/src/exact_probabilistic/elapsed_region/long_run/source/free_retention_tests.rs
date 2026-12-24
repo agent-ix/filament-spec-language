@@ -199,8 +199,8 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
             2 => fixture::shared_with(Cancel::new(), 0, fixture::LIMITS.integer_bits),
             _ => item,
         };
-        let admission = scenario.operations().admission(funded);
         let held = funded.storage().live();
+        let admission = scenario.operations().admission(funded);
         let mut builder = Builder {
             system: &system,
             timed: &timed,
@@ -254,8 +254,14 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
                 .collect::<Vec<_>>(),
             observations
         );
+        // The view leases what it grows until it drops; the source stays alive.
+        let Builder {
+            admission,
+            source: _retained,
+            ..
+        } = builder;
+        drop(admission);
         assert_eq!(funded.storage().live(), held);
-        drop(builder);
         return;
     }
 

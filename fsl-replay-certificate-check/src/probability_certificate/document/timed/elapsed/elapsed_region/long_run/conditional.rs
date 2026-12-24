@@ -1125,6 +1125,7 @@ fn ratio(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probability_certificate::document::timed::elapsed::elapsed_region::long_run::owner_bound;
     use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
@@ -1152,25 +1153,25 @@ mod tests {
                 prefix > 0,
                 "the native source was acquired by this original caller"
             );
-            budget.limits.storage_bytes = prefix + bytes - 1;
-            assert!(matches!(budget.key_copy(key), Err(Error::Limit {
-                limit: crate::ProbabilityDocumentLimit::StorageBytes, bound, actual
-            }) if bound == prefix + bytes - 1 && actual == prefix + bytes));
+            let check = budget.meter;
+            let fill = owner_bound::leave(check, bytes - 1);
+            let record = owner_bound::stop(check, budget.key_copy(key));
+            assert_eq!(
+                owner_bound::needed(&record),
+                Some(check.storage().bound() + 1),
+                "the request is the canonical INPUT octets"
+            );
             assert_eq!(*budget.storage, prefix);
-            budget.limits.storage_bytes = prefix + bytes;
+            drop(fill);
+            let fill = owner_bound::leave(check, bytes);
             let copied = budget.key_copy(key).unwrap();
             assert_eq!(copied.as_bytes(), key.as_bytes());
             assert_ne!(copied.as_bytes().as_ptr(), key.as_bytes().as_ptr());
-            assert_eq!(
-                *budget.storage,
-                prefix + bytes,
-                "the native u8 reservation uses canonical INPUT octets exactly once"
-            );
-            let spent = *budget.storage;
-            assert!(matches!(budget.key_copy(key), Err(Error::Limit {
-                limit: crate::ProbabilityDocumentLimit::StorageBytes, bound, actual
-            }) if bound == spent && actual == spent + bytes));
-            assert_eq!(*budget.storage, spent);
+            drop(fill);
+            let fill = owner_bound::leave(check, 0);
+            owner_bound::stop(check, budget.key_copy(key));
+            assert_eq!(*budget.storage, prefix);
+            drop(fill);
             assert_eq!(
                 copied.as_bytes(),
                 key.as_bytes(),
@@ -1181,25 +1182,30 @@ mod tests {
 
     #[trace("FR-204-AC-45")]
     #[test]
-    fn native_product_key_copy_stops_first_work_then_original_deadline() {
+    fn native_product_key_copy_is_bounded_by_storage_not_spent_visits_and_keeps_the_first_deadline() {
         use filament_exact::CancelCause;
         workload_stop(0, true, |graph, _, _, _, budget| {
             let key = &graph.roots[0].1;
             assert!(!key.as_bytes().is_empty());
             while budget.meter.visit().is_ok() {}
             let spent = *budget.storage;
-            budget.limits.storage_bytes = spent;
-            let error = budget.key_copy(key).unwrap_err();
-            assert!(
-                matches!(error, Error::Stopped(record) if record.setting == Some(crate::probability_certificate::MAX_STATE_EDGE_VISITS)),
-                "copy work must stop before the starved storage reservation"
+            // A byte copy is not a stage visit: with the visits spent, the
+            // storage owner is what bounds it.
+            let check = budget.meter;
+            let fill = owner_bound::leave(check, 0);
+            let record = owner_bound::stop(check, budget.key_copy(key));
+            assert_eq!(
+                owner_bound::needed(&record),
+                Some(check.storage().bound() + u64::try_from(key.as_bytes().len()).unwrap())
             );
             assert_eq!(*budget.storage, spent);
+            drop(fill);
             budget.cancel.cancel(CancelCause::Deadline);
             budget.cancel.cancel(CancelCause::Requested);
             assert!(matches!(
                 budget.key_copy(key),
-                Err(Error::Cancelled(CancelCause::Deadline))
+                Err(Error::Stopped(record))
+                    if record.cause == fsl_foundation::stop_record::StopCause::Deadline
             ));
             assert_eq!(
                 *budget.storage, spent,

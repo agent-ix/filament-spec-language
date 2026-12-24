@@ -1596,7 +1596,7 @@ fn recording_native_stop_terminal<A: std::fmt::Debug>(
             ),
             P::Stopped { stop, .. } => match fsl_foundation::stop_record::StopRecord::from_kernel(
                 stop.clone(),
-                "protocol_analysis.stop",
+                fsl_replay_spine::route::BUILDER_BYTES_SETTING,
             ) {
                 Ok(record) => fsl_replay_base::proof_result::TerminalStorage::incomplete(
                     index,

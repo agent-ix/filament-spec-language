@@ -23,7 +23,7 @@ enum Failure {
 fn stop_failure(stop: Stop) -> Failure {
     match fsl_foundation::stop_record::StopRecord::from_kernel(
         stop,
-        "contract_selection.storage_bytes",
+        fsl_foundation::eval_storage::BUILDER_BYTES_SETTING,
     ) {
         Ok(record) => Failure::Stopped(record),
         Err(filament_exact::NotAStop(_)) => Failure::Refused(ContractSelection::Fault(

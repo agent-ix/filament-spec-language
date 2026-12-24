@@ -197,12 +197,13 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
     // builder below opens its own view over the same item; "nothing more was
     // spent" is measured from the live bytes when that view opened.
     drop(admission);
+    // Built while the handle is live: a tripped item holds no new value.
+    let (one, zero, no_rewards) = constants(item);
     if cancel_first {
         cancel.cancel(CancelCause::Deadline);
     }
     let admission = scenario.operations().admission(item);
     let opened = funded.live();
-    let (one, zero, no_rewards) = constants(item);
     let mut builder = Builder {
         system: &system,
         timed: &timed,
@@ -680,6 +681,8 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
     // PORT-JUDGEMENT: case 5 used to trip the deadline from the 9th poll of the
     // law walk through `Cancel::observing`, which the kernel keeps `pub(crate)`.
     // It trips up front like case 4, so the poll-count assertion is dropped.
+    // Built while the handle is live: a tripped item holds no new value.
+    let (one, zero, no_rewards) = constants(item);
     if case == 4 || case == 5 {
         cancel.cancel(CancelCause::Deadline);
     }
@@ -689,7 +692,6 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
     } else {
         setup.live()
     };
-    let (one, zero, no_rewards) = constants(item);
     let mut builder = Builder {
         system: &system,
         timed: &timed,
@@ -938,11 +940,12 @@ fn general_transition_copies_keep_two_positions_and_original_prefix_causes<
             23,
         );
         let cancel = exact.item.cancel();
+        // Built while the handle is live: a tripped item holds no new value.
+        let (one, zero, no_rewards) = constants(exact.item);
         if case == 3 {
             cancel.cancel(CancelCause::Deadline);
         }
         let admission = scenario.operations().admission(exact.item);
-        let (one, zero, no_rewards) = constants(exact.item);
         let mut builder =
             Builder::<Admission<'_, S::Operations>, CapacityKey<Admission<'_, S::Operations>>> {
                 system: &system,

@@ -1375,7 +1375,7 @@ fn retry_supply(package: &CheckedPackage, first: i64) -> ProtocolSupply<'static>
         vec![
             ("earlier", attempt(package, first)),
             ("later", attempt(package, 1)),
-            ("target", int(5)),
+            ("wanted", int(5)),
             ("activated", Value::Boolean(false)),
         ],
         None,
@@ -1560,7 +1560,7 @@ fn registration_activation_trigger_retry_and_recovery_share_one_context_in_both_
             supply(
                 &package,
                 "Refunds",
-                vec![("trigger", flag(&package, false)), ("target", int(5))],
+                vec![("trigger", flag(&package, false)), ("wanted", int(5))],
                 None,
             ),
             Value::Boolean(true),
@@ -1577,7 +1577,7 @@ fn registration_activation_trigger_retry_and_recovery_share_one_context_in_both_
                 "Refunds",
                 vec![
                     ("recovered", receipt(&package, 5)),
-                    ("target", int(5)),
+                    ("wanted", int(5)),
                     ("activated", Value::Boolean(false)),
                 ],
                 None,
@@ -1643,7 +1643,7 @@ fn both_templates_and_the_remaining_run_slots_evaluate_their_own_expressions() {
             )
         };
         let forward = name("forward");
-        let target = name("target");
+        let target = name("wanted");
         let trigger = name("trigger");
         let activated = name("activated");
         let earlier = name("earlier");
@@ -1947,7 +1947,7 @@ fn crossed_template_sources_and_admission_precedence_name_the_exact_binder() {
         &package,
         "Refunds",
         vec![
-            ("target", int(5)),
+            ("wanted", int(5)),
             ("partialTrigger", flag(&package, false)),
         ],
         None,
@@ -1961,7 +1961,7 @@ fn crossed_template_sources_and_admission_precedence_name_the_exact_binder() {
     );
     for (omitted, first) in [
         (vec!["activated"], "activated"),
-        (vec!["activated", "target"], "target"),
+        (vec!["activated", "wanted"], "wanted"),
     ] {
         let mut values = retry_supply(&package, 0);
         values.binders.retain(|(key, _)| {
@@ -1978,9 +1978,9 @@ fn crossed_template_sources_and_admission_precedence_name_the_exact_binder() {
         );
     }
     for (owner, member, index, first) in [
-        ("Refund", "retry.relation", None, "target"),
-        ("Refund", "trigger.guard", None, "target"),
-        ("Refund", "recovery.predicate", None, "target"),
+        ("Refund", "retry.relation", None, "wanted"),
+        ("Refund", "trigger.guard", None, "wanted"),
+        ("Refund", "recovery.predicate", None, "wanted"),
         ("Partial", "retry.relation", None, "partialTarget"),
         ("Partial", "recovery.predicate", None, "partialTarget"),
         ("Refund", "registration_captures", Some(0), "forward"),
@@ -1995,9 +1995,9 @@ fn crossed_template_sources_and_admission_precedence_name_the_exact_binder() {
         );
     }
     for (name, value, cause) in [
-        ("target", Value::Boolean(true), "wrong-value-kind"),
+        ("wanted", Value::Boolean(true), "wrong-value-kind"),
         ("earlier", flag(&package, true), "wrong-value-kind"),
-        ("target", int(1001), "invalid-value"),
+        ("wanted", int(1001), "invalid-value"),
     ] {
         let mut values = retry_supply(&package, 0);
         let key = binder(&package, "Refunds", name);
@@ -2158,11 +2158,11 @@ fn source_defects_precede_a_refused_observation_result() {
     let mut missing = retry_supply(&package, 0);
     missing
         .binders
-        .retain(|(key, _)| *key != binder(&package, "Refunds", "target"));
+        .retain(|(key, _)| *key != binder(&package, "Refunds", "wanted"));
     missing.observation = Some(&refused);
 
     let mut wrong_shape = retry_supply(&package, 0);
-    let target = binder(&package, "Refunds", "target");
+    let target = binder(&package, "Refunds", "wanted");
     wrong_shape
         .binders
         .iter_mut()
@@ -2172,7 +2172,7 @@ fn source_defects_precede_a_refused_observation_result() {
     wrong_shape.observation = Some(&refused);
 
     let malformed_slot = ProtocolSlot {
-        node: binder(&package, "Refunds", "target"),
+        node: binder(&package, "Refunds", "wanted"),
         member: "retry.relation".to_owned(),
         index: None,
     };
@@ -2194,13 +2194,13 @@ fn source_defects_precede_a_refused_observation_result() {
             retry.clone(),
             missing,
             CatalogCode::new("invalid_runtime_input", "missing-member"),
-            locus("target"),
+            locus("wanted"),
         ),
         (
             retry,
             wrong_shape,
             CatalogCode::new("invalid_runtime_input", "wrong-value-kind"),
-            locus("target"),
+            locus("wanted"),
         ),
         (
             malformed_slot.clone(),
@@ -2541,7 +2541,7 @@ fn parity_slots(package: &CheckedPackage) -> Vec<ParitySlot<'_>> {
             "Refund",
             "forward",
             "trigger",
-            "target",
+            "wanted",
             "activated",
             "earlier",
             "later",
@@ -2970,7 +2970,7 @@ fn assert_selection_refusals_match_across_the_checked_and_reader_views() {
         ..real.clone()
     });
     cases.push(ProtocolSlot {
-        node: binder(&package, "Refunds", "target"),
+        node: binder(&package, "Refunds", "wanted"),
         ..real
     });
     for case in cases {
@@ -2999,7 +2999,7 @@ fn assert_selection_refusals_match_across_the_checked_and_reader_views() {
         let CallAdmissionFailure::Refused(record) = reader_failure.as_ref() else {
             panic!("{case:?}: the reader refuses, it does not report incomplete");
         };
-        let malformed = case.node == binder(&package, "Refunds", "target");
+        let malformed = case.node == binder(&package, "Refunds", "wanted");
         assert_eq!(
             (record.record.catalog.code(), record.record.catalog.cause()),
             if malformed {
@@ -3223,10 +3223,10 @@ fn reader_parity_matches_every_tc1070_slot_result_and_stop() {
     let mut missing = retry_supply(&package, 0);
     missing
         .binders
-        .retain(|(key, _)| *key != binder(&package, "Refunds", "target"));
+        .retain(|(key, _)| *key != binder(&package, "Refunds", "wanted"));
     missing.observation = Some(&refused);
     let mut wrong_shape = retry_supply(&package, 0);
-    let target = binder(&package, "Refunds", "target");
+    let target = binder(&package, "Refunds", "wanted");
     wrong_shape
         .binders
         .iter_mut()
@@ -3248,12 +3248,12 @@ fn reader_parity_matches_every_tc1070_slot_result_and_stop() {
         (
             missing,
             CatalogCode::new("invalid_runtime_input", "missing-member"),
-            locus("target"),
+            locus("wanted"),
         ),
         (
             wrong_shape,
             CatalogCode::new("invalid_runtime_input", "wrong-value-kind"),
-            locus("target"),
+            locus("wanted"),
         ),
     ] {
         let checked_meter_bounds = route::bounds();

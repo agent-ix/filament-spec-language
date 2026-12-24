@@ -1335,7 +1335,7 @@ fn a_body_stop_ranks_first_and_never_yields_to_a_later_undefined_partner() {
     for stopped_first in [true, false] {
         let settled = body_stop_before_later_undefined(stopped_first);
         assert!(
-            settled.starts_with("Stopped(") && settled.contains("Cancelled { cause: Requested }"),
+            settled.starts_with("Stopped(") && settled.contains("cause: Cancelled"),
             "{stopped_first}: {settled}"
         );
     }

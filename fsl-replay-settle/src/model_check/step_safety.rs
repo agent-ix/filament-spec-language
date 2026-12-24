@@ -345,7 +345,6 @@ pub fn settle_step_records(
         });
     }
     for (position, (actual, expected)) in verdicts.iter().zip(certification.entries).enumerate() {
-        ctx.bounds().poll().map_err(native_stop)?;
         if actual.kind != filament_checked::model::capability::Capability::OperationContract
             || actual.occurrence != expected.occurrence()
             || *actual.part != entry_part(expected)
@@ -384,9 +383,8 @@ fn fold_selected_records(
             )
         })?;
     let storage = ctx
-        .bounds()
-        .poll()
-        .and_then(|()| ctx.builder().reserve(length_amount(bytes)))
+        .builder()
+        .reserve(length_amount(bytes))
         .map_err(native_stop)?;
     let mut records = Vec::new();
     records.try_reserve_exact(verdicts.len()).map_err(|_| {
@@ -395,7 +393,6 @@ fn fold_selected_records(
         )
     })?;
     for (index, verdict) in verdicts.iter().enumerate() {
-        ctx.bounds().poll().map_err(native_stop)?;
         records.push(match verdict.decision {
             EffectiveStepDecision::RetainedProof(certification) => StepRowSettlement::Original {
                 basis: SettlementBasis::DecisiveWitness,

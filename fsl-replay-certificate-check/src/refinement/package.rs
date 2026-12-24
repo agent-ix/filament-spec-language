@@ -670,8 +670,13 @@ step Impl::Counter::retryB -> stutter;
             source,
             serde_json::json!([{"refinement":"CasTwice","internal":["Spec::Twice::Done"]}]),
         );
-        let emitted = fsl_replay_spine::spine::fixture_emission(world.package())
-            .expect("the checked protocol package emits");
+        // The world links with a prepared source owner, so emission spends it.
+        let emitted = fsl_package::emit(
+            world.package(),
+            &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
+                .through_original_operation(),
+        )
+        .expect("the checked protocol package emits");
         let read = fsl_package_read::source_read::read_evaluation_emission(
             world.package(),
             &emitted,

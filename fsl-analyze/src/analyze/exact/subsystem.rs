@@ -1006,9 +1006,8 @@ mod charge_tests {
         let start = product.ids().next().expect("a start state");
         assert!(matches!(
             reached(&product, start, &[false; 4], &mut budget),
-            Err(ProbabilityDocumentError::Cancelled(
-                filament_exact::CancelCause::Requested
-            ))
+            Err(ProbabilityDocumentError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ));
     }
 }

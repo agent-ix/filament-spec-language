@@ -48,7 +48,7 @@ pub fn compose(
         &cancel,
     )?
     .into_value();
-    let (models, checked) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+    let (models, checked, emitted) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let models = select(&parsed, packages, limits.model, ctx.bounds(), ctx.builder())?
             .into_value();
         let checked = fixture_check(
@@ -63,9 +63,11 @@ pub fn compose(
             ),
         )?
         .into_value();
-        Ok::<_, super::FrontEndFailure>((models, checked))
+        // E4 takes the handle the check prepared its source-use owner under.
+        let emitted =
+            fixture_package(&checked, &[], limits.package, ctx.bounds().cancel())?.into_value();
+        Ok::<_, super::FrontEndFailure>((models, checked, emitted))
     })?;
-    let emitted = fixture_package(&checked, &[], limits.package, &cancel)?.into_value();
     let emitted_package = emitted.package().clone();
     Ok(ComposedUnit {
         emitted: emitted_package,

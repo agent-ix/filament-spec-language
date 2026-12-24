@@ -1752,6 +1752,11 @@ impl CheckedDigitalGraph {
         let mut queue = VecDeque::new();
         let key_of = |state: &TimedState, ctx: &EvalContext<'_>| {
             timed.state_key(state, ctx).map_err(|error| match error {
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                ) => DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::allocation(
+                    requested,
+                )),
                 fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
                     DigitalStop::Stopped(fsl_eval::simulation::ExpansionFailure::Stopped(stop))
                 }
@@ -2334,6 +2339,11 @@ fn model_key_fault(
     cause: &'static str,
 ) -> ReplayRefusal {
     match error {
+        fsl_eval::simulation::model::ModelKeyError::Encoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+        ) => ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionFailure::allocation(
+            requested,
+        )),
         fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
             ReplayRefusal::Stopped(Box::new(stop))
         }

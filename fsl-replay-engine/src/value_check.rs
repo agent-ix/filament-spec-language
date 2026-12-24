@@ -124,7 +124,7 @@ pub enum ValueCheckSelection {
 }
 
 pub(super) fn selected_stop(stop: Stop) -> ValueCheckSelection {
-    match StopRecord::from_kernel(stop, "value_check.selection.storage_bytes") {
+    match StopRecord::from_kernel(stop, fsl_replay_spine::route::BUILDER_BYTES_SETTING) {
         Ok(record) => ValueCheckSelection::Stopped(record),
         Err(_) => ValueCheckSelection::Fault(InternalFault::new(
             "value-check",

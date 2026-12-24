@@ -17,7 +17,7 @@ use fsl_analyze::analyze::{
     Engines,
 };
 use fsl_foundation::{RequestIndex, Setting, SettingLimits};
-use fsl_replay::ModelTraceObservation;
+use fsl_replay::{InconclusiveCause, ModelTraceObservation};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -190,7 +190,8 @@ fn reproduces(
 /// FR-255-AC-66, FR-255-AC-58: the replay checker itself (the model trace
 /// replay of a clause's counterexample over the emitted package) is bounded
 /// by the run's live reader storage: it reproduces at the sufficient bound,
-/// and one below it the reader preserves the original storage stop.
+/// and one below it the refusal names the setting, the bound and the
+/// attempted count.
 #[trace("FR-255-AC-66", "FR-255-AC-58")]
 #[test]
 fn the_callers_i2_read_storage_bytes_bound_the_model_trace_replay() {
@@ -202,14 +203,17 @@ fn the_callers_i2_read_storage_bytes_bound_the_model_trace_replay() {
     });
     assert!(need > 0);
     let refusal = replay_under(&world, &cx, setting, need - 1).expect_err("one short");
-    let fsl_replay::ReplayRefusal::ValueMaterialization(filament_exact::Stop::Physical(
-        filament_exact::PhysicalStop::WorkspaceLimit { bound, requested, .. },
-    )) = refusal else {
-        panic!("the reader preserves its live-storage stop: {refusal:?}");
+    let InconclusiveCause::ReplayRefusedAtLimit { code, limit } =
+        InconclusiveCause::from(&refusal)
+    else {
+        panic!("a limit refusal names its limit: {refusal:?}");
     };
-    assert_eq!(bound, need - 1);
+    assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
+    assert_eq!(limit.setting(), setting);
+    assert_eq!(limit.configured_bound(), need - 1);
     assert!(
-        matches!(requested, filament_exact::Needed::Exact(n) | filament_exact::Needed::AtLeast(n) if n > bound),
-        "the rejected read needs more storage: {requested:?}"
+        limit.actual() > u128::from(need - 1),
+        "the rejected read needs more storage: {}",
+        limit.actual()
     );
 }

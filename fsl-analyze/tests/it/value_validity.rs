@@ -2235,7 +2235,7 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
 
     // With only the bounded arm in the lock the obligation is never settled
     // `proved` or `refuted`.
-    let (record, mut _record_output_owner) = run(&violated, &key, "q", None);
+    let (record, mut _record_output_owner) = run(&violated, &key_of_violated, "q", None);
     let fsl_analyze::analyze::AnalysisSettlement::Disposed(disposed) = &record.settlement else {
         panic!("a disposition, not {:?}", record.settlement)
     };
@@ -2488,7 +2488,18 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
 #[test]
 fn a_record_claims_routed_item_is_its_record_item_at_the_request_index() {
     let package = package_of(GUARDED);
-    let key = division_claim_key(&package);
+    // The function's claim has no requirement record; a scalar operation of
+    // its body does.
+    let key = package
+        .checker_record()
+        .requirements()
+        .iter()
+        .find(|(_, record)| {
+            record.requirements().kind() == Capability::ValueValidity
+                && record.owner() == Some("q")
+        })
+        .map(|(key, _)| key.clone())
+        .expect("a value-validity record of q");
     let (engines, _) = engines_with_provider(ProviderVerdict::Proved);
     let backend = fsl_foundation::BackendId::new(SMT);
     let at = RequestIndex::new(7);

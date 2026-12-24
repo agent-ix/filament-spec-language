@@ -6408,9 +6408,8 @@ mod tests {
         let own_check = ProbabilityCheck::start(&own_bounds);
         assert!(matches!(
             evaluate_reset_policy(&waiting, &choices, &policy, &post, limits, &own_check, &cancel,),
-            Err(ProbabilityDocumentError::Cancelled(
-                filament_exact::CancelCause::Deadline
-            ))
+            Err(ProbabilityDocumentError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::Deadline
         ));
     }
 

@@ -73,7 +73,7 @@ impl From<ReplayRefusal> for Stopped {
 fn kernel_stop(stop: Stop) -> Stopped {
     match fsl_foundation::stop_record::StopRecord::from_kernel(
         stop,
-        "replay_argument.storage_bytes",
+        fsl_replay_spine::route::BUILDER_BYTES_SETTING,
     ) {
         Ok(record) => Stopped::Kernel(record),
         Err(filament_exact::NotAStop(stop)) => Stopped::Refusal(Box::new(
