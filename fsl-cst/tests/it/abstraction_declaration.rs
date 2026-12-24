@@ -7,6 +7,7 @@
 //! this test does not exercise.
 use fsl_cst::{CompleteCode, ParsedSource, Production, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, Span};
+use ix_trace_rs::trace;
 
 fn source(declarations: &str) -> String {
     format!(
@@ -125,5 +126,35 @@ fn a_malformed_abstraction_declaration_fails_at_the_token_the_grammar_refuses() 
         );
         let located = diagnostic.byte_span().expect("located");
         assert_eq!(slice(&text, located), offending, "{declaration}");
+    }
+}
+
+/// FSpec shared grammar "Abstraction relation declaration": `field`, `source`,
+/// `target`, `source_position` and `target_position` are keywords only in
+/// their abstraction-binding positions and identifiers elsewhere.
+#[trace("FSpec-TC-180", "FSpec-FR-339-AC-1")]
+#[test]
+fn abstraction_selector_words_are_identifiers_outside_their_bindings() {
+    let binding = "relationship M::Owns to \"owns\" { source field \"s\"; target field \"t\"; source_position field \"sp\"; target_position field \"tp\"; };";
+    let object = "type M::Thing to \"store::Thing\" identity field \"id\";";
+    let text = source(&format!(
+        "abstraction Link using Complete {{ {object} {binding} }}"
+    ));
+    let parsed = parse(&text);
+    assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
+    assert_eq!(spans_of(&parsed, Production::RelationshipSelector).len(), 4);
+
+    for word in [
+        "field",
+        "source",
+        "target",
+        "source_position",
+        "target_position",
+    ] {
+        let text = source(&format!(
+            "record {word} {{ {word}: Integer; }}\nfunction {word} using Complete({word}: Integer): Integer pure {{ let {word} = {word} in {word} }}"
+        ));
+        let parsed = parse(&text);
+        assert!(parsed.is_admissible(), "{text}: {:?}", parsed.diagnostics());
     }
 }
