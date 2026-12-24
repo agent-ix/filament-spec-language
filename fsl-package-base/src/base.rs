@@ -496,6 +496,14 @@ pub enum EmitRefusal {
         /// The source fact without an emitted representation.
         shape: &'static str,
     },
+    /// A clause ranges over a bounded population of the unit's own source
+    /// model. FR-322 clause population rows name selected model populations
+    /// only, so the authored maximum cannot be written (FR-569).
+    #[error("the bound on source population `{population}` cannot be written to a checked-package/v2 graph yet")]
+    SourcePopulationBoundNotEmitted {
+        /// The population's declaration identity.
+        population: String,
+    },
     /// A temporal declaration whose selected profile requires a clock
     /// configuration has no exact producer selection.
     #[error(
@@ -1188,7 +1196,8 @@ impl EmitRefusal {
             | Self::SourceUseOwnerPoisoned => Code::RuntimeInvariant,
             Self::UseLocationLimit { .. } => Code::StageLimitExceeded,
             Self::ProbabilisticModelNotEmitted { .. } => Code::UnsupportedConstruct,
-            Self::RequirementNotEmitted { .. } => Code::UnsupportedConstruct,
+            Self::RequirementNotEmitted { .. }
+            | Self::SourcePopulationBoundNotEmitted { .. } => Code::UnsupportedConstruct,
             Self::MonitorPlanAmbiguous { .. } => Code::InvalidProjectionCorrespondence,
             Self::MonitorBaseRefused(read) => read.code(),
             Self::ClockSelection(_) => Code::InvalidRequest,
@@ -1256,7 +1265,8 @@ impl EmitRefusal {
             | Self::UnresolvedNodeReference
             | Self::OperandNotInGraph { .. }
             | Self::MissingEqualityIdentityContext { .. } => None,
-            Self::RequirementNotEmitted { .. } => Some("not-yet-implemented"),
+            Self::RequirementNotEmitted { .. }
+            | Self::SourcePopulationBoundNotEmitted { .. } => Some("not-yet-implemented"),
             Self::MissingTemporalClockSelection { .. } => Some("missing-selection"),
             Self::SurplusTemporalClockSelection { .. }
             | Self::DuplicateTemporalClockSelection { .. }

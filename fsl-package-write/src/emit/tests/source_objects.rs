@@ -868,6 +868,38 @@ fn n01_identity_nodes() -> Vec<(Option<String>, String)> {
     .collect()
 }
 
+#[trace("FR-569-AC-19")]
+#[test]
+fn a_bounded_source_population_a_clause_walks_refuses_emission() {
+    let (bounds, storage) = crate::emit::tests::execution();
+    let text = format!("{HEADER}{S}bound Held on orders [3]\n{SOURCE_POPULATION_CLAUSE}");
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>()).unwrap();
+    let mut declarations =
+        assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
+    declarations
+        .link_dispatch(Default::default(), &bounds, &storage)
+        .expect("dispatch links");
+    let graph = declarations
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the bounded unit checks: {refusals:?}"));
+    let refusal = emit_checked(&CheckedPackage::link(graph))
+        .map(|_| ())
+        .expect_err("the authored bound cannot be written");
+    assert!(
+        matches!(
+            &refusal,
+            EmitRefusal::SourcePopulationBoundNotEmitted { population }
+                if population.ends_with("orders")
+        ),
+        "{refusal:?}"
+    );
+    assert_eq!(refusal.cause(), Some("not-yet-implemented"));
+}
+
 #[trace("FR-400-AC-14", "FSpec-TC-195")]
 #[test]
 fn a_source_object_package_reads_back_only_the_selected_models_rows() {

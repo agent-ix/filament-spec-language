@@ -2411,6 +2411,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::RequirementNotEmitted { kind, shape }) => {
                 Seen::RequirementNotEmitted(kind, shape)
             }
+            Err(EmitRefusal::SourcePopulationBoundNotEmitted { .. }) => {
+                panic!("the fixture set bounds no source population")
+            }
             Err(EmitRefusal::OutputLimit(_)) => {
                 panic!("the fixture set emits under a ceiling no fixture reaches")
             }
