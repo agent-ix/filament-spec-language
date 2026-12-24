@@ -1181,7 +1181,6 @@ impl Execution<'_> {
                 engines,
                 limits,
                 cancel,
-                intake_cancel: cancel,
                 certification: inputs.certification,
                 source_read: None,
                 checkpoint: &|_| None,

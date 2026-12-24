@@ -229,7 +229,6 @@ pub fn run(
             engines,
             limits,
             cancel,
-            intake_cancel: cancel,
             certification,
             source_read: None,
             checkpoint: &|_| None,

@@ -664,7 +664,6 @@ pub fn analyze(
             engines,
             limits,
             cancel,
-            intake_cancel: cancel,
             certification: request.certification,
             source_read: None,
             checkpoint: &|_| None,
@@ -728,14 +727,13 @@ pub(crate) fn with_analyze_bound<'a, R>(
         engines,
         limits,
         cancel,
-        intake_cancel,
         certification,
         source_read,
         checkpoint,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
     check_invocation_requirements(&analysis, binding, requested).map_err(StageFailure::Refused)?;
-    let root = limits.route_root(intake_cancel);
+    let root = limits.route_root(cancel);
     let mut exec = root.exec();
     let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
         Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),
@@ -1076,9 +1074,6 @@ pub(crate) struct AnalyzeExecution<'a> {
     pub(crate) engines: &'a super::Engines,
     pub(crate) limits: &'a super::AnalyzeLimits,
     pub(crate) cancel: &'a filament_exact::Cancel,
-    /// The handle the shared intake (subject admission and graph reads) runs
-    /// under. The items always run under `cancel`.
-    pub(crate) intake_cancel: &'a filament_exact::Cancel,
     pub(crate) certification: fsl_replay::CertificationPolicy,
     pub(crate) checkpoint: super::ItemCheckpoint<'a>,
     /// The original acquisition when document reduction admission needed it
