@@ -263,14 +263,26 @@ fn framed_successors(
     let zero = transition
         .states()
         .iter()
-        .position(|state| !format!("{state:?}").contains('1'))
+        .position(|state| !state_text(state).contains("=1"))
         .expect("the all-zero state");
     Ok(transition
         .successors(zero)
         .expect("a state of the graph")
         .iter()
-        .map(|next| format!("{:?}", transition.states()[*next]))
+        .map(|next| state_text(&transition.states()[*next]))
         .collect())
+}
+
+/// The `object.field=value` text of the three framed fields.
+fn state_text(state: &ReferenceFiniteState) -> String {
+    [("c", "v"), ("c", "w"), ("d", "v")]
+        .map(|(object, field)| match state.field(object, field) {
+            Some(Value::Integer(value)) => {
+                format!("{object}.{field}={}", value.fixture_to_string())
+            }
+            other => panic!("{object}.{field} is not an integer field: {other:?}"),
+        })
+        .join(" ")
 }
 
 /// FR-1051-AC-19: the reference reads an operation's checked frame: a write
@@ -293,10 +305,8 @@ fn reference_reads_the_checked_operation_frame() {
         let successors = framed_successors(&graph).expect("a field-writing frame");
         assert_eq!(successors.len(), accepted, "{successors:#?}");
         // `c.w` is outside the frame, so no accepted post-state sets it.
-        let set = Value::Integer(fixture_integer_value(i128::from(1_i64)));
-        let entry = format!("(\"c\", \"w\"): {set:?}");
         assert!(
-            successors.iter().all(|state| !state.contains(&entry)),
+            successors.iter().all(|state| state.contains("c.w=0")),
             "{successors:#?}"
         );
     }

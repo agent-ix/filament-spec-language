@@ -1482,19 +1482,15 @@ fn position_counting_forms_refuse_partial_order_reduction() {
             form: PropertyForm::Safety,
         }
     );
-    // Symmetry preserves both forms. `x.v` stays 0, so the bounded clause
-    // holds and the interval response is violated.
-    let symmetric = || symmetry(&[&["a", "b", "c"]]);
-    let outcome = run(&bounded, Some(0), zero(), symmetric());
-    assert!(
-        matches!(outcome, ModelCheckOutcome::HoldsReduced { .. }),
-        "{outcome:?}"
-    );
-    let outcome = run(&interval, Some(0), both(), symmetric());
-    assert!(
-        matches!(outcome, ModelCheckOutcome::Violated { .. }),
-        "{outcome:?}"
-    );
+    // Symmetry preserves both forms. `bump` moves `x.v` off 0 and other
+    // receivers' bumps can starve `x`, so both clauses are violated.
+    for (world, atoms) in [(&bounded, zero()), (&interval, both())] {
+        let outcome = run(world, Some(0), atoms, symmetry(&[&["a", "b", "c"]]));
+        assert!(
+            matches!(outcome, ModelCheckOutcome::Violated { .. }),
+            "{outcome:?}"
+        );
+    }
 }
 
 /// FR-159-AC-2: the preservation table's partial-order rows, its symmetry
