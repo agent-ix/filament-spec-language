@@ -57,10 +57,9 @@ One `filament-outcome/1` document or text diagnostic, and an exit code.
 | Unreadable, malformed or wrong-format request; unknown, forbidden or mistyped member (FR-620) | request | `invalid-request` | refusal | 20 |
 | Byte or selected-file limit reached while reading the request or its files | request | `resource_exhausted` naming the limit (FR-026 Outputs) | incomplete | 22 |
 | Unknown edition, unknown language, source refusal at S1 to S4 | that stage | that stage's code | refusal, or unsupported for an `unsupported_construct` | 20 or 21 |
-| Subject binding refused or incomplete (FR-281 `AnalyzeRefusal::Binding`); a cancellation or deadline observed while binding is not one (see the row for a stop after the request is decoded) | analyze | the admission record's code and cause | refusal or incomplete | 20 or 22 |
+| Subject binding refused or incomplete (FR-281 `AnalyzeRefusal::Binding`) | analyze | the admission record's code and cause | refusal or incomplete | 20 or 22 |
 | Missing source bytes (FR-281 `AnalyzeRefusal::Provision`) | analyze | `missing_import`/`missing-selection` | refusal | 20 |
-| Cancellation or deadline before the request is decoded; `items` is empty | the stage reached | `cancelled` with cause `requested` or `deadline` | incomplete | 22 |
-| Cancellation or deadline after the request is decoded (FR-620) | each open item's record | `cancelled` with cause `requested` or `deadline` | incomplete | 22 |
+| Cancellation or deadline before the first item | the stage reached | `cancelled` with cause `requested` or `deadline` | incomplete | 22 |
 | A refusal of one item | item record | FR-281 and FR-620's per-item causes | that item's | most severe item code |
 
 - A whole-request refusal writes FR-286's document with `items` empty and one
