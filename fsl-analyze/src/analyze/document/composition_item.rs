@@ -1187,7 +1187,8 @@ fn restate<F: CompositionFront>(
     caller: &Value,
 ) -> Result<Value, Box<ResolvedItem>> {
     use fsl_package_base::wire_id::{
-        check_component_key_package, component_key_structural_bounded, key_holds_index_segment,
+        check_component_key_package, component_key_out_of_range_pointer,
+        component_key_structural_bounded, key_holds_index_segment,
     };
     let Value::Array(entries) = caller else {
         return Ok(caller.clone());
@@ -1261,7 +1262,14 @@ fn restate<F: CompositionFront>(
             fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
                 unavailable(index, &facts.name, &Unavailable::Stopped(stop))
             }
-            _ => invalid(),
+            _ => match component_key_out_of_range_pointer(graph, key) {
+                // FSpec FR-272: `malformed_wire` carries no cause.
+                Some(pointer) => refuse(
+                    without_cause("malformed_wire"),
+                    format!("{key_pointer}{pointer}"),
+                ),
+                None => invalid(),
+            },
         })?;
     }
     Ok(Value::Array(restated))

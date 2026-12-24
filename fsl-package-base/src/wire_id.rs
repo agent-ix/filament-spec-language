@@ -1761,6 +1761,18 @@ pub fn component_key_held_with_identity_bounds(
         .map_err(bounded_graph_error)
 }
 
+/// The pointer into `key` of its first index segment outside `graph`, which
+/// FSpec FR-272 reports as `malformed_wire`. A caller asks this of a key
+/// [`component_key_structural_bounded`] refused.
+#[implements("FSpec-FR-492-AC-18")]
+#[must_use]
+pub fn component_key_out_of_range_pointer(
+    graph: &WireGraph,
+    key: &serde_json::Value,
+) -> Option<String> {
+    out_of_range_segment(key, graph.keys().len()).map(|(pointer, _)| pointer)
+}
+
 /// Resolve a structural component key against its package graph under the
 /// route's bounded execution context.
 pub fn component_key_structural_bounded(
