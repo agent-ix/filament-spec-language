@@ -202,6 +202,20 @@ fn format_expected(
         }
     }
 
+    // A reserved word written as a name (`value: Integer;`) ends the member
+    // list, so the parser only expects the closing brace there.
+    if let (Some(token), Some(next)) = (tokens.get(position), tokens.get(position + 1)) {
+        if reserved_words.contains(token.spelling.as_ref())
+            && next.spelling.as_ref() == ":"
+            && expected.contains("`}`")
+        {
+            return format!(
+                "`{}` is a reserved word and cannot be used as a field name",
+                token.spelling
+            );
+        }
+    }
+
     let lowercase_hex_digits = (b'0'..=b'9')
         .chain(b'a'..=b'f')
         .map(|byte| format!("`{}`", byte as char))
