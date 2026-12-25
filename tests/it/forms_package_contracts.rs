@@ -29,7 +29,9 @@ fn key(name: &str) -> DeclarationKey {
     DeclarationKey::fixture(format!("ix://test/binding/{name}"))
 }
 
-fn assert_search_stop(record: &StopRecord, setting: &str, bound: u64, needed: u64) {
+/// A search stop counting `unit`: the walk ceilings count edges, the other
+/// model bounds count records or candidates (FR-255).
+fn assert_search_stop(record: &StopRecord, setting: &str, bound: u64, needed: u64, unit: StopUnit) {
     assert_eq!(record.cause, StopCause::SearchLimit);
     assert_eq!(record.setting, Some(setting));
     assert_eq!(record.bound, Some(bound));
@@ -37,7 +39,7 @@ fn assert_search_stop(record: &StopRecord, setting: &str, bound: u64, needed: u6
         record.needed,
         Some(StopNeeded {
             amount: Needed::Exact(needed),
-            unit: StopUnit::Count,
+            unit,
         })
     );
 }
@@ -298,7 +300,7 @@ fn conformance_ancestor_limit_denies_the_next_edge_then_accepts_the_exact_bound(
     ) else {
         panic!("three-edge conformance must not return a verdict with only two edges")
     };
-    assert_search_stop(&stop, "model.ancestor_steps", 2, 3);
+    assert_search_stop(&stop, "model.ancestor_steps", 2, 3, StopUnit::Edges);
     let mut exact =
         NormalizationSteps::new(ModelNormalizationLimits::default().with_ancestor_steps(3));
     assert_eq!(
@@ -351,7 +353,7 @@ fn normalization_size_ceilings_refuse_at_their_named_limits() {
         ) else {
             panic!("{expected_setting} ceiling must refuse without an effective view")
         };
-        assert_search_stop(&stop, expected_setting, 0, 1);
+        assert_search_stop(&stop, expected_setting, 0, 1, StopUnit::Count);
     }
 }
 
@@ -384,7 +386,13 @@ fn dispatch_candidate_and_family_edge_ceilings_return_their_typed_stops() {
     ) else {
         panic!("zero dispatch-candidate budget refuses before the candidate is checked")
     };
-    assert_search_stop(&candidate_stop, "model.dispatch_candidates", 0, 1);
+    assert_search_stop(
+        &candidate_stop,
+        "model.dispatch_candidates",
+        0,
+        1,
+        StopUnit::Count,
+    );
 
     let mut family =
         NormalizationSteps::new(ModelNormalizationLimits::default().with_family_steps(0));
@@ -396,7 +404,7 @@ fn dispatch_candidate_and_family_edge_ceilings_return_their_typed_stops() {
     ) else {
         panic!("zero family-step budget makes the family walk incomplete")
     };
-    assert_search_stop(&family_stop, "model.family_steps", 0, 1);
+    assert_search_stop(&family_stop, "model.family_steps", 0, 1, StopUnit::Edges);
 }
 
 #[trace("FR-082-AC-3", "TC-220")]
